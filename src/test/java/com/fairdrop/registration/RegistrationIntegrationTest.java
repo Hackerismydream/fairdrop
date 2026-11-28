@@ -1,0 +1,347 @@
+package com.fairdrop.registration;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fairdrop.registration.broker.RegistrationBrokerConfig;
+import com.fairdrop.support.Await;
+import com.fairdrop.support.Toxiproxy;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+import org.springframework.amqp.core.Binding;
+import org.springframework.amqp.core.MessageBuilder;
+import org.springframework.amqp.core.QueueInformation;
+import org.springframework.amqp.core.AmqpAdmin;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
+import org.springframework.beans.factory.annotation.Autowired;
+
+/**
+ * 登记链路 v1，默认的 BROKER_CONFIRM 模式。全部走真实的 HTTP、Redis、RabbitMQ（经 Toxiproxy）、MySQL。
+ */
+class RegistrationIntegrationTest extends RegistrationTestBase {
+
+    @Autowired
+    private AmqpAdmin rabbitAdmin;
+    @Autowired
+    private RabbitTemplate rabbitTemplate;
+    @Autowired
+    private SimpleMessageListenerContainer registrationListenerContainer;
+    @Autowired
+    private RegistrationProperties properties;
+
+    // ---------- 一人一签 ----------
+
+    @Test
+    void sameUser_200ConcurrentRequests_leaveExactlyOneRow() throws Exception {
+        TestDrop drop = openDrop();
+        TestUser user = verifiedUser();
+
+        List<Callable<Response>> tasks = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            tasks.add(() -> register(user, drop));
+        }
+        List<Response> responses = concurrently(200, tasks);
+
+        Map<String, Long> byStatus = countByStatus(responses);
+        // 只有一个请求拿到「新登记」；其余的去重位已存在，查库没有时会重发并等确认，所以也可能是 REGISTERED
+        assertThat(responses).as("全部 200，没有 4xx/5xx：%s", byStatus).allMatch(r -> r.status() == 200);
+        assertThat(responses).as("%s", byStatus)
+                .allMatch(r -> List.of("REGISTERED", "ALREADY_REGISTERED").contains(r.text("status")));
+
+        awaitDbCount(drop, 1);
+        awaitMainQueueEmpty();
+        assertThat(dbCount(drop)).isEqualTo(1);
+        assertThat(gate.bitCount(drop.id())).isEqualTo(1);
+    }
+
+    @Test
+    void thousandDistinctUsers_registerConcurrently_exactlyThousandRows() throws Exception {
+        TestDrop drop = openDrop();
+        List<TestUser> users = verifiedUsers(1000);
+
+        List<Callable<Response>> tasks = new ArrayList<>();
+        for (TestUser u : users) {
+            tasks.add(() -> register(u, drop));
+        }
+        List<Response> responses = concurrently(200, tasks);
+
+        assertThat(responses).as("%s", countByStatus(responses))
+                .allMatch(r -> r.status() == 200 && "REGISTERED".equals(r.text("status")));
+        awaitDbCount(drop, 1000);
+        awaitMainQueueEmpty();
+        assertThat(dbCount(drop)).isEqualTo(1000);
+        assertThat(gate.bitCount(drop.id())).isEqualTo(1000);
+
+        // 落库的受理时间就是 Redis 受理时的时间（接口返回的 acceptedAt），不是落库时间
+        Registration row = registrationMapper.findOne(drop.id(), users.get(0).id());
+        assertThat(row.getAcceptedAt()).isEqualTo(LocalDateTime.parse(responses.get(0).text("acceptedAt")));
+    }
+
+    // ---------- 登记窗口（Redis 时钟） ----------
+
+    @Test
+    void afterDeadline_registrationIsRejected_evenForSomeoneAlreadyRegistered() {
+        TestDrop drop = dropClosingIn(Duration.ofSeconds(3));
+        TestUser early = verifiedUser();
+        TestUser late = verifiedUser();
+        assertThat(register(early, drop).status()).isEqualTo(200);
+
+        awaitRedisTimePast(drop.closesAt());
+
+        Response rejected = register(late, drop);
+        assertThat(rejected.status()).isEqualTo(409);
+        assertThat(rejected.text("code")).isEqualTo("REGISTRATION_CLOSED");
+        assertThat(gate.isMarked(drop.id(), late.id())).isFalse();
+        // 截止后一律拒收：去重位已存在的人也不重发，开抽前检查才站得住
+        assertThat(register(early, drop).text("code")).isEqualTo("REGISTRATION_CLOSED");
+
+        awaitDbCount(drop, 1);
+        assertThat(myRegistration(early, drop).text("status")).isEqualTo("REGISTERED");
+        assertThat(myRegistration(late, drop).text("status")).isEqualTo("NOT_REGISTERED");
+    }
+
+    @Test
+    void beforeOpening_registrationIsRejected() {
+        LocalDateTime now = LocalDateTime.now(clock);
+        TestDrop drop = createDrop(now.plusHours(1), now.plusHours(2));
+        TestUser user = verifiedUser();
+
+        Response r = register(user, drop);
+        assertThat(r.status()).isEqualTo(409);
+        assertThat(r.text("code")).isEqualTo("REGISTRATION_NOT_OPEN");
+        assertThat(gate.isMarked(drop.id(), user.id())).isFalse();
+    }
+
+    // ---------- 确认失败 / 超时 → 202，恢复后重试能入库 ----------
+
+    @Test
+    void unroutableMessage_returns202_thenRetryAfterFixSucceeds() {
+        TestDrop drop = openDrop();
+        TestUser user = verifiedUser();
+        Binding binding = RegistrationBrokerConfig.mainBinding(properties);
+
+        rabbitAdmin.removeBinding(binding);
+        Response first;
+        try {
+            // 交换机还在、绑定没了：broker 退回消息，然后照样回 ack。只看 ack 的话这里会错报成功
+            first = register(user, drop);
+        } finally {
+            rabbitAdmin.declareBinding(binding);
+        }
+        assertThat(first.status()).isEqualTo(202);
+        assertThat(first.text("status")).isEqualTo("PROCESSING");
+        assertThat(first.text("message")).isEqualTo("处理中，请稍后查看");
+        // 去重位已经写了，消息却没进队列：这就是「去重位先于确认写入」的那个坑
+        assertThat(gate.isMarked(drop.id(), user.id())).isTrue();
+        assertThat(myRegistration(user, drop).text("status")).isEqualTo("PROCESSING");
+        assertThat(dbCount(drop)).isZero();
+
+        // 同一用户重试：去重位已存在 → 查库没有 → 重发并等确认 → 成功
+        Response retry = register(user, drop);
+        assertThat(retry.status()).isEqualTo(200);
+        assertThat(retry.text("status")).isEqualTo("REGISTERED");
+        awaitDbCount(drop, 1);
+        assertThat(myRegistration(user, drop).text("status")).isEqualTo("REGISTERED");
+    }
+
+    @Test
+    void brokerDisconnected_returns202_thenRetryAfterRecoverySucceeds() {
+        TestDrop drop = openDrop();
+        TestUser user = verifiedUser();
+
+        Toxiproxy.disable(Toxiproxy.RABBITMQ_PROXY);
+        Response first;
+        try {
+            first = register(user, drop);
+        } finally {
+            Toxiproxy.enable(Toxiproxy.RABBITMQ_PROXY);
+        }
+        assertThat(first.status()).isEqualTo(202);
+        assertThat(first.text("status")).isEqualTo("PROCESSING");
+        assertThat(dbCount(drop)).isZero();
+
+        // 等消费者重新连上 broker（容器默认 5 秒重试一次），再让用户重试
+        Await.until(Duration.ofSeconds(30), "登记消费者重连", this::mainQueueConsumers, n -> n >= 1);
+        Response retry = register(user, drop);
+        assertThat(retry.status()).isEqualTo(200);
+        assertThat(retry.text("status")).isEqualTo("REGISTERED");
+        awaitDbCount(drop, 1);
+    }
+
+    @Test
+    void confirmTimeout_returns202_andTheMessageMayStillLand() {
+        TestDrop drop = openDrop();
+        // 先成功登记一个人，把发消息的连接和通道建好；否则建连本身也要被延迟拖住
+        assertThat(register(verifiedUser(), drop).status()).isEqualTo(200);
+        TestUser user = verifiedUser();
+
+        Toxiproxy.addDownstreamLatency(Toxiproxy.RABBITMQ_PROXY, "slow_confirm", 3000);
+        Response first;
+        try {
+            // broker 早就落盘了，只是确认要 3 秒才回来，超过了 confirm-timeout（测试里 1.5 秒）
+            first = register(user, drop);
+        } finally {
+            Toxiproxy.removeToxic(Toxiproxy.RABBITMQ_PROXY, "slow_confirm");
+        }
+        assertThat(first.status()).isEqualTo(202);
+        assertThat(first.text("status")).isEqualTo("PROCESSING");
+
+        // 超时不等于丢失：消息其实在队列里，消费者照样把它写进库。告诉用户「处理中」而不是「失败」，就是这个原因
+        awaitDbCount(drop, 2);
+        Response retry = register(user, drop);
+        assertThat(retry.status()).isEqualTo(200);
+        assertThat(retry.text("status")).isEqualTo("ALREADY_REGISTERED");
+    }
+
+    // ---------- 开抽前检查 ----------
+
+    @Test
+    void drawReadiness_isFalseWhileQueueNotDrained_trueAfterDrain() {
+        TestDrop drop = dropClosingIn(Duration.ofSeconds(4));
+        TestUser admin = admin();
+        List<TestUser> users = verifiedUsers(20);
+
+        registrationListenerContainer.stop();
+        try {
+            Await.until(Duration.ofSeconds(30), "主队列没有消费者", this::mainQueueConsumers, n -> n == 0);
+            for (TestUser u : users) {
+                assertThat(register(u, drop).text("status")).isEqualTo("REGISTERED");
+            }
+
+            Response beforeDeadline = readiness(admin.token(), drop.id());
+            assertThat(beforeDeadline.status()).isEqualTo(200);
+            assertThat(beforeDeadline.body().get("ready").asBoolean()).isFalse();
+            assertThat(beforeDeadline.body().get("deadlinePassed").asBoolean()).isFalse();
+
+            awaitRedisTimePast(drop.closesAt().plus(properties.settleAfterClose()));
+            Response notDrained = readiness(admin.token(), drop.id());
+            assertThat(notDrained.body().get("deadlinePassed").asBoolean()).isTrue();
+            assertThat(notDrained.body().get("settled").asBoolean()).isTrue();
+            assertThat(notDrained.body().get("ready").asBoolean()).as("%s", notDrained).isFalse();
+            assertThat(notDrained.body().at("/mainQueue/ready").asLong()).isGreaterThanOrEqualTo(20);
+            assertThat(notDrained.body().get("dbRegistrations").asLong()).isZero();
+            assertThat(notDrained.body().get("redisBitcount").asLong()).isEqualTo(20);
+            assertThat(notDrained.body().get("reasons").toString()).contains("主队列");
+        } finally {
+            registrationListenerContainer.start();
+        }
+
+        Response drained = Await.until(Duration.ofSeconds(60), "开抽前检查变成 ready",
+                () -> readiness(admin.token(), drop.id()), r -> r.body().get("ready").asBoolean());
+        // ready 的那一刻，库里必须已经是全部 20 条
+        assertThat(drained.body().get("dbRegistrations").asLong()).isEqualTo(20);
+        assertThat(drained.body().at("/mainQueue/ready").asLong()).isZero();
+        assertThat(drained.body().at("/mainQueue/unacked").asLong()).isZero();
+        assertThat(drained.body().at("/deadLetterQueue/ready").asLong()).isZero();
+        assertThat(drained.body().get("reasons")).isEmpty();
+        assertThat(drained.body().get("ackMode").asText()).isEqualTo("BROKER_CONFIRM");
+    }
+
+    @Test
+    void badMessages_goToDeadLetterQueue_andBlockTheDraw() {
+        LocalDateTime now = LocalDateTime.now(clock);
+        TestDrop closedLongAgo = createDrop(now.minusHours(2), now.minusHours(1));
+        TestUser admin = admin();
+        String dlq = properties.rabbit().deadLetterQueue();
+        try {
+            rabbitTemplate.send(properties.rabbit().exchange(), properties.rabbit().routingKey(),
+                    MessageBuilder.withBody("not json".getBytes(StandardCharsets.UTF_8)).build());
+            rabbitTemplate.send(properties.rabbit().exchange(), properties.rabbit().routingKey(),
+                    MessageBuilder.withBody("{\"messageId\":\"x\",\"dropId\":0,\"userId\":1,\"skuId\":1,\"acceptedAtMs\":1}"
+                            .getBytes(StandardCharsets.UTF_8)).build());
+            Await.until(Duration.ofSeconds(30), "两条坏消息进死信队列", () -> liveReady(dlq), n -> n >= 2);
+
+            Response r = readiness(admin.token(), closedLongAgo.id());
+            assertThat(r.body().get("ready").asBoolean()).isFalse();
+            assertThat(r.body().at("/deadLetterQueue/ready").asLong()).isGreaterThanOrEqualTo(2);
+            assertThat(r.body().get("reasons").toString()).contains("死信队列");
+        } finally {
+            rabbitAdmin.purgeQueue(dlq, false);
+        }
+    }
+
+    // ---------- 资格、参数、鉴权 ----------
+
+    @Test
+    void ineligibleUser_isRejected_beforeTakingTheDedupBit() {
+        TestDrop drop = openDrop();
+        TestUser user = unverifiedUser();
+
+        Response r = register(user, drop);
+        assertThat(r.status()).isEqualTo(403);
+        assertThat(r.text("code")).isEqualTo("REAL_NAME_REQUIRED");
+        assertThat(gate.isMarked(drop.id(), user.id())).isFalse();
+    }
+
+    @Test
+    void skuOfAnotherDrop_isRejected() {
+        TestDrop drop = openDrop();
+        TestDrop other = openDrop();
+        Response r = register(verifiedUser().token(), drop.id(), other.skuId());
+        assertThat(r.status()).isEqualTo(400);
+        assertThat(r.text("code")).isEqualTo("SKU_NOT_IN_DROP");
+    }
+
+    @Test
+    void registration_requiresLogin_andReadiness_requiresAdmin() {
+        TestDrop drop = openDrop();
+        assertThat(register(null, drop.id(), drop.skuId()).status()).isEqualTo(401);
+        assertThat(readiness(null, drop.id()).status()).isEqualTo(401);
+        assertThat(readiness(verifiedUser().token(), drop.id()).status()).isEqualTo(403);
+        assertThat(readiness(admin().token(), drop.id()).status()).isEqualTo(200);
+    }
+
+    @Test
+    void myRegistration_followsTheDatabase() {
+        TestDrop drop = openDrop();
+        TestUser user = verifiedUser();
+        assertThat(myRegistration(user, drop).text("status")).isEqualTo("NOT_REGISTERED");
+
+        Response r = register(user, drop);
+        assertThat(r.text("status")).isEqualTo("REGISTERED");
+        awaitDbCount(drop, 1);
+
+        Response mine = myRegistration(user, drop);
+        assertThat(mine.text("status")).isEqualTo("REGISTERED");
+        assertThat(mine.body().get("skuId").asLong()).isEqualTo(drop.skuId());
+        assertThat(mine.text("acceptedAt")).isEqualTo(r.text("acceptedAt"));
+        // 已登记的人再提交：去重位存在、库里有 → 已登记，不再发消息
+        assertThat(register(user, drop).text("status")).isEqualTo("ALREADY_REGISTERED");
+    }
+
+    // ---------- 工具 ----------
+
+    /** 按「HTTP 状态 业务状态」分组计数，断言失败时打印出来看分布。 */
+    private static Map<String, Long> countByStatus(List<Response> responses) {
+        return responses.stream().collect(Collectors.groupingBy(
+                r -> r.status() + " " + r.text("status"), Collectors.counting()));
+    }
+
+    private long mainQueueConsumers() {
+        QueueInformation info = rabbitAdmin.getQueueInfo(properties.rabbit().queue());
+        return info == null ? -1 : info.getConsumerCount();
+    }
+
+    private long liveReady(String queue) {
+        QueueInformation info = rabbitAdmin.getQueueInfo(queue);
+        return info == null ? -1 : info.getMessageCount();
+    }
+
+    /** 主队列里没有待投递的消息，并且再等一个凑批上限：最后一批也写完了。 */
+    private void awaitMainQueueEmpty() {
+        Await.until(Duration.ofSeconds(60), "主队列排空", () -> liveReady(properties.rabbit().queue()), n -> n == 0);
+        try {
+            Thread.sleep(properties.consumer().batchMaxWait().toMillis() + 500);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+}

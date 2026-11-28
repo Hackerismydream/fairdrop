@@ -20,11 +20,15 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /**
- * 集成测试基类：真实的 MySQL（fairdrop_test 库）和 Redis（db 1），需要先 docker compose up -d。
- * 只跑单元测试：mvn test -DexcludedGroups=integration
+ * 集成测试基类：真实的 MySQL（fairdrop_test 库）、Redis（db 1）、RabbitMQ（名字带 .test 的队列），
+ * 需要先 docker compose up -d。只跑单元测试：mvn test -DexcludedGroups=integration
+ *
+ * <p>起真实端口的 Tomcat（RANDOM_PORT）：登记接口是异步的，并发测试要走真实的 HTTP 和 Servlet 异步分派。
+ * MockMvc 照样可用。所有子类共用同一个 Spring 上下文；要换配置的子类自己加 @DirtiesContext，
+ * 跑完就关掉，免得它的消费者留在后台抢消息。
  */
 @Tag("integration")
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(IntegrationTestBase.SmsConfig.class)

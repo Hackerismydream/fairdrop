@@ -1,0 +1,83 @@
+package com.fairdrop.registration;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fairdrop.registration.stream.StreamRegistrationConsumer;
+import com.fairdrop.support.Await;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.TestPropertySource;
+
+/**
+ * 对照组 REDIS_STREAM：Lua 里 XADD，脚本返回就算成功，消费组批量读 Stream 写库。
+ *
+ * <p>单独一个上下文，用自己的 Stream 和消费组：别的上下文的 Stream 消费者读的是另一个 key，
+ * 这里停掉消费者时，不会有别人替它把消息消费掉。跑完就关掉（@DirtiesContext）。
+ */
+@TestPropertySource(properties = {
+        "fairdrop.registration.ack-mode=REDIS_STREAM",
+        "fairdrop.registration.stream.key=reg:stream:ack-mode-test",
+        "fairdrop.registration.stream.group=fairdrop-registration-ack-mode-test",
+        "fairdrop.registration.stream.dead-letter-key=reg:stream:ack-mode-test:dead"
+})
+@DirtiesContext
+class RedisStreamAckModeIntegrationTest extends RegistrationTestBase {
+
+    @Autowired
+    private StreamRegistrationConsumer streamConsumer;
+    @Autowired
+    private RegistrationProperties properties;
+
+    @Test
+    void registrationSucceedsAsSoonAsRedisAccepts_andLandsViaTheStream() throws Exception {
+        TestDrop drop = openDrop();
+        List<TestUser> users = verifiedUsers(50);
+        List<Callable<Response>> tasks = new ArrayList<>();
+        for (TestUser u : users) {
+            tasks.add(() -> register(u, drop));
+        }
+        List<Response> responses = concurrently(50, tasks);
+        assertThat(responses).allMatch(r -> r.status() == 200 && "REGISTERED".equals(r.text("status")));
+
+        awaitDbCount(drop, 50);
+        assertThat(dbCount(drop)).isEqualTo(50);
+        // 对照组保持原版做法：去重位已存在就直接回「已登记」，不查库也不重发
+        assertThat(register(users.get(0), drop).text("status")).isEqualTo("ALREADY_REGISTERED");
+    }
+
+    @Test
+    void drawReadiness_watchesStreamPendingAndUndelivered() {
+        TestDrop drop = dropClosingIn(Duration.ofSeconds(3));
+        TestUser admin = admin();
+        List<TestUser> users = verifiedUsers(5);
+
+        streamConsumer.stop();
+        try {
+            for (TestUser u : users) {
+                assertThat(register(u, drop).text("status")).isEqualTo("REGISTERED");
+            }
+            awaitRedisTimePast(drop.closesAt().plus(properties.settleAfterClose()));
+
+            Response notDrained = readiness(admin.token(), drop.id());
+            assertThat(notDrained.body().get("ackMode").asText()).isEqualTo("REDIS_STREAM");
+            assertThat(notDrained.body().get("ready").asBoolean()).as("%s", notDrained).isFalse();
+            assertThat(notDrained.body().at("/stream/undelivered").asLong()).isEqualTo(5);
+            assertThat(notDrained.body().get("dbRegistrations").asLong()).isZero();
+            assertThat(notDrained.body().get("reasons").toString()).contains("Stream");
+        } finally {
+            streamConsumer.start();
+        }
+
+        Response drained = Await.until(Duration.ofSeconds(60), "开抽前检查变成 ready",
+                () -> readiness(admin.token(), drop.id()), r -> r.body().get("ready").asBoolean());
+        assertThat(drained.body().get("dbRegistrations").asLong()).isEqualTo(5);
+        assertThat(drained.body().at("/stream/pending").asLong()).isZero();
+        assertThat(drained.body().at("/stream/undelivered").asLong()).isZero();
+        assertThat(drained.body().at("/stream/deadLetterLength").asLong()).isZero();
+    }
+}

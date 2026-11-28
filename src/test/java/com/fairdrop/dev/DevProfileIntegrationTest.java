@@ -29,18 +29,23 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
  * 打开 dev profile 时的行为：验证码回显在响应里但不进日志、种子数据齐全且幂等。
  * profile 顺序是 dev 在前、test 在后，所以连接信息仍然是 application-test.yml 里的测试库。
+ *
+ * <p>这个类用单独的 Spring 上下文，跑完就关掉（@DirtiesContext）：它也带着登记消费者，
+ * 留在后台的话，会和别的测试抢同一条测试队列里的消息。
  */
 @Tag("integration")
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles({"dev", "test"})
 @ExtendWith(OutputCaptureExtension.class)
+@DirtiesContext
 class DevProfileIntegrationTest {
 
     private static final String ADMIN_PHONE = "13800000000";
