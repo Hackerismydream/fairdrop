@@ -2,13 +2,17 @@
 #
 # 宿主机端口只绑 127.0.0.1：
 #   MySQL 13306 | Redis 主 16379 | Redis 从 16380 | RabbitMQ AMQP 15673 / 管理界面 15674
-#   Toxiproxy API 8474 | 应用连 Redis 用的代理 26379
+#   Toxiproxy API 8474 | 应用连 Redis 用的代理 26379 | 应用连 RabbitMQ 用的代理 26381
 #
 # Redis 拓扑（为主从切换演练预留）：
 #   应用 ──► toxiproxy:26379 (redis-app) ──► redis-master:6379
 #   redis-replica ──► toxiproxy:26380 (redis-replication) ──► redis-master:6379
 #   给 redis-replication 加 latency 毒性 = 注入复制延迟；
 #   把 redis-app 的 upstream 改到 redis-replica:6379 = 应用切到新主。用法见 README。
+#
+# RabbitMQ 也经代理连（为「broker 断开 / 确认超时」演练和测试预留）：
+#   应用 ──► toxiproxy:26381 (rabbitmq-app) ──► rabbitmq:5672
+#   禁用 rabbitmq-app = 断开 broker；加 latency 毒性 = 确认变慢。管理 API（15674）不经代理。
 #
 # 起停：docker compose up -d / docker compose down（加 -v 连数据卷一起删，表结构改了要这么做）
 
@@ -77,6 +81,7 @@ services:
     ports:
       - "127.0.0.1:8474:8474"
       - "127.0.0.1:26379:26379"
+      - "127.0.0.1:26381:26381"
       # 26380（复制链路）只在容器网络里用，不映射到宿主机
     healthcheck:
       # 镜像里没有 shell，直接调自带的 CLI
