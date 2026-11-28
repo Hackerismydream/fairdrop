@@ -1,0 +1,14 @@
+[
+  {
+    "name": "redis-app",
+    "listen": "0.0.0.0:26379",
+    "upstream": "redis-master:6379",
+    "enabled": true
+  },
+  {
+    "name": "redis-replication",
+    "listen": "0.0.0.0:26380",
+    "upstream": "redis-master:6379",
+    "enabled": true
+  }
+]

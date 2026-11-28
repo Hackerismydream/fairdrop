@@ -1,0 +1,148 @@
+# FairDrop 本地开发环境。只给开发和课程演练用，账号密码都是明文的 dev 值。
+#
+# 宿主机端口只绑 127.0.0.1：
+#   MySQL 13306 | Redis 主 16379 | Redis 从 16380 | RabbitMQ AMQP 15673 / 管理界面 15674
+#   Toxiproxy API 8474 | 应用连 Redis 用的代理 26379
+#
+# Redis 拓扑（为主从切换演练预留）：
+#   应用 ──► toxiproxy:26379 (redis-app) ──► redis-master:6379
+#   redis-replica ──► toxiproxy:26380 (redis-replication) ──► redis-master:6379
+#   给 redis-replication 加 latency 毒性 = 注入复制延迟；
+#   把 redis-app 的 upstream 改到 redis-replica:6379 = 应用切到新主。用法见 README。
+#
+# 起停：docker compose up -d / docker compose down（加 -v 连数据卷一起删，表结构改了要这么做）
+
+name: fairdrop
+
+services:
+  mysql:
+    image: mysql:8.4.13
+    environment:
+      MYSQL_ROOT_PASSWORD: fairdrop-root
+      MYSQL_DATABASE: fairdrop
+      MYSQL_USER: fairdrop
+      MYSQL_PASSWORD: fairdrop
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+08:00
+      - --skip-name-resolve
+      # 省内存：虚拟机只有约 5.8GB，还有别的容器
+      - --innodb-buffer-pool-size=256M
+      - --performance-schema=OFF
+    ports:
+      - "127.0.0.1:13306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 入口脚本按文件名顺序执行，只在数据卷为空时执行一次
+      - ./docker/mysql/init/00-databases.sql:/docker-entrypoint-initdb.d/00-databases.sql:ro
+      - ./src/main/resources/db/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+    healthcheck:
+      # 走 TCP：初始化阶段的临时实例关了网络，这样初始化完成前不会误报健康
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-ufairdrop", "-pfairdrop", "--silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+    mem_limit: 768m
+
+  redis-master:
+    image: redis:7.4.12
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 256mb
+      # 登录 token、登记去重位都不能被悄悄淘汰，满了宁可报错
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "127.0.0.1:16379:6379"
+    volumes:
+      - redis-master-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 384m
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.13.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes:
+      - ./docker/toxiproxy/toxiproxy.json:/config/toxiproxy.json:ro
+    ports:
+      - "127.0.0.1:8474:8474"
+      - "127.0.0.1:26379:26379"
+      # 26380（复制链路）只在容器网络里用，不映射到宿主机
+    healthcheck:
+      # 镜像里没有 shell，直接调自带的 CLI
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 64m
+
+  redis-replica:
+    image: redis:7.4.12
+    command:
+      - redis-server
+      - --replicaof
+      - toxiproxy
+      - "26380"
+      # 主节点看到的连接来源是代理，这里声明真实地址，免得以后切主时拿到代理的地址
+      - --replica-announce-ip
+      - redis-replica
+      - --replica-announce-port
+      - "6379"
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "127.0.0.1:16380:6379"
+    volumes:
+      - redis-replica-data:/data
+    depends_on:
+      redis-master:
+        condition: service_healthy
+      toxiproxy:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 384m
+
+  rabbitmq:
+    image: rabbitmq:4.3.6-management
+    # 节点名跟着主机名走，固定下来数据卷才能复用
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: fairdrop
+      RABBITMQ_DEFAULT_PASS: fairdrop
+    ports:
+      - "127.0.0.1:15673:5672"
+      - "127.0.0.1:15674:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - ./docker/rabbitmq/20-fairdrop.conf:/etc/rabbitmq/conf.d/20-fairdrop.conf:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+    mem_limit: 512m
+
+volumes:
+  mysql-data:
+  redis-master-data:
+  redis-replica-data:
+  rabbitmq-data:

@@ -1,0 +1,98 @@
+-- FairDrop 表结构（唯一一份）。
+--
+-- 谁会执行它：
+--   1. docker compose 首次创建 MySQL 数据卷时，容器入口脚本在 fairdrop 库上执行（挂载为 10-schema.sql）。
+--   2. mvn test 时，Spring 在 fairdrop_test 库上先删表、再执行本文件。
+--   改了表结构之后，开发库要 docker compose down -v 再 up 才会重建（入口脚本只在空数据卷上执行）。
+--
+-- 约定：
+--   1. 表名统一加 fd_ 前缀。user 是 MySQL 关键字、drop 是保留字，加前缀免得每条 SQL 都写反引号。
+--   2. 时间列都是业务时区（Asia/Shanghai，+08:00）的 DATETIME(3)。应用侧用 LocalDateTime + 统一的 Clock，
+--      MySQL 容器的 default-time-zone 也是 +08:00，所以 CURRENT_TIMESTAMP 和应用写入的时间是同一口径。
+--   3. 不建外键：后续章节要按 user_id 分库分表，外键跨不了分片；关联完整性由应用保证。
+--   4. 主键这一批用自增，后续章节换成分布式 ID。
+
+SET NAMES utf8mb4;
+
+CREATE TABLE IF NOT EXISTS fd_user (
+    id                    BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    phone                 CHAR(11)        NOT NULL COMMENT '手机号，登录账号',
+    nickname              VARCHAR(32)     NOT NULL,
+    role                  VARCHAR(16)     NOT NULL DEFAULT 'USER' COMMENT 'USER / ADMIN',
+    real_name_hash        CHAR(64)        NULL COMMENT '实名信息的 HMAC-SHA256（十六进制），明文不落库；NULL 表示未实名',
+    real_name_verified_at DATETIME(3)     NULL COMMENT '完成实名的时间',
+    created_at            DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at            DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_user_phone (phone),
+    -- 一个证件只能绑一个账号，这是「一人一签」的身份基础；MySQL 的唯一索引允许多个 NULL
+    UNIQUE KEY uk_user_real_name_hash (real_name_hash),
+    CONSTRAINT chk_user_role CHECK (role IN ('USER', 'ADMIN'))
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '用户';
+
+CREATE TABLE IF NOT EXISTS fd_store (
+    id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name       VARCHAR(64)     NOT NULL COMMENT '门店名称',
+    x          DOUBLE          NOT NULL COMMENT '经度',
+    y          DOUBLE          NOT NULL COMMENT '纬度',
+    address    VARCHAR(255)    NOT NULL,
+    open_time  TIME            NOT NULL COMMENT '每日营业开始',
+    close_time TIME            NOT NULL COMMENT '每日营业结束（这一批不支持跨零点营业）',
+    created_at DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_store_name (name),
+    -- 范围与 Redis GEO 一致，后续章节把门店写进 GEO 时不会被拒
+    CONSTRAINT chk_store_x CHECK (x BETWEEN -180 AND 180),
+    CONSTRAINT chk_store_y CHECK (y BETWEEN -85.05112878 AND 85.05112878),
+    CONSTRAINT chk_store_hours CHECK (open_time < close_time)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '提货门店';
+
+-- 发售。status 只记生命周期，不记「登记中 / 已截止」：
+-- 是否在登记期由服务端时钟和 opens_at / closes_at 现算，不靠定时任务去翻状态，
+-- 这样不会出现「定时任务晚跑了几秒，截止后还能登记」这类问题。
+CREATE TABLE IF NOT EXISTS fd_drop (
+    id                     BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    title                  VARCHAR(128)    NOT NULL COMMENT '标题',
+    skin                   VARCHAR(32)     NOT NULL COMMENT '外壳：trendy-toy / concert / campus',
+    opens_at               DATETIME(3)     NOT NULL COMMENT '开放登记时间',
+    closes_at              DATETIME(3)     NOT NULL COMMENT '登记截止时间（不含）',
+    draw_at                DATETIME(3)     NOT NULL COMMENT '抽签时间',
+    payment_window_minutes INT             NOT NULL COMMENT '中签后的付款窗口（分钟），超时递补',
+    status                 VARCHAR(16)     NOT NULL DEFAULT 'DRAFT' COMMENT 'DRAFT / PUBLISHED / DRAWN / CANCELLED',
+    created_at             DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at             DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_drop_status_opens (status, opens_at),
+    CONSTRAINT chk_drop_window CHECK (opens_at < closes_at),
+    CONSTRAINT chk_drop_draw CHECK (closes_at <= draw_at),
+    CONSTRAINT chk_drop_payment CHECK (payment_window_minutes BETWEEN 1 AND 1440),
+    CONSTRAINT chk_drop_status CHECK (status IN ('DRAFT', 'PUBLISHED', 'DRAWN', 'CANCELLED'))
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '发售';
+
+CREATE TABLE IF NOT EXISTS fd_drop_sku (
+    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    drop_id     BIGINT UNSIGNED NOT NULL,
+    name        VARCHAR(64)     NOT NULL COMMENT '款式名',
+    total_quota INT             NOT NULL COMMENT '总名额',
+    created_at  DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at  DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_drop_sku_name (drop_id, name),
+    CONSTRAINT chk_drop_sku_quota CHECK (total_quota > 0)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '发售款式';
+
+-- 登记。accepted_at 是服务端受理时间，created_at 是落库时间：
+-- 后续章节改成「受理 → MQ → 批量落库」后两者会不同，判断「是否截止前登记」只看 accepted_at。
+CREATE TABLE IF NOT EXISTS fd_registration (
+    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    drop_id     BIGINT UNSIGNED NOT NULL,
+    user_id     BIGINT UNSIGNED NOT NULL,
+    sku_id      BIGINT UNSIGNED NOT NULL,
+    accepted_at DATETIME(3)     NOT NULL COMMENT '受理时间（服务端时钟）',
+    created_at  DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '落库时间',
+    PRIMARY KEY (id),
+    -- 一场发售一人只能登记一次；Redis 去重丢了位，这里是最终兜底
+    UNIQUE KEY uk_registration_drop_user (drop_id, user_id),
+    KEY idx_registration_drop_sku (drop_id, sku_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '登记';
