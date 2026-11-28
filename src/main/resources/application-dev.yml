@@ -12,7 +12,9 @@ spring:
       port: 26379
   rabbitmq:
     host: 127.0.0.1
-    port: 15673
+    # 26381 是 Toxiproxy 的 rabbitmq-app 代理，后面是 RabbitMQ。
+    # 想绕过代理直连：SPRING_RABBITMQ_PORT=15673
+    port: 26381
     username: fairdrop
     password: fairdrop
 
@@ -27,3 +29,7 @@ fairdrop:
   dev:
     # dev 种子数据里的管理员手机号。dev 环境的验证码会直接出现在响应里，用它登录即可
     admin-phone: "13800000000"
+  registration:
+    management:
+      # 管理 API 不经代理
+      url: http://127.0.0.1:15674

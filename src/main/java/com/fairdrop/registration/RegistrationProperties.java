@@ -1,0 +1,88 @@
+package com.fairdrop.registration;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import java.time.Duration;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
+
+/**
+ * 登记链路的配置，前缀 fairdrop.registration。默认值都写在 application.yml 里。
+ *
+ * @param ackMode          确认点，见 {@link AckMode}
+ * @param confirmTimeout   BROKER_CONFIRM 下等 broker 确认的上限，超时返回 202。必须小于 spring.mvc.async.request-timeout
+ * @param settleAfterClose 截止后要再等多久，开抽前检查才可能返回 ready：等在途的确认回来，等管理 API 的队列统计刷新
+ * @param redisRetention   登记窗口和去重位在 Redis 里保留到截止后多久
+ */
+@Validated
+@ConfigurationProperties(prefix = "fairdrop.registration")
+public record RegistrationProperties(
+        @NotNull AckMode ackMode,
+        @NotNull Duration confirmTimeout,
+        @NotNull Duration settleAfterClose,
+        @NotNull Duration redisRetention,
+        @Valid @NotNull Consumer consumer,
+        @Valid @NotNull Rabbit rabbit,
+        @Valid @NotNull Stream stream,
+        @Valid @NotNull Management management) {
+
+    /**
+     * 两种模式共用的消费端设置。
+     *
+     * @param enabled        是否启动消费者。关掉后消息只进不出，用来演练「队列没排空不能开抽」
+     * @param batchSize      每批最多几条（不超过 500）
+     * @param batchMaxWait   凑一批最多等多久，到点不满一批也先写库
+     * @param receiveTimeout RabbitMQ 消费者等下一条消息的时间，超过就把手上的先作为一批
+     * @param concurrency    RabbitMQ 消费者个数
+     * @param dbMaxAttempts  整批写库失败时最多试几次，之后逐条写，逐条也失败的进死信
+     * @param dbRetryBackoff 整批重试的首次退避，之后翻倍
+     */
+    public record Consumer(
+            boolean enabled,
+            @Min(1) @Max(500) int batchSize,
+            @NotNull Duration batchMaxWait,
+            @NotNull Duration receiveTimeout,
+            @Min(1) int concurrency,
+            @Min(1) int dbMaxAttempts,
+            @NotNull Duration dbRetryBackoff) {
+    }
+
+    /** BROKER_CONFIRM 用的交换机和队列。主队列的死信转到 deadLetterExchange，再路由到 deadLetterQueue。 */
+    public record Rabbit(
+            @NotBlank String exchange,
+            @NotBlank String queue,
+            @NotBlank String routingKey,
+            @NotBlank String deadLetterExchange,
+            @NotBlank String deadLetterQueue) {
+    }
+
+    /**
+     * REDIS_STREAM（对照组）用的 Stream。
+     *
+     * @param pollInterval  Stream 读空之后隔多久再读，也就是一批最多等多久
+     * @param claimIdle     别的消费者领走后超过这个时间还没确认的消息，认为它挂了，转给自己处理
+     * @param claimInterval 多久检查一次上面这种消息
+     * @param maxDeliveries 同一条消息投递超过这么多次还没处理成功，转进死信 Stream
+     */
+    public record Stream(
+            @NotBlank String key,
+            @NotBlank String group,
+            @NotBlank String deadLetterKey,
+            @NotNull Duration pollInterval,
+            @NotNull Duration claimIdle,
+            @NotNull Duration claimInterval,
+            @Min(1) int maxDeliveries) {
+    }
+
+    /** RabbitMQ 管理 API，开抽前检查用它查队列的 ready / unacked 数。 */
+    public record Management(
+            @NotBlank String url,
+            @NotBlank String vhost,
+            @NotBlank String username,
+            @NotBlank String password,
+            @NotNull Duration timeout) {
+    }
+}

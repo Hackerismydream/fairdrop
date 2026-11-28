@@ -16,10 +16,25 @@ spring:
       database: 1
   rabbitmq:
     host: 127.0.0.1
-    port: 15673
+    # 经 Toxiproxy 的 rabbitmq-app 代理连，测试里要用它模拟 broker 断开和确认变慢
+    port: 26381
     username: fairdrop
     password: fairdrop
 
 fairdrop:
   real-name:
     pepper: test-only-pepper-for-mvn-test-0123456789
+  registration:
+    # 测试里缩短等待，让「确认超时 → 202」几秒内就能跑完
+    confirm-timeout: 1500ms
+    # 静置期不能比「确认超时 + 管理 API 统计延迟（实测最长 5.3 秒）」短，否则开抽前检查可能看到截止前的旧统计
+    settle-after-close: 7s
+    # 队列名和开发环境分开：开发应用开着时跑测试，测试的消费者不会把开发环境的消息写进测试库，反过来也一样
+    rabbit:
+      exchange: fairdrop.registration.test
+      queue: fairdrop.registration.test
+      dead-letter-exchange: fairdrop.registration.test.dlx
+      dead-letter-queue: fairdrop.registration.test.dlq
+    # Stream 在 Redis db 1 里，本来就和开发数据分开，名字不用改
+    management:
+      url: http://127.0.0.1:15674

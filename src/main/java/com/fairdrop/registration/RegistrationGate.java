@@ -1,0 +1,147 @@
+package com.fairdrop.registration;
+
+import com.fairdrop.config.FairdropProperties;
+import com.fairdrop.drop.Drop;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.RedisOperations;
+import org.springframework.data.redis.core.SessionCallback;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.stereotype.Component;
+
+/**
+ * 登记在 Redis 这一侧的全部操作：预热登记窗口、执行 register.lua、读去重位和 Redis 时钟。
+ */
+@Component
+public class RegistrationGate {
+
+    /** 用户 id 直接当 BitMap 偏移量。SETBIT 的偏移量上限是 2^32-1；以后换成雪花 id，要另发一个稠密的用户编号。 */
+    static final long MAX_BIT_OFFSET = (1L << 32) - 1;
+
+    @SuppressWarnings("rawtypes")
+    private static final DefaultRedisScript<List> REGISTER_SCRIPT = new DefaultRedisScript<>();
+
+    static {
+        REGISTER_SCRIPT.setLocation(new ClassPathResource("lua/register.lua"));
+        REGISTER_SCRIPT.setResultType(List.class);
+    }
+
+    private final StringRedisTemplate redis;
+    private final ZoneId zone;
+    private final RegistrationProperties config;
+
+    public RegistrationGate(StringRedisTemplate redis, FairdropProperties properties, RegistrationProperties config) {
+        this.redis = redis;
+        this.zone = properties.zone();
+        this.config = config;
+    }
+
+    public enum Verdict {
+        NEW, EXISTS, NOT_OPEN, CLOSED, WINDOW_MISSING
+    }
+
+    /** @param redisTimeMillis 脚本执行时 Redis 的时间，用作受理时间 */
+    public record Result(Verdict verdict, long redisTimeMillis) {
+    }
+
+    /**
+     * 受理一次登记。窗口没预热时，用传进来的发售（刚从数据库读出来的）预热后再试一次。
+     */
+    public Result tryAccept(Drop drop, long userId, long skuId, AckMode mode) {
+        if (userId < 1 || userId > MAX_BIT_OFFSET) {
+            throw new IllegalArgumentException("用户 id 超出 BitMap 偏移量范围: " + userId);
+        }
+        Result result = run(drop.getId(), userId, skuId, mode);
+        if (result.verdict() == Verdict.WINDOW_MISSING) {
+            warm(drop);
+            result = run(drop.getId(), userId, skuId, mode);
+            if (result.verdict() == Verdict.WINDOW_MISSING) {
+                throw new IllegalStateException("登记窗口预热后仍然读不到，dropId=" + drop.getId());
+            }
+        }
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Result run(long dropId, long userId, long skuId, AckMode mode) {
+        List<Object> reply = redis.execute(REGISTER_SCRIPT,
+                List.of(RegistrationKeys.window(dropId), RegistrationKeys.bitmap(dropId), config.stream().key()),
+                Long.toString(userId), mode == AckMode.REDIS_STREAM ? "stream" : "broker",
+                Long.toString(dropId), Long.toString(skuId));
+        if (reply == null || reply.size() != 2) {
+            throw new IllegalStateException("register.lua 返回值不对: " + reply);
+        }
+        long code = ((Number) reply.get(0)).longValue();
+        long now = ((Number) reply.get(1)).longValue();
+        Verdict verdict = switch ((int) code) {
+            case 1 -> Verdict.NEW;
+            case 0 -> Verdict.EXISTS;
+            case -1 -> Verdict.NOT_OPEN;
+            case -2 -> Verdict.CLOSED;
+            case -3 -> Verdict.WINDOW_MISSING;
+            default -> throw new IllegalStateException("register.lua 返回了未知结果码: " + code);
+        };
+        return new Result(verdict, now);
+    }
+
+    /**
+     * 把发售的开放、截止时间写进 Redis（覆盖旧值），并给窗口和去重位设上过期时间（截止后 redis-retention）。
+     * 去重位顺手用 SETBIT 0 0 建出来，这样过期时间从一开始就在；用户 id 从 1 开始，偏移量 0 不会被用到。
+     */
+    public void warm(Drop drop) {
+        long opensAt = toEpochMillis(drop.getOpensAt());
+        long closesAt = toEpochMillis(drop.getClosesAt());
+        long expireAt = closesAt + config.redisRetention().toMillis();
+        String window = RegistrationKeys.window(drop.getId());
+        String bitmap = RegistrationKeys.bitmap(drop.getId());
+        redis.execute(new SessionCallback<List<Object>>() {
+            @Override
+            @SuppressWarnings({"unchecked", "rawtypes"})
+            public List<Object> execute(RedisOperations operations) throws DataAccessException {
+                operations.multi();
+                operations.opsForHash().put(window, "opensAtMs", Long.toString(opensAt));
+                operations.opsForHash().put(window, "closesAtMs", Long.toString(closesAt));
+                operations.expireAt(window, Instant.ofEpochMilli(expireAt));
+                operations.opsForValue().setBit(bitmap, 0, false);
+                operations.expireAt(bitmap, Instant.ofEpochMilli(expireAt));
+                return operations.exec();
+            }
+        });
+    }
+
+    public boolean isMarked(long dropId, long userId) {
+        return Boolean.TRUE.equals(redis.opsForValue().getBit(RegistrationKeys.bitmap(dropId), userId));
+    }
+
+    /** 去重位里 1 的个数。只用于监控对比，不是登记人数的事实来源：切主会丢位，确认失败的人也有位。 */
+    public long bitCount(long dropId) {
+        Long count = redis.execute((RedisCallback<Long>) c ->
+                c.stringCommands().bitCount(RegistrationKeys.bitmap(dropId).getBytes(StandardCharsets.UTF_8)));
+        return count == null ? 0 : count;
+    }
+
+    /** Redis 的当前时间（毫秒）。判断截止一律用它，和 register.lua 看的是同一个时钟。 */
+    public long redisTimeMillis() {
+        Long ms = redis.execute((RedisCallback<Long>) c -> c.serverCommands().time(TimeUnit.MILLISECONDS));
+        if (ms == null) {
+            throw new IllegalStateException("读不到 Redis TIME");
+        }
+        return ms;
+    }
+
+    public long toEpochMillis(LocalDateTime businessTime) {
+        return businessTime.atZone(zone).toInstant().toEpochMilli();
+    }
+
+    public LocalDateTime toBusinessTime(long epochMillis) {
+        return LocalDateTime.ofInstant(Instant.ofEpochMilli(epochMillis), zone);
+    }
+}

@@ -23,6 +23,20 @@ spring:
     port: ${FAIRDROP_RABBITMQ_PORT}
     username: ${FAIRDROP_RABBITMQ_USER}
     password: ${FAIRDROP_RABBITMQ_PASSWORD}
+    # 连不上 broker 时，发消息会在请求线程上等建连，这里把上限压到 2 秒
+    connection-timeout: 2s
+    # 登记的确认点（BROKER_CONFIRM）：每条消息带 CorrelationData，broker 确认后回调。
+    # mandatory + publisher-returns：路由不到任何队列的消息会被退回。注意退回的消息 broker 照样回 ack，
+    # 所以代码里要把「被退回」也当成失败，见 BrokerConfirmPublisher
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+  mvc:
+    async:
+      # 登记接口返回 CompletableFuture，请求线程不等确认。这是整个异步请求的上限，
+      # 必须大于 fairdrop.registration.confirm-timeout，否则用户拿到的是 503 而不是 202
+      request-timeout: 10s
   web:
     resources:
       # 纯接口服务，不提供静态资源；未知路径直接 404
@@ -58,3 +72,39 @@ fairdrop:
   real-name:
     # HMAC 密钥，至少 32 个字符；为空时应用启动失败
     pepper: ${FAIRDROP_REAL_NAME_PEPPER:}
+  # 登记链路（第 3 章：登记洪峰与截止对账）。各项含义见 RegistrationProperties
+  registration:
+    # BROKER_CONFIRM（默认，broker 确认落盘才算成功）/ REDIS_STREAM（对照组，Redis 受理即成功）
+    ack-mode: BROKER_CONFIRM
+    confirm-timeout: 3s
+    # 截止后静置期 = 确认超时 3s + 管理 API 统计的采样延迟（实测最长约 5s）+ 余量
+    settle-after-close: 15s
+    redis-retention: 30d
+    consumer:
+      enabled: true
+      batch-size: 500
+      batch-max-wait: 1s
+      receive-timeout: 100ms
+      concurrency: 1
+      db-max-attempts: 3
+      db-retry-backoff: 200ms
+    rabbit:
+      exchange: fairdrop.registration
+      queue: fairdrop.registration
+      routing-key: registration
+      dead-letter-exchange: fairdrop.registration.dlx
+      dead-letter-queue: fairdrop.registration.dlq
+    stream:
+      key: "reg:stream"
+      group: fairdrop-registration
+      dead-letter-key: "reg:stream:dead"
+      poll-interval: 200ms
+      claim-idle: 30s
+      claim-interval: 10s
+      max-deliveries: 5
+    management:
+      url: ${FAIRDROP_RABBITMQ_MANAGEMENT_URL}
+      vhost: ${spring.rabbitmq.virtual-host:/}
+      username: ${spring.rabbitmq.username}
+      password: ${spring.rabbitmq.password}
+      timeout: 2s

@@ -1,0 +1,25 @@
+package com.fairdrop.registration;
+
+/**
+ * 登记用的 Redis key。同一场发售的 key 用 {dropId} 作 hash tag，Redis Cluster 下落在同一个 slot，
+ * register.lua 才能在一个脚本里同时读窗口、写去重位。
+ *
+ * <p>例外是对照组 REDIS_STREAM 的 Stream：它是全局一个 key（fairdrop.registration.stream.key），
+ * 和每场发售的 key 不在同一个 slot。原版黑马点评的秒杀脚本也是这样写的，只能在单机 Redis 上跑。
+ * 正式方案 BROKER_CONFIRM 的脚本只碰同一场发售的两个 key，没有这个限制。
+ */
+public final class RegistrationKeys {
+
+    private RegistrationKeys() {
+    }
+
+    /** 登记窗口，Hash：opensAtMs、closesAtMs（epoch 毫秒）。由 {@link RegistrationGate#warm} 预热。 */
+    public static String window(long dropId) {
+        return "reg:{" + dropId + "}:window";
+    }
+
+    /** 一人一签去重位，BitMap，偏移量是用户 id。 */
+    public static String bitmap(long dropId) {
+        return "reg:{" + dropId + "}:bitmap";
+    }
+}
