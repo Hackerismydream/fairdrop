@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Redis 切主演练：统计「接口告诉用户登记成功，最后却不在 DB 名单里」的人数。
+#   bench/drill.sh BROKER_CONFIRM|REDIS_STREAM [复制延迟 ms，默认 1000] [第几秒切主，默认 20] [并发，默认 200] \
+#                  [用户数，默认 100000] [结果目录名后缀，默认 run1]
+# 每次演练的结果目录是 bench/results/<模式>-drill-<后缀>，已经存在就不跑，免得覆盖上一次的结果。
+#
+# 步骤：
+#   1. 恢复拓扑（旧主、Toxiproxy、从节点都重建），清出干净的压测数据，起应用，预热 2 万人；
+#   2. 确认 token 都已经复制到从节点（两边 db 2 的 key 数一样），再给 redis-replication 加复制延迟；
+#   3. 10 万人登记，主轮开始后第 N 秒由 LoadGen 切主（隔离并 kill 主节点 → 从节点 REPLICAOF NO ONE → 代理切到新主）；
+#   4. 主轮里没拿到 200 的人等过冷却再提交（最多 3 轮），截止，等开抽前检查 ready，和 DB 对账；
+#   5. 停应用，恢复拓扑。
+source "$(dirname "$0")/lib.sh"
+
+mode="${1:?BROKER_CONFIRM 或 REDIS_STREAM}"
+latency="${2:-1000}"
+at="${3:-20}"
+concurrency="${4:-200}"
+users="${5:-100000}"
+suffix="${6:-run1}"
+tag="$(echo "$mode" | tr 'A-Z_' 'a-z-')"
+label="$tag-drill-$suffix"
+if [[ -e "$RESULTS_DIR/$label" ]]; then
+  log "$RESULTS_DIR/$label 已经存在，换一个后缀"; exit 1
+fi
+
+"$BENCH_DIR/restore-redis.sh"
+toxi_reset
+"$BENCH_DIR/prepare.sh"
+"$BENCH_DIR/app.sh" start "$mode" 100000
+cleanup() {
+  "$BENCH_DIR/app.sh" stop || true
+  toxi_reset || true
+  "$BENCH_DIR/restore-redis.sh" || true
+}
+trap cleanup EXIT
+
+"$BENCH_DIR/load.sh" "$label-warmup" 200 20000
+
+log "等 token 和预热数据都复制到从节点"
+for _ in $(seq 1 30); do
+  m="$(redis_master DBSIZE)"; r="$(redis_replica DBSIZE)"
+  [[ "$m" == "$r" ]] && break
+  sleep 1
+done
+log "db $REDIS_DB 的 key 数：主 $m，从 $r"
+[[ "$m" == "$r" ]] || { log "从节点没跟上，放弃"; exit 1; }
+sample_token="$(sed -n 2p "$OUT_DIR/tokens.csv" | cut -d, -f2)"
+[[ "$(redis_replica EXISTS "login:token:$sample_token")" == "1" ]] || { log "从节点上没有 token"; exit 1; }
+
+log "给复制链路加 ${latency}ms 延迟（redis-replication 下行：主 → 从）"
+curl -sf -X POST "$TOXI/proxies/redis-replication/toxics" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"repl_latency\",\"type\":\"latency\",\"stream\":\"downstream\",\"attributes\":{\"latency\":$latency}}" >/dev/null
+sleep 2
+
+"$BENCH_DIR/load.sh" "$label" "$concurrency" "$users" --failover-at-s "$at" --redis-db "$REDIS_DB"
+
+# 应用日志里和这次切主有关的几类行，记个数
+app_log="$(cat "$OUT_DIR/app.log.path")"
+{
+  echo "复制延迟 ${latency}ms，主轮第 ${at} 秒切主，并发 ${concurrency}，用户 ${users}"
+  for pattern in 'Reconnecting' 'Reconnected' '未处理的异常' 'RedisCommandTimeoutException' 'RedisConnectionFailureException' \
+                 '未得到 broker 确认' 'Stream 登记消费出错' '从别的 Stream 消费者接手' '进死信'; do
+    printf '%s\t%s\n' "$pattern" "$(grep -c -- "$pattern" "$app_log" || true)"
+  done
+} >"$RESULTS_DIR/$label/app-log-counts.tsv"
+log "演练完成：$RESULTS_DIR/$label/summary.json"

@@ -1,0 +1,62 @@
+{
+  "label": "broker-confirm-c200",
+  "startedAt": "2026-11-28T22:45:54.420387",
+  "users": 100000,
+  "concurrency": 200,
+  "dropId": 4,
+  "skuId": 7,
+  "ackMode": "BROKER_CONFIRM",
+  "main": {
+    "requests": 100000,
+    "seconds": 68.4,
+    "qps": 1462.0,
+    "http200": 100000,
+    "http202": 0,
+    "errors": 0,
+    "errorRate": 0.0,
+    "byStatus": {
+      "200:REGISTERED": 100000
+    },
+    "latencyMs": {
+      "p50": 110.6,
+      "p90": 264.4,
+      "p95": 332.2,
+      "p99": 489.5,
+      "p999": 700.5,
+      "max": 1137.6,
+      "mean": 136.5
+    }
+  },
+  "cpu": {
+    "hostCores": 10,
+    "loadGenAvgCores": 0.54,
+    "appAvgCores": 2.11,
+    "hostCpuLoadAvg": 0.967,
+    "hostCpuLoadMax": 1.0
+  },
+  "retryRounds": [],
+  "closesAt": "2026-11-28T22:47:04.191",
+  "closeCalledAfterLastResponseMs": 140,
+  "afterClose": {
+    "ready": true,
+    "dbRegistrationsAtFirstPoll": 100000,
+    "dbRegistrationsFinal": 100000,
+    "redisBitcountFinal": 100000,
+    "polls": 50,
+    "dbFinalReachedRedisMsAfterClosesAt": -979,
+    "dbFinalReachedLocalMsAfterLastResponse": 164,
+    "queuesEmptyRedisMsAfterClosesAt": 1893,
+    "readyRedisMsAfterClosesAt": 15277,
+    "readyLocalMsAfterLastResponse": 16495,
+    "reasonsAtFirstPoll": "还没到截止时间（按 Redis 时钟，还差 979 毫秒） | 主队列 fairdrop.registration.bench 还有 49 条未投递（ready） | 主队列 fairdrop.registration.bench 还有 500 条已投递未确认（unacked）"
+  },
+  "reconcile": {
+    "usersToldSuccess": 100000,
+    "dbRows": 100000,
+    "toldSuccessButNotInDb": 0,
+    "inDbButNeverToldSuccess": 0,
+    "inDbButNeverAttempted": 0,
+    "dbRowsEqualsUsers": true
+  },
+  "finishedAt": "2026-11-28T22:47:20.037159"
+}

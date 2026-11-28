@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# 一种确认模式的整套登记压测：
+#   1. prepare.sh 清出一份干净的压测数据，起应用（准备 10 万用户和 token）；
+#   2. 冒烟：1000 人、并发 50，要求全部 200、库里正好 1000 行；
+#   3. 预热：2 万人、并发 200（JIT 预热，不计入结果）；
+#   4. 正式：10 万人各登记一次，并发 200 和 500 各一轮，每轮一场新发售。
+#   bench/run-load-suite.sh BROKER_CONFIRM|REDIS_STREAM
+source "$(dirname "$0")/lib.sh"
+
+mode="${1:?BROKER_CONFIRM 或 REDIS_STREAM}"
+tag="$(echo "$mode" | tr 'A-Z_' 'a-z-')"
+
+"$BENCH_DIR/prepare.sh"
+"$BENCH_DIR/app.sh" start "$mode" 100000
+trap '"$BENCH_DIR/app.sh" stop' EXIT
+
+"$BENCH_DIR/load.sh" "$tag-smoke" 50 1000
+python3 - "$RESULTS_DIR/$tag-smoke/summary.json" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+ok = d["main"]["http200"] == 1000 and d["reconcile"]["dbRows"] == 1000
+print("冒烟", "通过" if ok else "没通过", d["main"]["byStatus"], "库里", d["reconcile"]["dbRows"], "行", file=sys.stderr)
+sys.exit(0 if ok else 1)
+EOF
+
+"$BENCH_DIR/load.sh" "$tag-warmup" 200 20000
+for c in 200 500; do
+  "$BENCH_DIR/load.sh" "$tag-c$c" "$c" 100000
+done
