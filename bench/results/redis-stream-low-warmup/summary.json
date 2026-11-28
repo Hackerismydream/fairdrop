@@ -1,0 +1,62 @@
+{
+  "label": "redis-stream-low-warmup",
+  "startedAt": "2026-11-28T23:21:38.067066",
+  "users": 20000,
+  "concurrency": 200,
+  "dropId": 3,
+  "skuId": 5,
+  "ackMode": "REDIS_STREAM",
+  "main": {
+    "requests": 20000,
+    "seconds": 14.47,
+    "qps": 1382.0,
+    "http200": 20000,
+    "http202": 0,
+    "errors": 0,
+    "errorRate": 0.0,
+    "byStatus": {
+      "200:REGISTERED": 20000
+    },
+    "latencyMs": {
+      "p50": 114.0,
+      "p90": 286.2,
+      "p95": 357.7,
+      "p99": 526.8,
+      "p999": 736.1,
+      "max": 1142.0,
+      "mean": 143.7
+    }
+  },
+  "cpu": {
+    "hostCores": 10,
+    "loadGenAvgCores": 0.9,
+    "appAvgCores": 3.19,
+    "hostCpuLoadAvg": 0.921,
+    "hostCpuLoadMax": 0.998
+  },
+  "retryRounds": [],
+  "closesAt": "2026-11-28T23:21:53.815",
+  "closeCalledAfterLastResponseMs": 85,
+  "afterClose": {
+    "ready": true,
+    "dbRegistrationsAtFirstPoll": 20000,
+    "dbRegistrationsFinal": 20000,
+    "redisBitcountFinal": 20000,
+    "polls": 49,
+    "dbFinalReachedRedisMsAfterClosesAt": -980,
+    "dbFinalReachedLocalMsAfterLastResponse": 108,
+    "queuesEmptyRedisMsAfterClosesAt": -980,
+    "readyRedisMsAfterClosesAt": 15002,
+    "readyLocalMsAfterLastResponse": 16179,
+    "reasonsAtFirstPoll": "还没到截止时间（按 Redis 时钟，还差 980 毫秒）"
+  },
+  "reconcile": {
+    "usersToldSuccess": 20000,
+    "dbRows": 20000,
+    "toldSuccessButNotInDb": 0,
+    "inDbButNeverToldSuccess": 0,
+    "inDbButNeverAttempted": 0,
+    "dbRowsEqualsUsers": true
+  },
+  "finishedAt": "2026-11-28T23:22:09.168641"
+}

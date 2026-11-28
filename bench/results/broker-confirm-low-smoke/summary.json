@@ -1,0 +1,62 @@
+{
+  "label": "broker-confirm-low-smoke",
+  "startedAt": "2026-11-28T23:18:49.779576",
+  "users": 1000,
+  "concurrency": 50,
+  "dropId": 2,
+  "skuId": 3,
+  "ackMode": "BROKER_CONFIRM",
+  "main": {
+    "requests": 1000,
+    "seconds": 1.57,
+    "qps": 637.0,
+    "http200": 1000,
+    "http202": 0,
+    "errors": 0,
+    "errorRate": 0.0,
+    "byStatus": {
+      "200:REGISTERED": 1000
+    },
+    "latencyMs": {
+      "p50": 66.1,
+      "p90": 115.4,
+      "p95": 164.7,
+      "p99": 194.4,
+      "p999": 207.4,
+      "max": 208.6,
+      "mean": 75.3
+    }
+  },
+  "cpu": {
+    "hostCores": 10,
+    "loadGenAvgCores": 0.91,
+    "appAvgCores": 4.08,
+    "hostCpuLoadAvg": 0.0,
+    "hostCpuLoadMax": 0.0
+  },
+  "retryRounds": [],
+  "closesAt": "2026-11-28T23:18:52.812",
+  "closeCalledAfterLastResponseMs": 61,
+  "afterClose": {
+    "ready": true,
+    "dbRegistrationsAtFirstPoll": 1000,
+    "dbRegistrationsFinal": 1000,
+    "redisBitcountFinal": 1000,
+    "polls": 49,
+    "dbFinalReachedRedisMsAfterClosesAt": -975,
+    "dbFinalReachedLocalMsAfterLastResponse": 82,
+    "queuesEmptyRedisMsAfterClosesAt": -975,
+    "readyRedisMsAfterClosesAt": 15090,
+    "readyLocalMsAfterLastResponse": 16275,
+    "reasonsAtFirstPoll": "还没到截止时间（按 Redis 时钟，还差 975 毫秒）"
+  },
+  "reconcile": {
+    "usersToldSuccess": 1000,
+    "dbRows": 1000,
+    "toldSuccessButNotInDb": 0,
+    "inDbButNeverToldSuccess": 0,
+    "inDbButNeverAttempted": 0,
+    "dbRowsEqualsUsers": true
+  },
+  "finishedAt": "2026-11-28T23:19:08.145635"
+}

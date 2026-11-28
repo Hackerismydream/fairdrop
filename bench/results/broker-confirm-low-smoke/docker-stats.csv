@@ -1,0 +1,21 @@
+epochMs,container,cpuPercent,memUsage
+1795879128000,fairdrop-redis-replica-1,5.94%,28.36MiB / 384MiB
+1795879128000,fairdrop-toxiproxy-1,14.26%,7.562MiB / 64MiB
+1795879128000,fairdrop-rabbitmq-1,43.25%,123.9MiB / 512MiB
+1795879128000,fairdrop-redis-master-1,9.53%,26.68MiB / 384MiB
+1795879128000,fairdrop-mysql-1,30.40%,527.9MiB / 768MiB
+1795879134000,fairdrop-redis-replica-1,2.00%,28.36MiB / 384MiB
+1795879134000,fairdrop-toxiproxy-1,1.07%,7.781MiB / 64MiB
+1795879134000,fairdrop-rabbitmq-1,2.60%,124MiB / 512MiB
+1795879134000,fairdrop-redis-master-1,1.12%,26.69MiB / 384MiB
+1795879134000,fairdrop-mysql-1,1.34%,526MiB / 768MiB
+1795879139000,fairdrop-redis-replica-1,1.62%,28.34MiB / 384MiB
+1795879139000,fairdrop-toxiproxy-1,1.03%,7.812MiB / 64MiB
+1795879139000,fairdrop-rabbitmq-1,19.29%,122MiB / 512MiB
+1795879139000,fairdrop-redis-master-1,1.70%,26.61MiB / 384MiB
+1795879139000,fairdrop-mysql-1,3.25%,526MiB / 768MiB
+1795879144000,fairdrop-redis-replica-1,1.83%,28.34MiB / 384MiB
+1795879144000,fairdrop-toxiproxy-1,2.13%,7.867MiB / 64MiB
+1795879144000,fairdrop-rabbitmq-1,5.32%,121.5MiB / 512MiB
+1795879144000,fairdrop-redis-master-1,1.61%,26.61MiB / 384MiB
+1795879144000,fairdrop-mysql-1,1.77%,526MiB / 768MiB
