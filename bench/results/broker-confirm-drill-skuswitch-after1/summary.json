@@ -1,0 +1,190 @@
+{
+  "label": "broker-confirm-drill-skuswitch-after1",
+  "startedAt": "2026-11-29T02:04:13.119995",
+  "users": 100000,
+  "concurrency": 200,
+  "dropId": 3,
+  "skuId": 5,
+  "otherSkuId": 6,
+  "ackMode": "BROKER_CONFIRM",
+  "main": {
+    "requests": 100000,
+    "seconds": 100.96,
+    "qps": 991.0,
+    "http200": 18818,
+    "http202": 81182,
+    "errors": 0,
+    "errorRate": 0.0,
+    "byStatus": {
+      "200:REGISTERED": 18818,
+      "202:PROCESSING": 81182
+    },
+    "latencyMs": {
+      "p50": 152.2,
+      "p90": 419.0,
+      "p95": 541.2,
+      "p99": 821.6,
+      "p999": 1202.0,
+      "max": 1877.0,
+      "mean": 201.3
+    }
+  },
+  "cpu": {
+    "hostCores": 10,
+    "loadGenAvgCores": 0.41,
+    "appAvgCores": 1.58,
+    "hostCpuLoadAvg": 0.987,
+    "hostCpuLoadMax": 1.0
+  },
+  "retryRounds": [
+    {
+      "requests": 81182,
+      "seconds": 81.78,
+      "qps": 993.0,
+      "http200": 81182,
+      "http202": 0,
+      "errors": 0,
+      "errorRate": 0.0,
+      "byStatus": {
+        "200:ALREADY_REGISTERED": 81182
+      },
+      "latencyMs": {
+        "p50": 163.0,
+        "p90": 388.6,
+        "p95": 491.3,
+        "p99": 739.3,
+        "p999": 1142.3,
+        "max": 1867.3,
+        "mean": 200.9
+      },
+      "round": 1
+    }
+  ],
+  "closesAt": "2026-11-29T02:07:21.846",
+  "closeCalledAfterLastResponseMs": 151,
+  "afterClose": {
+    "ready": true,
+    "dbRegistrationsAtFirstPoll": 100000,
+    "dbRegistrationsFinal": 100000,
+    "redisBitcountFinal": 100000,
+    "polls": 51,
+    "dbFinalReachedRedisMsAfterClosesAt": -959,
+    "dbFinalReachedLocalMsAfterLastResponse": 267,
+    "queuesEmptyRedisMsAfterClosesAt": -959,
+    "readyRedisMsAfterClosesAt": 15283,
+    "readyLocalMsAfterLastResponse": 16426,
+    "reasonsAtFirstPoll": "还没到截止时间（按 Redis 时钟，还差 959 毫秒）"
+  },
+  "reconcile": {
+    "usersToldSuccess": 100000,
+    "dbRows": 100000,
+    "toldSuccessButNotInDb": 0,
+    "inDbButNeverToldSuccess": 0,
+    "inDbButNeverAttempted": 0,
+    "dbRowsEqualsUsers": true,
+    "toldSkuDiffersFromDb": 0,
+    "toldSkuDiffersFromDbResponses": 0,
+    "toldSkuDiffersFromDbInSwitchPass": 0
+  },
+  "failover": {
+    "windowKeyReplicatedAfterMs": 969,
+    "oldMasterAtIsolation": {
+      "bitcount": 18818,
+      "firstAcceptFields": 18819,
+      "heartbeat": "1795889074307",
+      "streamLength": 0,
+      "streamGroup.pending": 0,
+      "streamGroup.last-delivered-id": "0-0",
+      "streamGroup.entries-read": null,
+      "streamGroup.lag": 0,
+      "repl.role": "master",
+      "repl.master_repl_offset": "42655530"
+    },
+    "newMasterAfterPromotion": {
+      "bitcount": 17736,
+      "firstAcceptFields": 17737,
+      "heartbeat": "1795889073346",
+      "streamLength": 0,
+      "streamGroup.pending": 0,
+      "streamGroup.last-delivered-id": "0-0",
+      "streamGroup.entries-read": null,
+      "streamGroup.lag": 0,
+      "repl.role": "master",
+      "repl.master_repl_offset": "42274151"
+    },
+    "skuSwitch": {
+      "lostBitUsers": 1082,
+      "requestedSku": 6,
+      "concurrency": 50,
+      "startMsSinceMainStart": 20481.3,
+      "startMsSinceMasterIsolated": 394.1,
+      "tookMs": 6040.0,
+      "byStatus": {
+        "202:PROCESSING": 1082
+      }
+    },
+    "failoverAtSecond": 20,
+    "isolatedAtMsSinceMainStart": 20087,
+    "progressAtFailover": {
+      "completedBefore": 18772,
+      "ok200Before": 18772,
+      "completedAfter": 18818
+    },
+    "steps": [
+      {
+        "step": "禁用 redis-app（应用连不上主节点）",
+        "startMsSinceMainStart": 20052.8,
+        "tookMs": 33.6,
+        "result": "HTTP 200"
+      },
+      {
+        "step": "禁用 redis-replication（复制链路断开）",
+        "startMsSinceMainStart": 20087.4,
+        "tookMs": 6.1,
+        "result": "HTTP 200"
+      },
+      {
+        "step": "直连旧主拍快照",
+        "startMsSinceMainStart": 20094.0,
+        "tookMs": 13.0,
+        "result": "ok"
+      },
+      {
+        "step": "docker kill fairdrop-redis-master-1",
+        "startMsSinceMainStart": 20107.4,
+        "tookMs": 342.6,
+        "result": "fairdrop-redis-master-1"
+      },
+      {
+        "step": "从节点 REPLICAOF NO ONE",
+        "startMsSinceMainStart": 20450.6,
+        "tookMs": 6.9,
+        "result": "OK"
+      },
+      {
+        "step": "新主拍快照",
+        "startMsSinceMainStart": 20457.9,
+        "tookMs": 12.6,
+        "result": "ok"
+      },
+      {
+        "step": "redis-app 改指向 redis-replica:6379 并启用",
+        "startMsSinceMainStart": 20470.9,
+        "tookMs": 4.8,
+        "result": "HTTP 200"
+      }
+    ],
+    "lostOnFailover": {
+      "bitsOnOldMasterNotOnNewMaster": 1082,
+      "firstAcceptFieldsLost": 1082,
+      "heartbeatGapMs": 961
+    },
+    "replicationLagBeforeFailoverMs": {
+      "samples": 314,
+      "p50": 1036,
+      "p99": 1075,
+      "max": 1134
+    }
+  },
+  "finishedAt": "2026-11-29T02:07:37.981290"
+}
