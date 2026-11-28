@@ -338,6 +338,8 @@ docker compose exec redis-replica redis-cli REPLICAOF NO ONE
 curl -s -X POST localhost:8474/proxies/redis-app \
   -H 'Content-Type: application/json' -d '{"upstream":"redis-replica:6379"}'
 # 实测：之后经 26379 写入的 key 出现在 16380，16379（旧主）上没有
+# 应用运行中切换也实测过：代理断开已有连接，Lettuce 日志出现 Reconnecting / Reconnected，
+# 之后的请求落到新主。登出删除的 token 在新主上没了，旧主上还在：这就是旧主数据分叉
 
 # 3. 恢复原状：重建代理（重新读取配置文件）和从节点（重新从主节点全量同步）
 docker compose up -d --wait --force-recreate toxiproxy redis-replica
