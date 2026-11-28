@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Redis 切主演练：统计「接口告诉用户登记成功，最后却不在 DB 名单里」的人数。
 #   bench/drill.sh BROKER_CONFIRM|REDIS_STREAM [复制延迟 ms，默认 1000] [第几秒切主，默认 20] [并发，默认 200] \
-#                  [用户数，默认 100000] [结果目录名后缀，默认 run1]
+#                  [用户数，默认 100000] [结果目录名后缀，默认 run1] [LoadGen 的其他参数...]
 # 每次演练的结果目录是 bench/results/<模式>-drill-<后缀>，已经存在就不跑，免得覆盖上一次的结果。
+# 第 7 个参数起原样交给 LoadGen，比如 --sku-switch：切主后让丢了去重位的人马上提交另一个款式（丢位后换款式）。
+# 结果目录里的 build.txt 记下这次用的提交、src/main 有没有未提交的改动、jar 的 sha256，修复前后的结果不会搞混。
 #
 # 步骤：
 #   1. 恢复拓扑（旧主、Toxiproxy、从节点都重建），清出干净的压测数据，起应用，预热 2 万人；
 #   2. 确认 token 都已经复制到从节点（两边 db 2 的 key 数一样），再给 redis-replication 加复制延迟；
 #   3. 10 万人登记，主轮开始后第 N 秒由 LoadGen 切主（隔离并 kill 主节点 → 从节点 REPLICAOF NO ONE → 代理切到新主）；
+#      带 --sku-switch 时，代理切到新主之后，旧主上有、新主上没有去重位的人马上提交另一个款式，和主轮同时跑；
 #   4. 主轮里没拿到 200 的人等过冷却再提交（最多 3 轮），截止，等开抽前检查 ready，和 DB 对账；
 #   5. 停应用，恢复拓扑。
 source "$(dirname "$0")/lib.sh"
@@ -18,11 +21,20 @@ at="${3:-20}"
 concurrency="${4:-200}"
 users="${5:-100000}"
 suffix="${6:-run1}"
+extra=("${@:7}")
 tag="$(echo "$mode" | tr 'A-Z_' 'a-z-')"
 label="$tag-drill-$suffix"
 if [[ -e "$RESULTS_DIR/$label" ]]; then
   log "$RESULTS_DIR/$label 已经存在，换一个后缀"; exit 1
 fi
+
+[[ -f "$JAR" ]] || { log "没有 $JAR，先 mvn -DskipTests package"; exit 1; }
+build_info="$(
+  echo "commit $(git -C "$REPO_DIR" rev-parse HEAD)"
+  echo "src/main 未提交的改动：$(git -C "$REPO_DIR" status --porcelain -- src/main | wc -l | tr -d ' ') 个文件"
+  echo "jar $(shasum -a 256 "$JAR" | cut -d' ' -f1)  $(date -r "$JAR" '+%Y-%m-%d %H:%M:%S')"
+  echo "参数 $*"
+)"
 
 "$BENCH_DIR/restore-redis.sh"
 toxi_reset
@@ -55,14 +67,16 @@ curl -sf -X POST "$TOXI/proxies/redis-replication/toxics" -H 'Content-Type: appl
   -d "{\"name\":\"repl_latency\",\"type\":\"latency\",\"stream\":\"downstream\",\"attributes\":{\"latency\":$latency}}" >/dev/null
 sleep 2
 
-"$BENCH_DIR/load.sh" "$label" "$concurrency" "$users" --failover-at-s "$at" --redis-db "$REDIS_DB"
+"$BENCH_DIR/load.sh" "$label" "$concurrency" "$users" --failover-at-s "$at" --redis-db "$REDIS_DB" ${extra[@]+"${extra[@]}"}
+echo "$build_info" >"$RESULTS_DIR/$label/build.txt"
 
 # 应用日志里和这次切主有关的几类行，记个数
 app_log="$(cat "$OUT_DIR/app.log.path")"
 {
   echo "复制延迟 ${latency}ms，主轮第 ${at} 秒切主，并发 ${concurrency}，用户 ${users}"
   for pattern in 'Reconnecting' 'Reconnected' '未处理的异常' 'RedisCommandTimeoutException' 'RedisConnectionFailureException' \
-                 '未得到 broker 确认' 'Stream 登记消费出错' '从别的 Stream 消费者接手' '进死信'; do
+                 '未得到 broker 确认' 'Stream 登记消费出错' '从别的 Stream 消费者接手' '进死信' \
+                 '进入核对模式' '退出核对模式'; do
     printf '%s\t%s\n' "$pattern" "$(grep -c -- "$pattern" "$app_log" || true)"
   done
 } >"$RESULTS_DIR/$label/app-log-counts.tsv"

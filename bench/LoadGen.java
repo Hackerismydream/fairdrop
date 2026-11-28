@@ -7,8 +7,12 @@
 //   4. 调 POST /api/admin/bench/drops/{id}/close 截止（Redis 现在 + 1 秒），然后每 250ms 查一次开抽前检查，直到 ready；
 //   5. 用 docker exec 直接查 MySQL，把「收到 200 的用户」和库里的名单对账；
 //   6. 切主演练（--failover-at-s）：主轮开始后第 X 秒隔离并 kill 掉 Redis 主节点，把从节点提升为主，代理切过去。
+//   7. 丢位后换款式（--sku-switch，只和 --failover-at-s 一起用）：代理切到新主之后马上，把「旧主上有去重位、新主上没有」
+//      的人找出来（两边的 BitMap 逐位对比），让他们提交另一个款式（发售的第二个款式），和主轮同时跑。
+//      对账时多查一列 sku_id：凡是收到 200 的响应，回显的款式和库里最终的款式不一样，就记一个人。
 // 输出都在 --out 目录：summary.json（汇总）、requests.csv（每个请求一行）、timeline.csv（每秒）、
-// monitor.csv（主轮期间每秒的积压）、readiness.csv（截止后的轮询），演练还有 lag.csv、failover.json、lost-users.csv。
+// monitor.csv（主轮期间每秒的积压）、readiness.csv（截止后的轮询），演练还有 lag.csv、failover.json、lost-users.csv，
+// 以及 sku-mismatch.csv（回了 200、款式和库里不一样的响应）。
 
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
@@ -52,6 +56,7 @@ public class LoadGen {
     static final Pattern STATUS = Pattern.compile("\"status\":\"([A-Z_]+)\"");
     static final Pattern CODE = Pattern.compile("\"code\":\"([A-Z_]+)\"");
     static final Pattern ACCEPTED_AT = Pattern.compile("\"acceptedAt\":\"([^\"]+)\"");
+    static final Pattern SKU_ID = Pattern.compile("\"skuId\":(\\d+)");
     static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     static HttpClient http;
@@ -81,8 +86,12 @@ public class LoadGen {
         final long retryWaitMs;
         final Integer failoverAtS;
         final int redisDb;
+        final boolean skuSwitch;
+        final int switchConcurrency;
         long dropId;
         long skuId;
+        /** 发售的第二个款式：丢位后换款式那一轮用它。 */
+        long otherSkuId;
 
         long mainStartNs;
         long mainStartEpochMs;
@@ -101,6 +110,11 @@ public class LoadGen {
             this.retryWaitMs = a.getLong("retry-wait-ms", 3500);
             this.failoverAtS = a.has("failover-at-s") ? a.getInt("failover-at-s", 0) : null;
             this.redisDb = a.getInt("redis-db", 2);
+            this.skuSwitch = a.has("sku-switch");
+            this.switchConcurrency = a.getInt("sku-switch-concurrency", 50);
+            if (skuSwitch && failoverAtS == null) {
+                throw new IllegalArgumentException("--sku-switch 要和 --failover-at-s 一起用");
+            }
             List<String> lines = Files.readAllLines(Path.of(a.get("tokens", "bench/out/tokens.csv")));
             int n = Math.min(a.getInt("users", Integer.MAX_VALUE), lines.size() - 1);
             userIds = new long[n];
@@ -121,9 +135,17 @@ public class LoadGen {
             Map<String, Object> drop = Json.obj(adminPost("/api/admin/bench/drops?title="
                     + URLEncoder.encode(String.valueOf(summary.get("label")), StandardCharsets.UTF_8)));
             dropId = Json.num(drop.get("dropId"));
-            skuId = Json.num(((List<?>) drop.get("skuIds")).get(0));
+            List<?> skuIds = (List<?>) drop.get("skuIds");
+            skuId = Json.num(skuIds.get(0));
+            otherSkuId = skuIds.size() > 1 ? Json.num(skuIds.get(1)) : -1;
+            if (skuSwitch && otherSkuId < 0) {
+                throw new IllegalStateException("--sku-switch 要求发售至少有两个款式");
+            }
             summary.put("dropId", dropId);
             summary.put("skuId", skuId);
+            if (skuSwitch) {
+                summary.put("otherSkuId", otherSkuId);
+            }
             Map<String, Object> before = Json.obj(adminGet("/api/admin/drops/" + dropId + "/draw-readiness"));
             summary.put("ackMode", before.get("ackMode"));
             log("发售 %d 已建好，模式 %s，%d 个用户，并发 %d", dropId, before.get("ackMode"), userIds.length, concurrency);
@@ -164,8 +186,11 @@ public class LoadGen {
             log("主轮完成：%.1f 秒，%s", seconds, summary.get("main"));
             writeTimeline(main);
 
-            // ---------------- 补登轮：没拿到 200 的人再提交
+            // ---------------- 补登轮：没拿到 200 的人再提交（只看主轮的结果，丢位后换款式那一轮不补）
             List<Attempt> history = new ArrayList<>(Arrays.asList(main));
+            if (drill != null && drill.switchAttempts != null) {
+                history.addAll(Arrays.asList(drill.switchAttempts));
+            }
             Attempt[] latest = main.clone();
             List<Map<String, Object>> rounds = new ArrayList<>();
             for (int r = 1; r <= retryRounds; r++) {
@@ -217,16 +242,20 @@ public class LoadGen {
 
         /** 闭环并发跑一轮：concurrency 个线程从同一个计数器领下一个用户。 */
         Attempt[] pass(int[] idx, int round) throws InterruptedException {
+            return pass(idx, round, skuId, concurrency, false);
+        }
+
+        Attempt[] pass(int[] idx, int round, long sku, int threads, boolean switchPass) throws InterruptedException {
             Attempt[] res = new Attempt[idx.length];
             AtomicInteger next = new AtomicInteger();
-            Thread[] workers = new Thread[Math.min(concurrency, idx.length)];
+            Thread[] workers = new Thread[Math.min(threads, idx.length)];
             for (int w = 0; w < workers.length; w++) {
                 workers[w] = new Thread(() -> {
                     int k;
                     while ((k = next.getAndIncrement()) < idx.length) {
-                        res[k] = register(idx[k], round);
+                        res[k] = register(idx[k], round, sku, switchPass);
                     }
-                }, "worker-" + w);
+                }, (switchPass ? "switch-" : "worker-") + w);
                 workers[w].start();
             }
             for (Thread t : workers) {
@@ -235,16 +264,18 @@ public class LoadGen {
             return res;
         }
 
-        Attempt register(int i, int round) {
+        Attempt register(int i, int round, long sku, boolean switchPass) {
             Attempt at = new Attempt();
             at.idx = i;
             at.userId = userIds[i];
             at.round = round;
+            at.requestedSku = sku;
+            at.switchPass = switchPass;
             HttpRequest req = HttpRequest.newBuilder(URI.create(base + "/api/drops/" + dropId + "/registrations"))
                     .timeout(Duration.ofSeconds(30))
                     .header("Authorization", "Bearer " + tokens[i])
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString("{\"skuId\":" + skuId + "}"))
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"skuId\":" + sku + "}"))
                     .build();
             at.startNs = System.nanoTime();
             try {
@@ -255,6 +286,8 @@ public class LoadGen {
                 at.status = group(STATUS, body);
                 at.code = group(CODE, body);
                 at.acceptedAt = group(ACCEPTED_AT, body);
+                String told = group(SKU_ID, body);
+                at.toldSku = told == null ? null : Long.parseLong(told);
             } catch (IOException e) {
                 at.endNs = System.nanoTime();
                 at.http = -1;
@@ -265,9 +298,12 @@ public class LoadGen {
                 at.http = -1;
                 at.error = "Interrupted";
             }
-            completed.incrementAndGet();
-            if (at.http == 200) {
-                ok200.incrementAndGet();
+            if (!switchPass) {
+                // 换款式那一轮是同一批人的第二次提交，不算进主轮的进度和「已回 200」
+                completed.incrementAndGet();
+                if (at.http == 200) {
+                    ok200.incrementAndGet();
+                }
             }
             lastResponseEpochMs.accumulateAndGet(System.currentTimeMillis(), Math::max);
             return at;
@@ -355,20 +391,22 @@ public class LoadGen {
         }
 
         Map<String, Object> reconcile(List<Attempt> history, Drill drill) throws Exception {
-            Set<Long> inDb = new HashSet<>();
+            Map<Long, Long> dbSku = new HashMap<>();
             Process p = new ProcessBuilder("docker", "exec", "fairdrop-mysql-1", "mysql", "-ufairdrop", "-pfairdrop",
                     "-N", "-B", a.get("db", "fairdrop_bench"), "-e",
-                    "SELECT user_id FROM fd_registration WHERE drop_id = " + dropId)
+                    "SELECT user_id, sku_id FROM fd_registration WHERE drop_id = " + dropId)
                     .redirectError(ProcessBuilder.Redirect.DISCARD).start();
             try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(),
                     StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = r.readLine()) != null) {
                     if (!line.isBlank()) {
-                        inDb.add(Long.parseLong(line.trim()));
+                        String[] cols = line.trim().split("\t");
+                        dbSku.put(Long.parseLong(cols[0]), Long.parseLong(cols[1]));
                     }
                 }
             }
+            Set<Long> inDb = dbSku.keySet();
             if (p.waitFor() != 0) {
                 throw new IllegalStateException("查 MySQL 失败，退出码 " + p.exitValue());
             }
@@ -395,6 +433,7 @@ public class LoadGen {
             m.put("inDbButNeverToldSuccess", inDbNotToldSuccess);
             m.put("inDbButNeverAttempted", inDbNotAttempted);
             m.put("dbRowsEqualsUsers", inDb.size() == userIds.length);
+            m.putAll(skuMismatch(history, dbSku, drill));
             try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("lost-users.csv")))) {
                 w.println("userId,round,status,acceptedAt,startMsSinceMainStart,endMsSinceMainStart,"
                         + "endMsSinceMasterIsolated");
@@ -416,6 +455,45 @@ public class LoadGen {
             }
             log("对账：告诉了成功 %d 人，库里 %d 行，告诉了成功却不在库里 %d 人", firstSuccess.size(), inDb.size(),
                     lost.size());
+            return m;
+        }
+
+        /**
+         * 「告诉了款式 X、库里最终是款式 Y」：凡是 HTTP 200 的响应，回显的 skuId 和库里这个人的 sku_id 不一样，就记这个人一次。
+         * 库里没有这个人的，算在「告诉了成功却不在库里」，这里不重复算。
+         */
+        Map<String, Object> skuMismatch(List<Attempt> history, Map<Long, Long> dbSku, Drill drill) throws IOException {
+            Set<Long> users = new HashSet<>();
+            Set<Long> usersInSwitchPass = new HashSet<>();
+            long responses = 0;
+            try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("sku-mismatch.csv")))) {
+                w.println("userId,round,switchPass,requestedSku,toldSku,status,dbSku,endMsSinceMainStart,"
+                        + "endMsSinceMasterIsolated");
+                for (Attempt at : history) {
+                    if (at.http != 200 || at.toldSku == null) {
+                        continue;
+                    }
+                    Long inDb = dbSku.get(at.userId);
+                    if (inDb == null || inDb.equals(at.toldSku)) {
+                        continue;
+                    }
+                    responses++;
+                    users.add(at.userId);
+                    if (at.switchPass) {
+                        usersInSwitchPass.add(at.userId);
+                    }
+                    Long rel = drill == null || drill.isolatedNs == 0 ? null : (at.endNs - drill.isolatedNs) / 1_000_000;
+                    w.printf("%d,%d,%s,%d,%d,%s,%d,%d,%s%n", at.userId, at.round, at.switchPass, at.requestedSku,
+                            at.toldSku, at.status, inDb, (at.endNs - mainStartNs) / 1_000_000,
+                            rel == null ? "" : rel.toString());
+                }
+            }
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("toldSkuDiffersFromDb", users.size());
+            m.put("toldSkuDiffersFromDbResponses", responses);
+            m.put("toldSkuDiffersFromDbInSwitchPass", usersInSwitchPass.size());
+            log("对账：回了 200、款式和库里不一样的有 %d 人（其中换款式那一轮 %d 人）", users.size(),
+                    usersInSwitchPass.size());
             return m;
         }
 
@@ -499,11 +577,13 @@ public class LoadGen {
 
         void writeRequests(List<Attempt> history) throws IOException {
             try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("requests.csv")))) {
-                w.println("userId,round,startMs,latencyMs,http,status,code,acceptedAt,error");
+                w.println("userId,round,startMs,latencyMs,http,status,code,acceptedAt,error,switchPass,requestedSku,"
+                        + "toldSku");
                 for (Attempt at : history) {
-                    w.printf("%d,%d,%.3f,%.3f,%d,%s,%s,%s,%s%n", at.userId, at.round,
+                    w.printf("%d,%d,%.3f,%.3f,%d,%s,%s,%s,%s,%s,%d,%s%n", at.userId, at.round,
                             (at.startNs - mainStartNs) / 1e6, (at.endNs - at.startNs) / 1e6, at.http,
-                            nz(at.status), nz(at.code), nz(at.acceptedAt), nz(at.error));
+                            nz(at.status), nz(at.code), nz(at.acceptedAt), nz(at.error), at.switchPass,
+                            at.requestedSku, at.toldSku == null ? "" : at.toldSku.toString());
                 }
             }
         }
@@ -520,6 +600,11 @@ public class LoadGen {
         String code;
         String acceptedAt;
         String error;
+        long requestedSku;
+        /** 响应里回显的 skuId（409 之类的错误响应没有）。 */
+        Long toldSku;
+        /** 丢位后换款式那一轮的请求。 */
+        boolean switchPass;
     }
 
     /** 开抽前检查的响应里用得到的字段。 */
@@ -593,6 +678,11 @@ public class LoadGen {
         volatile long isolatedNs;
         Thread agent;
         Thread probe;
+        /** --sku-switch：隔离后旧主上的去重位、提升后新主上的去重位（BitMap 原始字节）。 */
+        byte[] oldBitmap;
+        byte[] newBitmap;
+        /** --sku-switch：丢位后换款式那一轮的结果。 */
+        volatile Attempt[] switchAttempts;
 
         Drill(Run run) {
             this.run = run;
@@ -701,6 +791,9 @@ public class LoadGen {
             step(steps, "redis-app 改指向 redis-replica:6379 并启用",
                     () -> toxi("/proxies/redis-app", "{\"upstream\":\"redis-replica:6379\",\"enabled\":true}"));
             marks.put("completedAfter", run.completed.get());
+            if (run.skuSwitch) {
+                report.put("skuSwitch", switchSkuForLostUsers());
+            }
             report.put("failoverAtSecond", run.failoverAtS);
             report.put("isolatedAtMsSinceMainStart", (isolatedNs - run.mainStartNs) / 1_000_000);
             report.put("progressAtFailover", marks);
@@ -724,9 +817,63 @@ public class LoadGen {
             log("切主完成：%s", report.get("lostOnFailover"));
         }
 
+        /**
+         * 丢位后换款式：旧主上有去重位、新主上没有的人，马上提交发售的第二个款式。和主轮同时跑，
+         * 这时他们第一次的登记有的已经落库，有的还在 RabbitMQ 里排着。
+         */
+        Map<String, Object> switchSkuForLostUsers() throws InterruptedException {
+            Map<String, Object> m = new LinkedHashMap<>();
+            if (oldBitmap == null || newBitmap == null) {
+                m.put("error", "没拿到两边的 BitMap");
+                switchAttempts = new Attempt[0];
+                return m;
+            }
+            List<Integer> lost = new ArrayList<>();
+            for (int i = 0; i < run.userIds.length; i++) {
+                if (bit(oldBitmap, run.userIds[i]) && !bit(newBitmap, run.userIds[i])) {
+                    lost.add(i);
+                }
+            }
+            int[] idx = lost.stream().mapToInt(Integer::intValue).toArray();
+            long s = System.nanoTime();
+            Attempt[] res = run.pass(idx, 0, run.otherSkuId, run.switchConcurrency, true);
+            long e = System.nanoTime();
+            switchAttempts = res;
+            Map<String, Integer> byStatus = new LinkedHashMap<>();
+            for (Attempt at : res) {
+                String key = at.http == -1 ? "EXCEPTION:" + at.error
+                        : at.http + (at.status != null && at.http < 300 ? ":" + at.status
+                        : at.code != null ? ":" + at.code : "");
+                byStatus.merge(key, 1, Integer::sum);
+            }
+            m.put("lostBitUsers", idx.length);
+            m.put("requestedSku", run.otherSkuId);
+            m.put("concurrency", run.switchConcurrency);
+            m.put("startMsSinceMainStart", round((s - run.mainStartNs) / 1e6, 1));
+            m.put("startMsSinceMasterIsolated", round((s - isolatedNs) / 1e6, 1));
+            m.put("tookMs", round((e - s) / 1e6, 1));
+            m.put("byStatus", byStatus);
+            log("丢位后换款式：%d 人提交款式 %d，%s", idx.length, run.otherSkuId, byStatus);
+            return m;
+        }
+
+        /** Redis BitMap 的第 offset 位：第 0 位是第一个字节的最高位。 */
+        static boolean bit(byte[] bitmap, long offset) {
+            int b = (int) (offset >>> 3);
+            return b < bitmap.length && ((bitmap[b] >> (7 - (int) (offset & 7))) & 1) == 1;
+        }
+
         Map<String, Object> snapshot(int port, boolean old) throws IOException {
             Map<String, Object> m = new LinkedHashMap<>();
             try (Resp r = new Resp("127.0.0.1", port, run.redisDb)) {
+                if (run.skuSwitch) {
+                    byte[] bitmap = r.callBytes("GET", "reg:{" + run.dropId + "}:bitmap");
+                    if (old) {
+                        oldBitmap = bitmap;
+                    } else {
+                        newBitmap = bitmap;
+                    }
+                }
                 m.put("bitcount", safe(r, "BITCOUNT", "reg:{" + run.dropId + "}:bitmap"));
                 // 首次受理 Hash 里有一个预热时建的占位字段 0
                 m.put("firstAcceptFields", safe(r, "HLEN", "reg:{" + run.dropId + "}:first"));
@@ -1020,7 +1167,31 @@ public class LoadGen {
             call("SELECT", Integer.toString(db));
         }
 
+        /** 只用于返回一个 bulk string 的命令（比如 GET 一个 BitMap），原样返回字节，不按 UTF-8 解码。 */
+        byte[] callBytes(String... args) throws IOException {
+            write(args);
+            int type = in.read();
+            String line = line();
+            if (type == '-') {
+                throw new IOException("Redis 返回错误: " + line);
+            }
+            if (type != '$') {
+                throw new IOException("期望 bulk string，收到 " + (char) type);
+            }
+            int len = Integer.parseInt(line);
+            if (len < 0) {
+                return new byte[0];
+            }
+            byte[] b = in.readNBytes(len + 2);
+            return Arrays.copyOf(b, len);
+        }
+
         Object call(String... args) throws IOException {
+            write(args);
+            return read();
+        }
+
+        void write(String... args) throws IOException {
             StringBuilder sb = new StringBuilder("*").append(args.length).append("\r\n");
             for (String a : args) {
                 byte[] b = a.getBytes(StandardCharsets.UTF_8);
@@ -1028,7 +1199,6 @@ public class LoadGen {
             }
             out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
             out.flush();
-            return read();
         }
 
         Object read() throws IOException {

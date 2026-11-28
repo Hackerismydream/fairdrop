@@ -1,0 +1,166 @@
+{
+  "label": "broker-confirm-drill-skuswitch-before1",
+  "startedAt": "2026-11-29T01:25:37.369396",
+  "users": 100000,
+  "concurrency": 200,
+  "dropId": 3,
+  "skuId": 5,
+  "otherSkuId": 6,
+  "ackMode": "BROKER_CONFIRM",
+  "main": {
+    "requests": 100000,
+    "seconds": 64.07,
+    "qps": 1561.0,
+    "http200": 100000,
+    "http202": 0,
+    "errors": 0,
+    "errorRate": 0.0,
+    "byStatus": {
+      "200:REGISTERED": 100000
+    },
+    "latencyMs": {
+      "p50": 104.8,
+      "p90": 246.0,
+      "p95": 304.0,
+      "p99": 449.3,
+      "p999": 641.8,
+      "max": 891.2,
+      "mean": 127.9
+    }
+  },
+  "cpu": {
+    "hostCores": 10,
+    "loadGenAvgCores": 0.6,
+    "appAvgCores": 2.28,
+    "hostCpuLoadAvg": 0.956,
+    "hostCpuLoadMax": 0.995
+  },
+  "retryRounds": [],
+  "closesAt": "2026-11-29T01:26:43.799",
+  "closeCalledAfterLastResponseMs": 174,
+  "afterClose": {
+    "ready": true,
+    "dbRegistrationsAtFirstPoll": 100000,
+    "dbRegistrationsFinal": 100000,
+    "redisBitcountFinal": 100000,
+    "polls": 48,
+    "dbFinalReachedRedisMsAfterClosesAt": -973,
+    "dbFinalReachedLocalMsAfterLastResponse": 197,
+    "queuesEmptyRedisMsAfterClosesAt": 2471,
+    "readyRedisMsAfterClosesAt": 15087,
+    "readyLocalMsAfterLastResponse": 16293,
+    "reasonsAtFirstPoll": "还没到截止时间（按 Redis 时钟，还差 973 毫秒） | 主队列 fairdrop.registration.bench 还有 99 条未投递（ready） | 主队列 fairdrop.registration.bench 还有 500 条已投递未确认（unacked）"
+  },
+  "reconcile": {
+    "usersToldSuccess": 100000,
+    "dbRows": 100000,
+    "toldSuccessButNotInDb": 0,
+    "inDbButNeverToldSuccess": 0,
+    "inDbButNeverAttempted": 0,
+    "dbRowsEqualsUsers": true,
+    "toldSkuDiffersFromDb": 1795,
+    "toldSkuDiffersFromDbResponses": 1795,
+    "toldSkuDiffersFromDbInSwitchPass": 1795
+  },
+  "failover": {
+    "windowKeyReplicatedAfterMs": 963,
+    "oldMasterAtIsolation": {
+      "bitcount": 29510,
+      "firstAcceptFields": 29511,
+      "heartbeat": "1795886758458",
+      "streamLength": 0,
+      "streamGroup.pending": 0,
+      "streamGroup.last-delivered-id": "0-0",
+      "streamGroup.entries-read": null,
+      "streamGroup.lag": 0,
+      "repl.role": "master",
+      "repl.master_repl_offset": "44399492"
+    },
+    "newMasterAfterPromotion": {
+      "bitcount": 27715,
+      "firstAcceptFields": 27716,
+      "heartbeat": "1795886757525",
+      "streamLength": 0,
+      "streamGroup.pending": 0,
+      "streamGroup.last-delivered-id": "0-0",
+      "streamGroup.entries-read": null,
+      "streamGroup.lag": 0,
+      "repl.role": "master",
+      "repl.master_repl_offset": "43754031"
+    },
+    "skuSwitch": {
+      "lostBitUsers": 1795,
+      "requestedSku": 6,
+      "concurrency": 50,
+      "startMsSinceMainStart": 20361.5,
+      "startMsSinceMasterIsolated": 314.5,
+      "tookMs": 6201.0,
+      "byStatus": {
+        "200:REGISTERED": 1795
+      }
+    },
+    "failoverAtSecond": 20,
+    "isolatedAtMsSinceMainStart": 20047,
+    "progressAtFailover": {
+      "completedBefore": 29478,
+      "ok200Before": 29478,
+      "completedAfter": 29510
+    },
+    "steps": [
+      {
+        "step": "禁用 redis-app（应用连不上主节点）",
+        "startMsSinceMainStart": 20008.4,
+        "tookMs": 36.9,
+        "result": "HTTP 200"
+      },
+      {
+        "step": "禁用 redis-replication（复制链路断开）",
+        "startMsSinceMainStart": 20047.3,
+        "tookMs": 6.5,
+        "result": "HTTP 200"
+      },
+      {
+        "step": "直连旧主拍快照",
+        "startMsSinceMainStart": 20054.5,
+        "tookMs": 16.7,
+        "result": "ok"
+      },
+      {
+        "step": "docker kill fairdrop-redis-master-1",
+        "startMsSinceMainStart": 20072.5,
+        "tookMs": 259.7,
+        "result": "fairdrop-redis-master-1"
+      },
+      {
+        "step": "从节点 REPLICAOF NO ONE",
+        "startMsSinceMainStart": 20333.4,
+        "tookMs": 3.2,
+        "result": "OK"
+      },
+      {
+        "step": "新主拍快照",
+        "startMsSinceMainStart": 20337.2,
+        "tookMs": 7.9,
+        "result": "ok"
+      },
+      {
+        "step": "redis-app 改指向 redis-replica:6379 并启用",
+        "startMsSinceMainStart": 20346.0,
+        "tookMs": 2.9,
+        "result": "HTTP 200"
+      }
+    ],
+    "lostOnFailover": {
+      "bitsOnOldMasterNotOnNewMaster": 1795,
+      "firstAcceptFieldsLost": 1795,
+      "heartbeatGapMs": 933
+    },
+    "replicationLagBeforeFailoverMs": {
+      "samples": 331,
+      "p50": 1026,
+      "p99": 1065,
+      "max": 1071
+    }
+  },
+  "finishedAt": "2026-11-29T01:26:59.629256"
+}
