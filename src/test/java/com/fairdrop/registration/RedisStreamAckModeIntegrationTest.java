@@ -30,8 +30,6 @@ class RedisStreamAckModeIntegrationTest extends RegistrationTestBase {
 
     @Autowired
     private StreamRegistrationConsumer streamConsumer;
-    @Autowired
-    private RegistrationProperties properties;
 
     @Test
     void registrationSucceedsAsSoonAsRedisAccepts_andLandsViaTheStream() throws Exception {
@@ -48,6 +46,30 @@ class RedisStreamAckModeIntegrationTest extends RegistrationTestBase {
         assertThat(dbCount(drop)).isEqualTo(50);
         // 对照组保持原版做法：去重位已存在就直接回「已登记」，不查库也不重发
         assertThat(register(users.get(0), drop).text("status")).isEqualTo("ALREADY_REGISTERED");
+    }
+
+    @Test
+    void alreadyRegistered_echoesTheFirstSkuAndTime_andChangingSkuIs409() {
+        TestDrop drop = openDrop();
+        long otherSku = addSku(drop);
+        TestUser user = verifiedUser();
+
+        Response first = register(user, drop);
+        assertThat(first.text("status")).isEqualTo("REGISTERED");
+        sleep(50);
+
+        // 对照组不查库：去重位在就回「已登记」，但款式和受理时间用第一次受理时记下的，不回显这次请求的
+        Response again = register(user, drop);
+        assertThat(again.text("status")).isEqualTo("ALREADY_REGISTERED");
+        assertThat(again.body().get("skuId").asLong()).isEqualTo(drop.skuId());
+        assertThat(again.text("acceptedAt")).isEqualTo(first.text("acceptedAt"));
+
+        Response changed = register(user, drop, otherSku);
+        assertThat(changed.status()).as("%s", changed).isEqualTo(409);
+        assertThat(changed.text("code")).isEqualTo("REGISTRATION_SKU_LOCKED");
+
+        awaitDbCount(drop, 1);
+        assertThat(registrationMapper.findOne(drop.id(), user.id()).getSkuId()).isEqualTo(drop.skuId());
     }
 
     @Test

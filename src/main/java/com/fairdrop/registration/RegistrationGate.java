@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.springframework.core.io.ClassPathResource;
@@ -18,7 +19,7 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 /**
- * 登记在 Redis 这一侧的全部操作：预热登记窗口、执行 register.lua、读去重位和 Redis 时钟。
+ * 登记在 Redis 这一侧的全部操作：预热登记窗口、执行 register.lua、读去重位、首次受理记录和 Redis 时钟。
  */
 @Component
 public class RegistrationGate {
@@ -45,11 +46,26 @@ public class RegistrationGate {
     }
 
     public enum Verdict {
-        NEW, EXISTS, NOT_OPEN, CLOSED, WINDOW_MISSING
+        /** 新登记：去重位刚从 0 变成 1。 */
+        NEW,
+        /** 去重位本来就在，这次选的款式和首次受理时一样。 */
+        EXISTS,
+        /** 去重位本来就在，这次选的款式和首次受理时不一样。 */
+        SKU_LOCKED,
+        NOT_OPEN, CLOSED, WINDOW_MISSING
     }
 
-    /** @param redisTimeMillis 脚本执行时 Redis 的时间，用作受理时间 */
-    public record Result(Verdict verdict, long redisTimeMillis) {
+    /**
+     * @param redisTimeMillis   脚本执行时 Redis 的时间
+     * @param firstSkuId        首次受理的款式（NEW 时就是这次的款式）；NOT_OPEN / CLOSED 时为 0
+     * @param firstAcceptedAtMs 首次受理时 Redis 的时间（NEW 时等于 redisTimeMillis），用作受理时间；
+     *                          重发、回显都用它，不用这一次的时间
+     */
+    public record Result(Verdict verdict, long redisTimeMillis, long firstSkuId, long firstAcceptedAtMs) {
+    }
+
+    /** 首次受理记录：款式和受理时间（Redis 时钟，epoch 毫秒）。 */
+    public record FirstAccept(long skuId, long acceptedAtMs) {
     }
 
     /**
@@ -73,15 +89,17 @@ public class RegistrationGate {
     @SuppressWarnings("unchecked")
     private Result run(long dropId, long userId, long skuId, AckMode mode) {
         boolean stream = mode == AckMode.REDIS_STREAM;
-        // BROKER_CONFIRM 只带两个 key，都用 {dropId} 作 hash tag，在 Redis Cluster 下落在同一个 slot。
+        // BROKER_CONFIRM 只带同一场发售的 key，都用 {dropId} 作 hash tag，在 Redis Cluster 下落在同一个 slot。
         // 对照组多带一个所有发售共用的 Stream key，Cluster 下会报 CROSSSLOT，对照组只按单机 Redis 用
-        List<String> keys = stream
-                ? List.of(RegistrationKeys.window(dropId), RegistrationKeys.bitmap(dropId), config.stream().key())
-                : List.of(RegistrationKeys.window(dropId), RegistrationKeys.bitmap(dropId));
+        List<String> keys = new ArrayList<>(List.of(RegistrationKeys.window(dropId), RegistrationKeys.bitmap(dropId),
+                RegistrationKeys.firstAccept(dropId)));
+        if (stream) {
+            keys.add(config.stream().key());
+        }
         List<Object> reply = redis.execute(REGISTER_SCRIPT, keys,
                 Long.toString(userId), stream ? "stream" : "broker",
                 Long.toString(dropId), Long.toString(skuId));
-        if (reply == null || reply.size() != 2) {
+        if (reply == null || reply.size() < 2) {
             throw new IllegalStateException("register.lua 返回值不对: " + reply);
         }
         long code = ((Number) reply.get(0)).longValue();
@@ -89,17 +107,25 @@ public class RegistrationGate {
         Verdict verdict = switch ((int) code) {
             case 1 -> Verdict.NEW;
             case 0 -> Verdict.EXISTS;
+            case -4 -> Verdict.SKU_LOCKED;
             case -1 -> Verdict.NOT_OPEN;
             case -2 -> Verdict.CLOSED;
             case -3 -> Verdict.WINDOW_MISSING;
             default -> throw new IllegalStateException("register.lua 返回了未知结果码: " + code);
         };
-        return new Result(verdict, now);
+        if (code < 0 && code != -4) {
+            return new Result(verdict, now, 0, 0);
+        }
+        if (reply.size() != 4) {
+            throw new IllegalStateException("register.lua 返回值不对: " + reply);
+        }
+        return new Result(verdict, now, ((Number) reply.get(2)).longValue(), ((Number) reply.get(3)).longValue());
     }
 
     /**
-     * 把发售的开放、截止时间写进 Redis（覆盖旧值），并给窗口和去重位设上过期时间（截止后 redis-retention）。
-     * 去重位顺手用 SETBIT 0 0 建出来，这样过期时间从一开始就在；用户 id 从 1 开始，偏移量 0 不会被用到。
+     * 把发售的开放、截止时间写进 Redis（覆盖旧值），并给窗口、去重位、首次受理记录设上过期时间（截止后 redis-retention）。
+     * 去重位顺手用 SETBIT 0 0 建出来、首次受理记录用一个 field 0 建出来，这样过期时间从一开始就在，
+     * 脚本里往已有的 key 上写不会把过期时间弄丢；用户 id 从 1 开始，偏移量 0 和 field 0 不会被用到。
      */
     public void warm(Drop drop) {
         long opensAt = toEpochMillis(drop.getOpensAt());
@@ -107,6 +133,7 @@ public class RegistrationGate {
         long expireAt = closesAt + config.redisRetention().toMillis();
         String window = RegistrationKeys.window(drop.getId());
         String bitmap = RegistrationKeys.bitmap(drop.getId());
+        String first = RegistrationKeys.firstAccept(drop.getId());
         redis.execute(new SessionCallback<List<Object>>() {
             @Override
             @SuppressWarnings({"unchecked", "rawtypes"})
@@ -117,6 +144,8 @@ public class RegistrationGate {
                 operations.expireAt(window, Instant.ofEpochMilli(expireAt));
                 operations.opsForValue().setBit(bitmap, 0, false);
                 operations.expireAt(bitmap, Instant.ofEpochMilli(expireAt));
+                operations.opsForHash().put(first, "0", "");
+                operations.expireAt(first, Instant.ofEpochMilli(expireAt));
                 return operations.exec();
             }
         });
@@ -124,6 +153,17 @@ public class RegistrationGate {
 
     public boolean isMarked(long dropId, long userId) {
         return Boolean.TRUE.equals(redis.opsForValue().getBit(RegistrationKeys.bitmap(dropId), userId));
+    }
+
+    /** 首次受理记录；没有（没登记过，或者是这一版之前留下的去重位）就返回 null。 */
+    public FirstAccept firstAccept(long dropId, long userId) {
+        Object value = redis.opsForHash().get(RegistrationKeys.firstAccept(dropId), Long.toString(userId));
+        if (value == null) {
+            return null;
+        }
+        String text = value.toString();
+        int sep = text.indexOf(':');
+        return new FirstAccept(Long.parseLong(text.substring(0, sep)), Long.parseLong(text.substring(sep + 1)));
     }
 
     /** 去重位里 1 的个数。只用于监控对比，不是登记人数的事实来源：切主会丢位，确认失败的人也有位。 */

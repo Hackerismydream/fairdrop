@@ -22,11 +22,12 @@ import org.springframework.stereotype.Service;
  * 登记链路 v1。
  *
  * <pre>
- * 请求线程：发售可见？ → 款式属于这场发售？ → 外壳资格规则 → register.lua（Redis 时钟判窗口 + BitMap 去重）
+ * 请求线程：发售可见？ → 款式属于这场发售？ → 外壳资格规则 → register.lua（Redis 时钟判窗口 + BitMap 去重 + 记首次受理）
  *   ├─ 不在窗口内          → 409
  *   ├─ 新登记              → BROKER_CONFIRM：发消息，异步等确认；REDIS_STREAM：脚本里已经 XADD，直接成功
- *   └─ 去重位已存在        → BROKER_CONFIRM：先查库，有就「已登记」，没有就重发一次再等确认
- *                            REDIS_STREAM：直接「已登记」（对照组保持原版做法）
+ *   ├─ 去重位已存在、换了款式 → 409（款式在首次受理时就定了）
+ *   └─ 去重位已存在、款式一样 → BROKER_CONFIRM：先查库，有就「已登记」，没有就按首次受理的款式和时间重发，再等确认
+ *                            REDIS_STREAM：直接「已登记」（对照组保持原版做法，不查库）
  * 确认回调线程：确认成功 → 200 登记成功；nack / 被退回 / 超时 / 发不出去 → 202 处理中
  * </pre>
  *
@@ -35,6 +36,10 @@ import org.springframework.stereotype.Service;
  * <p>为什么「去重位已存在」不能直接回「已登记」：去重位是在确认之前写的。确认失败（broker 断开、消息被退回、
  * 超时）之后，去重位还在、消息却没进队列。如果重试时直接回「已登记」，这个用户就再也进不了名单。
  * 重发是安全的：同一个人的重复消息到了数据库，会被 (drop_id, user_id) 唯一索引拦下。
+ *
+ * <p>为什么重发要用首次受理的款式和时间：唯一索引留下的是先落库的那条。上一条可能还在队列里排着，
+ * 重发如果带这次请求的款式，确认之后告诉用户的款式就可能不是名单里的款式。所以首次受理时在同一个脚本里
+ * 把款式和时间记下来，重发、回显都用它；这次请求换了款式，一律 409，不说成功。
  *
  * <p>这一版每次登记要查三次主键（发售、款式、用户），都是读；写库的洪峰交给消息队列削平。
  */
@@ -67,7 +72,8 @@ public class RegistrationService {
 
     /**
      * @param status     REGISTERED / ALREADY_REGISTERED 对应 HTTP 200，PROCESSING 对应 202
-     * @param acceptedAt 受理时间（Redis 时钟）；已登记时是库里记录的受理时间
+     * @param skuId      登记的款式：首次受理时的款式；已登记时是库里的
+     * @param acceptedAt 受理时间（Redis 时钟）：首次受理时的时间；已登记时是库里的
      */
     public record Outcome(RegistrationStatus status, long dropId, long skuId, LocalDateTime acceptedAt) {
     }
@@ -87,36 +93,46 @@ public class RegistrationService {
             throw BizException.forbidden(eligibility.reasonCode(), eligibility.message());
         }
 
-        RegistrationGate.Result gateResult = gate.tryAccept(drop, userId, skuId, ackMode);
-        LocalDateTime acceptedAt = gate.toBusinessTime(gateResult.redisTimeMillis());
-        return switch (gateResult.verdict()) {
+        RegistrationGate.Result accepted = gate.tryAccept(drop, userId, skuId, ackMode);
+        return switch (accepted.verdict()) {
             case NOT_OPEN -> throw BizException.conflict("REGISTRATION_NOT_OPEN", "登记还没开始");
             case CLOSED -> throw BizException.conflict("REGISTRATION_CLOSED", "登记已截止");
+            case SKU_LOCKED -> throw skuLocked(accepted.firstSkuId());
             case NEW -> ackMode == AckMode.REDIS_STREAM
-                    ? done(RegistrationStatus.REGISTERED, dropId, skuId, acceptedAt)
-                    : publishAndAwait(userId, dropId, skuId, gateResult.redisTimeMillis(), false);
-            case EXISTS -> onAlreadyMarked(userId, dropId, skuId, gateResult.redisTimeMillis());
+                    ? done(RegistrationStatus.REGISTERED, dropId, accepted)
+                    : publishAndAwait(userId, dropId, accepted, false);
+            case EXISTS -> onAlreadyMarked(userId, dropId, accepted);
             case WINDOW_MISSING -> throw new IllegalStateException("tryAccept 不会返回 WINDOW_MISSING");
         };
     }
 
-    private CompletableFuture<Outcome> onAlreadyMarked(long userId, long dropId, long skuId, long nowMillis) {
+    /** 款式在首次受理时就定了。库里有没有行都是这个规则：换款式一律 409，不说成功。 */
+    private static BizException skuLocked(long firstSkuId) {
+        return BizException.conflict("REGISTRATION_SKU_LOCKED",
+                "你在这场发售已经选了款式 " + firstSkuId + "，登记后不能更换；登记状态请查看「我的登记」");
+    }
+
+    private CompletableFuture<Outcome> onAlreadyMarked(long userId, long dropId, RegistrationGate.Result accepted) {
         if (ackMode == AckMode.REDIS_STREAM) {
-            // 对照组：去重位和 XADD 在同一个脚本里原子写入，「有位没消息」只会在切主丢数据时出现，而那时位也丢了
-            return done(RegistrationStatus.ALREADY_REGISTERED, dropId, skuId, gate.toBusinessTime(nowMillis));
+            // 对照组：去重位和 XADD 在同一个脚本里原子写入，「有位没消息」只会在切主丢数据时出现，而那时位也丢了。
+            // 回显的款式和时间用首次受理记下的，不用这次请求的
+            return done(RegistrationStatus.ALREADY_REGISTERED, dropId, accepted);
         }
         Registration existing = registrationMapper.findOne(dropId, userId);
         if (existing != null) {
-            return done(RegistrationStatus.ALREADY_REGISTERED, dropId, existing.getSkuId(), existing.getAcceptedAt());
+            return CompletableFuture.completedFuture(new Outcome(RegistrationStatus.ALREADY_REGISTERED, dropId,
+                    existing.getSkuId(), existing.getAcceptedAt()));
         }
-        // 有去重位、库里没有：可能还在队列里，也可能上次确认失败、消息根本没进队列。重发一次，等确认
-        return publishAndAwait(userId, dropId, skuId, nowMillis, true);
+        // 有去重位、库里没有：可能还在队列里，也可能上次确认失败、消息根本没进队列。按首次受理的内容重发一次，等确认
+        return publishAndAwait(userId, dropId, accepted, true);
     }
 
-    private CompletableFuture<Outcome> publishAndAwait(long userId, long dropId, long skuId, long acceptedAtMs,
+    /** 发的永远是首次受理的款式和时间：新登记时它们就是这一次的，重发时是第一次的。 */
+    private CompletableFuture<Outcome> publishAndAwait(long userId, long dropId, RegistrationGate.Result accepted,
                                                        boolean republish) {
-        LocalDateTime acceptedAt = gate.toBusinessTime(acceptedAtMs);
-        return publisher.publish(RegistrationMessage.create(dropId, userId, skuId, acceptedAtMs))
+        long skuId = accepted.firstSkuId();
+        LocalDateTime acceptedAt = gate.toBusinessTime(accepted.firstAcceptedAtMs());
+        return publisher.publish(RegistrationMessage.create(dropId, userId, skuId, accepted.firstAcceptedAtMs()))
                 .thenApply(result -> {
                     if (result.confirmed()) {
                         return new Outcome(RegistrationStatus.REGISTERED, dropId, skuId, acceptedAt);
@@ -127,9 +143,9 @@ public class RegistrationService {
                 });
     }
 
-    private static CompletableFuture<Outcome> done(RegistrationStatus status, long dropId, long skuId,
-                                                   LocalDateTime acceptedAt) {
-        return CompletableFuture.completedFuture(new Outcome(status, dropId, skuId, acceptedAt));
+    private CompletableFuture<Outcome> done(RegistrationStatus status, long dropId, RegistrationGate.Result accepted) {
+        return CompletableFuture.completedFuture(new Outcome(status, dropId, accepted.firstSkuId(),
+                gate.toBusinessTime(accepted.firstAcceptedAtMs())));
     }
 
     private void requireSkuOf(Drop drop, long skuId) {
@@ -141,7 +157,10 @@ public class RegistrationService {
         }
     }
 
-    /** 我在这场发售里的登记。以数据库为准；库里没有、去重位有，说明已受理还没落库（或者确认失败过）。 */
+    /**
+     * 我在这场发售里的登记。以数据库为准；库里没有、去重位有，说明已受理还没落库（或者确认失败过），
+     * 这时款式和受理时间取首次受理记录。
+     */
     public MyRegistration findMine(long userId, long dropId) {
         dropQueryService.requireVisible(dropId);
         Registration existing = registrationMapper.findOne(dropId, userId);
@@ -150,8 +169,11 @@ public class RegistrationService {
                     existing.getAcceptedAt(), "已登记");
         }
         if (gate.isMarked(dropId, userId)) {
-            return new MyRegistration(dropId, RegistrationStatus.PROCESSING, null, null,
-                    "已受理，正在写入名单，请稍后再查；登记截止前一直没有变成已登记的话，请重新提交登记");
+            RegistrationGate.FirstAccept first = gate.firstAccept(dropId, userId);
+            return new MyRegistration(dropId, RegistrationStatus.PROCESSING,
+                    first == null ? null : first.skuId(),
+                    first == null ? null : gate.toBusinessTime(first.acceptedAtMs()),
+                    "已受理，正在写入名单，请稍后再查；登记截止前一直没有变成已登记的话，请按原来的款式重新提交登记");
         }
         return new MyRegistration(dropId, RegistrationStatus.NOT_REGISTERED, null, null, "还没有登记");
     }

@@ -12,14 +12,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
-import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.MessageBuilder;
-import org.springframework.amqp.core.QueueInformation;
-import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
-import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
@@ -28,13 +24,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 class RegistrationIntegrationTest extends RegistrationTestBase {
 
     @Autowired
-    private AmqpAdmin rabbitAdmin;
-    @Autowired
     private RabbitTemplate rabbitTemplate;
-    @Autowired
-    private SimpleMessageListenerContainer registrationListenerContainer;
-    @Autowired
-    private RegistrationProperties properties;
 
     // ---------- 一人一签 ----------
 
@@ -126,6 +116,8 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
         TestDrop drop = openDrop();
         TestUser user = verifiedUser();
         Binding binding = RegistrationBrokerConfig.mainBinding(properties);
+        // 先把发消息的连接建好：新建连接时 RabbitAdmin 会把拓扑重新声明一遍，刚解掉的绑定又回来了
+        assertThat(register(verifiedUser(), drop).status()).isEqualTo(200);
 
         rabbitAdmin.removeBinding(binding);
         Response first;
@@ -141,13 +133,13 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
         // 去重位已经写了，消息却没进队列：这就是「去重位先于确认写入」的那个坑
         assertThat(gate.isMarked(drop.id(), user.id())).isTrue();
         assertThat(myRegistration(user, drop).text("status")).isEqualTo("PROCESSING");
-        assertThat(dbCount(drop)).isZero();
+        assertThat(registrationMapper.findOne(drop.id(), user.id())).isNull();
 
         // 同一用户重试：去重位已存在 → 查库没有 → 重发并等确认 → 成功
         Response retry = register(user, drop);
         assertThat(retry.status()).isEqualTo(200);
         assertThat(retry.text("status")).isEqualTo("REGISTERED");
-        awaitDbCount(drop, 1);
+        awaitRow(drop, user);
         assertThat(myRegistration(user, drop).text("status")).isEqualTo("REGISTERED");
     }
 
@@ -315,33 +307,4 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
         // 已登记的人再提交：去重位存在、库里有 → 已登记，不再发消息
         assertThat(register(user, drop).text("status")).isEqualTo("ALREADY_REGISTERED");
     }
-
-    // ---------- 工具 ----------
-
-    /** 按「HTTP 状态 业务状态」分组计数，断言失败时打印出来看分布。 */
-    private static Map<String, Long> countByStatus(List<Response> responses) {
-        return responses.stream().collect(Collectors.groupingBy(
-                r -> r.status() + " " + r.text("status"), Collectors.counting()));
-    }
-
-    private long mainQueueConsumers() {
-        QueueInformation info = rabbitAdmin.getQueueInfo(properties.rabbit().queue());
-        return info == null ? -1 : info.getConsumerCount();
-    }
-
-    private long liveReady(String queue) {
-        QueueInformation info = rabbitAdmin.getQueueInfo(queue);
-        return info == null ? -1 : info.getMessageCount();
-    }
-
-    /** 主队列里没有待投递的消息，并且再等一个凑批上限：最后一批也写完了。 */
-    private void awaitMainQueueEmpty() {
-        Await.until(Duration.ofSeconds(60), "主队列排空", () -> liveReady(properties.rabbit().queue()), n -> n == 0);
-        try {
-            Thread.sleep(properties.consumer().batchMaxWait().toMillis() + 500);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-    }
-
 }
