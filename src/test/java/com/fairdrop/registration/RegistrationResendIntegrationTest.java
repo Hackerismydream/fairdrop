@@ -4,14 +4,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fairdrop.registration.broker.RegistrationBrokerConfig;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Binding;
 
 /**
- * 去重位已经在、库里还没有行的那段时间（BROKER_CONFIRM）：款式和受理时间以第一次受理为准。
- * 重发用第一次的，换款式一律 409，不回 200。
- *
- * <p>这几个测试都要在「库里还没有行」时提交，所以要么先停掉消费者，要么让第一次的消息根本进不了队列。
+ * 去重位已经在、库里还没有行的那段时间（BROKER_CONFIRM）：
+ * <ul>
+ *   <li>款式和受理时间以第一次受理为准。重发用第一次的，换款式一律 409，不回 200；</li>
+ *   <li>重发有冷却：一个冷却期（confirm-timeout）里同一个人最多发一条消息，冷却期内再提交回 202。</li>
+ * </ul>
+ * 这几个测试都要在「库里还没有行」时提交，所以要么先停掉消费者，要么让第一次的消息根本进不了队列。
  */
 class RegistrationResendIntegrationTest extends RegistrationTestBase {
 
@@ -82,7 +88,8 @@ class RegistrationResendIntegrationTest extends RegistrationTestBase {
         assertThat(processing.body().get("skuId").asLong()).isEqualTo(drop.skuId());
         assertThat(processing.text("acceptedAt")).isEqualTo(first.text("acceptedAt"));
 
-        // 按原来的款式再提交：重发用的是第一次受理的时间，不是这次的
+        // 按原来的款式再提交（等过第一次登记开始的重发冷却）：重发用的是第一次受理的时间，不是这次的
+        sleepPastResendCooldown();
         Response retry = register(user, drop);
         assertThat(retry.status()).as("%s", retry).isEqualTo(200);
         assertThat(retry.text("status")).isEqualTo("REGISTERED");
@@ -92,5 +99,80 @@ class RegistrationResendIntegrationTest extends RegistrationTestBase {
         Registration row = awaitRow(drop, user);
         assertThat(row.getSkuId()).isEqualTo(drop.skuId());
         assertThat(row.getAcceptedAt()).isEqualTo(LocalDateTime.parse(first.text("acceptedAt")));
+    }
+
+    // ---------- 重发冷却 ----------
+
+    @Test
+    void retriesWithinTheCooldown_get202WithoutPublishing_afterTheCooldownOneResend() {
+        TestDrop drop = openDrop();
+        TestUser user = verifiedUser();
+
+        stopConsumer();
+        try {
+            long before = mainQueueReady();
+            Response first = register(user, drop);
+            assertThat(first.text("status")).isEqualTo("REGISTERED");
+
+            // 冷却期内：库里没行，也不重发，回 202
+            Response cooling = register(user, drop);
+            assertThat(cooling.status()).as("%s", cooling).isEqualTo(202);
+            assertThat(cooling.text("status")).isEqualTo("PROCESSING");
+            assertThat(cooling.text("acceptedAt")).isEqualTo(first.text("acceptedAt"));
+            assertThat(mainQueueReady() - before).isEqualTo(1);
+
+            // 冷却期过了：重发一条，等到确认就是 200
+            sleepPastResendCooldown();
+            Response resent = register(user, drop);
+            assertThat(resent.status()).as("%s", resent).isEqualTo(200);
+            assertThat(resent.text("status")).isEqualTo("REGISTERED");
+            assertThat(mainQueueReady() - before).isEqualTo(2);
+        } finally {
+            startConsumer();
+        }
+        awaitDbCount(drop, 1);
+        awaitMainQueueEmpty();
+        assertThat(dbCount(drop)).isEqualTo(1);
+        // 库里有行之后，不论冷却与否都先查库：已登记
+        assertThat(register(user, drop).text("status")).isEqualTo("ALREADY_REGISTERED");
+    }
+
+    @Test
+    void burstFromOneUserWhileTheQueueIsBacklogged_publishesAtMostOneMessagePerCooldown() throws Exception {
+        TestDrop drop = openDrop();
+        TestUser user = verifiedUser();
+        long cooldownMs = properties.confirmTimeout().toMillis();
+
+        stopConsumer();
+        List<Response> responses;
+        long published;
+        long elapsedMs;
+        try {
+            long before = mainQueueReady();
+            List<Callable<Response>> tasks = new ArrayList<>();
+            for (int i = 0; i < 200; i++) {
+                tasks.add(() -> register(user, drop));
+            }
+            long start = System.nanoTime();
+            responses = concurrently(200, tasks);
+            elapsedMs = (System.nanoTime() - start) / 1_000_000;
+            published = mainQueueReady() - before;
+        } finally {
+            startConsumer();
+        }
+
+        Map<String, Long> byStatus = countByStatus(responses);
+        assertThat(responses).as("%s", byStatus).allMatch(r ->
+                (r.status() == 200 && "REGISTERED".equals(r.text("status")))
+                        || (r.status() == 202 && "PROCESSING".equals(r.text("status"))));
+        assertThat(byStatus.getOrDefault("200 REGISTERED", 0L)).as("%s", byStatus).isGreaterThanOrEqualTo(1);
+        // 这一波持续了几个冷却期，最多就发几条（第一次登记本身也占一个冷却期）
+        long cooldownWindows = elapsedMs / cooldownMs + 1;
+        assertThat(published).as("200 个请求用时 %dms，冷却期 %dms，%s", elapsedMs, cooldownMs, byStatus)
+                .isBetween(1L, cooldownWindows);
+
+        awaitDbCount(drop, 1);
+        awaitMainQueueEmpty();
+        assertThat(dbCount(drop)).isEqualTo(1);
     }
 }

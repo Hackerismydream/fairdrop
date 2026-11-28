@@ -26,7 +26,8 @@ import org.springframework.stereotype.Service;
  *   ├─ 不在窗口内          → 409
  *   ├─ 新登记              → BROKER_CONFIRM：发消息，异步等确认；REDIS_STREAM：脚本里已经 XADD，直接成功
  *   ├─ 去重位已存在、换了款式 → 409（款式在首次受理时就定了）
- *   └─ 去重位已存在、款式一样 → BROKER_CONFIRM：先查库，有就「已登记」，没有就按首次受理的款式和时间重发，再等确认
+ *   └─ 去重位已存在、款式一样 → BROKER_CONFIRM：先查库，有就「已登记」；没有、又抢到了重发冷却，就按首次受理的
+ *                            款式和时间重发，再等确认；冷却期内不重发，直接 202
  *                            REDIS_STREAM：直接「已登记」（对照组保持原版做法，不查库）
  * 确认回调线程：确认成功 → 200 登记成功；nack / 被退回 / 超时 / 发不出去 → 202 处理中
  * </pre>
@@ -40,6 +41,10 @@ import org.springframework.stereotype.Service;
  * <p>为什么重发要用首次受理的款式和时间：唯一索引留下的是先落库的那条。上一条可能还在队列里排着，
  * 重发如果带这次请求的款式，确认之后告诉用户的款式就可能不是名单里的款式。所以首次受理时在同一个脚本里
  * 把款式和时间记下来，重发、回显都用它；这次请求换了款式，一律 409，不说成功。
+ *
+ * <p>为什么重发要冷却：队列有积压时，库里没行的时间会拉长。不限的话，这段时间里同一个人每提交一次就多一条
+ * 持久化消息，正好在最需要削峰的时候放大写入。冷却和 confirm-timeout 一样长（新登记时就开始算），
+ * 冷却期内上一条要么还在等确认，要么已经在队列里，再发一条没有用；冷却期过了还没落库，才值得重发。
  *
  * <p>这一版每次登记要查三次主键（发售、款式、用户），都是读；写库的洪峰交给消息队列削平。
  */
@@ -122,6 +127,10 @@ public class RegistrationService {
         if (existing != null) {
             return CompletableFuture.completedFuture(new Outcome(RegistrationStatus.ALREADY_REGISTERED, dropId,
                     existing.getSkuId(), existing.getAcceptedAt()));
+        }
+        if (!accepted.publishPermit()) {
+            // 冷却期内：上一条可能还在等确认，也可能已经在队列里排着，不再加一条
+            return done(RegistrationStatus.PROCESSING, dropId, accepted);
         }
         // 有去重位、库里没有：可能还在队列里，也可能上次确认失败、消息根本没进队列。按首次受理的内容重发一次，等确认
         return publishAndAwait(userId, dropId, accepted, true);

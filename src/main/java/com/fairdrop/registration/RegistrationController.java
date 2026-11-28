@@ -31,7 +31,8 @@ public class RegistrationController {
      *
      * <ul>
      *   <li>200 REGISTERED：登记成功；200 ALREADY_REGISTERED：已经登记过；</li>
-     *   <li>202 PROCESSING：已受理但没拿到 broker 确认，不算成功，请稍后用 GET /me 查看，必要时重新提交；</li>
+     *   <li>202 PROCESSING：已受理但没拿到 broker 确认，不算成功，请稍后用 GET /me 查看，必要时重新提交。
+     *       库里还没有行、又在重发冷却期内的重复提交也回 202（不重发）；</li>
      *   <li>409：不在登记窗口内，或者已经登记过、这次换了款式（REGISTRATION_SKU_LOCKED，款式在首次受理时就定了）；</li>
      *   <li>403：不满足当前外壳的资格规则；400：款式不属于这场发售。</li>
      * </ul>

@@ -303,6 +303,11 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
         registrationListenerContainer.start();
     }
 
+    /** 等过一个重发冷却期（和 confirm-timeout 一样长）：冷却期内同一个人再提交，库里没行也不会再发消息。 */
+    protected void sleepPastResendCooldown() {
+        sleep(properties.confirmTimeout().toMillis() + 200);
+    }
+
     protected static void sleep(long ms) {
         try {
             Thread.sleep(ms);

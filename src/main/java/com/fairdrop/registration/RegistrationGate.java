@@ -60,8 +60,10 @@ public class RegistrationGate {
      * @param firstSkuId        首次受理的款式（NEW 时就是这次的款式）；NOT_OPEN / CLOSED 时为 0
      * @param firstAcceptedAtMs 首次受理时 Redis 的时间（NEW 时等于 redisTimeMillis），用作受理时间；
      *                          重发、回显都用它，不用这一次的时间
+     * @param publishPermit     BROKER_CONFIRM 下这次能不能发消息：NEW 时总能；EXISTS 时只有抢到重发冷却才能
      */
-    public record Result(Verdict verdict, long redisTimeMillis, long firstSkuId, long firstAcceptedAtMs) {
+    public record Result(Verdict verdict, long redisTimeMillis, long firstSkuId, long firstAcceptedAtMs,
+                         boolean publishPermit) {
     }
 
     /** 首次受理记录：款式和受理时间（Redis 时钟，epoch 毫秒）。 */
@@ -92,13 +94,14 @@ public class RegistrationGate {
         // BROKER_CONFIRM 只带同一场发售的 key，都用 {dropId} 作 hash tag，在 Redis Cluster 下落在同一个 slot。
         // 对照组多带一个所有发售共用的 Stream key，Cluster 下会报 CROSSSLOT，对照组只按单机 Redis 用
         List<String> keys = new ArrayList<>(List.of(RegistrationKeys.window(dropId), RegistrationKeys.bitmap(dropId),
-                RegistrationKeys.firstAccept(dropId)));
+                RegistrationKeys.firstAccept(dropId), RegistrationKeys.resendCooldown(dropId, userId)));
         if (stream) {
             keys.add(config.stream().key());
         }
+        // 重发冷却和确认超时一样长：上一条发出去的消息到这时一定已经有结果（确认了，或者已经回了 202）
         List<Object> reply = redis.execute(REGISTER_SCRIPT, keys,
                 Long.toString(userId), stream ? "stream" : "broker",
-                Long.toString(dropId), Long.toString(skuId));
+                Long.toString(dropId), Long.toString(skuId), Long.toString(config.confirmTimeout().toMillis()));
         if (reply == null || reply.size() < 2) {
             throw new IllegalStateException("register.lua 返回值不对: " + reply);
         }
@@ -114,12 +117,13 @@ public class RegistrationGate {
             default -> throw new IllegalStateException("register.lua 返回了未知结果码: " + code);
         };
         if (code < 0 && code != -4) {
-            return new Result(verdict, now, 0, 0);
+            return new Result(verdict, now, 0, 0, false);
         }
-        if (reply.size() != 4) {
+        if (reply.size() != 5) {
             throw new IllegalStateException("register.lua 返回值不对: " + reply);
         }
-        return new Result(verdict, now, ((Number) reply.get(2)).longValue(), ((Number) reply.get(3)).longValue());
+        return new Result(verdict, now, ((Number) reply.get(2)).longValue(), ((Number) reply.get(3)).longValue(),
+                ((Number) reply.get(4)).longValue() == 1);
     }
 
     /**

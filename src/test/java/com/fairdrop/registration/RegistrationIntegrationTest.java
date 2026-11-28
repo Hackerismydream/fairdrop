@@ -40,10 +40,12 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
         List<Response> responses = concurrently(200, tasks);
 
         Map<String, Long> byStatus = countByStatus(responses);
-        // 只有一个请求拿到「新登记」；其余的去重位已存在，查库没有时会重发并等确认，所以也可能是 REGISTERED
-        assertThat(responses).as("全部 200，没有 4xx/5xx：%s", byStatus).allMatch(r -> r.status() == 200);
-        assertThat(responses).as("%s", byStatus)
-                .allMatch(r -> List.of("REGISTERED", "ALREADY_REGISTERED").contains(r.text("status")));
+        // 只有一个请求拿到「新登记」。其余的去重位已存在：库里有行就是「已登记」；没有行时，
+        // 抢到重发冷却的那个重发并等确认（REGISTERED），冷却期内的回 202 处理中。没有 4xx/5xx
+        assertThat(responses).as("%s", byStatus).allMatch(r ->
+                (r.status() == 200 && List.of("REGISTERED", "ALREADY_REGISTERED").contains(r.text("status")))
+                        || (r.status() == 202 && "PROCESSING".equals(r.text("status"))));
+        assertThat(byStatus.getOrDefault("200 REGISTERED", 0L)).as("%s", byStatus).isGreaterThanOrEqualTo(1);
 
         awaitDbCount(drop, 1);
         awaitMainQueueEmpty();
@@ -135,7 +137,8 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
         assertThat(myRegistration(user, drop).text("status")).isEqualTo("PROCESSING");
         assertThat(registrationMapper.findOne(drop.id(), user.id())).isNull();
 
-        // 同一用户重试：去重位已存在 → 查库没有 → 重发并等确认 → 成功
+        // 同一用户过了重发冷却再重试：去重位已存在 → 查库没有 → 重发并等确认 → 成功
+        sleepPastResendCooldown();
         Response retry = register(user, drop);
         assertThat(retry.status()).isEqualTo(200);
         assertThat(retry.text("status")).isEqualTo("REGISTERED");
@@ -159,8 +162,9 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
         assertThat(first.text("status")).isEqualTo("PROCESSING");
         assertThat(dbCount(drop)).isZero();
 
-        // 等消费者重新连上 broker（容器默认 5 秒重试一次），再让用户重试
+        // 等消费者重新连上 broker（容器默认 5 秒重试一次）、过了重发冷却，再让用户重试
         Await.until(Duration.ofSeconds(30), "登记消费者重连", this::mainQueueConsumers, n -> n >= 1);
+        sleepPastResendCooldown();
         Response retry = register(user, drop);
         assertThat(retry.status()).isEqualTo(200);
         assertThat(retry.text("status")).isEqualTo("REGISTERED");
