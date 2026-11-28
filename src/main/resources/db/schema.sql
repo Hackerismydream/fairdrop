@@ -15,7 +15,7 @@
 SET NAMES utf8mb4;
 
 CREATE TABLE IF NOT EXISTS fd_user (
-    id                    BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    id                    BIGINT          NOT NULL AUTO_INCREMENT,
     phone                 CHAR(11)        NOT NULL COMMENT '手机号，登录账号',
     nickname              VARCHAR(32)     NOT NULL,
     role                  VARCHAR(16)     NOT NULL DEFAULT 'USER' COMMENT 'USER / ADMIN',
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS fd_user (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '用户';
 
 CREATE TABLE IF NOT EXISTS fd_store (
-    id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    id         BIGINT          NOT NULL AUTO_INCREMENT,
     name       VARCHAR(64)     NOT NULL COMMENT '门店名称',
     x          DOUBLE          NOT NULL COMMENT '经度',
     y          DOUBLE          NOT NULL COMMENT '纬度',
@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS fd_store (
 -- 是否在登记期由服务端时钟和 opens_at / closes_at 现算，不靠定时任务去翻状态，
 -- 这样不会出现「定时任务晚跑了几秒，截止后还能登记」这类问题。
 CREATE TABLE IF NOT EXISTS fd_drop (
-    id                     BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    id                     BIGINT          NOT NULL AUTO_INCREMENT,
     title                  VARCHAR(128)    NOT NULL COMMENT '标题',
     skin                   VARCHAR(32)     NOT NULL COMMENT '外壳：trendy-toy / concert / campus',
     opens_at               DATETIME(3)     NOT NULL COMMENT '开放登记时间',
@@ -71,8 +71,8 @@ CREATE TABLE IF NOT EXISTS fd_drop (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '发售';
 
 CREATE TABLE IF NOT EXISTS fd_drop_sku (
-    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    drop_id     BIGINT UNSIGNED NOT NULL,
+    id          BIGINT          NOT NULL AUTO_INCREMENT,
+    drop_id     BIGINT          NOT NULL,
     name        VARCHAR(64)     NOT NULL COMMENT '款式名',
     total_quota INT             NOT NULL COMMENT '总名额',
     created_at  DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -85,10 +85,10 @@ CREATE TABLE IF NOT EXISTS fd_drop_sku (
 -- 登记。accepted_at 是服务端受理时间，created_at 是落库时间：
 -- 后续章节改成「受理 → MQ → 批量落库」后两者会不同，判断「是否截止前登记」只看 accepted_at。
 CREATE TABLE IF NOT EXISTS fd_registration (
-    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    drop_id     BIGINT UNSIGNED NOT NULL,
-    user_id     BIGINT UNSIGNED NOT NULL,
-    sku_id      BIGINT UNSIGNED NOT NULL,
+    id          BIGINT          NOT NULL AUTO_INCREMENT,
+    drop_id     BIGINT          NOT NULL,
+    user_id     BIGINT          NOT NULL,
+    sku_id      BIGINT          NOT NULL,
     accepted_at DATETIME(3)     NOT NULL COMMENT '受理时间（服务端时钟）',
     created_at  DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '落库时间',
     PRIMARY KEY (id),

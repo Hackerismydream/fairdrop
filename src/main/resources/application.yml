@@ -1,0 +1,60 @@
+# 公共配置。连接信息不在这里写默认值：不带 profile 启动会因为缺配置直接失败，
+# 免得哪台机器忘了设 profile，就拿 dev 账号、dev 验证码回显跑了起来。
+# 本地开发用 dev profile（mvn spring-boot:run 默认带上），见 application-dev.yml。
+spring:
+  application:
+    name: fairdrop
+  datasource:
+    url: ${FAIRDROP_DB_URL}
+    username: ${FAIRDROP_DB_USER}
+    password: ${FAIRDROP_DB_PASSWORD}
+  sql:
+    init:
+      # 开发库的表由 MySQL 容器初始化脚本建；测试库在 application-test.yml 里打开
+      mode: never
+      encoding: UTF-8
+  data:
+    redis:
+      host: ${FAIRDROP_REDIS_HOST}
+      port: ${FAIRDROP_REDIS_PORT}
+      timeout: 2s
+  rabbitmq:
+    host: ${FAIRDROP_RABBITMQ_HOST}
+    port: ${FAIRDROP_RABBITMQ_PORT}
+    username: ${FAIRDROP_RABBITMQ_USER}
+    password: ${FAIRDROP_RABBITMQ_PASSWORD}
+  web:
+    resources:
+      # 纯接口服务，不提供静态资源；未知路径直接 404
+      add-mappings: false
+  jackson:
+    default-property-inclusion: non_null
+
+server:
+  port: 8080
+
+mybatis-plus:
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+fairdrop:
+  # 外壳：决定资格规则、分桶维度、履约方式用哪套实现。这一批只有 trendy-toy
+  skin: trendy-toy
+  # 业务时区。服务端判断「是否在登记期」统一用这个时区的 Clock
+  zone: Asia/Shanghai
+  auth:
+    token-ttl: 30m
+    code-ttl: 5m
+    code-resend-interval: 60s
+    code-max-attempts: 5
+  real-name:
+    # HMAC 密钥，至少 32 个字符；为空时应用启动失败
+    pepper: ${FAIRDROP_REAL_NAME_PEPPER:}
