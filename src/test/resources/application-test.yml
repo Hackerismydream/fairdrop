@@ -35,6 +35,10 @@ fairdrop:
       queue: fairdrop.registration.test
       dead-letter-exchange: fairdrop.registration.test.dlx
       dead-letter-queue: fairdrop.registration.test.dlq
+    # 核对模式的退出检查不在后台跑：测试里手动调 RegistrationVerifyRecovery.recoverOnce()，
+    # 免得它在别的测试做到一半时把发售退出核对模式
+    verify:
+      recovery-interval: 0s
     # Stream 在 Redis db 1 里，本来就和开发数据分开，名字不用改
     management:
       url: http://127.0.0.1:15674

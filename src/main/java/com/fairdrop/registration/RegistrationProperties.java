@@ -17,6 +17,7 @@ import org.springframework.validation.annotation.Validated;
  * @param settleAfterClose 截止后要再等多久，开抽前检查才可能返回 ready：等在途的确认回来，等管理 API 的队列统计刷新
  * @param redisRetention   登记窗口和去重位在 Redis 里保留到截止后多久
  * @param publisher        BROKER_CONFIRM 发消息用的线程池
+ * @param verify           核对模式的退出检查，见 {@link RegistrationVerifyRecovery}
  */
 @Validated
 @ConfigurationProperties(prefix = "fairdrop.registration")
@@ -29,7 +30,8 @@ public record RegistrationProperties(
         @Valid @NotNull Consumer consumer,
         @Valid @NotNull Rabbit rabbit,
         @Valid @NotNull Stream stream,
-        @Valid @NotNull Management management) {
+        @Valid @NotNull Management management,
+        @Valid @NotNull Verify verify) {
 
     /**
      * BROKER_CONFIRM 发消息的线程池。请求线程只把发送交给它，自己不等建连、握手、发送。
@@ -87,6 +89,15 @@ public record RegistrationProperties(
             @NotNull Duration claimIdle,
             @NotNull Duration claimInterval,
             @Min(1) int maxDeliveries) {
+    }
+
+    /**
+     * 核对模式（BROKER_CONFIRM）：Redis 换了进程（切主、重启）之后，登记只按库里的行回答成功。
+     *
+     * @param recoveryInterval 多久检查一次能不能退出：进入核对模式超过 settle-after-close、队列和 Stream 都排空了，
+     *                         就按库重建去重位和首次受理记录，然后退出。0 表示不自动检查（测试里手动调）
+     */
+    public record Verify(@NotNull Duration recoveryInterval) {
     }
 
     /** RabbitMQ 管理 API，开抽前检查用它查队列的 ready / unacked 数。 */

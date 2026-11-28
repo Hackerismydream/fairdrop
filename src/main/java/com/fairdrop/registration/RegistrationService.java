@@ -31,6 +31,10 @@ import org.springframework.stereotype.Service;
  *                            REDIS_STREAM：直接「已登记」（对照组保持原版做法，不查库）
  * 发送线程池：建连、发消息；确认回调线程：确认成功 → 200 登记成功；nack / 被退回 / 超时 / 发不出去 → 202 处理中
  * 确认的截止时刻 = 这次 register.lua 返回 + confirm-timeout，排队、建连、等确认都算在里面
+ *
+ * 核对模式（BROKER_CONFIRM，Redis 切过主或重启过，见 register.lua）：上面三种受理结果都先查库
+ *   ├─ 库里有行     → 款式和行一样：200 已登记（库里的款式和时间）；不一样：409，提示里是库里的款式
+ *   └─ 库里没有行   → 换了款式：409，不点名款式；其余照常发消息（冷却期内不发），确认了也只回 202，不回显款式
  * </pre>
  *
  * 资格规则在 Lua 之前判：不合格的人不会占到去重位。截止判断只在 Lua 里用 Redis 时钟做，这里不用本机时钟。
@@ -47,7 +51,16 @@ import org.springframework.stereotype.Service;
  * 持久化消息，正好在最需要削峰的时候放大写入。冷却和 confirm-timeout 一样长（新登记时就开始算），
  * 冷却期内上一条要么还在等确认，要么已经在队列里，再发一条没有用；冷却期过了还没落库，才值得重发。
  *
+ * <p>为什么要有核对模式：200 回显的款式取自 Redis 的首次受理记录，库里留下的是先落库的那条消息。平时同一个人的
+ * 每条消息都带首次受理的款式，两边一定一样。切主丢了这个人的去重位和首次受理记录（复制延迟里还没传到从节点），
+ * 而他的第一条消息还在队列里排着：他换个款式再提交，新主把这次当成新登记，确认后回 200 和新款式，
+ * 落库的却是排在前面的旧款式。新主自己分不清「真的新」和「丢了」，所以换了进程之后，Redis 说的「新登记」和
+ * 首次受理记录都不拿来回答成功，只认库里的行；库里没有就回 202，让用户看「我的登记」。
+ * 等切主前发出的消息都落了库（静置期过了、队列排空），按库重建去重位和首次受理记录，再退出核对模式，
+ * 见 {@link RegistrationVerifyRecovery}。
+ *
  * <p>这一版每次登记要查三次主键（发售、款式、用户），都是读；写库的洪峰交给消息队列削平。
+ * 核对模式下每次受理再多查一次登记表的主键。
  */
 @Service
 public class RegistrationService {
@@ -80,10 +93,11 @@ public class RegistrationService {
 
     /**
      * @param status     REGISTERED / ALREADY_REGISTERED 对应 HTTP 200，PROCESSING 对应 202
-     * @param skuId      登记的款式：首次受理时的款式；已登记时是库里的
-     * @param acceptedAt 受理时间（Redis 时钟）：首次受理时的时间；已登记时是库里的
+     * @param skuId      登记的款式：首次受理时的款式；已登记时是库里的。核对模式下的 202 是 null：
+     *                   库里还没有行，Redis 里记的款式不一定是最终落库的那个，不回显
+     * @param acceptedAt 受理时间（Redis 时钟）：首次受理时的时间；已登记时是库里的。skuId 是 null 时它也是 null
      */
-    public record Outcome(RegistrationStatus status, long dropId, long skuId, LocalDateTime acceptedAt) {
+    public record Outcome(RegistrationStatus status, long dropId, Long skuId, LocalDateTime acceptedAt) {
     }
 
     /**
@@ -102,6 +116,9 @@ public class RegistrationService {
         }
 
         RegistrationGate.Result accepted = gate.tryAccept(drop, userId, skuId, ackMode);
+        if (accepted.verify()) {
+            return whileVerifying(userId, dropId, skuId, accepted);
+        }
         return switch (accepted.verdict()) {
             case NOT_OPEN -> throw BizException.conflict("REGISTRATION_NOT_OPEN", "登记还没开始");
             case CLOSED -> throw BizException.conflict("REGISTRATION_CLOSED", "登记已截止");
@@ -118,6 +135,33 @@ public class RegistrationService {
     private static BizException skuLocked(long firstSkuId) {
         return BizException.conflict("REGISTRATION_SKU_LOCKED",
                 "你在这场发售已经选了款式 " + firstSkuId + "，登记后不能更换；登记状态请查看「我的登记」");
+    }
+
+    /**
+     * 核对模式下的回答（只有 BROKER_CONFIRM；NOT_OPEN / CLOSED 不会走到这里）。能说成功的只有库里的行：
+     * 一行写进去就不会再变（唯一索引，重复的不更新），它就是最终款式。
+     */
+    private CompletableFuture<Outcome> whileVerifying(long userId, long dropId, long skuId,
+                                                      RegistrationGate.Result accepted) {
+        Registration existing = registrationMapper.findOne(dropId, userId);
+        if (existing != null) {
+            if (existing.getSkuId() != skuId) {
+                throw skuLocked(existing.getSkuId());
+            }
+            return CompletableFuture.completedFuture(new Outcome(RegistrationStatus.ALREADY_REGISTERED, dropId,
+                    existing.getSkuId(), existing.getAcceptedAt()));
+        }
+        return switch (accepted.verdict()) {
+            // Redis 记的首次款式可能是切主之后才记的，排在队列前面的那条才是最终的，不点名
+            case SKU_LOCKED -> throw BizException.conflict("REGISTRATION_SKU_LOCKED",
+                    "你在这场发售已经提交过登记，登记后不能更换款式；最终款式以「我的登记」为准");
+            // 可能真是新登记，也可能是切主丢了位、第一条还在队列里：照常发，确认了也只回 202
+            case NEW -> publishAndAwait(userId, dropId, accepted, false);
+            case EXISTS -> accepted.publishPermit()
+                    ? publishAndAwait(userId, dropId, accepted, true)
+                    : unconfirmed(dropId);
+            default -> throw new IllegalStateException("核对模式不会有这个受理结果: " + accepted.verdict());
+        };
     }
 
     private CompletableFuture<Outcome> onAlreadyMarked(long userId, long dropId, RegistrationGate.Result accepted) {
@@ -142,6 +186,7 @@ public class RegistrationService {
     /**
      * 发的永远是首次受理的款式和时间：新登记时它们就是这一次的，重发时是第一次的。
      * 截止时刻却按这一次算（这次脚本返回 + confirm-timeout）：首次受理可能是几分钟前，按它算的话重发永远超时。
+     * 核对模式下确认了也只回 202、不回显款式：同一个人可能还有一条切主前的消息排在前面。
      */
     private CompletableFuture<Outcome> publishAndAwait(long userId, long dropId, RegistrationGate.Result accepted,
                                                        boolean republish) {
@@ -151,13 +196,21 @@ public class RegistrationService {
         return publisher.publish(RegistrationMessage.create(dropId, userId, skuId, accepted.firstAcceptedAtMs()),
                         deadlineNanos)
                 .thenApply(result -> {
-                    if (result.confirmed()) {
-                        return new Outcome(RegistrationStatus.REGISTERED, dropId, skuId, acceptedAt);
+                    if (!result.confirmed()) {
+                        log.warn("登记{}未得到 broker 确认，返回 202：dropId={} userId={} 原因={}",
+                                republish ? "重发" : "", dropId, userId, result.failure());
                     }
-                    log.warn("登记{}未得到 broker 确认，返回 202：dropId={} userId={} 原因={}",
-                            republish ? "重发" : "", dropId, userId, result.failure());
-                    return new Outcome(RegistrationStatus.PROCESSING, dropId, skuId, acceptedAt);
+                    if (accepted.verify()) {
+                        return new Outcome(RegistrationStatus.PROCESSING, dropId, null, null);
+                    }
+                    return new Outcome(result.confirmed() ? RegistrationStatus.REGISTERED : RegistrationStatus.PROCESSING,
+                            dropId, skuId, acceptedAt);
                 });
+    }
+
+    /** 核对模式下的 202：不回显款式和时间。 */
+    private static CompletableFuture<Outcome> unconfirmed(long dropId) {
+        return CompletableFuture.completedFuture(new Outcome(RegistrationStatus.PROCESSING, dropId, null, null));
     }
 
     private CompletableFuture<Outcome> done(RegistrationStatus status, long dropId, RegistrationGate.Result accepted) {
@@ -176,7 +229,8 @@ public class RegistrationService {
 
     /**
      * 我在这场发售里的登记。以数据库为准；库里没有、去重位有，说明已受理还没落库（或者确认失败过），
-     * 这时款式和受理时间取首次受理记录。
+     * 这时款式和受理时间取首次受理记录。核对模式下首次受理记录不一定是最终的，不回显；
+     * 去重位没有也不说死「没登记」：切主可能把它丢了，第一条消息还在队列里。
      */
     public MyRegistration findMine(long userId, long dropId) {
         dropQueryService.requireVisible(dropId);
@@ -185,7 +239,16 @@ public class RegistrationService {
             return new MyRegistration(dropId, RegistrationStatus.REGISTERED, existing.getSkuId(),
                     existing.getAcceptedAt(), "已登记");
         }
-        if (gate.isMarked(dropId, userId)) {
+        boolean verifying = ackMode == AckMode.BROKER_CONFIRM && gate.isVerifying(dropId);
+        boolean marked = gate.isMarked(dropId, userId);
+        if (verifying) {
+            return marked
+                    ? new MyRegistration(dropId, RegistrationStatus.PROCESSING, null, null,
+                            "已受理，正在核对，最终款式以写入名单的为准，请稍后再查")
+                    : new MyRegistration(dropId, RegistrationStatus.NOT_REGISTERED, null, null,
+                            "名单里还没有你的登记；系统正在核对，刚提交过的请稍后再查");
+        }
+        if (marked) {
             RegistrationGate.FirstAccept first = gate.firstAccept(dropId, userId);
             return new MyRegistration(dropId, RegistrationStatus.PROCESSING,
                     first == null ? null : first.skuId(),

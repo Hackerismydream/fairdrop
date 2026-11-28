@@ -32,7 +32,8 @@ public class RegistrationController {
      * <ul>
      *   <li>200 REGISTERED：登记成功；200 ALREADY_REGISTERED：已经登记过；</li>
      *   <li>202 PROCESSING：已受理但没拿到 broker 确认，不算成功，请稍后用 GET /me 查看，必要时重新提交。
-     *       库里还没有行、又在重发冷却期内的重复提交也回 202（不重发）；</li>
+     *       库里还没有行、又在重发冷却期内的重复提交也回 202（不重发）。
+     *       核对模式（Redis 切过主）下库里还没有行时一律回 202，不带 skuId 和 acceptedAt：最终款式以 GET /me 为准；</li>
      *   <li>409：不在登记窗口内，或者已经登记过、这次换了款式（REGISTRATION_SKU_LOCKED，款式在首次受理时就定了）；</li>
      *   <li>403：不满足当前外壳的资格规则；400：款式不属于这场发售。</li>
      * </ul>
@@ -58,7 +59,9 @@ public class RegistrationController {
             case REGISTERED -> ResponseEntity.ok(RegistrationResponse.of(outcome, "登记成功"));
             case ALREADY_REGISTERED -> ResponseEntity.ok(RegistrationResponse.of(outcome, "你已经登记过这场发售"));
             case PROCESSING -> ResponseEntity.status(HttpStatus.ACCEPTED)
-                    .body(RegistrationResponse.of(outcome, "处理中，请稍后查看"));
+                    .body(RegistrationResponse.of(outcome, outcome.skuId() == null
+                            ? "处理中，最终款式以「我的登记」为准，请稍后查看"
+                            : "处理中，请稍后查看"));
             case NOT_REGISTERED -> throw new IllegalStateException("登记接口不会返回 NOT_REGISTERED");
         };
     }
@@ -66,7 +69,8 @@ public class RegistrationController {
     public record RegisterRequest(@NotNull(message = "请选择款式") @Positive(message = "款式不合法") Long skuId) {
     }
 
-    public record RegistrationResponse(RegistrationStatus status, String message, long dropId, long skuId,
+    /** skuId、acceptedAt 为 null 时不输出（核对模式下的 202）。 */
+    public record RegistrationResponse(RegistrationStatus status, String message, long dropId, Long skuId,
                                        LocalDateTime acceptedAt) {
         static RegistrationResponse of(RegistrationService.Outcome o, String message) {
             return new RegistrationResponse(o.status(), message, o.dropId(), o.skuId(), o.acceptedAt());

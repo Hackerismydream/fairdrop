@@ -6,6 +6,7 @@ import java.util.List;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 @Mapper
 public interface RegistrationMapper extends BaseMapper<Registration> {
@@ -42,5 +43,16 @@ public interface RegistrationMapper extends BaseMapper<Registration> {
 
     default long countByDrop(long dropId) {
         return selectCount(new LambdaQueryWrapper<Registration>().eq(Registration::getDropId, dropId));
+    }
+
+    /** 这场发售在库里有没有登记。走唯一索引 (drop_id, user_id) 的最左前缀，找到一行就停。 */
+    @Select("SELECT EXISTS (SELECT 1 FROM fd_registration WHERE drop_id = #{dropId})")
+    boolean existsByDrop(@Param("dropId") long dropId);
+
+    /** 退出核对模式时按库重建 Redis 用：只取用户、款式、受理时间三列。 */
+    default List<Registration> findAllByDrop(long dropId) {
+        return selectList(new LambdaQueryWrapper<Registration>()
+                .select(Registration::getUserId, Registration::getSkuId, Registration::getAcceptedAt)
+                .eq(Registration::getDropId, dropId));
     }
 }

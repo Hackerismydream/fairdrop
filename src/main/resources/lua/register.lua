@@ -1,7 +1,7 @@
 -- 登记受理：一个脚本里原子地完成「是否在登记窗口内」「一人一签去重」「记下首次受理的款式和时间」，
--- BROKER_CONFIRM 下还管重发冷却，对照组还顺带 XADD。
+-- BROKER_CONFIRM 下还管重发冷却和核对模式，对照组还顺带 XADD。
 --
--- KEYS[1] 登记窗口 Hash（opensAtMs、closesAtMs，epoch 毫秒），由应用预热
+-- KEYS[1] 登记窗口 Hash（opensAtMs、closesAtMs，epoch 毫秒；runId、verifySince 见下），由应用预热
 -- KEYS[2] 去重 BitMap，偏移量是用户 id（稠密的自增编号）
 -- KEYS[3] 首次受理 Hash：field 是用户 id，值是「款式 id:受理时间毫秒」
 -- KEYS[4] 这个用户的重发冷却（String，带过期时间；只有 BROKER_CONFIRM 读写）
@@ -9,21 +9,28 @@
 -- 前四个 key 都用 {dropId} 作 hash tag，在 Redis Cluster 下落在同一个 slot。
 -- ARGV[1] 用户 id，ARGV[2] 模式 'broker' | 'stream'，ARGV[3] 发售 id，ARGV[4] 款式 id，ARGV[5] 重发冷却毫秒
 --
--- 返回 {结果码, Redis 当前时间毫秒, 首次受理的款式 id, 首次受理时间毫秒, 这次能不能发消息 1/0}：
+-- 返回 {结果码, Redis 当前时间毫秒, 首次受理的款式 id, 首次受理时间毫秒, 这次能不能发消息 1/0, 核对模式 0/1/2}：
 --    1 新登记（去重位刚从 0 变成 1）
 --    0 已存在，这次选的款式和首次一样
 --   -4 已存在，这次选的款式和首次不一样（款式在首次受理时就定了，不能换）
 --   -1 还没开放
 --   -2 已截止（截止时间不含：now == closesAtMs 已截止）
 --   -3 窗口没预热（应用从数据库加载后重试）
--- -1、-2、-3 只带前两项。
+-- -1、-2、-3 只带前两项。核对模式：0 不在，1 在，2 这一次刚进入或者重新进入（应用记一行日志）。
+--
+-- 核对模式（只有 BROKER_CONFIRM）：窗口里的 runId 是这场发售的数据「一直在它上面写」的那个 Redis 进程的 run_id。
+-- 执行脚本的进程和它不一样（切主到从节点、或者重启过），这个进程就可能缺了最近几百毫秒的写入：有人的去重位和
+-- 首次受理记录丢了，他再提交会被当成新登记、换个款式也看不出来。所以在别的进程上执行时，把 runId 改成这个进程、
+-- verifySince 记成现在，这场发售进入核对模式：去重位和首次受理记录照常读写（挡重复、限流），但应用不再拿它们
+-- 回答「成功」，只认库里的行。核对模式里又切了一次主，也一样重记：退出前的静置期从最近一次换进程算起。
+-- verifySince 只有退出流程按库重建完之后才删（见 verify_leave.lua），预热不碰它，也不碰 runId（见 warm_window.lua）。
 
 -- 所有实例都以 Redis 的时钟为准，不用应用本机时钟。Redis 7 按效果复制脚本，先调 TIME 再写是允许的。
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local nowText = string.format('%.0f', now)
 
-local window = redis.call('HMGET', KEYS[1], 'opensAtMs', 'closesAtMs')
+local window = redis.call('HMGET', KEYS[1], 'opensAtMs', 'closesAtMs', 'runId', 'verifySince')
 if not window[1] or not window[2] then
     return {-3, now}
 end
@@ -37,6 +44,22 @@ end
 
 local broker = ARGV[2] == 'broker'
 
+-- 对照组保持原版做法，不判核对模式，也不多调一次 INFO
+local verify = 0
+if broker then
+    local me = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
+    if not window[3] then
+        -- 这一版之前预热的窗口没有记进程身份：认下当前这个
+        redis.call('HSET', KEYS[1], 'runId', me)
+    elseif window[3] ~= me then
+        redis.call('HSET', KEYS[1], 'runId', me, 'verifySince', nowText)
+        verify = 2
+    end
+    if verify == 0 and window[4] then
+        verify = 1
+    end
+end
+
 -- SETBIT 返回旧值：判断「登记过没有」和「记下这次登记」是同一条命令
 local old = redis.call('SETBIT', KEYS[2], ARGV[1], 1)
 if old == 0 then
@@ -46,11 +69,11 @@ if old == 0 then
     if broker then
         -- 这次要发消息：冷却从现在开始，冷却期内同一个人再提交不重发
         redis.call('SET', KEYS[4], '1', 'PX', ARGV[5])
-        return {1, now, tonumber(ARGV[4]), now, 1}
+        return {1, now, tonumber(ARGV[4]), now, 1, verify}
     end
     redis.call('XADD', KEYS[5], '*',
         'dropId', ARGV[3], 'userId', ARGV[1], 'skuId', ARGV[4], 'acceptedAtMs', nowText)
-    return {1, now, tonumber(ARGV[4]), now, 0}
+    return {1, now, tonumber(ARGV[4]), now, 0, 0}
 end
 
 -- 去重位本来就在。首次受理记录和去重位在同一个脚本里写，正常一定有；只有这一版之前留下的去重位没有记录，
@@ -61,7 +84,7 @@ local sep = string.find(first, ':', 1, true)
 local firstSku = string.sub(first, 1, sep - 1)
 local firstAt = tonumber(string.sub(first, sep + 1))
 if firstSku ~= ARGV[4] then
-    return {-4, now, tonumber(firstSku), firstAt, 0}
+    return {-4, now, tonumber(firstSku), firstAt, 0, verify}
 end
 
 -- 款式一样：拿到冷却才让应用重发。冷却期内说明上一条（首次或上一次重发）可能还在等确认，
@@ -70,4 +93,4 @@ local permit = 0
 if broker and redis.call('SET', KEYS[4], '1', 'NX', 'PX', ARGV[5]) then
     permit = 1
 end
-return {0, now, tonumber(firstSku), firstAt, permit}
+return {0, now, tonumber(firstSku), firstAt, permit, verify}

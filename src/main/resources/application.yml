@@ -108,6 +108,10 @@ fairdrop:
       claim-idle: 30s
       claim-interval: 10s
       max-deliveries: 5
+    # 核对模式（BROKER_CONFIRM）：Redis 换了进程（切主、重启）之后，登记只按库里的行回答成功；每隔这么久检查一次能不能退出
+    #（进入超过 settle-after-close、主队列和死信队列都排空 → 按库重建去重位和首次受理记录 → 退出）
+    verify:
+      recovery-interval: 5s
     management:
       url: ${FAIRDROP_RABBITMQ_MANAGEMENT_URL}
       vhost: ${spring.rabbitmq.virtual-host:/}

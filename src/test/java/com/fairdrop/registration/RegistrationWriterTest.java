@@ -132,6 +132,6 @@ class RegistrationWriterTest {
         RegistrationProperties.Consumer consumer = new RegistrationProperties.Consumer(true, 500,
                 Duration.ofSeconds(1), Duration.ofMillis(100), 1, Duration.ofMillis(1), Duration.ofMillis(4));
         // 写库只用到 consumer 这一组设置
-        return new RegistrationProperties(null, null, null, null, null, consumer, null, null, null);
+        return new RegistrationProperties(null, null, null, null, null, consumer, null, null, null, null);
     }
 }
