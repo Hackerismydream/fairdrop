@@ -602,7 +602,7 @@ curl -s -X POST localhost:8474/reset
 **怎么理解这几个数**：
 
 - 对照组每次丢的人数，都正好等于切主那一刻旧主上 Stream 还没投递给消费者的条数；
-- 窗口里受理的 1281–2001 人都有风险，实际丢多少取决于消费者落后多少；
+- 对照组新主上少了 1619–2001 个去重位，这些人都有风险，实际丢多少取决于消费者落后多少；
 - BROKER_CONFIRM 同样丢了上千个去重位，但名单的来源在 RabbitMQ 和 MySQL 里，一条都没少。
 
 **`bench` profile 只用于压测**，必须和 `dev` 一起开（`--spring.profiles.active=dev,bench`），单独开会启动失败。打开后应用会多两样东西，数据都和开发环境分开（库 `fairdrop_bench`、Redis db 2、名字带 `.bench` 的队列）：
