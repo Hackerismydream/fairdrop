@@ -2,7 +2,7 @@
 --
 -- KEYS[1] 登记窗口 Hash（opensAtMs、closesAtMs，epoch 毫秒），由应用预热
 -- KEYS[2] 去重 BitMap，偏移量是用户 id（稠密的自增编号）
--- KEYS[3] 对照组的 Stream（只有 ARGV[2] == 'stream' 时才写）
+-- KEYS[3] 对照组的 Stream（只有 ARGV[2] == 'stream' 时才传、才写；BROKER_CONFIRM 只传前两个 key）
 -- ARGV[1] 用户 id，ARGV[2] 模式 'broker' | 'stream'，ARGV[3] 发售 id，ARGV[4] 款式 id
 --
 -- 返回 {结果码, Redis 当前时间毫秒}：

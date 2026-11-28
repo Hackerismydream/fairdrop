@@ -72,9 +72,14 @@ public class RegistrationGate {
 
     @SuppressWarnings("unchecked")
     private Result run(long dropId, long userId, long skuId, AckMode mode) {
-        List<Object> reply = redis.execute(REGISTER_SCRIPT,
-                List.of(RegistrationKeys.window(dropId), RegistrationKeys.bitmap(dropId), config.stream().key()),
-                Long.toString(userId), mode == AckMode.REDIS_STREAM ? "stream" : "broker",
+        boolean stream = mode == AckMode.REDIS_STREAM;
+        // BROKER_CONFIRM 只带两个 key，都用 {dropId} 作 hash tag，在 Redis Cluster 下落在同一个 slot。
+        // 对照组多带一个所有发售共用的 Stream key，Cluster 下会报 CROSSSLOT，对照组只按单机 Redis 用
+        List<String> keys = stream
+                ? List.of(RegistrationKeys.window(dropId), RegistrationKeys.bitmap(dropId), config.stream().key())
+                : List.of(RegistrationKeys.window(dropId), RegistrationKeys.bitmap(dropId));
+        List<Object> reply = redis.execute(REGISTER_SCRIPT, keys,
+                Long.toString(userId), stream ? "stream" : "broker",
                 Long.toString(dropId), Long.toString(skuId));
         if (reply == null || reply.size() != 2) {
             throw new IllegalStateException("register.lua 返回值不对: " + reply);
