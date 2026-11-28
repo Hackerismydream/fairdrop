@@ -1,0 +1,73 @@
+package com.fairdrop.registration;
+
+import com.fairdrop.auth.UserContext;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import java.time.LocalDateTime;
+import java.util.concurrent.CompletableFuture;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 登记接口，都要登录（没有 @PublicApi）。 */
+@RestController
+@RequestMapping("/api/drops/{dropId}/registrations")
+public class RegistrationController {
+
+    private final RegistrationService registrationService;
+
+    public RegistrationController(RegistrationService registrationService) {
+        this.registrationService = registrationService;
+    }
+
+    /**
+     * 登记一场发售。
+     *
+     * <ul>
+     *   <li>200 REGISTERED：登记成功；200 ALREADY_REGISTERED：已经登记过；</li>
+     *   <li>202 PROCESSING：已受理但没拿到 broker 确认，不算成功，请稍后用 GET /me 查看，必要时重新提交；</li>
+     *   <li>409：不在登记窗口内；403：不满足当前外壳的资格规则；400：款式不属于这场发售。</li>
+     * </ul>
+     * 返回 CompletableFuture：请求线程发完消息就归还给 Tomcat，broker 确认回来时再写响应。
+     */
+    @PostMapping
+    public CompletableFuture<ResponseEntity<RegistrationResponse>> register(@PathVariable long dropId,
+                                                                            @Valid @RequestBody RegisterRequest request) {
+        // 必须在请求线程上取：确认回调线程上没有 UserContext
+        long userId = UserContext.require().id();
+        return registrationService.register(userId, dropId, request.skuId())
+                .thenApply(RegistrationController::toResponse);
+    }
+
+    /** 我在这场发售里的登记状态，以数据库为准。 */
+    @GetMapping("/me")
+    public RegistrationService.MyRegistration me(@PathVariable long dropId) {
+        return registrationService.findMine(UserContext.require().id(), dropId);
+    }
+
+    private static ResponseEntity<RegistrationResponse> toResponse(RegistrationService.Outcome outcome) {
+        return switch (outcome.status()) {
+            case REGISTERED -> ResponseEntity.ok(RegistrationResponse.of(outcome, "登记成功"));
+            case ALREADY_REGISTERED -> ResponseEntity.ok(RegistrationResponse.of(outcome, "你已经登记过这场发售"));
+            case PROCESSING -> ResponseEntity.status(HttpStatus.ACCEPTED)
+                    .body(RegistrationResponse.of(outcome, "处理中，请稍后查看"));
+            case NOT_REGISTERED -> throw new IllegalStateException("登记接口不会返回 NOT_REGISTERED");
+        };
+    }
+
+    public record RegisterRequest(@NotNull(message = "请选择款式") @Positive(message = "款式不合法") Long skuId) {
+    }
+
+    public record RegistrationResponse(RegistrationStatus status, String message, long dropId, long skuId,
+                                       LocalDateTime acceptedAt) {
+        static RegistrationResponse of(RegistrationService.Outcome o, String message) {
+            return new RegistrationResponse(o.status(), message, o.dropId(), o.skuId(), o.acceptedAt());
+        }
+    }
+}

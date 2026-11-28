@@ -3,6 +3,7 @@ package com.fairdrop.auth;
 import com.fairdrop.common.ErrorCodes;
 import com.fairdrop.common.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -26,6 +27,9 @@ import org.springframework.web.servlet.HandlerMapping;
  * <p>判断「是不是管理接口」用的是 Spring 匹配上的路由模板（比如 /api/admin/drops），不是原始 URL。
  * 原始 URL 可以被写成 /api;x=1/admin/drops 这类形式，Spring 照样路由到管理接口，
  * 但字符串前缀判断会认为它不是 /api/admin 开头，从而被绕过。
+ *
+ * <p>异步接口的结果出来后，Spring 会再分派一次（DispatcherType.ASYNC）。那一次直接放行：
+ * 是否登录、是否管理员已经在第一次分派时判断过，处理器也不会再执行。
  */
 @Component
 public class LoginRequiredInterceptor implements HandlerInterceptor {
@@ -41,6 +45,9 @@ public class LoginRequiredInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
             throws IOException {
+        if (request.getDispatcherType() == DispatcherType.ASYNC) {
+            return true;
+        }
         if (!(handler instanceof HandlerMethod method)) {
             // 本项目关了静态资源映射，这里只会是框架内部的处理器
             return true;

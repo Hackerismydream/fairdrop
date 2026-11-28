@@ -31,6 +31,10 @@ public class BizException extends RuntimeException {
         return new BizException(HttpStatus.UNAUTHORIZED, ErrorCodes.UNAUTHENTICATED, message);
     }
 
+    public static BizException forbidden(String code, String message) {
+        return new BizException(HttpStatus.FORBIDDEN, code, message);
+    }
+
     public static BizException notFound(String code, String message) {
         return new BizException(HttpStatus.NOT_FOUND, code, message);
     }
