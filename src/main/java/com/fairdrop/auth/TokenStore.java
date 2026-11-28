@@ -30,9 +30,7 @@ public class TokenStore {
 
     /** 签发新 token。HSET 和 EXPIRE 放在同一个 MULTI 里，不会留下没有过期时间的 token。 */
     public String issue(LoginUser user) {
-        byte[] bytes = new byte[32];
-        RANDOM.nextBytes(bytes);
-        String token = ENCODER.encodeToString(bytes);
+        String token = newToken();
         String key = RedisKeys.loginToken(token);
         Map<String, String> fields = user.toHash();
         redis.execute(new SessionCallback<List<Object>>() {
@@ -46,6 +44,13 @@ public class TokenStore {
             }
         });
         return token;
+    }
+
+    /** 32 字节随机数，base64url 编码。压测的批量签发（{@link BenchTokenIssuer}）也用它，两边格式一致。 */
+    static String newToken() {
+        byte[] bytes = new byte[32];
+        RANDOM.nextBytes(bytes);
+        return ENCODER.encodeToString(bytes);
     }
 
     /** 查 token 对应的用户；查到就把有效期续满。 */

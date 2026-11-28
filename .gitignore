@@ -17,3 +17,7 @@ logs/
 # 本地覆盖配置，可能含密钥
 application-local.yml
 .env
+
+# 压测：token、管理员 token、应用日志（bench/out），每个请求一行的明细（大文件，汇总在 summary.json）
+bench/out/
+bench/results/**/requests.csv

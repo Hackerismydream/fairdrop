@@ -1,0 +1,108 @@
+package com.fairdrop.bench;
+
+import com.fairdrop.common.BizException;
+import com.fairdrop.drop.Drop;
+import com.fairdrop.drop.DropMapper;
+import com.fairdrop.drop.DropSku;
+import com.fairdrop.drop.DropSkuMapper;
+import com.fairdrop.drop.DropStatus;
+import com.fairdrop.registration.RegistrationGate;
+import com.fairdrop.skin.SkinRegistry;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.List;
+import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 只给压测用（bench profile）的管理接口，在 /api/admin 下，要 ADMIN。
+ *
+ * <ul>
+ *   <li>POST /api/admin/bench/drops：新建一场正在登记的发售（当前外壳，两个款式），并预热登记窗口；</li>
+ *   <li>POST /api/admin/bench/drops/{id}/close：把截止时间改到「Redis 现在 + delayMs」，同时改数据库和 Redis 里的窗口。</li>
+ * </ul>
+ * 截止时间留一点余量（默认 1 秒）再生效：先把数据库和 Redis 窗口都改好，到点由 register.lua 按 Redis 时钟拒收。
+ * 如果直接取「现在」，改窗口之前的那几毫秒里还会有登记被受理，受理时间却晚于截止时间。
+ */
+@RestController
+@Profile("bench")
+@RequestMapping("/api/admin/bench/drops")
+public class BenchController {
+
+    private static final Duration WINDOW = Duration.ofHours(2);
+
+    private final DropMapper dropMapper;
+    private final DropSkuMapper skuMapper;
+    private final RegistrationGate gate;
+    private final SkinRegistry skins;
+    private final TransactionTemplate tx;
+
+    public BenchController(DropMapper dropMapper, DropSkuMapper skuMapper, RegistrationGate gate, SkinRegistry skins,
+                           TransactionTemplate tx, Environment env) {
+        if (!env.matchesProfiles("dev")) {
+            // bench 会签出大量 token、提供改截止时间的接口，只允许和本机开发环境一起用
+            throw new IllegalStateException("bench profile 只能和 dev 一起用：--spring.profiles.active=dev,bench");
+        }
+        this.dropMapper = dropMapper;
+        this.skuMapper = skuMapper;
+        this.gate = gate;
+        this.skins = skins;
+        this.tx = tx;
+    }
+
+    public record BenchDrop(long dropId, List<Long> skuIds, LocalDateTime opensAt, LocalDateTime closesAt) {
+    }
+
+    public record Closed(long dropId, LocalDateTime closesAt, long closesAtMs) {
+    }
+
+    @PostMapping
+    public BenchDrop create(@RequestParam(defaultValue = "压测发售") String title) {
+        // 开放时间按 Redis 时钟往前推 1 分钟：register.lua 用 Redis 的 TIME 判窗口
+        LocalDateTime now = gate.toBusinessTime(gate.redisTimeMillis());
+        Drop drop = new Drop();
+        drop.setTitle(title.length() > 100 ? title.substring(0, 100) : title);
+        drop.setSkin(skins.activeSkin());
+        drop.setOpensAt(now.minusMinutes(1));
+        drop.setClosesAt(now.plus(WINDOW));
+        drop.setDrawAt(now.plus(WINDOW).plusHours(1));
+        drop.setPaymentWindowMinutes(30);
+        drop.setStatus(DropStatus.PUBLISHED);
+        List<Long> skuIds = tx.execute(status -> {
+            dropMapper.insert(drop);
+            DropSku a = DropSku.of(drop.getId(), "压测款 A", 1000);
+            DropSku b = DropSku.of(drop.getId(), "压测款 B", 100);
+            skuMapper.insert(a);
+            skuMapper.insert(b);
+            return List.of(a.getId(), b.getId());
+        });
+        gate.warm(drop);
+        return new BenchDrop(drop.getId(), skuIds, drop.getOpensAt(), drop.getClosesAt());
+    }
+
+    @PostMapping("/{dropId}/close")
+    public Closed close(@PathVariable long dropId, @RequestParam(defaultValue = "1000") long delayMs) {
+        if (delayMs < 200 || delayMs > 60_000) {
+            throw BizException.badRequest("BENCH_DELAY_INVALID", "delayMs 要在 200 到 60000 之间");
+        }
+        Drop drop = dropMapper.selectById(dropId);
+        if (drop == null) {
+            throw BizException.notFound("DROP_NOT_FOUND", "发售不存在");
+        }
+        long closesAtMs = gate.redisTimeMillis() + delayMs;
+        LocalDateTime closesAt = gate.toBusinessTime(closesAtMs);
+        if (!closesAt.isBefore(drop.getClosesAt())) {
+            throw BizException.conflict("BENCH_ALREADY_CLOSING", "这场发售的截止时间已经比这次要改的早");
+        }
+        drop.setClosesAt(closesAt);
+        dropMapper.updateById(drop);
+        gate.warm(drop);
+        return new Closed(dropId, closesAt, closesAtMs);
+    }
+}
