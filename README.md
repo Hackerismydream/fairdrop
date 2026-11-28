@@ -57,10 +57,11 @@ fairdrop/
 ├── pom.xml
 ├── docker-compose.yml                 # MySQL、Redis 主从、RabbitMQ、Toxiproxy
 ├── bench/                             # 压测和切主演练（只用于压测）：LoadGen.java、脚本、results/ 原始结果
+├── course/                            # 课程文档：00-overview.md（项目总览）、03-registration.md（登记洪峰与截止对账）
 ├── docker/
 │   ├── mysql/init/00-databases.sql    # 建测试库 fairdrop_test 并授权
 │   ├── rabbitmq/20-fairdrop.conf      # 内存水位
-│   └── toxiproxy/toxiproxy.json       # 两个代理：redis-app、redis-replication
+│   └── toxiproxy/toxiproxy.json       # 三个代理：redis-app、redis-replication、rabbitmq-app
 └── src/
     ├── main/
     │   ├── java/com/fairdrop/
