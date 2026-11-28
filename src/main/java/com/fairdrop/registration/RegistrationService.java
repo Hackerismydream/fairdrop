@@ -32,9 +32,10 @@ import org.springframework.stereotype.Service;
  * 发送线程池：建连、发消息；确认回调线程：确认成功 → 200 登记成功；nack / 被退回 / 超时 / 发不出去 → 202 处理中
  * 确认的截止时刻 = 这次 register.lua 返回 + confirm-timeout，排队、建连、等确认都算在里面
  *
- * 核对模式（BROKER_CONFIRM，Redis 切过主或重启过，见 register.lua）：上面三种受理结果都先查库
- *   ├─ 库里有行     → 款式和行一样：200 已登记（库里的款式和时间）；不一样：409，提示里是库里的款式
- *   └─ 库里没有行   → 换了款式：409，不点名款式；其余照常发消息（冷却期内不发），确认了也只回 202，不回显款式
+ * 核对模式（BROKER_CONFIRM，Redis 切过主或重启过，见 register.lua）：
+ *   ├─ 新登记               → 照常发消息，确认了也只回 202，不回显款式（不查库）
+ *   └─ 去重位已存在（两种）  → 先查库：有行 → 款式和行一样 200 已登记（库里的款式和时间），不一样 409 点名库里的款式
+ *                               没行 → 换了款式 409，不点名；款式一样照常重发（冷却期内不发），确认了也只回 202
  * </pre>
  *
  * 资格规则在 Lua 之前判：不合格的人不会占到去重位。截止判断只在 Lua 里用 Redis 时钟做，这里不用本机时钟。
@@ -60,7 +61,7 @@ import org.springframework.stereotype.Service;
  * 见 {@link RegistrationVerifyRecovery}。
  *
  * <p>这一版每次登记要查三次主键（发售、款式、用户），都是读；写库的洪峰交给消息队列削平。
- * 核对模式下每次受理再多查一次登记表的主键。
+ * 核对模式下，去重位已存在的提交再多查一次登记表的主键；新登记不多查。
  */
 @Service
 public class RegistrationService {
@@ -140,9 +141,16 @@ public class RegistrationService {
     /**
      * 核对模式下的回答（只有 BROKER_CONFIRM；NOT_OPEN / CLOSED 不会走到这里）。能说成功的只有库里的行：
      * 一行写进去就不会再变（唯一索引，重复的不更新），它就是最终款式。
+     *
+     * <p>新登记不查库：可能真是新的，也可能是切主丢了位，但两种都只回 202，查到了也只是把丢了位的那一小部分人的
+     * 第一次回答从 202 换成 409 或「已登记」，却要让核对期间每个新来的人多查一次库（演练里切主后的洪峰全是新登记）。
+     * 他们再提交一次就走到下面查库的分支，拿到按库的回答。
      */
     private CompletableFuture<Outcome> whileVerifying(long userId, long dropId, long skuId,
                                                       RegistrationGate.Result accepted) {
+        if (accepted.verdict() == RegistrationGate.Verdict.NEW) {
+            return publishAndAwait(userId, dropId, accepted, false);
+        }
         Registration existing = registrationMapper.findOne(dropId, userId);
         if (existing != null) {
             if (existing.getSkuId() != skuId) {
@@ -155,8 +163,6 @@ public class RegistrationService {
             // Redis 记的首次款式可能是切主之后才记的，排在队列前面的那条才是最终的，不点名
             case SKU_LOCKED -> throw BizException.conflict("REGISTRATION_SKU_LOCKED",
                     "你在这场发售已经提交过登记，登记后不能更换款式；最终款式以「我的登记」为准");
-            // 可能真是新登记，也可能是切主丢了位、第一条还在队列里：照常发，确认了也只回 202
-            case NEW -> publishAndAwait(userId, dropId, accepted, false);
             case EXISTS -> accepted.publishPermit()
                     ? publishAndAwait(userId, dropId, accepted, true)
                     : unconfirmed(dropId);

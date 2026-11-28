@@ -67,7 +67,7 @@ class RegistrationFailoverSkuIntegrationTest extends RegistrationTestBase {
     }
 
     @Test
-    void lostOnFailover_switchingSkuAfterTheFirstLanded_is409WithTheLandedSku() {
+    void lostOnFailover_switchingSkuAfterTheFirstLanded_isNotSuccess_andTheResubmitIs409WithTheLandedSku() {
         TestDrop drop = openDrop();
         long otherSku = addSku(drop);
         TestUser user = verifiedUser();
@@ -76,13 +76,18 @@ class RegistrationFailoverSkuIntegrationTest extends RegistrationTestBase {
         assertThat(first.status()).isEqualTo(200);
         awaitRow(drop, user);
         loseOnFailover(drop, user);
+        // 新主上没有他的位，这次被当成新登记：不查库、不说成功
         Response switched = register(user, drop, otherSku);
+        // 再提交一次：去重位在了，查库，按库里的 A 回 409
+        Response again = register(user, drop, otherSku);
         awaitMainQueueEmpty();
 
-        assertNoSuccessWithAnotherSku(List.of(first, switched), drop, user);
-        assertThat(switched.status()).as("%s", switched).isEqualTo(409);
-        assertThat(switched.text("code")).isEqualTo("REGISTRATION_SKU_LOCKED");
-        assertThat(switched.text("detail")).contains("款式 " + drop.skuId());
+        assertNoSuccessWithAnotherSku(List.of(first, switched, again), drop, user);
+        assertThat(switched.status()).as("%s", switched).isEqualTo(202);
+        assertThat(switched.body().has("skuId")).isFalse();
+        assertThat(again.status()).as("%s", again).isEqualTo(409);
+        assertThat(again.text("code")).isEqualTo("REGISTRATION_SKU_LOCKED");
+        assertThat(again.text("detail")).contains("款式 " + drop.skuId());
         Response mine = myRegistration(user, drop);
         assertThat(mine.text("status")).isEqualTo("REGISTERED");
         assertThat(mine.body().get("skuId").asLong()).isEqualTo(drop.skuId());
