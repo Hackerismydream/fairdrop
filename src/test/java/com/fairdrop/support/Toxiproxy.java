@@ -37,6 +37,16 @@ public final class Toxiproxy {
                         + "\"attributes\":{\"latency\":" + latencyMs + "}}");
     }
 
+    /**
+     * 加 timeout 毒性：数据全部扣住不转发。timeoutMs 为 0 时连接也不断开，一直扣到毒性去掉为止。
+     * 对已有连接和之后新建的连接都生效：新连接 TCP 能连上，但 AMQP 握手永远等不到 broker 的回复。
+     */
+    public static void addTimeout(String proxy, String toxicName, long timeoutMs) {
+        call("POST", "/proxies/" + proxy + "/toxics",
+                "{\"name\":\"" + toxicName + "\",\"type\":\"timeout\",\"stream\":\"downstream\","
+                        + "\"attributes\":{\"timeout\":" + timeoutMs + "}}");
+    }
+
     public static void removeToxic(String proxy, String toxicName) {
         call("DELETE", "/proxies/" + proxy + "/toxics/" + toxicName, null);
     }

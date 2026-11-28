@@ -61,9 +61,11 @@ public class RegistrationGate {
      * @param firstAcceptedAtMs 首次受理时 Redis 的时间（NEW 时等于 redisTimeMillis），用作受理时间；
      *                          重发、回显都用它，不用这一次的时间
      * @param publishPermit     BROKER_CONFIRM 下这次能不能发消息：NEW 时总能；EXISTS 时只有抢到重发冷却才能
+     * @param answeredAtNanos   脚本返回时本机的 System.nanoTime()：这次请求的确认截止时刻从这里算。
+     *                          用单调时钟，不拿 Redis 时间和本机时钟相减，免得两边的时钟偏差变成超时
      */
     public record Result(Verdict verdict, long redisTimeMillis, long firstSkuId, long firstAcceptedAtMs,
-                         boolean publishPermit) {
+                         boolean publishPermit, long answeredAtNanos) {
     }
 
     /** 首次受理记录：款式和受理时间（Redis 时钟，epoch 毫秒）。 */
@@ -102,6 +104,7 @@ public class RegistrationGate {
         List<Object> reply = redis.execute(REGISTER_SCRIPT, keys,
                 Long.toString(userId), stream ? "stream" : "broker",
                 Long.toString(dropId), Long.toString(skuId), Long.toString(config.confirmTimeout().toMillis()));
+        long answeredAt = System.nanoTime();
         if (reply == null || reply.size() < 2) {
             throw new IllegalStateException("register.lua 返回值不对: " + reply);
         }
@@ -117,13 +120,13 @@ public class RegistrationGate {
             default -> throw new IllegalStateException("register.lua 返回了未知结果码: " + code);
         };
         if (code < 0 && code != -4) {
-            return new Result(verdict, now, 0, 0, false);
+            return new Result(verdict, now, 0, 0, false, answeredAt);
         }
         if (reply.size() != 5) {
             throw new IllegalStateException("register.lua 返回值不对: " + reply);
         }
         return new Result(verdict, now, ((Number) reply.get(2)).longValue(), ((Number) reply.get(3)).longValue(),
-                ((Number) reply.get(4)).longValue() == 1);
+                ((Number) reply.get(4)).longValue() == 1, answeredAt);
     }
 
     /**

@@ -23,7 +23,9 @@ spring:
     port: ${FAIRDROP_RABBITMQ_PORT}
     username: ${FAIRDROP_RABBITMQ_USER}
     password: ${FAIRDROP_RABBITMQ_PASSWORD}
-    # 连不上 broker 时，发消息会在请求线程上等建连，这里把上限压到 2 秒
+    # TCP 建连超时。它只管 TCP，AMQP 握手另有 amqp-client 默认的 10 秒。
+    # 登记的发消息不在请求线程上做（见 fairdrop.registration.publisher）：建连、握手、等确认的时间
+    # 都算在 confirm-timeout 里，到点没确认就回 202，请求线程不陪着等
     connection-timeout: 2s
     # 登记的确认点（BROKER_CONFIRM）：每条消息带 CorrelationData，broker 确认后回调。
     # mandatory + publisher-returns：路由不到任何队列的消息会被退回。注意退回的消息 broker 照样回 ack，
@@ -80,6 +82,9 @@ fairdrop:
     # 截止后静置期 = 确认超时 3s + 管理 API 统计的采样延迟（实测最长约 5s）+ 余量
     settle-after-close: 15s
     redis-retention: 30d
+    publisher:
+      threads: 8
+      queue-capacity: 2000
     consumer:
       enabled: true
       batch-size: 500

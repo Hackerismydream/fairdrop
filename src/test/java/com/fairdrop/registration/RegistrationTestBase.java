@@ -34,6 +34,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.amqp.core.QueueInformation;
@@ -80,6 +81,10 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
     }
 
     protected record TestUser(long id, String token) {
+    }
+
+    /** 一次请求的响应和耗时（从发出到收到完整响应）。 */
+    protected record Timed(Response response, long elapsedMs) {
     }
 
     protected record Response(int status, JsonNode body) {
@@ -241,6 +246,12 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    protected static Timed timed(Supplier<Response> call) {
+        long start = System.nanoTime();
+        Response r = call.get();
+        return new Timed(r, (System.nanoTime() - start) / 1_000_000);
     }
 
     /** 按「HTTP 状态 业务状态」分组计数，断言失败时打印出来看分布。 */

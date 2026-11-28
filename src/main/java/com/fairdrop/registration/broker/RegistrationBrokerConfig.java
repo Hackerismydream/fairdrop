@@ -5,9 +5,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.AcknowledgeMode;
 import org.springframework.amqp.core.Binding;
+import org.springframework.amqp.core.Correlation;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Declarables;
 import org.springframework.amqp.core.DirectExchange;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessagePostProcessor;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -59,6 +62,10 @@ public class RegistrationBrokerConfig {
     /**
      * 发消息走单独的连接。broker 内存或磁盘到水位时会阻塞「发消息的连接」，
      * 和消费者共用一条连接的话，消费者也会被一起卡住，队列就更排不空了。
+     *
+     * <p>另外加一个发送前处理器：RabbitTemplate 拿到通道之后、写进 socket 之前调用它。
+     * 带 {@link GuardedCorrelationData} 的消息在这里最后问一次还发不发，不发就抛 {@link PublishAbortedException}。
+     * 处理器在登记待确认（setupConfirm）之前执行，放弃的消息不会留下一条等不到的确认。
      */
     @Bean
     public RabbitTemplateCustomizer registrationPublisherConnection() {
@@ -68,6 +75,24 @@ public class RegistrationBrokerConfig {
             template.setReturnsCallback(returned -> log.warn("消息被 broker 退回：exchange={} routingKey={} {} {}",
                     returned.getExchange(), returned.getRoutingKey(), returned.getReplyCode(),
                     returned.getReplyText()));
+            template.addBeforePublishPostProcessors(new MessagePostProcessor() {
+                @Override
+                public Message postProcessMessage(Message message) {
+                    return message;
+                }
+
+                @Override
+                public Message postProcessMessage(Message message, Correlation correlation, String exchange,
+                                                  String routingKey) {
+                    if (correlation instanceof GuardedCorrelationData guarded) {
+                        String reason = guarded.abortReason();
+                        if (reason != null) {
+                            throw new PublishAbortedException(reason);
+                        }
+                    }
+                    return message;
+                }
+            });
         };
     }
 

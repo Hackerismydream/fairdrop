@@ -29,7 +29,8 @@ import org.springframework.stereotype.Service;
  *   └─ 去重位已存在、款式一样 → BROKER_CONFIRM：先查库，有就「已登记」；没有、又抢到了重发冷却，就按首次受理的
  *                            款式和时间重发，再等确认；冷却期内不重发，直接 202
  *                            REDIS_STREAM：直接「已登记」（对照组保持原版做法，不查库）
- * 确认回调线程：确认成功 → 200 登记成功；nack / 被退回 / 超时 / 发不出去 → 202 处理中
+ * 发送线程池：建连、发消息；确认回调线程：确认成功 → 200 登记成功；nack / 被退回 / 超时 / 发不出去 → 202 处理中
+ * 确认的截止时刻 = 这次 register.lua 返回 + confirm-timeout，排队、建连、等确认都算在里面
  * </pre>
  *
  * 资格规则在 Lua 之前判：不合格的人不会占到去重位。截止判断只在 Lua 里用 Redis 时钟做，这里不用本机时钟。
@@ -61,6 +62,7 @@ public class RegistrationService {
     private final RegistrationMapper registrationMapper;
     private final BrokerConfirmPublisher publisher;
     private final AckMode ackMode;
+    private final long confirmTimeoutNanos;
 
     public RegistrationService(DropQueryService dropQueryService, DropSkuMapper skuMapper, UserService userService,
                                SkinRegistry skins, RegistrationGate gate, RegistrationMapper registrationMapper,
@@ -73,6 +75,7 @@ public class RegistrationService {
         this.registrationMapper = registrationMapper;
         this.publisher = publisher;
         this.ackMode = properties.ackMode();
+        this.confirmTimeoutNanos = properties.confirmTimeout().toNanos();
     }
 
     /**
@@ -136,12 +139,17 @@ public class RegistrationService {
         return publishAndAwait(userId, dropId, accepted, true);
     }
 
-    /** 发的永远是首次受理的款式和时间：新登记时它们就是这一次的，重发时是第一次的。 */
+    /**
+     * 发的永远是首次受理的款式和时间：新登记时它们就是这一次的，重发时是第一次的。
+     * 截止时刻却按这一次算（这次脚本返回 + confirm-timeout）：首次受理可能是几分钟前，按它算的话重发永远超时。
+     */
     private CompletableFuture<Outcome> publishAndAwait(long userId, long dropId, RegistrationGate.Result accepted,
                                                        boolean republish) {
         long skuId = accepted.firstSkuId();
         LocalDateTime acceptedAt = gate.toBusinessTime(accepted.firstAcceptedAtMs());
-        return publisher.publish(RegistrationMessage.create(dropId, userId, skuId, accepted.firstAcceptedAtMs()))
+        long deadlineNanos = accepted.answeredAtNanos() + confirmTimeoutNanos;
+        return publisher.publish(RegistrationMessage.create(dropId, userId, skuId, accepted.firstAcceptedAtMs()),
+                        deadlineNanos)
                 .thenApply(result -> {
                     if (result.confirmed()) {
                         return new Outcome(RegistrationStatus.REGISTERED, dropId, skuId, acceptedAt);

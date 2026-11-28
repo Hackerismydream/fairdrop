@@ -16,6 +16,7 @@ import org.springframework.validation.annotation.Validated;
  * @param confirmTimeout   BROKER_CONFIRM 下等 broker 确认的上限，超时返回 202。必须小于 spring.mvc.async.request-timeout
  * @param settleAfterClose 截止后要再等多久，开抽前检查才可能返回 ready：等在途的确认回来，等管理 API 的队列统计刷新
  * @param redisRetention   登记窗口和去重位在 Redis 里保留到截止后多久
+ * @param publisher        BROKER_CONFIRM 发消息用的线程池
  */
 @Validated
 @ConfigurationProperties(prefix = "fairdrop.registration")
@@ -24,10 +25,20 @@ public record RegistrationProperties(
         @NotNull Duration confirmTimeout,
         @NotNull Duration settleAfterClose,
         @NotNull Duration redisRetention,
+        @Valid @NotNull Publisher publisher,
         @Valid @NotNull Consumer consumer,
         @Valid @NotNull Rabbit rabbit,
         @Valid @NotNull Stream stream,
         @Valid @NotNull Management management) {
+
+    /**
+     * BROKER_CONFIRM 发消息的线程池。请求线程只把发送交给它，自己不等建连、握手、发送。
+     *
+     * @param threads       线程数。正常时一次发送只是往 socket 里写一帧，几个线程就够；broker 那边卡住时，卡住的是这些线程
+     * @param queueCapacity 排队上限。满了直接回 202；排到时已经过了截止时刻的不再发
+     */
+    public record Publisher(@Min(1) int threads, @Min(1) int queueCapacity) {
+    }
 
     /**
      * 两种模式共用的消费端设置。
