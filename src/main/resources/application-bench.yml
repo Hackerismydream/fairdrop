@@ -1,4 +1,4 @@
-# 只给压测和切主演练用（bench/ 下的脚本），见 bench/REPORT.md。必须和 dev 一起用：
+# 只给压测和切主演练用（bench/ 下的脚本），见 README「压测和切主演练的结果」。必须和 dev 一起用：
 #   java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev,bench --fairdrop.bench.seed-users=100000
 # 打开后多出两样东西：启动后批量准备压测用户和 token（BenchSeeder），以及 /api/admin/bench 下建发售、提前截止的接口。
 # 数据和开发环境分开：单独的库 fairdrop_bench（bench/prepare.sh 用 root 建）、Redis db 2、名字带 .bench 的队列。

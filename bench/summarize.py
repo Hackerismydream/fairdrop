@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把 bench/results 下各次压测的 summary.json 汇总成 Markdown 表格，REPORT.md 里的表就是它打出来的。
+"""把 bench/results 下各次压测的 summary.json 汇总成 Markdown 表格（README 和压测报告里的表都从这里来）。
 
     python3 -I bench/summarize.py
 """
