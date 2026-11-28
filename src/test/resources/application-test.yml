@@ -1,0 +1,25 @@
+# mvn test 用：连 docker compose 起的同一套中间件，但用单独的库和 Redis db，不碰开发数据。
+spring:
+  datasource:
+    url: jdbc:mysql://127.0.0.1:13306/fairdrop_test?characterEncoding=UTF-8
+    username: fairdrop
+    password: fairdrop
+  sql:
+    init:
+      # 每次测试上下文启动都先删表再按 schema.sql 重建，保证测的就是仓库里这份表结构
+      mode: always
+      schema-locations: classpath:db/test-drop-tables.sql,classpath:db/schema.sql
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 26379
+      database: 1
+  rabbitmq:
+    host: 127.0.0.1
+    port: 15673
+    username: fairdrop
+    password: fairdrop
+
+fairdrop:
+  real-name:
+    pepper: test-only-pepper-for-mvn-test-0123456789
