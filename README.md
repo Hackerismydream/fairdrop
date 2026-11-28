@@ -222,11 +222,13 @@ curl -s -X POST -H "Authorization: Bearer <token>" localhost:8080/api/auth/logou
 | GET | `/api/stores` | 否 | 门店列表 |
 | GET | `/api/admin/drops` | ADMIN | 全部发售，含草稿和其他外壳 |
 
-错误响应统一用 Problem Details（`application/problem+json`），另带一个 `code` 字段给前端判断：
+错误响应统一用 Problem Details（`application/problem+json`）。业务错误、参数校验失败、401 和 403 另带一个 `code` 字段给前端判断：
 
 ```json
 {"type":"about:blank","title":"Unauthorized","status":401,"detail":"请先登录","code":"UNAUTHENTICATED"}
 ```
+
+Spring MVC 自己处理的错误没有 `code` 字段，前端按 `status` 判断。这类错误包括路径不存在（404）、请求方法不对（405）、请求体不是合法 JSON（400）等。
 
 ## 设计要点
 
