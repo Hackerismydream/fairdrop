@@ -1,0 +1,151 @@
+{
+  "label": "broker-confirm-drill-run2",
+  "startedAt": "2026-11-28T23:10:58.546595",
+  "users": 100000,
+  "concurrency": 200,
+  "dropId": 3,
+  "skuId": 5,
+  "ackMode": "BROKER_CONFIRM",
+  "main": {
+    "requests": 100000,
+    "seconds": 61.87,
+    "qps": 1616.0,
+    "http200": 100000,
+    "http202": 0,
+    "errors": 0,
+    "errorRate": 0.0,
+    "byStatus": {
+      "200:REGISTERED": 100000
+    },
+    "latencyMs": {
+      "p50": 102.9,
+      "p90": 238.0,
+      "p95": 292.0,
+      "p99": 423.2,
+      "p999": 611.8,
+      "max": 884.1,
+      "mean": 123.5
+    }
+  },
+  "cpu": {
+    "hostCores": 10,
+    "loadGenAvgCores": 0.62,
+    "appAvgCores": 2.32,
+    "hostCpuLoadAvg": 0.951,
+    "hostCpuLoadMax": 0.994
+  },
+  "retryRounds": [],
+  "closesAt": "2026-11-28T23:12:02.791",
+  "closeCalledAfterLastResponseMs": 185,
+  "afterClose": {
+    "ready": true,
+    "dbRegistrationsAtFirstPoll": 100000,
+    "dbRegistrationsFinal": 100000,
+    "redisBitcountFinal": 98719,
+    "polls": 49,
+    "dbFinalReachedRedisMsAfterClosesAt": -976,
+    "dbFinalReachedLocalMsAfterLastResponse": 217,
+    "queuesEmptyRedisMsAfterClosesAt": 789,
+    "readyRedisMsAfterClosesAt": 15176,
+    "readyLocalMsAfterLastResponse": 16388,
+    "reasonsAtFirstPoll": "还没到截止时间（按 Redis 时钟，还差 976 毫秒） | 主队列 fairdrop.registration.bench 还有 214 条已投递未确认（unacked）"
+  },
+  "reconcile": {
+    "usersToldSuccess": 100000,
+    "dbRows": 100000,
+    "toldSuccessButNotInDb": 0,
+    "inDbButNeverToldSuccess": 0,
+    "inDbButNeverAttempted": 0,
+    "dbRowsEqualsUsers": true
+  },
+  "failover": {
+    "windowKeyReplicatedAfterMs": 1000,
+    "oldMasterAtIsolation": {
+      "bitcount": 30747,
+      "firstAcceptFields": 30748,
+      "heartbeat": "1795878679707",
+      "streamLength": 0,
+      "streamGroup.pending": 0,
+      "streamGroup.last-delivered-id": "0-0",
+      "streamGroup.entries-read": null,
+      "streamGroup.lag": 0,
+      "repl.role": "master",
+      "repl.master_repl_offset": "44942381"
+    },
+    "newMasterAfterPromotion": {
+      "bitcount": 29466,
+      "firstAcceptFields": 29467,
+      "heartbeat": "1795878678778",
+      "streamLength": 0,
+      "streamGroup.pending": 0,
+      "streamGroup.last-delivered-id": "0-0",
+      "streamGroup.entries-read": null,
+      "streamGroup.lag": 0,
+      "repl.role": "master",
+      "repl.master_repl_offset": "44406272"
+    },
+    "failoverAtSecond": 20,
+    "isolatedAtMsSinceMainStart": 20059,
+    "progressAtFailover": {
+      "completedBefore": 30714,
+      "ok200Before": 30714,
+      "completedAfter": 30747
+    },
+    "steps": [
+      {
+        "step": "禁用 redis-app（应用连不上主节点）",
+        "startMsSinceMainStart": 20003.6,
+        "tookMs": 52.8,
+        "result": "HTTP 200"
+      },
+      {
+        "step": "禁用 redis-replication（复制链路断开）",
+        "startMsSinceMainStart": 20059.6,
+        "tookMs": 8.1,
+        "result": "HTTP 200"
+      },
+      {
+        "step": "直连旧主拍快照",
+        "startMsSinceMainStart": 20068.4,
+        "tookMs": 22.7,
+        "result": "ok"
+      },
+      {
+        "step": "docker kill fairdrop-redis-master-1",
+        "startMsSinceMainStart": 20091.6,
+        "tookMs": 225.9,
+        "result": "fairdrop-redis-master-1"
+      },
+      {
+        "step": "从节点 REPLICAOF NO ONE",
+        "startMsSinceMainStart": 20318.0,
+        "tookMs": 3.6,
+        "result": "OK"
+      },
+      {
+        "step": "新主拍快照",
+        "startMsSinceMainStart": 20322.0,
+        "tookMs": 6.0,
+        "result": "ok"
+      },
+      {
+        "step": "redis-app 改指向 redis-replica:6379 并启用",
+        "startMsSinceMainStart": 20328.3,
+        "tookMs": 1.7,
+        "result": "HTTP 200"
+      }
+    ],
+    "lostOnFailover": {
+      "bitsOnOldMasterNotOnNewMaster": 1281,
+      "firstAcceptFieldsLost": 1281,
+      "heartbeatGapMs": 929
+    },
+    "replicationLagBeforeFailoverMs": {
+      "samples": 337,
+      "p50": 1028,
+      "p99": 1063,
+      "max": 1064
+    }
+  },
+  "finishedAt": "2026-11-28T23:12:18.568931"
+}

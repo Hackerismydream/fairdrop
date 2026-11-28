@@ -1,0 +1,83 @@
+{
+  "windowKeyReplicatedAfterMs": 1016,
+  "oldMasterAtIsolation": {
+    "bitcount": 36632,
+    "firstAcceptFields": 36633,
+    "heartbeat": "1795878515291",
+    "streamLength": 331,
+    "streamGroup.pending": 218,
+    "streamGroup.last-delivered-id": "1795878515354-1",
+    "streamGroup.entries-read": 56519,
+    "streamGroup.lag": 113,
+    "repl.role": "master",
+    "repl.master_repl_offset": "67535361"
+  },
+  "newMasterAfterPromotion": {
+    "bitcount": 34631,
+    "firstAcceptFields": 34632,
+    "heartbeat": "1795878514308",
+    "streamLength": 172,
+    "streamGroup.pending": 96,
+    "streamGroup.last-delivered-id": "1795878514383-2",
+    "streamGroup.entries-read": 54555,
+    "streamGroup.lag": 76,
+    "repl.role": "master",
+    "repl.master_repl_offset": "66140460"
+  },
+  "failoverAtSecond": 20,
+  "isolatedAtMsSinceMainStart": 20027,
+  "progressAtFailover": {
+    "completedBefore": 36618,
+    "ok200Before": 36618,
+    "completedAfter": 36632
+  },
+  "steps": [
+    {
+      "step": "禁用 redis-app（应用连不上主节点）",
+      "startMsSinceMainStart": 20009.8,
+      "tookMs": 16.7,
+      "result": "HTTP 200"
+    },
+    {
+      "step": "禁用 redis-replication（复制链路断开）",
+      "startMsSinceMainStart": 20027.5,
+      "tookMs": 3.2,
+      "result": "HTTP 200"
+    },
+    {
+      "step": "直连旧主拍快照",
+      "startMsSinceMainStart": 20031.7,
+      "tookMs": 9.9,
+      "result": "ok"
+    },
+    {
+      "step": "docker kill fairdrop-redis-master-1",
+      "startMsSinceMainStart": 20042.0,
+      "tookMs": 194.0,
+      "result": "fairdrop-redis-master-1"
+    },
+    {
+      "step": "从节点 REPLICAOF NO ONE",
+      "startMsSinceMainStart": 20236.6,
+      "tookMs": 2.0,
+      "result": "OK"
+    },
+    {
+      "step": "新主拍快照",
+      "startMsSinceMainStart": 20239.1,
+      "tookMs": 3.8,
+      "result": "ok"
+    },
+    {
+      "step": "redis-app 改指向 redis-replica:6379 并启用",
+      "startMsSinceMainStart": 20243.4,
+      "tookMs": 1.5,
+      "result": "HTTP 200"
+    }
+  ],
+  "lostOnFailover": {
+    "bitsOnOldMasterNotOnNewMaster": 2001,
+    "firstAcceptFieldsLost": 2001,
+    "heartbeatGapMs": 983
+  }
+}
