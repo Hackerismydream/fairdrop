@@ -52,7 +52,7 @@ class RegistrationWriterIntegrationTest extends IntegrationTestBase {
         bad.setSkuId(null); // sku_id NOT NULL：整批 INSERT 会失败
 
         RegistrationWriter.Outcome outcome = writer.write(List.of(
-                Registration.of(dropId, 1, 10, now), bad, Registration.of(dropId, 3, 10, now)));
+                Registration.of(dropId, 1, 10, now), bad, Registration.of(dropId, 3, 10, now)), () -> true);
 
         assertThat(outcome.failed().stream().boxed().toList()).containsExactly(1);
         assertThat(outcome.lastError()).contains("sku_id");

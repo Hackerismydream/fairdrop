@@ -22,7 +22,10 @@ import org.springframework.stereotype.Component;
  *
  * <ul>
  *   <li>解析不了、字段不合法的消息单独 nack(requeue=false) 进死信，不连累同一批的其他消息；</li>
- *   <li>写库失败的（重试和逐条之后仍失败）nack 进死信；</li>
+ *   <li>写库时的数据类错误（坏行）nack 进死信；</li>
+ *   <li>库整体写不进去（连不上、只读、超时……）时不进死信：{@link RegistrationWriter} 在这个线程上退避重试，
+ *       这批消息一直是 unacked，库恢复后写进去再 ack。通道断了（容器在停、broker 断开）就放弃，什么都不确认，
+ *       broker 会把这批重新投递；</li>
  *   <li>重复登记（撞唯一索引）算成功，照常 ack。</li>
  * </ul>
  * 容器是 MANUAL 确认模式：这里抛出的异常容器不会替我们 nack，所以所有路径都要自己 ack 或 nack。
@@ -66,7 +69,13 @@ public class RegistrationBatchListener implements ChannelAwareBatchMessageListen
             if (rows.isEmpty()) {
                 return;
             }
-            RegistrationWriter.Outcome outcome = writer.write(rows);
+            RegistrationWriter.Outcome outcome;
+            try {
+                outcome = writer.write(rows, channel::isOpen);
+            } catch (RegistrationWriter.Abandoned e) {
+                log.warn("登记写库还没成功、通道已经断开：这批 {} 条不确认，等 broker 重新投递", rows.size());
+                return;
+            }
             long lastSucceeded = -1;
             for (int i = 0; i < parsed.size(); i++) {
                 long tag = tag(parsed.get(i));
@@ -93,6 +102,7 @@ public class RegistrationBatchListener implements ChannelAwareBatchMessageListen
             // 通道坏了，ack/nack 都发不出去；这批没确认的消息在通道关闭后会被重新投递
             log.warn("登记消息确认失败，通道异常：{}", e.toString());
         } catch (RuntimeException e) {
+            // 写库的错误到不了这里（RegistrationWriter 全部接住了），这里只剩代码本身的问题
             log.error("登记批量消费出现意外错误，这批未确认的消息进死信", e);
             for (Message m : messages) {
                 if (!settled.contains(tag(m))) {

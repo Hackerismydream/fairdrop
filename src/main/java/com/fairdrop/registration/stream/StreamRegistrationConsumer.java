@@ -34,7 +34,9 @@ import org.springframework.stereotype.Component;
  *       Spring Data Redis 每次阻塞读都要新建一条专用连接。</li>
  *   <li>别的消费者（比如挂掉的实例）领走超过 claim-idle 还没确认的消息，用 XCLAIM 转给自己处理；
  *       投递超过 max-deliveries 次的直接进死信 Stream。</li>
- *   <li>写库失败的（重试和逐条之后仍失败）写进死信 Stream，再从主 Stream 确认掉。</li>
+ *   <li>写库时的数据类错误（坏行）写进死信 Stream，再从主 Stream 确认掉。库整体写不进去时不进死信：
+ *       {@link RegistrationWriter} 在这个线程上退避重试，这批一直是 pending，库恢复后写进去再确认；
+ *       消费者停止时放弃，这批留在 pending 里，之后被认领重试。</li>
  *   <li>确认之后 XDEL，Stream 不会无限变长（Redis 是 noeviction，满了写不进去）。只删已经投递过的条目，
  *       不影响 XINFO GROUPS 里 lag 的计算。</li>
  * </ul>
@@ -171,7 +173,15 @@ public class StreamRegistrationConsumer implements SmartLifecycle {
                 done.add(record.getId());
             }
         }
-        RegistrationWriter.Outcome outcome = writer.write(rows);
+        RegistrationWriter.Outcome outcome;
+        try {
+            outcome = writer.write(rows, () -> running);
+        } catch (RegistrationWriter.Abandoned e) {
+            log.warn("消费者在停止，登记写库还没成功：这批 {} 条留在 pending 里，之后认领重试", rows.size());
+            // 格式不对、已经写进死信的那几条照样确认掉
+            acknowledgeAndDelete(done);
+            return;
+        }
         for (int i = 0; i < parsed.size(); i++) {
             if (outcome.failed().get(i)) {
                 deadLetter(parsed.get(i), outcome.lastError());

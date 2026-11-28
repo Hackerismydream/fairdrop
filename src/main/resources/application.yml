@@ -91,8 +91,9 @@ fairdrop:
       batch-max-wait: 1s
       receive-timeout: 100ms
       concurrency: 1
-      db-max-attempts: 3
+      # 库整体写不进去（连不上、只读、超时……）时退避重试，200ms 起翻倍、最多 5 秒一次，直到写进去；不进死信
       db-retry-backoff: 200ms
+      db-retry-max-backoff: 5s
     rabbit:
       exchange: fairdrop.registration
       queue: fairdrop.registration

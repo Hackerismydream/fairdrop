@@ -48,8 +48,9 @@ public record RegistrationProperties(
      * @param batchMaxWait   凑一批最多等多久，到点不满一批也先写库
      * @param receiveTimeout RabbitMQ 消费者等下一条消息的时间，超过就把手上的先作为一批
      * @param concurrency    RabbitMQ 消费者个数
-     * @param dbMaxAttempts  整批写库失败时最多试几次，之后逐条写，逐条也失败的进死信
-     * @param dbRetryBackoff 整批重试的首次退避，之后翻倍
+     * @param dbRetryBackoff    写库失败（库整体写不进去）后第一次重试前等多久，之后每次翻倍。
+     *                          这类失败一直重试到写进去为止，不进死信，见 {@link RegistrationWriter}
+     * @param dbRetryMaxBackoff 上面那个间隔最多翻到多大
      */
     public record Consumer(
             boolean enabled,
@@ -57,8 +58,8 @@ public record RegistrationProperties(
             @NotNull Duration batchMaxWait,
             @NotNull Duration receiveTimeout,
             @Min(1) int concurrency,
-            @Min(1) int dbMaxAttempts,
-            @NotNull Duration dbRetryBackoff) {
+            @NotNull Duration dbRetryBackoff,
+            @NotNull Duration dbRetryMaxBackoff) {
     }
 
     /** BROKER_CONFIRM 用的交换机和队列。主队列的死信转到 deadLetterExchange，再路由到 deadLetterQueue。 */

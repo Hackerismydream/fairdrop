@@ -14,12 +14,13 @@ import org.springframework.stereotype.Component;
 /**
  * 每个测试上下文启动时，把登记相关的中间件状态清干净，和「先删表再建表」配套：
  * <ul>
- *   <li>上一轮中途退出时可能留下了 RabbitMQ 内存告警（见 {@link RabbitBroker}），先解除；</li>
+ *   <li>上一轮中途退出时可能留下了故障注入：MySQL 全局只读、RabbitMQ 内存告警（见 {@link MysqlAdmin}、
+ *       {@link RabbitBroker}），先恢复；</li>
  *   <li>表重建后发售 id 从 1 重新开始，Redis 里上一轮留下的 reg:{1}:window 会冒充新发售的登记窗口，所以删掉 reg:*；</li>
  *   <li>上一轮中途退出时队列里可能还有消息，会被写进新建的空表，所以清空测试用的主队列和死信队列。</li>
  * </ul>
  * 在 Bean 初始化阶段执行，早于消费者启动（SmartLifecycle）和登记窗口预热（ApplicationRunner）。
- * 只动测试的 Redis db 1 和名字带 .test 的队列，不碰开发数据；解除告警是 broker 级别的，但只是恢复成正常状态。
+ * 只动测试的 Redis db 1 和名字带 .test 的队列，不碰开发数据；恢复故障注入是实例级别的，但只是恢复成正常状态。
  *
  * <p>这是 src/test 下的普通 @Component，会被组件扫描进所有带 test profile 的测试上下文。
  */
@@ -43,6 +44,7 @@ public class RegistrationStateReset {
         if (!properties.rabbit().queue().endsWith(".test")) {
             throw new IllegalStateException("测试上下文用的不是测试队列，拒绝清空: " + properties.rabbit().queue());
         }
+        MysqlAdmin.setReadOnly(false);
         RabbitBroker.clearMemoryAlarm();
         List<String> keys = new ArrayList<>();
         try (Cursor<String> cursor = redis.scan(ScanOptions.scanOptions().match("reg:*").count(1000).build())) {
