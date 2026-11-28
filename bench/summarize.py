@@ -106,6 +106,41 @@ def drill_table(names):
               f"{r['dbRows']} | **{r['toldSuccessButNotInDb']}** | {a['readyRedisMsAfterClosesAt']} ms |")
 
 
+def build_commit(name):
+    """drill.sh 写的 build.txt：这次演练用的提交（前 7 位），src/main 有未提交的改动时标出来。"""
+    p = RESULTS / name / "build.txt"
+    if not p.exists():
+        return "—"
+    lines = p.read_text().splitlines()
+    commit = lines[0].split()[1][:7]
+    dirty = lines[1].split("：")[1].split()[0]
+    return commit if dirty == "0" else f"{commit}（src/main 有 {dirty} 个未提交的文件）"
+
+
+def short_status(by_status):
+    return "、".join(f"{k} {v}" for k, v in sorted(by_status.items(), key=lambda kv: -kv[1]))
+
+
+def sku_switch_table(names):
+    """--sku-switch 的演练：切主后丢了去重位的人马上换一个款式提交。"""
+    print("| 结果目录 | 代码 | 新主上少的去重位 | 换款式的人 | 换款式那一轮的响应 | 主轮响应 | 主轮 QPS：隔离前 / 隔离后 | "
+          "隔离后 P99 | 所有人都拿到 200（距主轮开始） | 告诉了成功 | 库里行数 | **回了 200、款式和库里不一样** |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|")
+    for n in names:
+        d = load(n)
+        if not d or "skuSwitch" not in d["failover"]:
+            continue
+        f, r, s = d["failover"], d["reconcile"], d["failover"]["skuSwitch"]
+        wp = RESULTS / n / "windows.json"
+        w = json.loads(wp.read_text()) if wp.exists() else None
+        qps = f"{w['beforeIsolation']['qps']} / {w['afterIsolation']['qps']}" if w else "—"
+        p99 = f"{w['afterIsolation']['latencyMs']['p99']} ms" if w else "—"
+        all_ok = f"{w['allToldSuccessAtMs'] / 1000:.1f} 秒" if w else "—"
+        print(f"| {n} | {build_commit(n)} | {f['lostOnFailover']['bitsOnOldMasterNotOnNewMaster']} | "
+              f"{s['lostBitUsers']} | {short_status(s['byStatus'])} | {short_status(d['main']['byStatus'])} | "
+              f"{qps} | {p99} | {all_ok} | {r['usersToldSuccess']} | {r['dbRows']} | **{r['toldSkuDiffersFromDb']}** |")
+
+
 def main():
     loads = ["broker-confirm-c200", "broker-confirm-c500", "redis-stream-c200", "redis-stream-c500"]
     extra = sorted(p.name for p in RESULTS.iterdir() if p.is_dir() and p.name.endswith(("-c50",)))
@@ -119,6 +154,8 @@ def main():
                     if p.is_dir() and "-drill-" in p.name and not p.name.endswith("-warmup"))
     print("\n### 切主演练\n")
     drill_table(drills)
+    print("\n### 切主演练：丢位后换款式\n")
+    sku_switch_table(drills)
     print("\n### 预热和冒烟（不计入结果）\n")
     load_table(sorted(p.name for p in RESULTS.iterdir() if p.is_dir() and p.name.endswith(("-warmup", "-smoke"))))
 

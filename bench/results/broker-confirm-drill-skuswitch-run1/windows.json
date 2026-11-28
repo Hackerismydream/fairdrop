@@ -1,0 +1,34 @@
+{
+  "isolatedAtMsSinceMainStart": 20026,
+  "beforeIsolation": {
+    "fromMs": 0,
+    "toMs": 20026,
+    "requests": 27003,
+    "seconds": 20.03,
+    "qps": 1348,
+    "latencyMs": {
+      "p50": 118.6,
+      "p99": 512.9
+    },
+    "byStatus": {
+      "200:REGISTERED": 27003
+    }
+  },
+  "afterIsolation": {
+    "fromMs": 20026,
+    "toMs": 89254.4,
+    "requests": 72997,
+    "seconds": 69.23,
+    "qps": 1054,
+    "latencyMs": {
+      "p50": 160.3,
+      "p99": 657.5
+    },
+    "byStatus": {
+      "202:PROCESSING": 72989,
+      "200:REGISTERED": 8
+    }
+  },
+  "usersToldSuccess": 100000,
+  "allToldSuccessAtMs": 153742.5
+}
