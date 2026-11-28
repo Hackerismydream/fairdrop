@@ -126,6 +126,10 @@ def sku_switch_table(names):
     print("| 结果目录 | 代码 | 新主上少的去重位 | 换款式的人 | 换款式那一轮的响应 | 主轮响应 | 主轮 QPS：隔离前 / 隔离后 | "
           "隔离后 P99 | 所有人都拿到 200（距主轮开始） | 告诉了成功 | 库里行数 | **回了 200、款式和库里不一样** |")
     print("|---|---|---|---|---|---|---|---|---|---|---|---|")
+    # 修复前、修复的第一版、修复后，最后是对照组
+    order = {"before": 0, "run": 1, "after": 2}
+    names = sorted(names, key=lambda n: (n.startswith("redis-stream"),
+                                         next((v for k, v in order.items() if f"skuswitch-{k}" in n), 9), n))
     for n in names:
         d = load(n)
         if not d or "skuSwitch" not in d["failover"]:
@@ -156,6 +160,14 @@ def main():
     drill_table(drills)
     print("\n### 切主演练：丢位后换款式\n")
     sku_switch_table(drills)
+    # 不切主时修复前后背靠背的 A/B，按跑的顺序：第一对先修复前，第二对先修复后
+    ab = [n for n in ["broker-confirm-ab-before-c200", "broker-confirm-ab-after-c200",
+                      "broker-confirm-ab2-after-c200", "broker-confirm-ab2-before-c200"] if load(n)]
+    if ab:
+        print("\n### 不切主：修复前后背靠背（代码看各目录的 build.txt）\n")
+        load_table(ab)
+        print()
+        cpu_table(ab)
     print("\n### 预热和冒烟（不计入结果）\n")
     load_table(sorted(p.name for p in RESULTS.iterdir() if p.is_dir() and p.name.endswith(("-warmup", "-smoke"))))
 

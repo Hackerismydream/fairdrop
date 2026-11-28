@@ -1,0 +1,90 @@
+{
+  "label": "broker-confirm-ab2-before-c200",
+  "startedAt": "2026-11-29T02:47:33.317727",
+  "users": 100000,
+  "concurrency": 200,
+  "dropId": 4,
+  "skuId": 7,
+  "ackMode": "BROKER_CONFIRM",
+  "main": {
+    "requests": 100000,
+    "seconds": 278.23,
+    "qps": 359.0,
+    "http200": 99996,
+    "http202": 2,
+    "errors": 2,
+    "errorRate": 2.0E-5,
+    "byStatus": {
+      "200:REGISTERED": 99996,
+      "EXCEPTION:HttpTimeoutException": 2,
+      "202:PROCESSING": 2
+    },
+    "latencyMs": {
+      "p50": 402.2,
+      "p90": 1138.7,
+      "p95": 1503.1,
+      "p99": 2603.6,
+      "p999": 4644.9,
+      "max": 30142.3,
+      "mean": 555.6
+    }
+  },
+  "cpu": {
+    "hostCores": 10,
+    "loadGenAvgCores": 0.18,
+    "appAvgCores": 0.67,
+    "hostCpuLoadAvg": 0.995,
+    "hostCpuLoadMax": 1.0
+  },
+  "retryRounds": [
+    {
+      "requests": 4,
+      "seconds": 0.22,
+      "qps": 19.0,
+      "http200": 4,
+      "http202": 0,
+      "errors": 0,
+      "errorRate": 0.0,
+      "byStatus": {
+        "200:ALREADY_REGISTERED": 4
+      },
+      "latencyMs": {
+        "p50": 211.4,
+        "p90": 212.0,
+        "p95": 212.0,
+        "p99": 212.0,
+        "p999": 212.0,
+        "max": 212.0,
+        "mean": 211.6
+      },
+      "round": 1
+    }
+  ],
+  "closesAt": "2026-11-29T02:52:16.998",
+  "closeCalledAfterLastResponseMs": 337,
+  "afterClose": {
+    "ready": true,
+    "dbRegistrationsAtFirstPoll": 100000,
+    "dbRegistrationsFinal": 100000,
+    "redisBitcountFinal": 100000,
+    "polls": 50,
+    "dbFinalReachedRedisMsAfterClosesAt": -792,
+    "dbFinalReachedLocalMsAfterLastResponse": 494,
+    "queuesEmptyRedisMsAfterClosesAt": -792,
+    "readyRedisMsAfterClosesAt": 15144,
+    "readyLocalMsAfterLastResponse": 16383,
+    "reasonsAtFirstPoll": "还没到截止时间（按 Redis 时钟，还差 792 毫秒）"
+  },
+  "reconcile": {
+    "usersToldSuccess": 100000,
+    "dbRows": 100000,
+    "toldSuccessButNotInDb": 0,
+    "inDbButNeverToldSuccess": 0,
+    "inDbButNeverAttempted": 0,
+    "dbRowsEqualsUsers": true,
+    "toldSkuDiffersFromDb": 0,
+    "toldSkuDiffersFromDbResponses": 0,
+    "toldSkuDiffersFromDbInSwitchPass": 0
+  },
+  "finishedAt": "2026-11-29T02:52:33.387008"
+}
