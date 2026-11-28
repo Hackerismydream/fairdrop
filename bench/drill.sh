@@ -29,9 +29,11 @@ toxi_reset
 "$BENCH_DIR/prepare.sh"
 "$BENCH_DIR/app.sh" start "$mode" 100000
 cleanup() {
+  local rc=$?
   "$BENCH_DIR/app.sh" stop || true
   toxi_reset || true
   "$BENCH_DIR/restore-redis.sh" || true
+  exit $rc
 }
 trap cleanup EXIT
 
@@ -43,7 +45,7 @@ for _ in $(seq 1 30); do
   [[ "$m" == "$r" ]] && break
   sleep 1
 done
-log "db $REDIS_DB 的 key 数：主 $m，从 $r"
+log "db $REDIS_DB 的 key 数：主 ${m}，从 $r"
 [[ "$m" == "$r" ]] || { log "从节点没跟上，放弃"; exit 1; }
 sample_token="$(sed -n 2p "$OUT_DIR/tokens.csv" | cut -d, -f2)"
 [[ "$(redis_replica EXISTS "login:token:$sample_token")" == "1" ]] || { log "从节点上没有 token"; exit 1; }

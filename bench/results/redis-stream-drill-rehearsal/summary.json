@@ -1,0 +1,155 @@
+{
+  "label": "redis-stream-drill-rehearsal",
+  "startedAt": "2026-11-28T22:59:58.587859",
+  "users": 20000,
+  "concurrency": 200,
+  "dropId": 3,
+  "skuId": 5,
+  "ackMode": "REDIS_STREAM",
+  "main": {
+    "requests": 20000,
+    "seconds": 12.13,
+    "qps": 1649.0,
+    "http200": 20000,
+    "http202": 0,
+    "errors": 0,
+    "errorRate": 0.0,
+    "byStatus": {
+      "200:REGISTERED": 20000
+    },
+    "latencyMs": {
+      "p50": 91.0,
+      "p90": 238.7,
+      "p95": 309.0,
+      "p99": 485.4,
+      "p999": 631.0,
+      "max": 753.6,
+      "mean": 119.5
+    }
+  },
+  "cpu": {
+    "hostCores": 10,
+    "loadGenAvgCores": 1.02,
+    "appAvgCores": 2.23,
+    "hostCpuLoadAvg": 0.897,
+    "hostCpuLoadMax": 0.992
+  },
+  "retryRounds": [],
+  "closesAt": "2026-11-28T23:00:12.982",
+  "closeCalledAfterLastResponseMs": 95,
+  "afterClose": {
+    "ready": true,
+    "dbRegistrationsAtFirstPoll": 19688,
+    "dbRegistrationsFinal": 19688,
+    "redisBitcountFinal": 18314,
+    "polls": 74,
+    "dbFinalReachedRedisMsAfterClosesAt": -977,
+    "dbFinalReachedLocalMsAfterLastResponse": 112,
+    "queuesEmptyRedisMsAfterClosesAt": 23154,
+    "readyRedisMsAfterClosesAt": 23154,
+    "readyLocalMsAfterLastResponse": 24331,
+    "reasonsAtFirstPoll": "还没到截止时间（按 Redis 时钟，还差 977 毫秒） | Stream 还有 103 条已投递未确认（pending）"
+  },
+  "reconcile": {
+    "usersToldSuccess": 20000,
+    "dbRows": 19688,
+    "toldSuccessButNotInDb": 312,
+    "inDbButNeverToldSuccess": 0,
+    "inDbButNeverAttempted": 0,
+    "dbRowsEqualsUsers": false,
+    "lostResponseEndMsRelativeToIsolation": {
+      "min": -185,
+      "max": -8
+    }
+  },
+  "failover": {
+    "windowKeyReplicatedAfterMs": 951,
+    "oldMasterAtIsolation": {
+      "bitcount": 7543,
+      "firstAcceptFields": 7544,
+      "heartbeat": "1795878004653",
+      "streamLength": 350,
+      "streamGroup.pending": 38,
+      "streamGroup.last-delivered-id": "1795878004602-0",
+      "streamGroup.entries-read": 27231,
+      "streamGroup.lag": 312,
+      "repl.role": "master",
+      "repl.master_repl_offset": "88724945"
+    },
+    "newMasterAfterPromotion": {
+      "bitcount": 5857,
+      "firstAcceptFields": 5858,
+      "heartbeat": "1795878003659",
+      "streamLength": 381,
+      "streamGroup.pending": 103,
+      "streamGroup.last-delivered-id": "1795878003621-6",
+      "streamGroup.entries-read": 25579,
+      "streamGroup.lag": 278,
+      "repl.role": "master",
+      "repl.master_repl_offset": "87546950"
+    },
+    "failoverAtSecond": 5,
+    "isolatedAtMsSinceMainStart": 5019,
+    "progressAtFailover": {
+      "completedBefore": 7532,
+      "ok200Before": 7532,
+      "completedAfter": 7543
+    },
+    "steps": [
+      {
+        "step": "禁用 redis-app（应用连不上主节点）",
+        "startMsSinceMainStart": 5002.1,
+        "tookMs": 16.4,
+        "result": "HTTP 200"
+      },
+      {
+        "step": "禁用 redis-replication（复制链路断开）",
+        "startMsSinceMainStart": 5019.7,
+        "tookMs": 3.9,
+        "result": "HTTP 200"
+      },
+      {
+        "step": "直连旧主拍快照",
+        "startMsSinceMainStart": 5024.1,
+        "tookMs": 15.8,
+        "result": "ok"
+      },
+      {
+        "step": "docker kill fairdrop-redis-master-1",
+        "startMsSinceMainStart": 5040.4,
+        "tookMs": 232.1,
+        "result": "fairdrop-redis-master-1"
+      },
+      {
+        "step": "从节点 REPLICAOF NO ONE",
+        "startMsSinceMainStart": 5273.0,
+        "tookMs": 3.2,
+        "result": "OK"
+      },
+      {
+        "step": "新主拍快照",
+        "startMsSinceMainStart": 5276.5,
+        "tookMs": 4.8,
+        "result": "ok"
+      },
+      {
+        "step": "redis-app 改指向 redis-replica:6379 并启用",
+        "startMsSinceMainStart": 5281.8,
+        "tookMs": 1.6,
+        "result": "HTTP 200"
+      }
+    ],
+    "lostOnFailover": {
+      "bitsOnOldMasterNotOnNewMaster": 1686,
+      "firstAcceptFieldsLost": 1686,
+      "heartbeatGapMs": 994
+    },
+    "replicationLagBeforeFailoverMs": {
+      "samples": 69,
+      "p50": 1043,
+      "p99": 1072,
+      "max": 1072
+    }
+  },
+  "finishedAt": "2026-11-28T23:00:36.466532"
+}
