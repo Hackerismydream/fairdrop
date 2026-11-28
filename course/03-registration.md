@@ -91,7 +91,7 @@ broker 确认收下持久化消息 -> 200 登记成功
 
 ## 2.3 register.lua：判窗口和去重是一个原子操作
 
-`src/main/resources/lua/register.lua`（第 21–36 行）：
+`src/main/resources/lua/register.lua`（第 28–43 行）：
 
 ```lua
 -- 所有实例都以 Redis 的时钟为准，不用应用本机时钟。Redis 7 按效果复制脚本，先调 TIME 再写是允许的。
@@ -99,7 +99,7 @@ local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local nowText = string.format('%.0f', now)
 
-local window = redis.call('HMGET', KEYS[1], 'opensAtMs', 'closesAtMs')
+local window = redis.call('HMGET', KEYS[1], 'opensAtMs', 'closesAtMs', 'runId', 'verifySince')
 if not window[1] or not window[2] then
     return {-3, now}
 end
@@ -112,7 +112,7 @@ if now >= tonumber(window[2]) then
 end
 ```
 
-`src/main/resources/lua/register.lua`（第 40–50 行）：
+`src/main/resources/lua/register.lua`（第 63–73 行）：
 
 ```lua
 -- SETBIT 返回旧值：判断「登记过没有」和「记下这次登记」是同一条命令
@@ -124,7 +124,7 @@ if old == 0 then
     if broker then
         -- 这次要发消息：冷却从现在开始，冷却期内同一个人再提交不重发
         redis.call('SET', KEYS[4], '1', 'PX', ARGV[5])
-        return {1, now, tonumber(ARGV[4]), now, 1}
+        return {1, now, tonumber(ARGV[4]), now, 1, verify}
     end
 ```
 
@@ -133,6 +133,7 @@ if old == 0 then
 - **一人一签用 BitMap**：偏移量直接用用户 id（稠密的自增编号）。`SETBIT` 返回旧值，「判断」和「记录」是同一条命令，不用先查再写。这就是原版签到 BitMap 换了个用法。
 - **先判窗口再判去重**：截止后一律 409，已经登记过的人也一样。这样截止之后不会再有新消息进队列，开抽前检查才有意义。
 - **记下首次受理**：去重位只说明「受理过」，不说明受理的是哪个款式。所以同一个脚本里再记一笔「款式:受理时间」，后面重发、回显都用它（2.5 节讲为什么）。
+- **窗口里还记着「数据写在哪个 Redis 进程上」**：第 33 行一起读出来的 `runId`、`verifySince`，是切主之后的核对模式用的，2.5 节最后一小节讲。
 - **同一场发售的 key 都用 `{dropId}` 作 hash tag**：以后上 Redis Cluster，脚本里的几个 key 在同一个 slot。对照组多带一个全局的 Stream key，Cluster 下会报 CROSSSLOT，所以对照组只按单机 Redis 用。原版秒杀脚本也是这个问题。
 
 ## 2.4 broker 确认的延迟代价
@@ -149,7 +150,7 @@ if old == 0 then
 
 接口直接返回 `CompletableFuture`，确认回来时再写响应。
 
-`src/main/java/com/fairdrop/registration/RegistrationController.java`（第 41–48 行）：
+`src/main/java/com/fairdrop/registration/RegistrationController.java`（第 43–50 行）：
 
 ```java
     @PostMapping
@@ -237,22 +238,27 @@ if old == 0 then
 
 **第一步：没拿到确认，一律不说成功。** 回 202「处理中，请稍后查看」。
 
-`src/main/java/com/fairdrop/registration/RegistrationService.java`（第 153–160 行）：
+`src/main/java/com/fairdrop/registration/RegistrationService.java`（第 204–214 行）：
 
 ```java
                 .thenApply(result -> {
-                    if (result.confirmed()) {
-                        return new Outcome(RegistrationStatus.REGISTERED, dropId, skuId, acceptedAt);
+                    if (!result.confirmed()) {
+                        log.warn("登记{}未得到 broker 确认，返回 202：dropId={} userId={} 原因={}",
+                                republish ? "重发" : "", dropId, userId, result.failure());
                     }
-                    log.warn("登记{}未得到 broker 确认，返回 202：dropId={} userId={} 原因={}",
-                            republish ? "重发" : "", dropId, userId, result.failure());
-                    return new Outcome(RegistrationStatus.PROCESSING, dropId, skuId, acceptedAt);
+                    if (accepted.verify()) {
+                        return new Outcome(RegistrationStatus.PROCESSING, dropId, null, null);
+                    }
+                    return new Outcome(result.confirmed() ? RegistrationStatus.REGISTERED : RegistrationStatus.PROCESSING,
+                            dropId, skuId, acceptedAt);
                 });
 ```
 
+`accepted.verify()` 是切主之后的核对模式：确认了也只回 202，见本节「切主之后：核对模式」。
+
 **第二步：去重位已存在时，不直接回「已登记」，先查库。**
 
-`src/main/java/com/fairdrop/registration/RegistrationService.java`（第 123–140 行）：
+`src/main/java/com/fairdrop/registration/RegistrationService.java`（第 173–190 行）：
 
 ```java
     private CompletableFuture<Outcome> onAlreadyMarked(long userId, long dropId, RegistrationGate.Result accepted) {
@@ -283,7 +289,7 @@ if old == 0 then
 
 **第三步：重发要冷却。** 队列有积压时，库里没行的时间会拉长。不限的话，同一个人每点一次就多一条持久化消息，正好在最需要削峰的时候放大写入。冷却和 `confirm-timeout` 一样长，在 Lua 里用 `SET NX PX` 抢。
 
-`src/main/resources/lua/register.lua`（第 67–73 行）：
+`src/main/resources/lua/register.lua`（第 90–96 行）：
 
 ```lua
 -- 款式一样：拿到冷却才让应用重发。冷却期内说明上一条（首次或上一次重发）可能还在等确认，
@@ -292,7 +298,7 @@ local permit = 0
 if broker and redis.call('SET', KEYS[4], '1', 'NX', 'PX', ARGV[5]) then
     permit = 1
 end
-return {0, now, tonumber(firstSku), firstAt, permit}
+return {0, now, tonumber(firstSku), firstAt, permit, verify}
 ```
 
 ### 为什么重发要用首次受理的款式
@@ -335,18 +341,140 @@ return {0, now, tonumber(firstSku), firstAt, permit}
         assertThat(myRegistration(user, drop).text("status")).isEqualTo("REGISTERED");
 ```
 
+### 切主之后：核对模式
+
+首次受理记录挡住了「排队时换款式」，但它和去重位一样在 Redis 里。Redis 切主时，新主会少掉复制延迟里最近几百毫秒的写入，有些人的去重位和首次受理记录一起没了。这些人换一个款式再提交：
+
+```
+切主前：选 A 款 -> 去重位、首次受理 A -> 消息 A 确认 -> 200「登记成功 A」-> 消息 A 落库，或者还在队列里排着
+切主：  新主上没有他的去重位和首次受理记录
+切主后：选 B 款 -> 新主说「新登记」-> 消息 B 确认 -> 200「登记成功 B」
+落库：  A 在 B 前面，唯一索引留下 A
+```
+
+告诉他 B，库里是 A。我在切主演练里加了这个场景（3.3 节）：修复前，1795 个丢了去重位的人换款式提交，1795 人都拿到了 200「登记成功 B」，库里都是 A。
+
+**根因**：200 回显的款式来自 Redis 的首次受理记录，库里留下的是先落库的那条消息。平时同一个人的每条消息都带首次受理的款式，两边一定一样。切主把首次受理记录丢了，第二条消息就能带另一个款式。新主自己分不清「这个人真的是新的」和「这个人的记录丢了」。
+
+**只给新登记加一次查库不够**：A 还在队列里、没落库时，查库查不到，B 照样拿到 200。
+
+我的做法是：**发现执行脚本的 Redis 进程换了，就不再拿 Redis 回答「成功」，只认库里的行**，等切主前发出的消息都落了库，按库把 Redis 重建一遍再恢复。
+
+**第一步：发现换了进程。** 登记窗口里记着 `runId`：这场发售的数据一直写在哪个 Redis 进程上。BROKER_CONFIRM 下脚本每次读 `INFO server` 里的 `run_id` 比一下，不一样就把 `runId` 改成当前进程、`verifySince` 记成现在，进入核对模式。核对期间又切了一次主，也一样重记。
+
+`src/main/resources/lua/register.lua`（第 47–61 行）：
+
+```lua
+-- 对照组保持原版做法，不判核对模式，也不多调一次 INFO
+local verify = 0
+if broker then
+    local me = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
+    if not window[3] then
+        -- 这一版之前预热的窗口没有记进程身份：认下当前这个
+        redis.call('HSET', KEYS[1], 'runId', me)
+    elseif window[3] ~= me then
+        redis.call('HSET', KEYS[1], 'runId', me, 'verifySince', nowText)
+        verify = 2
+    end
+    if verify == 0 and window[4] then
+        verify = 1
+    end
+end
+```
+
+- `run_id` 是 Redis 进程启动时随机生成的，从节点升主不会变成旧主的那个，重启也会变；
+- 预热窗口（`warm_window.lua`）只在窗口第一次建出来时写 `runId`，之后的预热不碰它，也不碰 `verifySince`。否则切主之后应用一重启、一预热，就把新主当成了一直写数据的那个；
+- 窗口不在、库里却已经有这场发售的登记，说明这个 Redis 丢过这场发售的数据，预热直接从核对模式开始。
+
+**第二步：核对模式下只认库里的行。**
+
+`src/main/java/com/fairdrop/registration/RegistrationService.java`（第 149–171 行）：
+
+```java
+    private CompletableFuture<Outcome> whileVerifying(long userId, long dropId, long skuId,
+                                                      RegistrationGate.Result accepted) {
+        if (accepted.verdict() == RegistrationGate.Verdict.NEW) {
+            return publishAndAwait(userId, dropId, accepted, false);
+        }
+        Registration existing = registrationMapper.findOne(dropId, userId);
+        if (existing != null) {
+            if (existing.getSkuId() != skuId) {
+                throw skuLocked(existing.getSkuId());
+            }
+            return CompletableFuture.completedFuture(new Outcome(RegistrationStatus.ALREADY_REGISTERED, dropId,
+                    existing.getSkuId(), existing.getAcceptedAt()));
+        }
+        return switch (accepted.verdict()) {
+            // Redis 记的首次款式可能是切主之后才记的，排在队列前面的那条才是最终的，不点名
+            case SKU_LOCKED -> throw BizException.conflict("REGISTRATION_SKU_LOCKED",
+                    "你在这场发售已经提交过登记，登记后不能更换款式；最终款式以「我的登记」为准");
+            case EXISTS -> accepted.publishPermit()
+                    ? publishAndAwait(userId, dropId, accepted, true)
+                    : unconfirmed(dropId);
+            default -> throw new IllegalStateException("核对模式不会有这个受理结果: " + accepted.verdict());
+        };
+    }
+```
+
+- **新登记**：照常发消息，确认了也只回 202，不带款式，让用户看「我的登记」。不查库：真新的和丢了位的都只回 202，查库只能让丢了位的那一小部分人第一次就拿到准确的 409，却要让核对期间每个新来的人多查一次库。第一版是查的，演练里切主之后的吞吐掉得很明显，所以去掉了（3.3 节）；
+- **去重位已经在**：先查库。有行就按行回答：款式一样 200「已登记」，不一样 409、提示里是库里的款式。没有行时，换了款式 409、不点名，因为 Redis 里记的首次款式可能是切主之后才记的；款式一样照常重发，确认了也只回 202；
+- 为什么能只认库里的行：库里一行写进去就不会再变（`ON DUPLICATE KEY UPDATE user_id = user_id`，2.6 节），它就是最终款式。
+
+**第三步：什么时候退出。** `RegistrationVerifyRecovery` 每 5 秒检查一次，三条都满足才退出：
+
+1. 窗口记的就是当前进程：`verifySince` 是从这个进程接手时记的；
+2. 从 `verifySince` 起过了 `settle-after-close`（15 秒）：切主前受理的消息，到这时要么已经确认进了队列，要么已经超时回了 202，再加上管理 API 统计的采样延迟。和截止后的静置期是一个道理（2.8 节）；
+3. 主队列和死信队列都排空了：切主前进了队列的消息都已经落库。
+
+满足了就按库把每个人的去重位和首次受理记录重建一遍（覆盖），再由 `verify_leave.lua` 核对一次：`verifySince`、当前进程、窗口记的进程都和开始检查时一样，才删掉 `verifySince`。检查期间又切了主，这次就不退出。
+
+为什么要等这三条：退出之后又按 Redis 的首次受理记录回答成功。切主前的消息还没落库时退出，新主上那个人的记录可能还是切主之后才记的 B，按它回 200 就和最后落库的 A 对不上。
+
+**测试怎么证明**：`RegistrationFailoverSkuIntegrationTest` 的 3 个测试不真的切主，直接删掉新主上会少掉的东西（这个人的去重位、首次受理记录、重发冷却），再把窗口的 `runId` 改成另一个。第一个测试先停掉消费者，让 A 还在队列里排着，正好是「只查库」堵不住的那种情况。这 3 个测试只用修复前就有的接口，换回修复前的 `src/main` 跑，3 个都失败，第一个的失败信息是：
+
+```
+[回了 200 200 {"status":"REGISTERED","message":"登记成功","dropId":1,"skuId":2,...}，库里却是款式 1]
+```
+
+`RegistrationVerifyModeIntegrationTest` 的 3 个测试管退出：没排空不退出，排空后按库重建、退出；窗口不在、库里有登记时从核对模式开始；退出脚本在换了进程、`verifySince` 变了的时候都不退出。
+
+**代价**：
+
+- **不切主时**：一次登记还是一次 `EVALSHA`，没有多的往返；多的是脚本里调一次 `INFO server`、窗口多读两个字段。端到端我把修复前后的 jar 在同一台机器上背靠背各跑了两次（10 万人、并发 200，第二对顺序反过来）：第一对修复前 1267、修复后 1028 QPS，第二对修复后 1147、修复前 359 QPS。两对方向相反，宿主机 CPU 一直是满的，几分钟之间的波动比两版代码的差别大得多，所以**端到端测不出差别**，也给不出上限。每个请求花的应用 CPU 时间差不多：修复前 1.46、1.86ms，修复后 1.54、1.49ms。Redis 这边我用 `redis-benchmark` 单独测过脚本本身（不是端到端）：只有一条 `SETBIT` 的脚本每秒 6.7 万–9.4 万次，先调一次 `INFO server` 的每秒 4.2 万–4.8 万次，倒过来粗算每次多 6.5–10.3 微秒；按每秒 1500 次登记算，是 Redis 主线程每秒多忙 10–15 毫秒；
+- **切主之后到退出**：新登记一律 202，要再提交一次才拿到 200「已登记」。演练里核对模式一直持续到这一轮洪峰结束（队列在洪峰里排不空）。修复后三次，主轮里拿到 202 的分别是 81182、81045、91650 人，补登一轮后全部变成 200「已登记」；修复前主轮一结束所有人都拿到了 200，修复后最后一个人要到主轮结束后 85.5、133.1、129.3 秒；
+- **Redis 正常重启也会进核对模式**：`run_id` 也会变。判严了，不会判松。
+
+**放弃的做法**：
+
+| 做法 | 为什么不用 |
+|---|---|
+| 新登记也先查库 | A 还在队列里没落库时查不到，B 照样 200 |
+| 回答之前等到这个人的行落库（轮询库） | 每个请求都要等一个消费批次（最多 1 秒）再多查几次库，闭环下吞吐跟着掉；「202 + 我的登记」本来就有 |
+| 同步写库 | 就是 2.1 节否掉的方案，没有削峰 |
+| 每次写完 Redis 之后 `WAIT` 从节点 | 每个请求多一个复制来回（演练里就是 1 秒）；`WAIT` 只说明从节点收到了，不保证切主不丢；脚本里也不能调 `WAIT` |
+| 库里改成「后到的覆盖」或「最早受理的赢」 | 改了「款式在首次受理时就定了」的规则；同一个人两次都拿到 200、款式还不一样，总有一次是错的；按受理时间比还要信各实例、各 Redis 的时钟 |
+| RabbitMQ 消息去重插件 | 不是官方自带的；也解决不了「回了 200 B、库里是 A」，只是把 B 挡在队列外 |
+| 消费端发现「同一个人两个款式」再处理 | 只能事后发现，用户已经拿到了错误的 200 |
+| 应用自己盯着切主（Sentinel 事件、定时比 `run_id`） | 和 `SETBIT` 不在一个原子操作里，事件到之前、两次比较之间的请求照样错。放在脚本里，判断和受理是同一次执行 |
+| 用 `master_replid` 代替 `run_id` | 重启时也会变，没有好处；`run_id` 在 `INFO server` 里，取起来一样 |
+| 退出时用「哨兵消息」确认切主前的消息都落库了 | 要多发一种消息、消费端多认一种消息；用静置期加「队列排空」，和开抽前检查是同一套判断，不用新东西 |
+
 ### 还没堵上的两个口子
 
 这两条我在 README 的「已知的不足」里也写了，面试被问到要照实说：
 
 1. **截止前最后一个冷却期内拿到 202 的人，重试不了。** 冷却过了也已经截止了。他的去重位在、库里没有，`/me` 一直是 PROCESSING。开抽前检查里的「BITCOUNT 减库里行数」能看出这类人有多少，现在只展示、不告警。
-2. **切主丢了去重位之后换款式，会拿到 200。** 新登记这条路不查库。切主丢了这个人的去重位和首次受理记录、库里已经有 A 款时，他提交 B 款会被当成新登记，确认后回「登记成功 B」，库里还是 A。切主演练里新主上每次都会少掉上千个去重位，但演练里每人只登记一次，没覆盖这种情况。这个问题还没修。
+2. **核对模式靠几个前提，不满足时还是会错。** 「切主丢了去重位之后换款式拿到 200」已经修了（上一小节），但修法默认了下面几件事：
+   - **切主前的消息先于切主后的消息落库**。现在是单队列、消费者并发 1，按进队顺序落库。改成多个消费者，或者消息被退回队列重投打乱了顺序，B 就可能先落库，切主前那句「登记成功 A」就错了；
+   - **窗口在切主前已经复制到从节点**。开放前预热就是这样。窗口要是第一次有人登记时才懒加载的，又在复制延迟内切了主，新主上没有窗口、库里也还没有行，预热会把它当成一场全新的发售；
+   - **旧主不会回来**。旧主没死、应用又连回了它（脑裂），脚本看到的就是它自己的 `run_id`，不会进核对模式；
+   - 2.7 节说的「已经写进 socket 的帧在超时之后才到 broker」，在这里也是一样：用户拿到的是 202，但那条消息可能比退出时间还晚落库。
 
 ## 2.6 消费端：提交之后才 ack
 
 消费端每批最多 500 条，凑一批最多等 1 秒，整批一条多行 INSERT。
 
-`src/main/java/com/fairdrop/registration/RegistrationMapper.java`（第 28–35 行）：
+`src/main/java/com/fairdrop/registration/RegistrationMapper.java`（第 29–36 行）：
 
 ```java
     @Insert({"<script>",
@@ -405,7 +533,7 @@ return {0, now, tonumber(firstSku), firstAt, permit}
 
 确认截止时刻用的是本机单调时钟（`System.nanoTime()`），不拿 Redis 时间和本机时间相减，免得两边的时钟偏差变成超时。
 
-`src/main/java/com/fairdrop/registration/RegistrationService.java`（第 150 行）：
+`src/main/java/com/fairdrop/registration/RegistrationService.java`（第 201 行）：
 
 ```java
         long deadlineNanos = accepted.answeredAtNanos() + confirmTimeoutNanos;
@@ -581,13 +709,35 @@ BROKER_CONFIRM 和对照组比：
 - BROKER_CONFIRM 新主上同样少了 1281–1657 个去重位。但它只有在 RabbitMQ 确认收下持久化消息之后才回 200，名单的来源在 RabbitMQ 和 MySQL 里，3 次一人不丢。
 - 演练期间所有请求都返回 200，没有错误，也没有 202。应用日志里 Lettuce 各有一次 Reconnecting 和一次 Reconnected。切主期间的命令看起来是等重连后才发出去的，但这只是推断，我没有验证。
 
+### 丢位后换款式
+
+上面的演练里每人只登记一次，没覆盖 2.5 节「切主之后：核对模式」说的情况。我在演练脚本里加了一个开关 `--sku-switch`：切主之后，从旧主和新主各取一份去重 BitMap 逐位比对，找出新主上丢了位的人，代理一切到新主就让他们提交另一个款式，和主轮同时跑；对账时多比一列款式，统计「回了 200、回显的款式和库里不一样」的人数。复制延迟、切主时刻、并发、人数和上面一样。
+
+| 结果目录 | 代码 | 新主上少的去重位 | 换款式那一轮的响应 | 主轮 200 / 202 | 隔离前后 QPS 比值 | **回了 200、款式和库里不一样** |
+|---|---|---|---|---|---|---|
+| `skuswitch-before1`（修复前） | 5dc18cd | 1795 | 200 1795 | 100000 / 0 | 1.09 | **1795** |
+| `skuswitch-run1`（第一版修复） | f6c1eb3 | 1387 | 409 1387 | 27011 / 72989 | 0.78 | **0** |
+| `skuswitch-after1`（修复后） | fdca50a | 1082 | 202 1082 | 18818 / 81182 | 1.07 | **0** |
+| `skuswitch-after2`（修复后） | fdca50a | 582 | 202 581、409 1 | 18955 / 81045 | 0.48 | **0** |
+| `skuswitch-after3`（修复后） | 63f8c71 | 353 | 202 352、409 1 | 8350 / 91650 | 1.05 | **0** |
+| `redis-stream-skuswitch-run1`（对照组，不改） | 4ebf323 | 313 | 200 313 | 100000 / 0 | 0.49 | **313** |
+
+（结果目录都在 `bench/results/` 下，前面省掉了 `broker-confirm-drill-`；完整的表是 `python3 -I bench/summarize.py` 的「切主演练：丢位后换款式」。）
+
+- **修复前**：1795 个丢了位的人换款式，1795 人都拿到了 200「登记成功」和新款式，库里都是第一次的款式；
+- **修复后**：after1–after3 三次都是 0。丢了位的人分别是 1082、582、353，换款式时几乎都拿到 202；after2、after3 各有 1 人是 409：他主轮那次请求在切主后又在新主上执行了一次，去重位在新主上已经有了。`run1` 是修复的第一版，核对模式下新登记也查一次库，结果也是 0，但隔离后的吞吐掉了（下面说）；
+- **演练分不出「新登记先查库」和核对模式**：`run1` 里 1387 个换款式的人全是 409，说明换款式的时候他们的第一条都已经落库了。这台机器上消费端一直跟得上，换款式又是在切主后约 380ms 才开始。「第一条还在排队」只有集成测试覆盖；
+- **代价**：核对模式从切主后的第一次登记一直持续到主轮结束、队列排空之后：after1–after3 分别持续了 93.1、198.7、229.4 秒，都是主轮结束后 13.8–22.4 秒退出的。这期间新来的人都拿 202，补登一轮后全成了 200「已登记」。最后一个人拿到 200 的时间，修复前就是主轮结束的时候，修复后是主轮结束后 85.5、133.1、129.3 秒；
+- **吞吐**：这几次演练时宿主机上还有别的程序在跑（不是这个项目的），几次之间的绝对 QPS 不能比，我只比同一次里隔离前后的比值：修复前 1.09 倍，`run1` 0.78 倍，最终版三次是 1.07、0.48、1.05 倍。`run1` 多出来的只有那一次查库，所以去掉了。after2 的 0.48 倍原因没查清：同一个 jar，after1、after3 没有这样，那次宿主机也更忙，我分不开，照实列出来。对照组那次没有核对模式，隔离后也慢到了 0.49 倍，所以这个 0.48 不能拿来当核对模式的代价；
+- **对照组不改**：同样的演练，313 人都有一个和库里不一样的 200。261 人是换款式那次（告诉 B、库里 A）；52 人是主轮那次（告诉 A、库里 B），他们的 A 在隔离时还没从旧主的 Stream 投递出去，跟着旧主丢了，换款式的 B 落了库。对照组切主时本来就会说错，换款式只是让错法多了一种。
+
 ## 3.4 这些数字说明不了什么
 
 - **QPS 受宿主机 CPU 限制**，只能比两种模式，不能当容量。
 - **没测出积压排空时间**。
 - **演练只测了一种组合**：复制延迟 1000ms、主轮第 20 秒切主。旧主没有重新加回成为从节点；没有 Sentinel，切主是脚本手动做的。
 - **断开复制链路是禁用 Toxiproxy 代理**，不是真实的网络分区或主机宕机。
-- **没覆盖「丢了去重位以后换款式」**，见 2.5 节，这个问题还没修。
+- **「丢位后换款式」在规模上只确认过「第一条已经落库」**：`run1` 里换款式的人全是 409，说明第一条都落库了；最终版新登记不查库，从响应看不出来。第一条还在队列里排着的情况只有集成测试（3.3 节）。
 - **「一人不丢」只针对 Redis 切主**。RabbitMQ 是单节点 classic 队列，确认只说明这一个节点写了盘；RabbitMQ 自己挂掉的情况没有演练。
 
 ## 3.5 自己跑一遍
@@ -647,9 +797,17 @@ broker 确认方案新主上也少了 1281 到 1657 个去重位，但名单是�
 
 同一个款式的话，会进两次队列，但不会进两次名单。库里有 `(drop_id, user_id)` 唯一索引，写库用的是 `ON DUPLICATE KEY UPDATE`，重复的按「已存在」处理。Redis 只负责挡掉绝大部分重复请求，唯一索引才是最终兜底。
 
-但有一个情况我还没修：丢了位以后，这个人换一个款式提交，会被当成新登记，确认后回「登记成功 B」，库里留的还是 A。原因是新登记这条路不查库。
+换一个款式就不一样了，这个坑我在演练里实测过：丢了位以后，他换一个款式提交，新主会当成新登记，确认后回「登记成功 B」，库里留的还是先落库的 A。修复前那次演练，1795 个丢了位的人换款式，1795 人都拿到了这个错误的 200。
 
-最直接的想法是新登记也先查一次库，但它只能缩小窗口：第一条消息要是还在队列里没落库，查库也查不到，B 照样拿到 200。怎么彻底堵住我还没做。演练里每人只登记一次，也没覆盖到。
+最直接的想法是新登记也先查一次库，但第一条消息要是还在队列里没落库，查库也查不到，B 照样拿到 200。我的做法是让脚本自己发现「执行我的 Redis 进程换了」：窗口里记着这场发售的数据一直写在哪个进程上（`run_id`），对不上就进核对模式。核对模式下 Redis 说的「新登记」不算数，只有库里有行才说成功，没有行就回 202，让用户看「我的登记」。等过了静置期、队列也排空了，切主前的消息都已经落库，再按库把去重位和首次受理记录重建一遍，退出核对模式。修复后的演练做了三次，三次都是 0。
+
+**Q：核对模式下新用户都拿 202，代价谁来出？**
+
+用户出：切主之后到退出这段时间，新来的人要再提交一次才拿到 200「已登记」。演练里核对模式一直持续到这一轮洪峰结束，因为洪峰里队列排不空：修复后三次，主轮里分别有 81182、81045、91650 人拿到 202，最后一个人拿到 200 比主轮结束晚了 85.5 到 133.1 秒，修复前是主轮一结束就都拿到了。我接受这个代价，是因为另一边是「告诉他 B、库里是 A」，这个错误用户自己发现不了，要到抽签之后才暴露。
+
+能缩短的地方有：退出条件现在是「整个队列排空」，洪峰里很难满足。更精确的做法是在切主时往队列里发一条哨兵消息，消费到它就说明切主前的消息都落库了。我没做，因为要多一种消息、消费端多认一种消息，而现在的判断和开抽前检查是同一套。
+
+还有一个前提要说清楚：核对模式靠「切主前的消息先于切主后的消息落库」。现在是单队列、单个消费者，按进队顺序落库；改成多个消费者，这个前提就不成立了。
 
 **Q：Lua 设了去重位，后面发 MQ 失败了，用户重试会怎样？**
 
@@ -720,7 +878,7 @@ broker 连不上的时候，登记回 202，不会说成功，这个有测试。
 
 3. **同步写 DB 方案的瓶颈**：这个方案没写也没压（2.1 节、第四节第一问）。想补的话，要换一台 CPU 不先满的机器。
 4. **截止后积压排空时间**：这次消费端一直跟得上，没测出来（3.2 节）。要测的话，得先造出消费端跟不上的场景。
-5. **丢位后换款式**：问题没修，也没测（2.5 节）。修完之后应该在切主演练里加上「丢位后换款式重提」，测修复前后各有多少人拿到错误的 200。
+5. **丢位后换款式**：已经修了、也测了（2.5 节、3.3 节）：修复前 1795 人拿到错误的 200，修复后三次都是 0。还没有数字的是「第一条还在队列里排着」时换款式的规模化场景：要先造出消费端跟不上的情况，和第 4 条是同一个前提。
 
 # 附：本章数字的出处
 
@@ -738,6 +896,14 @@ broker 连不上的时候，登记回 202，不会说成功，这个有测试。
 | 演练结果表（复制延迟 P50、少的去重位、Stream 未投递 / 待确认、告诉了成功、库里行数、丢的人数），预演 312 人 | 3.3、第四节、第五节 | `*-drill-*/summary.json` 的 `failover`（`replicationLagBeforeFailoverMs`、`oldMasterAtIsolation`、`lostOnFailover`）和 `reconcile`；汇总表「切主演练」 |
 | 丢的人在隔离前 8–60ms 内拿到 200 | 3.3、第四节 | `redis-stream-drill-run{1,2,3}/lost-users.csv` 的 `endMsSinceMasterIsolated` |
 | Lettuce 各一次 Reconnecting / Reconnected | 3.3 | `*-drill-*/app-log-counts.tsv` |
+| 丢位后换款式：修复前 1795 人、修复后三次 0；丢了位的人数、换款式那一轮的响应、主轮 200 / 202 | 2.5、3.3、第四节 | `broker-confirm-drill-skuswitch-{before1,run1,after1,after2,after3}/summary.json` 的 `reconcile.toldSkuDiffersFromDb`、`failover.skuSwitch`、`main.byStatus`；汇总表「切主演练：丢位后换款式」；用的哪个提交看同一目录的 `build.txt` |
+| 换款式从隔离后约 380ms 开始 | 3.3 | 同上目录 `failover.json` 的 `skuSwitch.startMsSinceMasterIsolated` |
+| 隔离前后的 QPS 比值（1.09、0.78……）、最后一个人拿到 200 的时间（64.1 秒……） | 2.5、3.3、第四节 | 同上目录的 `windows.json`（`bench/failover_windows.py` 从 `requests.csv` 算的） |
+| 核对模式持续多久、退出时按库重建了 10 万人 | 2.5、3.3、第四节 | 同上目录的 `verify-mode.log`（进入、退出两行的时间） |
+| 宿主机上有别的负载（load average） | 3.3 | `broker-confirm-drill-skuswitch-after{1,2,3}`、`redis-stream-drill-skuswitch-run1` 的 `host-load.txt`（含演练自己的线程，只当参考） |
+| 脚本多调一次 `INFO server` 的开销 | 2.5 | `info-cost/result.txt`（`bench/info-cost.sh`） |
+| 不切主时修复前后的 QPS（1267、1028、1147、359）、每个请求的应用 CPU 时间 | 2.5 | `broker-confirm-ab-{before,after}-c200`、`broker-confirm-ab2-{after,before}-c200` 的 `summary.json`（`main.qps`；应用 CPU 时间是 `cpu.appAvgCores` × `main.seconds` ÷ 请求数）；用的哪个提交、前后的 `uptime` 看同一目录的 `build.txt` |
+| 修复前 3 个复现测试都失败、失败信息 | 2.5 | 没有存进 git：换回修复前的 `src/main` 跑 `RegistrationFailoverSkuIntegrationTest`，步骤在 `bench/REPORT.md` 4.5 节 |
 | 3 秒确认超时和重发冷却、15 秒静置期、8 个线程、排队 2000、每批 500 条、凑批最多 1 秒、200ms 起翻倍封顶 5 秒 | 第二节、第四节 | `src/main/resources/application.yml` 的 `fairdrop.registration` |
 | amqp-client 默认握手 10 秒 | 2.4 | amqp-client 的默认值，`BrokerConfirmPublisher.java` 的类注释里写了 |
 | 持续负载下确认延迟能到几百毫秒 | 2.4、第四节 | RabbitMQ 官方文档 [Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)，不是我测的 |

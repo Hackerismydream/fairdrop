@@ -1,8 +1,8 @@
 # 第 3 章压测和 Redis 切主演练报告
 
-测试日期 2026-11-28。
+测试日期 2026-11-28；4.5 节「丢位后换款式」是 2026-11-29 补测的。
 
-本文的数字都来自 `bench/results/<结果目录>/` 下的原始结果（`summary.json`、`failover.json`、`lost-users.csv`、`monitor.csv`、`app-log-counts.tsv`、`leak-check/result.txt`）。`python3 -I bench/summarize.py` 可以重新生成第 3、4 节的表。延迟单位是 ms；QPS 只算主轮。少数几个数字的原始记录不在 git 里，就地注明了出处。
+本文的数字都来自 `bench/results/<结果目录>/` 下的原始结果（`summary.json`、`failover.json`、`lost-users.csv`、`monitor.csv`、`app-log-counts.tsv`、`leak-check/result.txt`；4.5 节还有 `build.txt`、`windows.json`、`sku-mismatch.csv`、`verify-mode.log`、`info-cost/result.txt`）。`python3 -I bench/summarize.py` 可以重新生成第 3、4 节的表。延迟单位是 ms；QPS 只算主轮。少数几个数字的原始记录不在 git 里，就地注明了出处。
 
 ## 1. 测试环境
 
@@ -188,12 +188,92 @@ BROKER_CONFIRM 和对照组相比（由上表算出）：
 - BROKER_CONFIRM 新主上同样少了 1281–1657 个去重位，量级和"QPS × 心跳差"接近。但它只有在 RabbitMQ 确认收下持久化消息之后才回 200，名单的来源在 RabbitMQ 和 MySQL 里，3 次都是一人不丢。
 - 预期是"对照组丢的人数大于 0，BROKER_CONFIRM 等于 0"，6 次正式演练都是这个结果。
 
+### 4.5 丢位后换款式（2026-11-29）
+
+4.3 的演练里每人只登记一次。README 风险清单里原来有一条「Redis 丢了去重位和首次受理记录时，换款式又能拿到 200」，那次没有覆盖。这一节先在修复前的代码上把它测出来，再测修复后的代码（核对模式，见 README「切主之后：核对模式」）。
+
+**做法**：`bench/drill.sh BROKER_CONFIRM 1000 20 200 100000 <后缀> --sku-switch`，复制延迟、切主时刻、并发、人数和 4.2 一样。多出来的步骤：
+
+1. 隔离后从旧主、提升后从新主各取一份这场发售的去重 BitMap，逐位比对，找出旧主上有、新主上没有的人；
+2. 代理切到新主之后，马上让这些人提交发售的第二个款式（并发 50），和主轮同时跑。这一轮不重试，不计入主轮的请求数；
+3. 对账时多查 `sku_id`：凡是回了 200 的响应，回显的款式都要和库里最终的款式一样。不一样的人数记为「回了 200、款式和库里不一样」，明细在 `sku-mismatch.csv`。
+
+每个结果目录里另有：
+
+- `build.txt`：这次用的提交、`src/main` 有没有未提交的改动、jar 的 sha256；
+- `windows.json`：主轮按隔离那一刻切成前后两段的 QPS、延迟，以及最后一个人第一次拿到 200 是主轮开始后多久（`bench/failover_windows.py` 从 `requests.csv` 算出来，`requests.csv` 太大不进 git）；
+- `verify-mode.log`：应用日志里核对模式进入、退出的那几行。
+
+**环境**：和第 1 节一样，只有一点不同：这几次演练时宿主机上还有别的程序在跑，不是这个项目的（`top` 里看到过别的会话的 codex、python 脚本，以及 XProtect 扫描）。`uptime` 的 load average 记在 after1–after3 和对照组目录的 `host-load.txt` 里。它把演练自己的线程也算进去了（应用和压测客户端各约 200 个并发），只能当参考；不过应用停着的时候也看到过差得很远的两个数：02:17 是 22.81，02:33 是 221.32。同一个 jar、同样的条件，after3 的隔离前 QPS 只有 416，after1、after2 是 937、944。所以**几次之间的绝对 QPS 不能比**，同一次里隔离前后的比值也会受影响。
+
+| 结果目录 | 代码 | 新主上少的去重位 | 换款式的人 | 换款式那一轮的响应 | 主轮响应 | 主轮 QPS：隔离前 / 隔离后 | 隔离后 P99 | 所有人都拿到 200（距主轮开始） | 告诉了成功 | 库里行数 | **回了 200、款式和库里不一样** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| broker-confirm-drill-skuswitch-before1 | 5dc18cd | 1795 | 1795 | 200:REGISTERED 1795 | 200:REGISTERED 100000 | 1472 / 1601 | 442.7 ms | 64.1 秒 | 100000 | 100000 | **1795** |
+| broker-confirm-drill-skuswitch-run1 | f6c1eb3 | 1387 | 1387 | 409:REGISTRATION_SKU_LOCKED 1387 | 202:PROCESSING 72989、200:REGISTERED 27011 | 1348 / 1054 | 657.5 ms | 153.7 秒 | 100000 | 100000 | **0** |
+| broker-confirm-drill-skuswitch-after1 | fdca50a | 1082 | 1082 | 202:PROCESSING 1082 | 202:PROCESSING 81182、200:REGISTERED 18818 | 937 / 1004 | 827.7 ms | 186.4 秒 | 100000 | 100000 | **0** |
+| broker-confirm-drill-skuswitch-after2 | fdca50a | 582 | 582 | 202:PROCESSING 581、409:REGISTRATION_SKU_LOCKED 1 | 202:PROCESSING 81045、200:REGISTERED 18955 | 944 / 453 | 2166.1 ms | 332.0 秒 | 100000 | 100000 | **0** |
+| broker-confirm-drill-skuswitch-after3 | 63f8c71 | 353 | 353 | 202:PROCESSING 352、409:REGISTRATION_SKU_LOCKED 1 | 202:PROCESSING 91650、200:REGISTERED 8350 | 416 / 438 | 2213.1 ms | 358.4 秒 | 100000 | 100000 | **0** |
+| redis-stream-drill-skuswitch-run1 | 4ebf323 | 313 | 313 | 200:REGISTERED 313 | 200:REGISTERED 100000 | 946 / 465 | 1789.5 ms | 194.1 秒 | 100000 | 100000 | **313** |
+
+（`python3 -I bench/summarize.py` 的「切主演练：丢位后换款式」表。「代码」是 `build.txt` 里的提交：after3 和对照组写的是 63f8c71、4ebf323，它们只比 fdca50a 多了结果文件和 `bench/info-cost.sh`，`src` 一样，jar 的 sha256 和 after1、after2 相同。复制延迟实测 P50 是 1026–1051ms，隔离都在主轮第 20026–20087ms，见各目录 `summary.json` 的 `failover`。）
+
+`run1` 用的是修复的第一版（f6c1eb3）：核对模式下的新登记也先查一次库。它的隔离后 QPS 掉得明显，去掉这次查库（fdca50a）之后又跑了 after1–after3，「修复后三次」指的是这三次。
+
+**怎么理解**：
+
+- **修复前**：新主上少了 1795 个去重位，这 1795 人提交另一个款式，全部回了 200「登记成功」、回显的是新款式，库里留下的都是第一次的款式。这些请求在隔离后 314.5ms 开始，用了 6201ms。
+- **修复后**：after1–after3 三次都是 0，告诉了成功和库里行数都是 100000。丢了位的人分别是 1082、582、353；换款式时几乎都是 202，after2、after3 各有 1 人 409：他主轮那次请求在切主后又在新主上执行了一次（库里的受理时间晚于进入核对模式），去重位在新主上已经有了。run1 也是 0。
+- **演练分不出「只给新登记查库」和核对模式**。run1 里 1387 个换款式的人全部是 409，说明他们换款式时，第一条都已经落库了：换款式从隔离后约 380ms 开始，这台机器上消费端一直跟得上。第一条还在队列里排着的情况，只有集成测试覆盖（`RegistrationFailoverSkuIntegrationTest` 停掉消费者造出来的）。after1–after3 换款式的人全是 202，因为最终版核对模式下的新登记不查库。
+- **代价在「告诉成功」这一步**。核对模式从切主后的第一次登记开始，到主轮结束、队列排空之后才退出：run1、after1–after3 分别持续了 81.0、93.1、198.7、229.4 秒，都在主轮结束后 13.4–22.4 秒退出（`verify-mode.log` 两行的时间，和 `summary.json` 的主轮用时对照）。这期间新登记都是 202，补登一轮后全部变成 200「已登记」。最后一个人第一次拿到 200，修复前就是主轮结束的时候（主轮开始后 64.1 秒），修复后是主轮结束后 85.5、133.1、129.3 秒（after1–after3；run1 是 64.5 秒），也就是等过冷却、补登一轮的时间。
+- **吞吐**：同一次里隔离后比隔离前，修复前是 1472 → 1601 QPS（1.09 倍）；run1 是 1348 → 1054（0.78 倍）；after1–after3 是 937 → 1004（1.07）、944 → 453（0.48）、416 → 438（1.05）。run1 多出来的只有「核对模式下新登记查一次库」，去掉之后 after1、after3 的比值回到了修复前的水平。after2 隔离后那一段慢了一半，原因没查清：同一个 jar、同样的条件，after1、after3 没有这样；after2 结束时 5 分钟 load average 是 154（after1 结束时 63），其中有多少是别的程序分不开。不能算到核对模式头上，也不能排除，照实列出。
+- **退出时按库重建了 10 万人**（`verify-mode.log`），退出之后的补登都是 200「已登记」，截止后开抽前检查照常在 15 秒多 ready（15043–15283ms）。
+- **对照组不改，测一次看它是什么样**（`redis-stream-drill-skuswitch-run1`，同一个 jar，对照组的脚本不进核对模式）：新主上少了 313 个去重位，换款式的 313 人全部 200，313 人都有一个和库里不一样的 200。其中 261 人是换款式那次（告诉 B，库里 A）；另外 52 人是主轮那次（告诉 A，库里 B）：他们的 A 在隔离时还留在旧主的 Stream 里没投递（隔离时消费组的 lag 正好是 52），跟着旧主丢了，换款式的 B 落了库。不换款式的话，这 52 人就是 4.3 节那种「告诉了成功却不在名单里」。
+- **对照组那次隔离后也慢了一半**（946 → 465，0.49 倍），它没有核对模式。所以 after2 的 0.48 倍不能拿来说明核对模式的代价。
+
+**不切主时的代价**：把修复前（5dc18cd 的 `src/main`）和修复后（06559d3）的 jar 在同一台机器上背靠背各跑一套 `bench/run-load-suite.sh BROKER_CONFIRM 200`（冒烟 → 预热 → 10 万人并发 200），跑了两对，第二对把顺序反过来。每个目录的 `build.txt` 记了提交、jar 的 sha256，以及整套开始前、结束后的 `uptime`。
+
+| 结果目录 | 代码 | 顺序 | QPS | P50 / P99 | 应用平均占用核数 | 每个请求的应用 CPU 时间 | 宿主机 CPU | 整套开始前 / 结束后的 1 分钟 load average |
+|---|---|---|---|---|---|---|---|---|
+| broker-confirm-ab-before-c200 | 修复前 | 第一对第 1 套 | 1267 | 124.6 / 580.4 ms | 1.85 | 1.46 ms | 98.1% | 153.05 / 45.42 |
+| broker-confirm-ab-after-c200 | 修复后 | 第一对第 2 套 | 1028 | 148.7 / 769.2 ms | 1.58 | 1.54 ms | 98.8% | 42.26 / 129.42 |
+| broker-confirm-ab2-after-c200 | 修复后 | 第二对第 1 套 | 1147 | 135.7 / 651.8 ms | 1.71 | 1.49 ms | 98.4% | 62.73 / 75.78 |
+| broker-confirm-ab2-before-c200 | 修复前 | 第二对第 2 套 | 359 | 402.2 / 2603.6 ms | 0.67 | 1.86 ms | 99.5% | 81.35 / 210.19 |
+
+（每个请求的应用 CPU 时间是 `cpu.appAvgCores` × 主轮秒数 ÷ 10 万。2026-11-28 的 `broker-confirm-c200` 按同样算法是 1.44 ms。`python3 -I bench/summarize.py` 的「不切主：修复前后背靠背」两张表是同样的数，外加各容器的 CPU。）
+
+- 四次对账都是 10 万行，告诉了成功却不在库里 0 人，款式和库里不一样 0 人，开抽前检查在截止后 15.1–15.2 秒 ready。ab2-before 那次最挤：主轮用了 278 秒，2 个请求超时、2 个 202，补登一轮后 4 人都是 200「已登记」。
+- **两对的方向相反**：第一对修复后的 QPS 低了 19%，第二对修复前的 QPS 只有修复后的 31%。宿主机 CPU 四次都在 98%–99.5%，几分钟之间的波动比两版代码的差别大得多。**这台机器上测不出不切主时端到端的差别，也给不出上限。**
+- 能说的有两点。一是应用这边没多干活：不切主时一次登记还是一次 `EVALSHA`，`RegistrationService` 只多判断一个布尔值，每个请求的应用 CPU 时间修复前 1.46、1.86 ms，修复后 1.54、1.49 ms（1.86 是最挤的那次）；redis-master 容器的平均 CPU 四次都是 16%–17%（`docker-stats.csv`），也看不出差别。二是 Redis 这边：脚本多调一次 `INFO server`、窗口多读两个字段。`bench/info-cost.sh` 单测脚本（`bench/results/info-cost/result.txt`，3 轮，不是端到端）：只有一条 `SETBIT` 的脚本每秒 67069–94162 次，先调一次 `INFO server` 的每秒 42230–48438 次；按每秒次数倒过来粗算，每次多 6.5–10.3 微秒的 Redis 主线程时间，每秒 1500 次登记时，Redis 主线程每秒约多忙 10–15 毫秒。测的时候宿主机也忙，只有 `SETBIT` 的那个三轮之间就差了 40%。
+- 后台的 `RegistrationVerifyRecovery` 每 5 秒查一次库里没截止、或截止不到 5 分钟的已发布发售，每场读一次窗口的两个字段；不在核对模式时不查队列，也不读库里的登记。
+
+**修复前的复现测试**：`RegistrationFailoverSkuIntegrationTest` 的 3 个测试只用修复前就有的接口和 Redis key。换回修复前的代码时，除了 `src/main`，还要把两个跟着改过的测试文件换回去，并删掉修复新加的文件，否则编译不过：
+
+```bash
+git checkout 5dc18cd -- src/main src/test/java/com/fairdrop/registration/RegistrationWriterTest.java \
+  src/test/resources/application-test.yml
+rm src/main/java/com/fairdrop/registration/RegistrationVerifyRecovery.java \
+  src/main/resources/lua/warm_window.lua src/main/resources/lua/verify_leave.lua \
+  src/test/java/com/fairdrop/registration/RegistrationVerifyModeIntegrationTest.java
+rm -rf target
+mvn test -Dtest=RegistrationFailoverSkuIntegrationTest     # 3 个都失败
+git checkout HEAD -- src && rm -rf target                  # 换回来（src 下不能有没提交的改动）
+```
+
+2026-11-29 按这个步骤跑的结果：3 个都失败，失败信息分别是
+
+- 第一条还在排队时换款式：`[回了 200 200 {"status":"REGISTERED","message":"登记成功","dropId":1,"skuId":2,...}，库里却是款式 1]`；
+- 第一条已经落库后换款式：`[回了 200 200 {"status":"REGISTERED","message":"登记成功","dropId":2,"skuId":4,...}，库里却是款式 3]`；
+- 核对模式下的新用户：`expected: 202 but was: 200`。
+
+换回修复后的代码，这 3 个和 `RegistrationVerifyModeIntegrationTest` 的 3 个都通过，全部 90 个测试通过。
+
 ## 5. 结论
 
 1. 在这台机器上，BROKER_CONFIRM 用 20% 左右的吞吐和更长的尾延迟（并发 200 时 P99 多 123.4ms），换来 Redis 主节点带着没复制的数据宕机时一人不丢。
 2. 对照组（原版点评的做法）在同样的切主条件下，3 次分别有 20、113、23 人看到了"登记成功"，名单里却没有他们。
 3. 两种模式在不切主时都正确：6 轮压测 60 万次登记，没有错误、没有 202，截止后库里每轮正好 10 万行。
 4. 开抽前检查在截止后 15.1–15.3 秒 ready，主要就是 15 秒静置期。
+5. 丢位后换款式（4.5 节）：修复前 1795 人拿到了和库里不一样的 200；加了核对模式之后三次都是 0，代价是切主后到退出核对模式之前，新登记都回 202、要补登一轮。对照组不改，同样的演练是 313 人。
 
 ## 6. 测试的局限
 
@@ -201,7 +281,8 @@ BROKER_CONFIRM 和对照组相比（由上表算出）：
 - **没测出积压排空时间**：消费端一直跟得上，没有产生要排空的积压。
 - **演练只测了一种组合**：复制延迟 1000ms、主轮第 20 秒（预演第 5 秒）。旧主没有重新加回成为从节点，也没有 Sentinel，切主是脚本手动做的。
 - **断开复制链路的方式**：是禁用 Toxiproxy 代理，不是真实的网络分区或主机宕机。
-- **没覆盖"丢了去重位以后换款式"**：演练里每人只登记一次。README 风险清单里那条"丢位后提交另一款会拿到 200"还没修。
+- **丢位后换款式在规模上只确认过「第一条已经落库」**：4.5 节 run1 里换款式的人全是 409，第一条都已经落库了；after1–after3 新登记不查库，从响应看不出来。第一条还在队列里排着的情况只有集成测试。
+- **4.5 节几次演练时宿主机上还有别的负载**：几次之间的绝对 QPS 不能比，只比同一次里隔离前后的比值。
 - **RabbitMQ 是单节点 classic 队列**：确认只说明这一个节点写了盘。
 
 ## 7. 不计入结果的运行
@@ -209,7 +290,10 @@ BROKER_CONFIRM 和对照组相比（由上表算出）：
 **下面这些结果目录保留了，只是不计入结果**：
 - 各套的冒烟：`*-smoke`、`*-low-smoke`。
 - 各套的预热：`*-warmup`、`*-low-warmup`。
-- 各次演练前的预热：`*-drill-*-warmup`，BROKER_CONFIRM 为 1035–1137 QPS，REDIS_STREAM 为 1298–1341 QPS。
+- 各次演练前的预热：`*-drill-*-warmup`，BROKER_CONFIRM 为 1035–1137 QPS，REDIS_STREAM 为 1298–1341 QPS。4.5 节的 `*-drill-skuswitch-*-warmup` 不在这个范围里：before1 1113、run1 1034、after1–after3 884、726、529，对照组 659 QPS，宿主机上的别的负载在几次之间变化很大，这也是 4.5 节只比同一次里隔离前后比值的原因。
+- 4.5 节不切主 A/B 的冒烟和预热：`broker-confirm-ab-{before,after}-{smoke,warmup}`、`broker-confirm-ab2-{after,before}-{smoke,warmup}`。
+
+**`broker-confirm-drill-skuswitch-run1` 列在 4.5 节的表里，但不是最终的代码**：它是修复的第一版（f6c1eb3，核对模式下新登记也查一次库），放进表里是为了说明为什么去掉了那次查库。
 
 **调脚本时还有几次探索性运行**，都是 BROKER_CONFIRM，在 22:39–22:58 之间：冒烟 2 次（第一次应用进程号记错了）、预热 1 次、试跑 1 次（1.5 万人、并发 200，3.4 节说的 `top` 就是这次看的），以及一次因脚本错误中止、后来重跑的演练预演。这些结果目录已经删掉，数字不引用。
 
@@ -226,6 +310,10 @@ bench/leak-check.sh                                             # 只 kill 主�
 bench/drill.sh BROKER_CONFIRM 1000 20 200 100000 run1           # 模式、复制延迟 ms、第几秒切主、并发、用户数、后缀
 bench/drill.sh REDIS_STREAM   1000 20 200 100000 run1           # run2、run3 同理
 bench/drill.sh REDIS_STREAM   1000 5 200 20000 rehearsal        # 预演
+bench/drill.sh BROKER_CONFIRM 1000 20 200 100000 skuswitch-after1 --sku-switch   # 4.5 节：丢位后换款式
+bench/drill.sh REDIS_STREAM   1000 20 200 100000 skuswitch-run1 --sku-switch
+python3 -I bench/failover_windows.py bench/results/<演练结果目录>       # 隔离前后的 QPS，drill.sh 已经自动跑过
+bench/info-cost.sh                                              # 4.5 节：脚本多调一次 INFO server 的开销
 python3 -I bench/summarize.py
 docker compose -p fairdrop down
 ```

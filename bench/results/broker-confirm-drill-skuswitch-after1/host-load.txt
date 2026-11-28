@@ -1,3 +1,4 @@
 after1 主轮期间（02:06）： 2:06  up 15 days, 16:23, 5 users, load averages: 126.53 59.89 32.17
 after1 演练结束后（02:08）： 2:08  up 15 days, 16:24, 5 users, load averages: 68.73 62.53 36.39
 （宿主机上的 uptime，手工记下；这次演练前没有记）
+（load average 把演练自己的线程也算进去了：应用和压测客户端各约 200 个并发，只能当参考）

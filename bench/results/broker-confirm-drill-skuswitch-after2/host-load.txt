@@ -1,3 +1,4 @@
 演练开始前（02:08）： 2:08  up 15 days, 16:24, 5 users, load averages: 54.23 59.63 35.81
 演练结束后（02:15）： 2:15  up 15 days, 16:32, 5 users, load averages: 130.42 154.34 94.22
 （宿主机上的 uptime，drill.sh 前后各跑一次）
+（load average 把演练自己的线程也算进去了：应用和压测客户端各约 200 个并发，只能当参考）
