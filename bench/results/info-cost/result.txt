@@ -1,0 +1,11 @@
+日期 2026-11-29 02:33:36
+Redis server v=7.4.12 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=41e69bfad3e13021
+redis-benchmark 在 fairdrop-redis-master-1 容器里直连本机 6379，-n 200000 -c 50 -P 1，db 15
+第 1 轮 plain：94161.95 requests per second
+第 1 轮 with_info：47927.15 requests per second
+第 2 轮 plain：70571.62 requests per second
+第 2 轮 with_info：48437.88 requests per second
+第 3 轮 plain：67069.08 requests per second
+第 3 轮 with_info：42229.73 requests per second
+plain     = redis.call('SETBIT', KEYS[1], 1, 1) return 1
+with_info = local me = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)') redis.call('SETBIT', KEYS[1], 1, 1) return 1

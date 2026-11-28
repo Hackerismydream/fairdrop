@@ -22,7 +22,7 @@ with_info="local me = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
       script="${!name}"
       rps="$(docker exec "$MASTER" redis-benchmark -n 200000 -c 50 --dbnum 15 -q \
                EVAL "$script" 1 "$key" | tr '\r' '\n' | grep -o '[0-9.]* requests per second' | tail -1)"
-      echo "第 $round 轮 $name：$rps"
+      echo "第 ${round} 轮 ${name}：${rps}"
     done
   done
   echo "plain     = $plain"
