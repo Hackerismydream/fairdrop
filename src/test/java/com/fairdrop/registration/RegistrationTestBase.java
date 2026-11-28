@@ -314,6 +314,27 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
         registrationListenerContainer.start();
     }
 
+    // ---------- 模拟 Redis 切主 ----------
+
+    /** 旧主的 run_id：40 位十六进制，和真实的格式一样，但不会是测试用的这个 Redis。 */
+    protected static final String OLD_MASTER_RUN_ID = "0123456789abcdef0123456789abcdef01234567";
+
+    /**
+     * 不真的切主，直接把新主上会少掉的东西删掉：这个人的去重位、首次受理记录、重发冷却。登记窗口是开放前复制过来的，
+     * 记着旧主的进程身份，而执行脚本的是新主。
+     */
+    protected void loseOnFailover(TestDrop drop, TestUser user) {
+        redis.opsForValue().setBit(RegistrationKeys.bitmap(drop.id()), user.id(), false);
+        redis.opsForHash().delete(RegistrationKeys.firstAccept(drop.id()), Long.toString(user.id()));
+        redis.delete(RegistrationKeys.resendCooldown(drop.id(), user.id()));
+        markWindowFromAnotherRedis(drop);
+    }
+
+    /** 登记窗口记的进程身份改成旧主：下一次登记脚本是在「另一个进程」上执行的。 */
+    protected void markWindowFromAnotherRedis(TestDrop drop) {
+        redis.opsForHash().put(RegistrationKeys.window(drop.id()), "runId", OLD_MASTER_RUN_ID);
+    }
+
     /** 等过一个重发冷却期（和 confirm-timeout 一样长）：冷却期内同一个人再提交，库里没行也不会再发消息。 */
     protected void sleepPastResendCooldown() {
         sleep(properties.confirmTimeout().toMillis() + 200);
