@@ -245,7 +245,7 @@ curl -s -X POST -H "Authorization: Bearer <token>" localhost:8080/api/auth/logou
 | GET | `/api/drops` | 否 | 当前外壳下的发售列表，带服务端时间 |
 | GET | `/api/drops/{id}/eligibility` | 是 | 按当前外壳的资格规则判断能否登记 |
 | GET | `/api/stores` | 否 | 门店列表 |
-| POST | `/api/drops/{id}/registrations` | 是 | 登记，body `{"skuId": 1}`；200 成功或已登记，202 处理中 |
+| POST | `/api/drops/{id}/registrations` | 是 | 登记，body `{"skuId": 1}`；200 成功或已登记，202 处理中，409 不在登记期或换了款式（`REGISTRATION_SKU_LOCKED`） |
 | GET | `/api/drops/{id}/registrations/me` | 是 | 我的登记状态（以数据库为准） |
 | GET | `/api/admin/drops` | ADMIN | 全部发售，含草稿和其他外壳 |
 | GET | `/api/admin/drops/{id}/draw-readiness` | ADMIN | 开抽前检查 |
@@ -358,7 +358,7 @@ POST /api/drops/{dropId}/registrations   {"skuId": 1}
 - **一人一签用 BitMap**：偏移量就是用户 id（稠密的自增编号），`SETBIT` 返回旧值，判断和记录是同一条命令。BitMap 的大小按最大用户 id 算，用户 id 到 1000 万时约 1.2MB（按 1 位一个用户算出来的，没有实测）。
 - **首次受理记录**：去重位只说明「受理过」，不说明受理的是哪个款式。新登记时同一个脚本里 `HSET reg:{dropId}:first <userId> "<skuId>:<受理毫秒>"`。之后的重发、「已登记」的回显、`/me` 的 PROCESSING 都用这一份，不用这次请求带来的款式和时间；这次请求换了款式，一律 409 `REGISTRATION_SKU_LOCKED`。不这样做的话，A 款的消息还在队列里排着时改选 B 款，重发 B 款拿到确认、回 200「登记成功 B」，库里留下的却是先落库的 A。
   - 这个 Hash 每个受理过的用户占一个字段，比 BitMap 大得多。实测（2026-11-28，Redis 7.4.12，`MEMORY USAGE <key> SAMPLES 0`，字段是用户 id 1..N，值是 `"<款式 id>:<13 位毫秒>"`，超过 512 个字段后是 hashtable 编码）：1000 人 64,312 字节，10 万人 7,172,984 字节；同样 10 万人的 BitMap 是 16,448 字节。更大的规模没有测。截止 30 天后和窗口、去重位一起过期。
-- **重发冷却**：同一个人一个 `confirm-timeout` 内最多发一条消息。新登记时同一个脚本里 `SET reg:{dropId}:resend:{userId} 1 PX <confirm-timeout>`，冷却从首次发送就开始；去重位已经在、库里没行时，脚本 `SET ... NX PX <confirm-timeout>`，拿到才重发，拿不到直接 202。冷却期内上一条要么还在等确认、要么已经在队列里，再发一条没有用；队列积压时不限的话，同一个人每点一次就多一条持久化消息。实测一个冷却 key 占 72 字节，到点自己过期。
+- **重发冷却**：同一个人一个 `confirm-timeout` 内最多发一条消息。新登记时同一个脚本里 `SET reg:{dropId}:resend:<userId> 1 PX <confirm-timeout>`，冷却从首次发送就开始；去重位已经在、库里没行时，脚本 `SET ... NX PX <confirm-timeout>`，拿到才重发，拿不到直接 202。冷却期内上一条要么还在等确认、要么已经在队列里，再发一条没有用；队列积压时不限的话，同一个人每点一次就多一条持久化消息。实测一个冷却 key 占 72 字节，到点自己过期。
 - **受理时间是 Redis 的时间**：Lua 返回的时间随消息一起走，落库成 `accepted_at`；`created_at` 是落库时间。重发带的是首次受理的时间。
 - **请求线程既不等确认，也不发送**：接口返回 `CompletableFuture`。发送在有界线程池里做（`publisher.threads` 个线程，队列 `publisher.queue-capacity`，都满了直接 202）。原因是 `CachingConnectionFactory` 在一把锁里新建连接：连接断了、新连接又握手不回时，并发的请求会在这把锁上排队，每个都要耗完 amqp-client 默认 10 秒的握手超时，Tomcat 线程被一起占住。
 - **截止时刻从受理那一刻算**：截止时刻 = `register.lua` 返回时的 `System.nanoTime()` + `confirm-timeout`，计时在交给线程池之前就开始。排队、建连、握手、等确认都算在里面，到点没确认就是 202，之后才回来的确认不改结果。发送线程在消息写进 socket 之前再看一次：已经过了截止时刻，或者 broker 正阻塞着发消息的连接，就不发了（日志里有一行「登记消息放弃发送」）。`confirm-timeout` 必须小于 `spring.mvc.async.request-timeout`，否则启动失败。
@@ -431,7 +431,7 @@ java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev --fair
 | `reg:{dropId}:window` | Hash | `opensAtMs`、`closesAtMs`（epoch 毫秒）；截止后 30 天过期 |
 | `reg:{dropId}:bitmap` | BitMap | 去重位，偏移量是用户 id；截止后 30 天过期 |
 | `reg:{dropId}:first` | Hash | 首次受理记录：字段是用户 id，值是 `<skuId>:<受理毫秒>`；截止后 30 天过期 |
-| `reg:{dropId}:resend:{userId}` | String | 重发冷却，只有 BROKER_CONFIRM 用；`PX` 等于 `confirm-timeout`，到点自己过期 |
+| `reg:{dropId}:resend:<userId>` | String | 重发冷却，只有 BROKER_CONFIRM 用；`PX` 等于 `confirm-timeout`，到点自己过期 |
 | `reg:stream` | Stream | 只有对照组写；字段 `dropId`、`userId`、`skuId`、`acceptedAtMs`；消费组 `fairdrop-registration` |
 | `reg:stream:dead` | Stream | 对照组的死信 |
 
@@ -551,6 +551,7 @@ curl -s -X POST localhost:8474/reset
 - **重发限了频，但没有限到零**：同一个人每个冷却期（`confirm-timeout`）最多发一条。队列积压得比冷却期久时，冷却过了还会再发，消费端的唯一索引把重复的吸收掉。冷却期内的 202 不说明上一条的情况。
 - **确定失败时也要等满冷却期**：被退回、连不上这类「肯定没进队列」的失败，没有提前清掉冷却 key，用户要等满一个冷却期才能重发。清掉它要处理和下一次重发之间的竞态，这一版没做。
 - **换款式的 409 不会自己解开**：款式在首次受理时就定了。即使第一次是 202、消息根本没进队列，也只能按原来的款式重新提交，`/me` 返回原来的款式，409 的提示里也写了。要允许改款式，得另做一个改款接口。
+- **Redis 丢了去重位和首次受理记录时，换款式又能拿到 200**：新登记这条路不查库。切主丢了这两样、库里已经有 A 款时，这个人提交 B 款会被当成新登记，确认后回 200「登记成功 B」，库里留下的还是 A。症状和这次修掉的问题一样，只是换了触发路径。留给切主演练一起处理。
 - **首次受理记录占内存**：比 BitMap 大得多，实测 10 万人约 7.2MB（条件见上文「首次受理记录」）。
 - **开抽前检查是全局的**：队列和 Stream 所有发售共用，一场发售没排空，所有发售都不 ready。
 - **发送挪出了请求线程，还剩两个口子**：
