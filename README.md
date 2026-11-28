@@ -97,9 +97,9 @@ fairdrop/
 
 - JDK 17 或更高（作者用的是 JDK 21）
 - Maven 3.9
-- Docker Desktop。每个容器都设了内存上限：MySQL 768MB、Redis 每个 384MB、RabbitMQ 512MB、Toxiproxy 64MB
+- Docker 和 docker compose（Docker Desktop、Colima 都可以；作者用的是 Colima）。每个容器都设了内存上限：MySQL 768MB、Redis 每个 384MB、RabbitMQ 512MB、Toxiproxy 64MB
   - 实测占用：5 个容器刚起来、没有负载时，`docker stats` 的读数合计约 350MB
-  - 测试条件：2026-11-28，Apple M1 Pro，Docker Desktop 虚拟机 4 核约 5.8GB
+  - 测试条件：2026-11-28，Apple M1 Pro，Colima 0.10.3 虚拟机 4 vCPU、6GiB（`docker info` 显示约 5.8GiB）
   - 各容器读数：MySQL 202MB、RabbitMQ 133MB，两个 Redis 和 Toxiproxy 各约 4MB
 
 ## 一键起环境
@@ -147,6 +147,8 @@ docker compose down -v && docker compose up -d --wait
 docker compose up -d --wait
 mvn test
 ```
+
+> `~/.m2/settings.xml` 配了公司内网镜像、下载很慢或卡住的话，换一份只连 Maven Central 的 settings 跑，写法见[常见问题](#常见问题)。下面的命令都一样，加上 `-s <settings 文件>` 就行。
 
 一共 84 个测试：26 个单元测试，58 个集成测试（类名以 `IntegrationTest` 结尾）。在作者机器上一次 `mvn -q test` 用了 102 秒，含编译（2026-11-28，Apple M1 Pro，compose 已起好，依赖已下载）。故障注入的测试要等确认超时、重发冷却、消费者重连，占了大部分时间。
 
@@ -419,7 +421,7 @@ java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev --fair
 
 队列和 Stream 是所有发售共用的。任何一场发售的消息没排空，这场也判成未就绪：判严了，但不会判松。
 
-**为什么要静置期**：管理 API 的队列统计有延迟。2026-11-28 在本机实测过一次：Docker Desktop VM 4 核约 5.8GB，RabbitMQ 4.3.6 单节点。测法是经管理 API 往持久化队列发 1 条持久化消息，每 50ms 查一次 `GET /api/queues/...`，记下 `messages_ready` 变化的时间，每种配置测 10 轮：
+**为什么要静置期**：管理 API 的队列统计有延迟。2026-11-28 在本机实测过一次：Apple M1 Pro，Colima 虚拟机 4 vCPU、6GiB，RabbitMQ 4.3.6 单节点。测法是经管理 API 往持久化队列发 1 条持久化消息，每 50ms 查一次 `GET /api/queues/...`，记下 `messages_ready` 变化的时间，每种配置测 10 轮：
 
 | 配置 | 发消息到统计变化 |
 |---|---|
@@ -475,19 +477,42 @@ RabbitMQ（启动时自动声明，都是 classic 持久化）：
 
 ### 走一遍登记
 
-接着上面「走一遍登录流程」拿到的 token。dev 的种子发售 id 是 1，款式 id 用 `GET /api/drops` 查（新建的数据卷里是 1 和 2）：
+接着用上面「走一遍登录流程」第 2 步拿到的 token。第 4 步登出过的话，这个 token 已经失效，要重新发码登录（同一手机号 60 秒内只能发一次码，等一会儿或者换个手机号）。dev 的种子发售 id 是 1，款式 id 用 `GET /api/drops` 查（新建的数据卷里是 1 和 2）。下面的输出是 2026-11-28 在空数据卷上按顺序跑出来的：
 
 ```bash
-# 没实名：403，code 是 REAL_NAME_REQUIRED
+# 1. 没实名就登记：403
 curl -s -H "Authorization: Bearer <token>" -H 'Content-Type: application/json' \
   -d '{"skuId":1}' localhost:8080/api/drops/1/registrations
+# {"type":"about:blank","title":"Forbidden","status":403,"detail":"潮玩发售需要先完成实名认证",...,"code":"REAL_NAME_REQUIRED"}
 
-# 绑定实名后再登记：200，status 是 REGISTERED；再点一次：200，status 是 ALREADY_REGISTERED
+# 2. 绑定实名（演示：只校验格式和校验位）。11010519491231002X 是国标 GB 11643 里的示例号码，一个号码只能绑一个账号，
+#    换个账号再试要换号码
+curl -s -H "Authorization: Bearer <token>" -H 'Content-Type: application/json' \
+  -d '{"realName":"张三","idNumber":"11010519491231002X"}' localhost:8080/api/users/me/real-name
+# {"id":2,"nickname":"用户_va9mhk","role":"USER","phone":"139****5678","realNameVerified":true}
+
+# 3. 再登记：200
+curl -s -H "Authorization: Bearer <token>" -H 'Content-Type: application/json' \
+  -d '{"skuId":1}' localhost:8080/api/drops/1/registrations
+# {"status":"REGISTERED","message":"登记成功","dropId":1,"skuId":1,"acceptedAt":"2026-11-28T23:55:35.401"}
+
+# 4. 查自己的登记（以数据库为准）。消费端凑一批最多等 1 秒，刚登记完立刻查可能还是 PROCESSING，过一两秒再查
 curl -s -H "Authorization: Bearer <token>" localhost:8080/api/drops/1/registrations/me
-
-# 管理员 token：还没截止时 ready 是 false，reasons 里写着还差多久
-curl -s -H "Authorization: Bearer <管理员 token>" localhost:8080/api/admin/drops/1/draw-readiness
+# {"dropId":1,"status":"REGISTERED","skuId":1,"acceptedAt":"2026-11-28T23:55:35.401","message":"已登记"}
 ```
+
+再点一次登记：落库之后是 200 `ALREADY_REGISTERED`（款式和时间取库里的）；换成款式 2 是 409 `REGISTRATION_SKU_LOCKED`。第 3 步之后马上再点（库里还没有这行、又在 3 秒的重发冷却里）会拿到 202「处理中，请稍后查看」，这是预期的，见下文[202 是什么意思](#202-是什么意思)。
+
+管理员查开抽前检查。先按「走一遍登录流程」的第 1、2 步用 `13800000000` 登录，拿到管理员 token：
+
+```bash
+curl -s -H "Authorization: Bearer <管理员 token>" localhost:8080/api/admin/drops/1/draw-readiness
+# {"dropId":1,"ackMode":"BROKER_CONFIRM",...,"deadlinePassed":false,...,
+#  "mainQueue":{"name":"fairdrop.registration","ready":0,"unacked":0,"consumers":1},...,
+#  "dbRegistrations":1,"redisBitcount":1,...,"ready":false,"reasons":["还没到截止时间（按 Redis 时钟，还差 166 小时 4 分）"]}
+```
+
+种子发售要 7 天后才截止，所以这里 `ready` 一定是 `false`。普通用户的 token 查这个接口是 403，不带 token 是 401。
 
 ### 测试怎么模拟故障
 
@@ -689,4 +714,13 @@ docker compose up -d --wait --force-recreate toxiproxy redis-replica
 
 - **改了 `schema.sql`，开发库没变化**：MySQL 初始化脚本只在空数据卷上执行，要 `docker compose down -v` 再 `up`。测试库不受影响，每次跑测试都会重建。
 - **端口被占用**：端口是课程统一规定的，先停掉占用这些端口的其他程序。
-- **Maven 配了公司内网镜像，下载卡住**：本项目的依赖全部能从 Maven Central 解析。可以临时用一份不带 mirror 的 settings：`mvn -s <你的 settings> test`。
+- **Maven 配了公司内网镜像，下载卡住**：本项目的依赖全部能从 Maven Central 解析。可以临时用一份不带 mirror 的 settings，比如存成 `~/central-settings.xml`：
+
+  ```xml
+  <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+    <mirrors/>
+  </settings>
+  ```
+
+  然后 `mvn -s ~/central-settings.xml test`，打包和 `spring-boot:run` 也一样加 `-s`。想和平时的本地仓库分开，可以再加一行 `<localRepository>某个目录</localRepository>`。
+- **本机没有 `docker compose` 子命令**：用独立的 `docker-compose` 命令（比如 Homebrew 装的），参数一样。
