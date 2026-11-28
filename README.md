@@ -144,7 +144,7 @@ docker compose up -d --wait
 mvn test
 ```
 
-一共 67 个测试：20 个单元测试，47 个集成测试（类名以 `IntegrationTest` 结尾）。在作者机器上一次 `mvn test` 约 1 分钟（2026-11-28，Apple M1 Pro，compose 已起好，依赖已下载）。
+一共 84 个测试：26 个单元测试，58 个集成测试（类名以 `IntegrationTest` 结尾）。在作者机器上一次 `mvn -q test` 用了 102 秒，含编译（2026-11-28，Apple M1 Pro，compose 已起好，依赖已下载）。故障注入的测试要等确认超时、重发冷却、消费者重连，占了大部分时间。
 
 集成测试起真实端口的 Tomcat，用 MockMvc 或 HTTP 调接口；MySQL、Redis、RabbitMQ 都是 compose 起的真实实例：
 
@@ -154,7 +154,15 @@ mvn test
 - 每个测试上下文启动时清掉 Redis db 1 的 `reg:*` 和测试队列（`RegistrationStateReset`）。表重建后发售 id 从 1 重新开始，不清的话上一轮的登记窗口会冒充新发售的。
 - 都不碰开发数据。
 
-登记测试会临时改 Toxiproxy 的 `rabbitmq-app` 代理（禁用、加延迟），在 `finally` 里改回来。如果测试被强行中断、代理没恢复，执行 `curl -s -X POST localhost:8474/reset`：所有代理重新启用、毒性全部去掉。
+登记测试会临时改三样共享的东西，都在 `finally` 里改回来；每个测试上下文启动时，`RegistrationStateReset` 也会先把后两样改回去。开发应用开着的话，会和测试一起受影响。测试被强行中断、没来得及恢复时，手动执行：
+
+| 改了什么 | 恢复命令 |
+|---|---|
+| Toxiproxy 的 `rabbitmq-app` 代理（禁用、加延迟、加 timeout 毒性） | `curl -s -X POST localhost:8474/reset`（所有代理重新启用、毒性全部去掉） |
+| MySQL 全局 `read_only`（用 root 改，开发库也会只读） | `docker exec fairdrop-mysql-1 mysql -uroot -pfairdrop-root -e 'SET GLOBAL read_only = OFF'` |
+| RabbitMQ 内存水位（临时调到 1MB，触发内存告警） | `docker exec fairdrop-rabbitmq-1 rabbitmqctl eval 'vm_memory_monitor:set_vm_memory_high_watermark(element(2, application:get_env(rabbit, vm_memory_high_watermark))).'` |
+
+后两条要求容器名是 compose 默认的 `fairdrop-mysql-1`、`fairdrop-rabbitmq-1`，测试里的 `RabbitBroker` 也是按这个名字 `docker exec` 的。
 
 只跑单元测试（不需要起 compose）：
 
@@ -324,27 +332,37 @@ POST /api/drops/{dropId}/registrations   {"skuId": 1}
  │
  ├─ 发售对当前外壳可见、款式属于这场发售、用户存在      否 ─► 404 / 400
  ├─ 外壳资格规则（潮玩：完成实名）                      否 ─► 403，不占去重位
- ├─ register.lua：用 Redis 的 TIME 判窗口，SETBIT 去重
- │     还没开放 / 已截止 ──────────────────────────────────► 409
- │     新登记（去重位 0 → 1）───────────┐
- │     去重位本来就是 1 ─► 查库：有行 ─► 200「你已经登记过这场发售」
- │                                没行 ─┤（上次没确认上，重发）
- │                                      ▼
- │                  发持久化消息，异步等 broker 确认（请求线程不等）
- │                      确认 ─► 200「登记成功」
- │                      nack / 被退回 / 超时 / 连不上 ─► 202「处理中，请稍后查看」
+ ├─ register.lua：用 Redis 的 TIME 判窗口，SETBIT 去重，记下首次受理的款式和时间
+ │     还没开放 / 已截止 ──────────────────────────────────────► 409
+ │     新登记（去重位 0 → 1）：记首次受理，开始重发冷却 ──────┐
+ │     去重位本来就是 1，这次换了款式 ─────────────────────────► 409 REGISTRATION_SKU_LOCKED
+ │     去重位本来就是 1，款式一样 ─► 查库：有行 ─► 200「你已经登记过这场发售」（款式、时间取库里的）
+ │                                       没行，冷却期内 ─► 202（不重发）
+ │                                       没行，冷却已过 ─┤（上次没确认上，按首次受理的款式和时间重发）
+ │                                                       ▼
+ │       截止时刻 = 这次脚本返回 + confirm-timeout；请求线程把发送交给有界线程池，不等发送也不等确认
+ │       发送线程：建连、拿通道、写进 socket；写之前已过截止时刻或连接被 broker 阻塞 ─► 不发
+ │           截止前确认 ─► 200「登记成功」
+ │           nack / 被退回 / 到点没确认 / 发不出去 / 池满 / 连接被阻塞 ─► 202「处理中，请稍后查看」
  ▼
 队列 fairdrop.registration ─► 批量消费者：每批最多 500 条，凑一批最多等 1 秒
     ─► 一条多行 INSERT，(drop_id, user_id) 唯一索引兜底，重复的算已存在
     ─► 语句返回（自动提交）之后才 ack
-    └─ 消息格式不对、写库重试后仍失败 ─► nack ─► 死信队列 fairdrop.registration.dlq
+    ├─ 数据类错误（DataIntegrityViolationException）─► 逐条写，只有坏行 nack ─► 死信队列 fairdrop.registration.dlq
+    ├─ 其他错误（连不上、超时、死锁、只读 1290、磁盘满……）─► 整批退避重试，200ms 起翻倍、封顶 5 秒，不进死信
+    └─ 消息格式不对 ─► nack ─► 死信队列
 ```
 
 - **窗口用 Redis 的时钟判**：开放、截止时间预热进 Redis（启动时预热已发布、没截止的发售；漏了的在第一次有人登记时从数据库补上）。脚本里 `redis.call('TIME')`，所有应用实例看的是同一个钟。截止时间不含：`now == closesAt` 已经算截止。
 - **先判窗口再判去重**：截止后一律拒收，去重位已经在的人也一样。这样截止之后不会再有新消息进队列，开抽前检查才站得住。
-- **一人一签用 BitMap**：偏移量就是用户 id（稠密的自增编号），`SETBIT` 返回旧值，判断和记录是同一条命令。BitMap 的大小按最大用户 id 算，用户 id 到 1000 万时约 1.2MB。
-- **受理时间是 Redis 的时间**：Lua 返回的时间随消息一起走，落库成 `accepted_at`；`created_at` 是落库时间。
-- **请求线程不等确认**：接口返回 `CompletableFuture`，确认回调或超时在 RabbitMQ 和调度线程上完成。`confirm-timeout` 必须小于 `spring.mvc.async.request-timeout`，否则启动失败。
+- **一人一签用 BitMap**：偏移量就是用户 id（稠密的自增编号），`SETBIT` 返回旧值，判断和记录是同一条命令。BitMap 的大小按最大用户 id 算，用户 id 到 1000 万时约 1.2MB（按 1 位一个用户算出来的，没有实测）。
+- **首次受理记录**：去重位只说明「受理过」，不说明受理的是哪个款式。新登记时同一个脚本里 `HSET reg:{dropId}:first <userId> "<skuId>:<受理毫秒>"`。之后的重发、「已登记」的回显、`/me` 的 PROCESSING 都用这一份，不用这次请求带来的款式和时间；这次请求换了款式，一律 409 `REGISTRATION_SKU_LOCKED`。不这样做的话，A 款的消息还在队列里排着时改选 B 款，重发 B 款拿到确认、回 200「登记成功 B」，库里留下的却是先落库的 A。
+  - 这个 Hash 每个受理过的用户占一个字段，比 BitMap 大得多。实测（2026-11-28，Redis 7.4.12，`MEMORY USAGE <key> SAMPLES 0`，字段是用户 id 1..N，值是 `"<款式 id>:<13 位毫秒>"`，超过 512 个字段后是 hashtable 编码）：1000 人 64,312 字节，10 万人 7,172,984 字节；同样 10 万人的 BitMap 是 16,448 字节。更大的规模没有测。截止 30 天后和窗口、去重位一起过期。
+- **重发冷却**：同一个人一个 `confirm-timeout` 内最多发一条消息。新登记时同一个脚本里 `SET reg:{dropId}:resend:{userId} 1 PX <confirm-timeout>`，冷却从首次发送就开始；去重位已经在、库里没行时，脚本 `SET ... NX PX <confirm-timeout>`，拿到才重发，拿不到直接 202。冷却期内上一条要么还在等确认、要么已经在队列里，再发一条没有用；队列积压时不限的话，同一个人每点一次就多一条持久化消息。实测一个冷却 key 占 72 字节，到点自己过期。
+- **受理时间是 Redis 的时间**：Lua 返回的时间随消息一起走，落库成 `accepted_at`；`created_at` 是落库时间。重发带的是首次受理的时间。
+- **请求线程既不等确认，也不发送**：接口返回 `CompletableFuture`。发送在有界线程池里做（`publisher.threads` 个线程，队列 `publisher.queue-capacity`，都满了直接 202）。原因是 `CachingConnectionFactory` 在一把锁里新建连接：连接断了、新连接又握手不回时，并发的请求会在这把锁上排队，每个都要耗完 amqp-client 默认 10 秒的握手超时，Tomcat 线程被一起占住。
+- **截止时刻从受理那一刻算**：截止时刻 = `register.lua` 返回时的 `System.nanoTime()` + `confirm-timeout`，计时在交给线程池之前就开始。排队、建连、握手、等确认都算在里面，到点没确认就是 202，之后才回来的确认不改结果。发送线程在消息写进 socket 之前再看一次：已经过了截止时刻，或者 broker 正阻塞着发消息的连接，就不发了（日志里有一行「登记消息放弃发送」）。`confirm-timeout` 必须小于 `spring.mvc.async.request-timeout`，否则启动失败。
+- **broker 阻塞发消息的连接时直接 202**：内存或磁盘到了水位，broker 会对发消息的连接发 `connection.blocked`。代码在发消息的连接上挂了 `BlockedListener`，收到之后新的登记不再往这条连接里写，直接 202；收到 `connection.unblocked`、连接关闭或重建时清掉这个状态。
 
 ### 两种确认模式
 
@@ -352,8 +370,8 @@ POST /api/drops/{dropId}/registrations   {"skuId": 1}
 
 | 模式 | 什么时候告诉用户成功 | 去重位已经在 | 怎么落库 |
 |---|---|---|---|
-| `BROKER_CONFIRM`（默认） | broker 确认收下持久化消息之后 | 先查库：有行算已登记，没行重发并等确认 | RabbitMQ 批量消费者 |
-| `REDIS_STREAM`（对照组） | Lua 脚本返回就算 | 直接回已登记 | 同一个 Lua 里 XADD，消费组 XREADGROUP 批量读 |
+| `BROKER_CONFIRM`（默认） | broker 确认收下持久化消息之后 | 换了款式 409；先查库：有行算已登记，没行且冷却已过，按首次受理的内容重发并等确认，冷却期内 202 | RabbitMQ 批量消费者 |
+| `REDIS_STREAM`（对照组） | Lua 脚本返回就算 | 换了款式 409；否则直接回已登记，款式和时间取首次受理记录 | 同一个 Lua 里 XADD，消费组 XREADGROUP 批量读 |
 
 对照组就是原版黑马点评秒杀的做法（Lua 里 `XADD stream.orders`，脚本返回就算下单成功）。用户看到「成功」时，这条登记只在 Redis 主节点的内存里。按设计推断，主节点在复制和落盘之前宕机，用户看到了成功，库里却没有这条登记；这一点要等切主演练来实测。
 
@@ -369,25 +387,26 @@ java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev --fair
 
 202 只说明「这次没拿到 broker 的确认」，不是失败，也不是成功：
 
-- 确认超时、等确认时连接断了、broker 回了 nack：消息可能已经进了队列，过一会儿会落库，也可能没进；
-- 发不出去（连不上 broker）、被退回（不可路由）：消息没进队列。
+- 到点没确认、等确认时连接断了、broker 回了 nack：消息可能已经进了队列，过一会儿会落库，也可能没进；
+- 发不出去（连不上 broker）、被退回（不可路由）、发送线程池和队列都满了、连接正被 broker 阻塞、发送线程拿到通道时已经过了截止时刻：消息没进队列；
+- 冷却期内的重复提交：这次没有发消息，上一条可能还在路上。
 
-这几种情况去重位都已经占上了。所以前端拿到 202 之后，按 `GET /api/drops/{dropId}/registrations/me` 查，这个接口以数据库为准：
+服务端日志能分清是哪一种（「未得到 broker 确认，返回 202」那一行的原因，以及「登记消息放弃发送」），用户这边看到的都是同一个 202。这几种情况去重位都已经占上了。所以前端拿到 202 之后，按 `GET /api/drops/{dropId}/registrations/me` 查，这个接口以数据库为准：
 
 | 状态 | 条件 |
 |---|---|
 | `REGISTERED` | 库里有这条登记 |
-| `PROCESSING` | 库里没有，但 Redis 去重位在：在路上，或者上次没确认上 |
+| `PROCESSING` | 库里没有，但 Redis 去重位在：在路上，或者上次没确认上。带首次受理的款式和时间 |
 | `NOT_REGISTERED` | 都没有 |
 
-用户再点一次登记就会走「去重位已经在 → 查库 → 没行 → 重发」，拿到确认就是 200。截止之前都可以这样补，截止之后不能再补。
+用户再点一次登记（款式要和第一次一样）就会走「去重位已经在 → 查库 → 没行 → 冷却已过 → 重发」，拿到确认就是 200。冷却期内再点还是 202，不会多发消息。截止之前都可以这样补，截止之后不能再补。
 
 ### 开抽前检查
 
 `GET /api/admin/drops/{dropId}/draw-readiness`（ADMIN）。下面全部满足，`ready` 才是 `true`；不满足的写进 `reasons`：
 
 1. 按 Redis 时钟已经过了截止时间；
-2. 截止后又过了静置期 `settle-after-close`（默认 15 秒）。截止前一瞬间受理的登记，确认可能还没回来，管理 API 的统计也还没刷新；
+2. 截止后又过了静置期 `settle-after-close`（默认 15 秒）。截止前一瞬间受理的登记，确认可能还没回来，管理 API 的统计也还没刷新。发送的截止时刻最晚是「登记截止 + confirm-timeout」，过了就不再发，所以静置期过后这个应用不会再往队列里送新的登记（已经写进 socket 缓冲区的帧除外，见[已知的不足](#已知的不足)）；
 3. 主队列、死信队列的 ready 和 unacked 都是 0（RabbitMQ 管理 API）。ready 还会用 AMQP 被动声明再查一次，取大的那个；
 4. 对照组 Stream 的 pending、未投递数、死信长度都是 0；
 5. 上面这些都查得到。查不到就当没排空。
@@ -411,10 +430,14 @@ java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev --fair
 |---|---|---|
 | `reg:{dropId}:window` | Hash | `opensAtMs`、`closesAtMs`（epoch 毫秒）；截止后 30 天过期 |
 | `reg:{dropId}:bitmap` | BitMap | 去重位，偏移量是用户 id；截止后 30 天过期 |
+| `reg:{dropId}:first` | Hash | 首次受理记录：字段是用户 id，值是 `<skuId>:<受理毫秒>`；截止后 30 天过期 |
+| `reg:{dropId}:resend:{userId}` | String | 重发冷却，只有 BROKER_CONFIRM 用；`PX` 等于 `confirm-timeout`，到点自己过期 |
 | `reg:stream` | Stream | 只有对照组写；字段 `dropId`、`userId`、`skuId`、`acceptedAtMs`；消费组 `fairdrop-registration` |
 | `reg:stream:dead` | Stream | 对照组的死信 |
 
-BROKER_CONFIRM 的脚本只带前两个 key，都用 `{dropId}` 作 hash tag，在 Redis Cluster 下落在同一个 slot。对照组多带一个所有发售共用的 `reg:stream`，在 Cluster 下会报 CROSSSLOT，所以对照组只按单机 Redis 用。
+两种模式的脚本都带前四个 key（重发冷却只有 BROKER_CONFIRM 读写），都用 `{dropId}` 作 hash tag，在 Redis Cluster 下落在同一个 slot。对照组多带一个所有发售共用的 `reg:stream`，在 Cluster 下会报 CROSSSLOT，所以对照组只按单机 Redis 用。
+
+这一版之前留下的去重位没有首次受理记录：脚本遇到这种情况，把这一次请求补记成首次受理。
 
 RabbitMQ（启动时自动声明，都是 classic 持久化）：
 
@@ -424,7 +447,7 @@ RabbitMQ（启动时自动声明，都是 classic 持久化）：
 ```
 
 - 发消息用 correlated publisher confirm，带 `mandatory`。被退回的消息 broker 照样会回 ack，所以代码里把「被退回」判成失败。
-- 发消息走单独的连接，broker 到内存或磁盘水位时阻塞的是发消息的连接，消费者不受影响。
+- 发消息走单独的连接，broker 到内存或磁盘水位时阻塞的是发消息的连接，消费者不受影响。这条连接上挂了 `BlockedListener`，被阻塞期间登记直接 202。
 
 测试 profile 里交换机和队列名后面都加 `.test`。
 
@@ -435,13 +458,14 @@ RabbitMQ（启动时自动声明，都是 classic 持久化）：
 | 配置 | 默认值 | 说明 |
 |---|---|---|
 | `ack-mode` | `BROKER_CONFIRM` | 确认模式 |
-| `confirm-timeout` | `3s` | 等 broker 确认的上限，超过返回 202 |
+| `confirm-timeout` | `3s` | 从受理那一刻算，到这个时间还没确认就返回 202（排队、建连、握手、等确认都算在里面）；也是重发冷却的长度 |
 | `settle-after-close` | `15s` | 截止后的静置期 |
-| `redis-retention` | `30d` | 窗口和去重位在截止后保留多久 |
+| `redis-retention` | `30d` | 窗口、去重位、首次受理记录在截止后保留多久 |
+| `publisher.threads` / `publisher.queue-capacity` | `8` / `2000` | 发送线程池的线程数和排队上限，都满了直接 202 |
 | `consumer.batch-size` | `500` | 每批最多多少条，上限 500；prefetch 跟它一样 |
 | `consumer.batch-max-wait` | `1s` | 凑一批最多等多久 |
 | `consumer.receive-timeout` | `100ms` | 等下一条超过这个时间，就先把手上的作为一批处理 |
-| `consumer.db-max-attempts` / `db-retry-backoff` | `3` / `200ms` | 整批写库失败的重试次数和起始间隔（每次翻倍）；还失败就逐条写，写不进的进死信 |
+| `consumer.db-retry-backoff` / `db-retry-max-backoff` | `200ms` / `5s` | 库整体写不进去（数据类错误以外的所有错误）时的退避：起始间隔，每次翻倍，封顶。一直重试到写进去，不进死信 |
 | `stream.claim-idle` / `max-deliveries` | `30s` / `5` | 对照组：pending 超过 30 秒的认领过来重试，投递满 5 次进死信 |
 | `management.url` | dev：`http://127.0.0.1:15674` | RabbitMQ 管理 API；dev 以外用环境变量 `FAIRDROP_RABBITMQ_MANAGEMENT_URL` |
 
@@ -463,21 +487,33 @@ curl -s -H "Authorization: Bearer <管理员 token>" localhost:8080/api/admin/dr
 
 ### 测试怎么模拟故障
 
-`RegistrationIntegrationTest`（13 个）、`RedisStreamAckModeIntegrationTest`（2 个）、`RegistrationWriterIntegrationTest`（2 个）。都起真实端口的应用，用 HTTP 并发调接口：
+集成测试：`RegistrationIntegrationTest`（13 个）、`RegistrationResendIntegrationTest`（4 个）、`PublisherFaultIntegrationTest`（3 个）、`ConsumerDatabaseOutageIntegrationTest`（2 个）、`RedisStreamAckModeIntegrationTest`（4 个）、`RegistrationWriterIntegrationTest`（2 个）。都起真实端口的应用，用 HTTP 并发调接口。另有单元测试 `RegistrationWriterTest`（6 个），用假的 Mapper 按顺序抛指定的异常，测写库失败怎么分类。
 
 | 测试 | 做法 | 断言 |
 |---|---|---|
-| 同一用户并发 200 次 | 200 个线程一起放行 | 响应全是 200（成功或已登记），库里正好 1 行，BITCOUNT 是 1 |
+| 同一用户并发 200 次 | 200 个线程一起放行 | 响应是 200（成功或已登记）或冷却期内的 202，库里正好 1 行，BITCOUNT 是 1 |
 | 1000 个用户并发 | 200 个线程跑 1000 个请求 | 全部 200，库里正好 1000 行；抽一行看，`accepted_at` 就是接口返回的受理时间 |
 | 截止后 | 发售 3 秒后截止，等 Redis 时钟过了截止时间 | 新用户和已登记的人都是 409 |
-| broker 确认失败 | 临时解绑主队列，消息不可路由被退回 | 202 和「处理中，请稍后查看」，`/me` 是 PROCESSING；恢复绑定后同一用户重试是 200，随后落库 |
-| broker 断开 | Toxiproxy 禁用 `rabbitmq-app` | 202，库里没有；恢复、消费者重连后同一用户重试是 200，随后落库 |
+| broker 确认失败 | 临时解绑主队列，消息不可路由被退回 | 202 和「处理中，请稍后查看」，`/me` 是 PROCESSING；恢复绑定、等过重发冷却后同一用户重试是 200，随后落库 |
+| broker 断开 | Toxiproxy 禁用 `rabbitmq-app` | 202，库里没有；恢复、消费者重连、等过重发冷却后同一用户重试是 200，随后落库 |
 | 确认超时 | Toxiproxy 给 `rabbitmq-app` 加 3000ms 下行延迟，超过测试里的 1.5 秒确认超时 | 202；延迟去掉后消息照样落库，重试回「已登记」 |
 | 开抽前检查 | 停掉消费者再登记 20 人，等过了截止和静置期 | 没排空时 `ready=false`；启动消费者、排空后 `ready=true`，库里 20 行 |
 | 死信 | 往主队列直接塞格式不对的消息 | 进死信队列，开抽前检查是 false |
 | 对照组 | `ack-mode=REDIS_STREAM` 单独一个上下文 | 50 人并发立刻成功、经 Stream 落库；停掉 Stream 消费者时开抽前检查看到未投递数 |
+| 排队时换款式 | 停掉消费者，先登记 A 款，再提交 B 款 | 409 `REGISTRATION_SKU_LOCKED`；启动消费者后库里是 A 款、首次受理的时间 |
+| 202 之后换款式 | 解绑主队列让 A 款被退回（202），恢复后提交 B 款，再提交 A 款 | B 款 409；A 款 200，落库的受理时间是第一次的 |
+| 冷却期内重试 | 停掉消费者登记一次，冷却期内再提交 | 202，主队列只有 1 条（改之前回 200，又发了一条）；冷却过后再提交重发 1 条，200 |
+| 同一用户并发 200 次（队列积压） | 停掉消费者，200 个线程一起提交 | 发出的消息数不超过「这一波用时 ÷ 冷却期 + 1」（改之前 429ms 内发了 200 条，冷却期 1.5 秒） |
+| 握手不回 | 先禁用代理断开连接，加 Toxiproxy `timeout` 毒性（broker 发回的数据全部扣住）再启用；5 人登记，同时调一个不碰 MQ 的接口 | 5 个都是 202，每个都在 `confirm-timeout + 1 秒` 内返回（改之前第一个响应要 10 秒多）；`/me` 1 秒内返回 |
+| 重连太慢 | 断开连接，给下行加 600ms 延迟后启用，建连要好几个来回 | 202 且在 `confirm-timeout + 1 秒` 内返回（改之前 10 秒多之后回 200）；这条消息没发，排空后库里没有，重试 200 |
+| broker 阻塞发消息的连接 | `rabbitmqctl set_vm_memory_high_watermark absolute 1MB` 触发内存告警 | 收到 `connection.blocked` 之后的登记 500ms 内回 202（改之前等到 HTTP 客户端 30 秒超时）；解除告警后这条消息不会冒出来，重试 200 |
+| 库只读（RabbitMQ） | root 执行 `SET GLOBAL read_only = ON`，5 人登记 | 都是 200；3 秒内死信队列一条都没有、库里 0 行（改之前 5 条全进死信）；改回可写后自己落库 |
+| 库只读（对照组） | 同上，走 Stream | 死信 Stream 一条都没有，改回可写后自己落库 |
+| 1290 翻译成什么 | 只读时直接调 Mapper 插入 | 不是 `DataIntegrityViolationException`（实测是 `UncategorizedSQLException`） |
 
-另外还测了：还没开放时拒收；没实名的人被拒且不占去重位；别的发售的款式被拒；登记要登录、开抽前检查要 ADMIN；同一批里有重复行、和库里重复时一条语句就能写进去；整批写不进时，坏行被单独挑出来，其余照样写进去。
+另外还测了：还没开放时拒收；没实名的人被拒且不占去重位；别的发售的款式被拒；登记要登录、开抽前检查要 ADMIN；同一批里有重复行、和库里重复时一条语句就能写进去；整批写不进时，坏行被单独挑出来，其余照样写进去；对照组「已登记」回显首次受理的款式和时间、换款式 409。写库分类的单元测试：连接池满、只读、超时、死锁轮流出现时一直整批重试，不拆开、不判坏行；逐条写时库又写不进了，那一行原地重试；每一行都是数据类错误时不判坏行、接着等；调用方不等了就放弃，什么都不确认。
+
+「改之前」的结果是在修复前的代码上跑同一个测试得到的（2026-11-28，本机 compose）。对照组的只读测试没有在修复前的代码上跑过：旧的写库接口签名不一样，要回退好几个文件才能跑。
 
 ### 用 Toxiproxy 干扰 RabbitMQ
 
@@ -493,6 +529,14 @@ curl -s -X POST localhost:8474/proxies/rabbitmq-app/toxics -H 'Content-Type: app
   -d '{"name":"slow_confirm","type":"latency","stream":"downstream","attributes":{"latency":3000}}'
 curl -s -X DELETE localhost:8474/proxies/rabbitmq-app/toxics/slow_confirm
 
+# 握手不回：broker 发回应用的数据全部扣住（timeout 为 0 表示一直不关连接）。
+# 先禁用再启用，断开现有连接，新连接 TCP 能连上，但等不到 AMQP 的 connection.start
+curl -s -X POST localhost:8474/proxies/rabbitmq-app -H 'Content-Type: application/json' -d '{"enabled":false}'
+curl -s -X POST localhost:8474/proxies/rabbitmq-app/toxics -H 'Content-Type: application/json' \
+  -d '{"name":"hang","type":"timeout","stream":"downstream","attributes":{"timeout":0}}'
+curl -s -X POST localhost:8474/proxies/rabbitmq-app -H 'Content-Type: application/json' -d '{"enabled":true}'
+curl -s -X DELETE localhost:8474/proxies/rabbitmq-app/toxics/hang
+
 # 全部恢复：所有代理重新启用，毒性全部去掉
 curl -s -X POST localhost:8474/reset
 ```
@@ -504,11 +548,18 @@ curl -s -X POST localhost:8474/reset
 ### 已知的不足
 
 - **每次登记多 3 次按主键查库**：查发售、款式、用户。洪峰时应该走缓存，留到「发售页缓存」一章。
-- **同一用户并发重复点击时可能重发多次**：去重位已经在、库里还没行的那段时间里，每个请求都会重发一条。消费端的唯一索引会把重复的吸收掉，不会多出行，只是多几条消息。
+- **重发限了频，但没有限到零**：同一个人每个冷却期（`confirm-timeout`）最多发一条。队列积压得比冷却期久时，冷却过了还会再发，消费端的唯一索引把重复的吸收掉。冷却期内的 202 不说明上一条的情况。
+- **确定失败时也要等满冷却期**：被退回、连不上这类「肯定没进队列」的失败，没有提前清掉冷却 key，用户要等满一个冷却期才能重发。清掉它要处理和下一次重发之间的竞态，这一版没做。
+- **换款式的 409 不会自己解开**：款式在首次受理时就定了。即使第一次是 202、消息根本没进队列，也只能按原来的款式重新提交，`/me` 返回原来的款式，409 的提示里也写了。要允许改款式，得另做一个改款接口。
+- **首次受理记录占内存**：比 BitMap 大得多，实测 10 万人约 7.2MB（条件见上文「首次受理记录」）。
 - **开抽前检查是全局的**：队列和 Stream 所有发售共用，一场发售没排空，所有发售都不 ready。
-- **发消息这一步还在请求线程上**：异步的只是等确认，`confirm-timeout` 和 MVC 的异步超时都从发完之后才开始算。要新建连接时，请求线程要等 TCP 建连（`connection-timeout: 2s`）和 AMQP 握手（amqp-client 默认 10 秒）；broker 到了内存或磁盘水位、阻塞发消息的连接时，发消息可能一直卡到 broker 解除阻塞。这几种情况下请求线程会被占住，卡得久的消息还可能在静置期之后才进队列。以后应该把发送挪到有界的线程池里，满了直接回 202。
+- **发送挪出了请求线程，还剩两个口子**：
+  - 已经写进 socket 缓冲区的帧收不回来。broker 阻塞连接、网络卡住时，这些消息可能在恢复之后才进队列，甚至在静置期之后。用户那边早就拿到了 202，`/me` 会从 PROCESSING 变成 REGISTERED；但开抽前检查如果恰好在这之前判了 ready，这条登记就赶不上抽签。
+  - 池里的线程可能卡在建连握手（amqp-client 默认 10 秒）或者通道的同步调用上。8 个线程全卡住时，新的登记在队列里排着，到点回 202；2000 的队列也排满之后直接回 202，直到连接恢复。请求线程不会被占住。
+- **库写不进去时一直重试，没有上限**：数据类错误以外的错误都按「库暂时写不进去」处理，包括其实不会自己好的那种（比如 SQL 写错、账号权限被收回）。这时消费者一直卡着，开抽前检查一直是 false，只有日志里的 warn，现在没有告警。
+- **对照组多实例时，长时间停库可能把消息送进死信**：单实例时消费线程卡在写库里，不会认领 pending 消息；多实例时，别的实例会把 pending 超过 `claim-idle` 的消息 XCLAIM 过去，每认领一次投递次数加 1，实例够多、停得够久就会到 `max-deliveries`，进死信 Stream。没有测。
 - **改了发售时间，Redis 里的窗口不会自动跟着变**：现在还没有改发售时间的接口；以后加的时候要在改完之后调 `RegistrationGate.warm`。
-- **截止前最后几秒拿到 202、又没来得及重试的人，这次登记就没了**：去重位占着，库里没有，`/me` 一直是 PROCESSING。排空之后，开抽前检查里 `redisBitcount` 减 `dbRegistrations` 就是这类人数（切主丢过位的话会偏小），现在只展示、不告警。
+- **截止前最后几秒拿到 202、又没来得及重试的人，这次登记就没了**：去重位占着，库里没有，`/me` 一直是 PROCESSING。截止前一个冷却期内拿到 202 的人，冷却过了也已经截止，重试不了。排空之后，开抽前检查里 `redisBitcount` 减 `dbRegistrations` 就是这类人数（切主丢过位的话会偏小），现在只展示、不告警。
 - **死信没有重放工具**：死信队列不空时开抽前检查一直是 false，现在只能人工处理。
 - **单节点 classic 队列**：确认只说明这一个节点写了盘。生产上应该是三节点集群 + quorum 队列。
 - **没有性能数字**：压测和 Redis 切主演练还没做。
