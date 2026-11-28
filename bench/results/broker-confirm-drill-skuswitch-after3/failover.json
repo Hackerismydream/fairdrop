@@ -1,0 +1,95 @@
+{
+  "windowKeyReplicatedAfterMs": 910,
+  "oldMasterAtIsolation": {
+    "bitcount": 8351,
+    "firstAcceptFields": 8352,
+    "heartbeat": "1795890001357",
+    "streamLength": 0,
+    "streamGroup.pending": 0,
+    "streamGroup.last-delivered-id": "0-0",
+    "streamGroup.entries-read": null,
+    "streamGroup.lag": 0,
+    "repl.role": "master",
+    "repl.master_repl_offset": "38340401"
+  },
+  "newMasterAfterPromotion": {
+    "bitcount": 7998,
+    "firstAcceptFields": 7999,
+    "heartbeat": "1795890000386",
+    "streamLength": 0,
+    "streamGroup.pending": 0,
+    "streamGroup.last-delivered-id": "0-0",
+    "streamGroup.entries-read": null,
+    "streamGroup.lag": 0,
+    "repl.role": "master",
+    "repl.master_repl_offset": "38211094"
+  },
+  "skuSwitch": {
+    "lostBitUsers": 353,
+    "requestedSku": 6,
+    "concurrency": 50,
+    "startMsSinceMainStart": 20812.4,
+    "startMsSinceMasterIsolated": 730.1,
+    "tookMs": 5833.0,
+    "byStatus": {
+      "202:PROCESSING": 352,
+      "409:REGISTRATION_SKU_LOCKED": 1
+    }
+  },
+  "failoverAtSecond": 20,
+  "isolatedAtMsSinceMainStart": 20082,
+  "progressAtFailover": {
+    "completedBefore": 8323,
+    "ok200Before": 8323,
+    "completedAfter": 8350
+  },
+  "steps": [
+    {
+      "step": "禁用 redis-app（应用连不上主节点）",
+      "startMsSinceMainStart": 20010.4,
+      "tookMs": 68.2,
+      "result": "HTTP 200"
+    },
+    {
+      "step": "禁用 redis-replication（复制链路断开）",
+      "startMsSinceMainStart": 20083.4,
+      "tookMs": 39.0,
+      "result": "HTTP 200"
+    },
+    {
+      "step": "直连旧主拍快照",
+      "startMsSinceMainStart": 20123.0,
+      "tookMs": 84.6,
+      "result": "ok"
+    },
+    {
+      "step": "docker kill fairdrop-redis-master-1",
+      "startMsSinceMainStart": 20208.0,
+      "tookMs": 555.3,
+      "result": "fairdrop-redis-master-1"
+    },
+    {
+      "step": "从节点 REPLICAOF NO ONE",
+      "startMsSinceMainStart": 20763.8,
+      "tookMs": 8.2,
+      "result": "OK"
+    },
+    {
+      "step": "新主拍快照",
+      "startMsSinceMainStart": 20772.6,
+      "tookMs": 23.6,
+      "result": "ok"
+    },
+    {
+      "step": "redis-app 改指向 redis-replica:6379 并启用",
+      "startMsSinceMainStart": 20796.7,
+      "tookMs": 8.7,
+      "result": "HTTP 200"
+    }
+  ],
+  "lostOnFailover": {
+    "bitsOnOldMasterNotOnNewMaster": 353,
+    "firstAcceptFieldsLost": 353,
+    "heartbeatGapMs": 971
+  }
+}
