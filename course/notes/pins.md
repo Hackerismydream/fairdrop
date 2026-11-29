@@ -28,6 +28,7 @@ plan.md 里「对应的代码」一项说的「已有」「部分」「没有」
 
 | 章 | 依据的提交（完整 40 位） | 这一章摘了哪些文件 | 写完或更新的日期 |
 |---|---|---|---|
+| 12 | `340fbec54f0d8525e1035e94066a54ec6bdff681`（`src/` 和 `7ef4746c503602c642975d8020777e1399aba57e` 一样，这两个提交之间只有旧稿改名） | `src/main/resources/application.yml`、`src/main/resources/lua/register.lua`、`src/main/java/com/fairdrop/drop/AdminDropService.java`、`src/main/java/com/fairdrop/registration/broker/BrokerConfirmPublisher.java`、`src/main/java/com/fairdrop/registration/RegistrationController.java`、`src/main/java/com/fairdrop/auth/TokenRefreshInterceptor.java`、`src/main/java/com/fairdrop/registration/RegistrationService.java`、`src/main/java/com/fairdrop/registration/RegistrationMapper.java`、`src/main/java/com/fairdrop/registration/broker/RegistrationBatchListener.java`、`src/main/java/com/fairdrop/registration/readiness/DrawReadinessRules.java`、`src/test/java/com/fairdrop/registration/RegistrationIntegrationTest.java` | 2026-11-29 |
 
 ## 怎么用
 
