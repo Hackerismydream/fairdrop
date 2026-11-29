@@ -15,7 +15,7 @@
     "--listen",
     "stdio://"
   ],
-  "config": "model = \"gpt-6.2-sol\"\nmodel_reasoning_effort = \"low\"\nsandbox_mode = \"read-only\"\napproval_policy = \"never\"\nweb_search = \"disabled\"\n[features]\napps = false\nplugins = false\nmemories = false\nshell_tool = false\nunified_exec = false\nmulti_agent = false\nmulti_agent_v2 = false\n",
+  "config": "model = \"gpt-6.2-sol\"\nmodel_reasoning_effort = \"low\"\nsandbox_mode = \"read-only\"\napproval_policy = \"never\"\nweb_search = \"disabled\"\n[features]\napps = false\nplugins = false\nmemories = false\nshell_tool = false\nunified_exec = false\nmulti_agent = false\nmulti_agent_v2 = false\n[agents]\nenabled = false\n",
   "thread": {
     "environments": [],
     "dynamicTools": [],
