@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 /**
  * 浏览器走查：在真浏览器里走一遍用户端和管理端，顺手截图到 docs/screenshots/。
- * 要先起 compose 和后端（dev profile），见 README「前端」一节。不在 npm test 里跑。
+ * 要先起 compose 和后端（dev profile），见 docs/frontend.md 的「怎么跑」和「走查和截图」。不在 npm test 里跑。
  */
 export default defineConfig({
   testDir: './e2e',

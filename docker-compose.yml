@@ -8,7 +8,7 @@
 #   应用 ──► toxiproxy:26379 (redis-app) ──► redis-master:6379
 #   redis-replica ──► toxiproxy:26380 (redis-replication) ──► redis-master:6379
 #   给 redis-replication 加 latency 毒性 = 注入复制延迟；
-#   把 redis-app 的 upstream 改到 redis-replica:6379 = 应用切到新主。用法见 README。
+#   把 redis-app 的 upstream 改到 redis-replica:6379 = 应用切到新主。用法见 docs/benchmark.md 的「Redis 主从切换演练的准备」。
 #
 # RabbitMQ 也经代理连（为「broker 断开 / 确认超时」演练和测试预留）：
 #   应用 ──► toxiproxy:26381 (rabbitmq-app) ──► rabbitmq:5672

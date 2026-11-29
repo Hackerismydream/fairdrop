@@ -251,7 +251,7 @@ flowchart LR
 
 - 应用默认连 Toxiproxy 的 26379 和 26381，不直连 Redis 和 RabbitMQ，这样测试能在中间插故障；
 - 测试库、压测库和开发库在同一个 MySQL 里；Redis 按 db 号分开（README：测试 db 1、压测 db 2）；队列名在测试和压测 profile 下分别加 `.test`、`.bench`；
-- 表结构只在空数据卷上执行一次，改了表要重建数据卷或手动迁移（README「用管理接口建一场发售」里写了 `fd_store.enabled` 的迁移）。
+- 表结构只在空数据卷上执行一次，改了表要重建数据卷或手动迁移（[getting-started.md 的「用管理接口建一场发售」](getting-started.md#用管理接口建一场发售)里写了 `fd_store.enabled` 的迁移）。
 
 ### 6.2 生产形态（计划中、没有搭过、没有测过）
 
@@ -289,7 +289,7 @@ flowchart LR
 - **RabbitMQ 换成三节点集群和 quorum 队列**：broker 确认的含义从「一个节点写了盘」变成「多数节点写了盘」；
 - **Redis 自动切主**：现在的核对模式只看「执行脚本的 Redis 进程换没换」，自动切主之后照样触发。用 Cluster 的话，登记的 key 已经按 `{dropId}` 做了 hash tag，同一场发售落在同一个 slot；对照组用的 `reg:stream` 是全局 key，在 Cluster 下会报 CROSSSLOT；
 - **多实例**：登记窗口用 Redis 的时钟判，各实例的本机时钟不影响截止；核对模式的退出检查每个实例都会跑，退出脚本 `verify_leave.lua` 只在 `verifySince` 和 Redis 进程都没变时删掉 `verifySince`，几个实例同时退出，只有一个删得掉。多实例下还有哪些问题，要实测才知道；
-- **开抽前检查现在是全局的**：队列和 Stream 所有发售共用，一场没排空，所有发售都不 ready（README「已知的不足」）。
+- **开抽前检查现在是全局的**：队列和 Stream 所有发售共用，一场没排空，所有发售都不 ready（[design.md 的「已知的不足」](design.md#已知的不足)）。
 
 ---
 
@@ -297,7 +297,7 @@ flowchart LR
 
 ### 7.1 登记（已实现）
 
-默认的 BROKER_CONFIRM 模式，不在核对模式。完整的分支见 README「一次登记怎么走」。
+默认的 BROKER_CONFIRM 模式，不在核对模式。完整的分支见 [design.md 的「一次登记怎么走」](design.md#一次登记怎么走)。
 
 发布时先把窗口写进 Redis：
 
@@ -375,7 +375,7 @@ sequenceDiagram
 
 - 200 的含义：broker 已经确认收下了这条持久化消息。此时库里不一定有行；
 - 202 的含义：这一次没等到确认。消息可能已经进了队列，也可能没有；用户查「我的登记」，或者冷却期过后再提交一次；
-- Redis 切主之后（核对模式），新登记确认了也只回 202，去重位已在的先查库，见 README「切主之后：核对模式」。
+- Redis 切主之后（核对模式），新登记确认了也只回 202，去重位已在的先查库，见 [design.md 的「一次登记怎么走」](design.md#一次登记怎么走)里「切主之后：核对模式」那一条。
 
 ### 7.2 抽签（计划中）
 

@@ -9,7 +9,7 @@ const drop = (status: 'DRAFT' | 'PUBLISHED' | 'DRAWN' | 'CANCELLED' = 'PUBLISHED
 
 describe('业务时间', () => {
   it('按东八区解析，不看浏览器时区', () => {
-    // README 里的例子：2026-12-20 20:00（+08:00）= 1797768000000
+    // docs/getting-started.md 里的例子：2026-12-20 20:00（+08:00）= 1797768000000
     expect(parseBusinessTime('2026-12-20T20:00:00')).toBe(1797768000000);
     expect(parseBusinessTime('2026-12-20T20:00')).toBe(1797768000000);
     expect(parseBusinessTime('2026-11-29T08:34:05.47495')).toBe(Date.UTC(2026, 10, 29, 0, 34, 5, 474));

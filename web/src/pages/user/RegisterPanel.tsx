@@ -323,7 +323,7 @@ function Facts({ sku, acceptedAt }: { sku: string | undefined; acceptedAt: strin
   );
 }
 
-/** 接口的原始回答，演示时方便对照 README 的接口说明。 */
+/** 接口的原始回答，演示时方便对照 docs/api.md 的接口说明。 */
 function ApiLine({
   label = '接口回答',
   status,

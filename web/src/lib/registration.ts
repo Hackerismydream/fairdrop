@@ -3,7 +3,7 @@ import type { MyRegistration, RegisterResponse } from '../api/types';
 
 /**
  * 登记接口的每一种回答对应一段给用户看的话。按响应里的 code / status 分，不猜提示文字。
- * 后端的回法见 README「一次登记怎么走」「202 是什么意思」和 RegistrationController 的注释。
+ * 后端的回法见 docs/design.md 的「一次登记怎么走」「202 是什么意思」和 RegistrationController 的注释。
  */
 export type RegisterOutcomeKind =
   | 'REGISTERED'
@@ -220,7 +220,7 @@ export interface MineView {
 }
 
 export function describeMine(mine: MyRegistration): MineView {
-  // 旧版后端没有 verifying 字段：PROCESSING 不带款式就是核对模式（README「202 是什么意思」）
+  // 旧版后端没有 verifying 字段：PROCESSING 不带款式就是核对模式（docs/design.md 的「202 是什么意思」）
   const verifying = mine.verifying ?? (mine.status === 'PROCESSING' && mine.skuId === undefined);
   switch (mine.status) {
     case 'REGISTERED':
