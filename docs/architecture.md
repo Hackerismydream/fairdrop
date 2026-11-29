@@ -50,6 +50,7 @@
 | `registration` | 登记链路 v1：接口、`RegistrationGate`（调 Lua）、`RegistrationWriter`（批量写库和错误分类）、窗口预热、核对模式的退出 | `/api/drops/{id}/registrations`、`/me` |
 | `registration.broker` | BROKER_CONFIRM：交换机和队列声明、带确认的发送、批量消费者 | |
 | `registration.stream` | REDIS_STREAM 对照组：Stream 消费组 | |
+| `registration.syncdb` | SYNC_DB 同步写库：请求线程里判阶段、判资格、INSERT；`ack-mode=SYNC_DB` 时替换 `registration` 里的登记接口 | `/api/drops/{id}/registrations`、`/me` |
 | `registration.readiness` | 开抽前检查：队列深度（RabbitMQ 管理 API）、Stream 积压、库里行数 | `/api/admin/drops/{id}/draw-readiness` |
 | `skin` | 三个扩展点接口、`Registrant`、`SkinRegistry` | |
 | `skin.trendytoy` | 潮玩外壳的三个实现 | |

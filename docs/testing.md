@@ -11,7 +11,7 @@ mvn test
 
 > `~/.m2/settings.xml` 配了内网镜像、下载很慢或卡住的话，换一份只连 Maven Central 的 settings 跑，写法见 [faq.md](faq.md#maven-下载卡住或者走了内网镜像)。下面的命令都一样，加上 `-s <settings 文件>` 就行。
 
-一共 189 个测试：33 个单元测试，156 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个）。其中管理接口占 73 个：`AdminStoreIntegrationTest` 30 个、`AdminDropIntegrationTest` 36 个、单元测试 `PublishRulesTest` 7 个。还是 90 个测试的时候，在作者机器上删掉 `target/` 之后跑一次 `mvn test` 用了 117 秒，含编译（2026-11-29，Apple M1 Pro，compose 已起好，依赖已下载）；加了管理接口的测试之后没有重新计时。前端加了 26 个集成测试：`SkinApiIntegrationTest` 24 个（外壳接口不用登录，带上路径花招也进不了管理接口；其中 8 个用真实 HTTP 发原样的路径，经过 Tomcat 自己的 URL 处理，MockMvc 测不到这一层），`MyRegistrationVerifyingIntegrationTest` 2 个（`/me` 的 `verifying` 字段）。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
+一共 215 个测试：51 个单元测试，164 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个）。其中管理接口占 73 个：`AdminStoreIntegrationTest` 30 个、`AdminDropIntegrationTest` 36 个、单元测试 `PublishRulesTest` 7 个。还是 90 个测试的时候，在作者机器上删掉 `target/` 之后跑一次 `mvn test` 用了 117 秒，含编译（2026-11-29，Apple M1 Pro，compose 已起好，依赖已下载）；加了管理接口的测试之后没有重新计时。前端加了 26 个集成测试：`SkinApiIntegrationTest` 24 个（外壳接口不用登录，带上路径花招也进不了管理接口；其中 8 个用真实 HTTP 发原样的路径，经过 Tomcat 自己的 URL 处理，MockMvc 测不到这一层），`MyRegistrationVerifyingIntegrationTest` 2 个（`/me` 的 `verifying` 字段）。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
 
 集成测试起真实端口的 Tomcat，用 MockMvc 或 HTTP 调接口；MySQL、Redis、RabbitMQ 都是 compose 起的真实实例：
 
@@ -54,7 +54,7 @@ mvn test -DexcludedGroups=integration
 
 ## 测试怎么模拟故障
 
-集成测试：`RegistrationIntegrationTest`（13 个）、`RegistrationResendIntegrationTest`（4 个）、`PublisherFaultIntegrationTest`（3 个）、`ConsumerDatabaseOutageIntegrationTest`（2 个）、`RedisStreamAckModeIntegrationTest`（4 个）、`RegistrationWriterIntegrationTest`（2 个）、`RegistrationFailoverSkuIntegrationTest`（3 个）、`RegistrationVerifyModeIntegrationTest`（3 个）。都起真实端口的应用，用 HTTP 并发调接口。另有单元测试 `RegistrationWriterTest`（6 个），用假的 Mapper 按顺序抛指定的异常，测写库失败怎么分类。
+集成测试：`RegistrationIntegrationTest`（13 个）、`RegistrationResendIntegrationTest`（4 个）、`PublisherFaultIntegrationTest`（3 个）、`ConsumerDatabaseOutageIntegrationTest`（2 个）、`RedisStreamAckModeIntegrationTest`（4 个）、`SyncDbAckModeIntegrationTest`（8 个）、`RegistrationWriterIntegrationTest`（2 个）、`RegistrationFailoverSkuIntegrationTest`（3 个）、`RegistrationVerifyModeIntegrationTest`（3 个）。都起真实端口的应用，用 HTTP 并发调接口。另有单元测试 `RegistrationWriterTest`（6 个），用假的 Mapper 按顺序抛指定的异常，测写库失败怎么分类；`SyncDbRegistrationServiceTest`（12 个），用假的 Mapper 和固定的时钟测同步写库的判阶段、判资格和重复登记；`SyncDbReadinessRulesTest`（4 个）、`AckModeConditionsTest`（2 个）。
 
 | 测试 | 做法 | 断言 |
 |---|---|---|
@@ -67,6 +67,7 @@ mvn test -DexcludedGroups=integration
 | 开抽前检查 | 停掉消费者再登记 20 人，等过了截止和静置期 | 没排空时 `ready=false`；启动消费者、排空后 `ready=true`，库里 20 行 |
 | 死信 | 往主队列直接塞格式不对的消息 | 进死信队列，开抽前检查是 false |
 | 对照组 | `ack-mode=REDIS_STREAM` 单独一个上下文 | 50 人并发立刻成功、经 Stream 落库；停掉 Stream 消费者时开抽前检查看到未投递数 |
+| 同步写库 | `ack-mode=SYNC_DB` 单独一个上下文 | 只注册同步的 Controller，登记不走 Servlet 异步；同一个人并发 50 次：1 个 REGISTERED、49 个 ALREADY_REGISTERED，库里 1 行，没有去重位；200 人并发全部 200；登记、`/me`、开抽前检查的字段和前端用的一样；换款式 409，库里还是第一个款式；按应用时钟截止后，新用户和已登记的人都是 409；开抽前检查截止前、静置期内是 false，静置期一过就 true |
 | 排队时换款式 | 停掉消费者，先登记 A 款，再提交 B 款 | 409 `REGISTRATION_SKU_LOCKED`；启动消费者后库里是 A 款、首次受理的时间 |
 | 202 之后换款式 | 解绑主队列让 A 款被退回（202），恢复后提交 B 款，再提交 A 款 | B 款 409；A 款 200，落库的受理时间是第一次的 |
 | 丢位后换款式（第一条还在排队） | 停掉消费者登记 A 款（200）；删掉这个人的去重位、首次受理记录、重发冷却，窗口的 `runId` 改成另一个（模拟切主）；提交 B 款，过了冷却再提交一次 B 款，再启动消费者 | 两次 B 都是 202、不带款式（改之前第一次 B 就回了 200「登记成功 B」）；库里是 A；之后 B 款 409、提示里是 A，A 款 200「已登记」 |

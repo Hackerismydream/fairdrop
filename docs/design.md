@@ -22,7 +22,7 @@
 
 - **发售状态只记生命周期**（DRAFT / PUBLISHED / DRAWN / CANCELLED）。「未开始 / 登记中 / 已截止」不落库，由服务端时钟和开放、截止时间现算。这样不需要定时任务去翻状态，也就不会出现定时任务晚跑几秒、截止后还能登记的问题。
 - **时间统一用业务时区 Asia/Shanghai**。应用里所有「现在」都来自同一个 `Clock` bean；MySQL 容器的 `default-time-zone` 也是 `+08:00`。
-- **登记表有两个时间**：`accepted_at` 是 Redis 受理时的时间，`created_at` 是落库时间。登记走「受理 → MQ → 批量落库」，两者会不同；判断是不是截止前登记的，只看 `accepted_at`。
+- **登记表有两个时间**：`accepted_at` 是 Redis 受理时的时间，`created_at` 是落库时间。登记走「受理 → MQ → 批量落库」，两者会不同；判断是不是截止前登记的，只看 `accepted_at`。同步写库的 `SYNC_DB` 模式下，`accepted_at` 是应用的 `Clock` 判登记阶段的那个时刻，和 `created_at` 几乎同时。
 - **不建外键**：后续要按 user_id 分库分表，外键跨不了分片。
 - **用 CHECK 约束兜底**：比如开放时间早于截止时间、名额大于 0、经纬度在 Redis GEO 的合法范围内。
 
@@ -105,7 +105,7 @@
 
 ## 登记链路 v1
 
-课程第 12 章「登记洪峰与截止对账」的第一版代码（`bench/REPORT.md` 里按旧的章节号叫第 3 章），包括登记接口、两种确认模式、批量落库和开抽前检查。压测和 Redis 切主演练的数字见 [benchmark.md](benchmark.md)。
+课程第 12 章「登记洪峰与截止对账」的第一版代码（`bench/REPORT.md` 里按旧的章节号叫第 3 章），包括登记接口、两种确认模式、批量落库和开抽前检查。压测和 Redis 切主演练的数字见 [benchmark.md](benchmark.md)。另有第三种确认模式 `SYNC_DB`（同步写库），是课程第 10、11 章用的基线，见下文[三种确认模式](#三种确认模式)。
 
 ### 一次登记怎么走
 
@@ -152,24 +152,45 @@ POST /api/drops/{dropId}/registrations   {"skuId": 1}
 - **截止时刻从受理那一刻算**：截止时刻 = `register.lua` 返回时的 `System.nanoTime()` + `confirm-timeout`，计时在交给线程池之前就开始。排队、建连、握手、等确认都算在里面，到点没确认就是 202，之后才回来的确认不改结果。发送线程在消息写进 socket 之前再看一次：已经过了截止时刻，或者 broker 正阻塞着发消息的连接，就不发了（日志里有一行「登记消息放弃发送」）。`confirm-timeout` 必须小于 `spring.mvc.async.request-timeout`，否则启动失败。
 - **broker 阻塞发消息的连接时直接 202**：内存或磁盘到了水位，broker 会对发消息的连接发 `connection.blocked`。代码在发消息的连接上挂了 `BlockedListener`，收到之后新的登记不再往这条连接里写，直接 202；收到 `connection.unblocked`、连接关闭或重建时清掉这个状态。
 
-### 两种确认模式
+### 三种确认模式
 
 配置项 `fairdrop.registration.ack-mode`：
 
-| 模式 | 什么时候告诉用户成功 | 去重位已经在 | 怎么落库 |
+| 模式 | 什么时候告诉用户成功 | 去重位已经在（`SYNC_DB`：已经登记过） | 怎么落库 |
 |---|---|---|---|
 | `BROKER_CONFIRM`（默认） | broker 确认收下持久化消息之后；Redis 切过主之后（核对模式）只有库里有行才说成功 | 换了款式 409；先查库：有行算已登记，没行且冷却已过，按首次受理的内容重发并等确认，冷却期内 202 | RabbitMQ 批量消费者 |
 | `REDIS_STREAM`（对照组） | Lua 脚本返回就算，没有核对模式 | 换了款式 409；否则直接回已登记，款式和时间取首次受理记录 | 同一个 Lua 里 XADD，消费组 XREADGROUP 批量读 |
+| `SYNC_DB`（同步写库，课程第 10、11 章的基线） | 请求线程里 INSERT 提交之后；不会回 202 | 没有去重位：INSERT 撞上 `(drop_id, user_id)` 唯一索引就查库，款式一样 200 已登记（款式和时间取库里的），不一样 409 | 请求线程里一条 INSERT，自动提交 |
 
 对照组就是原版黑马点评秒杀的做法（Lua 里 `XADD stream.orders`，脚本返回就算下单成功）。用户看到「成功」时，这条登记只在 Redis 主节点的内存里。主节点在复制和落盘之前宕机，用户看到了成功，库里却没有这条登记。切主演练实测过：对照组三次分别丢了 20、113、23 人，BROKER_CONFIRM 三次都是 0，见 [benchmark.md](benchmark.md#压测和切主演练的结果)。
 
-切换到对照组（在本机跑通过）：
+`SYNC_DB` 是最朴素的做法：课程第 10 章「第一版登记」讲它，第 11 章拿它压出基线。这个模式下登记接口换成 `registration/syncdb/` 下的 `SyncDbRegistrationController` 和 `SyncDbRegistrationService`。两个 Controller 的路由一样，按 `ack-mode` 只注册一个（`AckModeConditions`）。一次登记在请求线程里做完，Controller 是普通的同步方法，不返回 `CompletableFuture`：
+
+```
+POST /api/drops/{dropId}/registrations   {"skuId": 1}
+ │
+ ├─ 发售对当前外壳可见、款式属于这场发售、用户存在      否 ─► 404 / 400 / 401
+ ├─ 外壳资格规则（潮玩：完成实名）                      否 ─► 403
+ ├─ 按应用的 Clock 取「现在」（截到毫秒），判登记阶段   还没开始 / 已截止 ─► 409
+ ├─ INSERT 一行，受理时间就是这个「现在」，自动提交 ──────────────► 200「登记成功」
+ └─ 撞上 (drop_id, user_id) 唯一索引 ─► 查库：款式一样 ─► 200「你已经登记过这场发售」（款式、时间取库里的）
+                                             款式不一样 ─► 409 REGISTRATION_SKU_LOCKED
+```
+
+- **截止和受理时间都看这台实例的 `Clock`**，不看 Redis 的 `TIME`。截止时间不含，`now == closesAt` 已经算截止。受理时间截到毫秒再判、再写：`accepted_at` 是 `DATETIME(3)`，多出来的微秒 MySQL 会四舍五入，截止前不到 1 毫秒受理的登记可能存成正好截止那一刻。
+- **一人一签只靠唯一索引**：不先查「登记过没有」再插，同一个人同时提交几次，只有一条 INSERT 成功，其余撞唯一索引、回头查库回答「已登记」。连接是自动提交的，INSERT 返回时这一行已经提交，这时才回 200。
+- **没有的东西**：不用 Redis 去重，不发 MQ，不回 202，没有重发冷却和核对模式。`/me` 只看库，只有 `REGISTERED`、`NOT_REGISTERED` 两种，`verifying` 总是 `false`。
+- **先判资格再判阶段**，和另外两种模式的顺序一样：没实名的人在截止前后看到的都是 403。
+- 开抽前检查在这个模式下按应用的 `Clock` 判截止和静置期，见下文[开抽前检查](#开抽前检查)；bench profile 的建发售、提前截止接口也按应用的 `Clock` 取「现在」。
+
+切换模式（`REDIS_STREAM` 在本机跑通过；`SYNC_DB` 在本机是用 `bench/app.sh start SYNC_DB` 跑的，带 dev、bench 两个 profile）：
 
 ```bash
 java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev --fairdrop.registration.ack-mode=REDIS_STREAM
+java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev --fairdrop.registration.ack-mode=SYNC_DB
 ```
 
-两种模式的消费者都常驻：切换过模式的话，另一条通道里剩下的登记照样会落库，开抽前检查两条通道都看。
+RabbitMQ 和 Stream 两种消费者在三种模式下都常驻：切换过模式的话，另一条通道里剩下的登记照样会落库，开抽前检查两条通道都看。
 
 ### 202 是什么意思
 
@@ -203,6 +224,8 @@ java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev --fair
 5. 上面这些都查得到。查不到就当没排空。
 
 响应里还有这场发售的数据库登记数 `dbRegistrations`，以及 Redis `BITCOUNT`。`BITCOUNT` 只用来和数据库对比做监控，不参与判断：202 的人也占着去重位，切主也可能丢位。
+
+`SYNC_DB` 下第 1、2 条按应用的 `Clock` 判，因为这个模式的登记接口按它拒收；静置期等的不是确认，是截止前已经判过阶段、还没提交完的 INSERT。第 3 到 5 条不变：这个模式不往队列和 Stream 里写，平时都是 0，不用等；从别的模式切过来、里面还剩登记时照样要等排空。响应的字段不变，`redisTime` 照样是 Redis 的时间，`redisBitcount` 一般是 0。
 
 队列和 Stream 是所有发售共用的。任何一场发售的消息没排空，这场也判成未就绪：判严了，但不会判松。
 
@@ -248,9 +271,9 @@ RabbitMQ（启动时自动声明，都是 classic 持久化）：
 
 | 配置 | 默认值 | 说明 |
 |---|---|---|
-| `ack-mode` | `BROKER_CONFIRM` | 确认模式 |
+| `ack-mode` | `BROKER_CONFIRM` | 确认模式：`BROKER_CONFIRM`、`REDIS_STREAM`、`SYNC_DB`，见[三种确认模式](#三种确认模式) |
 | `confirm-timeout` | `3s` | 从受理那一刻算，到这个时间还没确认就返回 202（排队、建连、握手、等确认都算在里面）；也是重发冷却的长度 |
-| `settle-after-close` | `15s` | 截止后的静置期 |
+| `settle-after-close` | `15s` | 截止后的静置期（`SYNC_DB` 下等截止前还没提交完的 INSERT） |
 | `redis-retention` | `30d` | 窗口、去重位、首次受理记录在截止后保留多久 |
 | `verify.recovery-interval` | `5s` | 核对模式多久检查一次能不能退出；`0s` 表示不在后台检查（测试 profile 里是 0，测试里手动调） |
 | `publisher.threads` / `publisher.queue-capacity` | `8` / `2000` | 发送线程池的线程数和排队上限，都满了直接 202 |
@@ -286,6 +309,8 @@ RabbitMQ（启动时自动声明，都是 classic 持久化）：
 - **截止前最后几秒拿到 202、又没来得及重试的人，这次登记就没了**：去重位占着，库里没有，`/me` 一直是 PROCESSING。截止前一个冷却期内拿到 202 的人，冷却过了也已经截止，重试不了。排空之后，开抽前检查里 `redisBitcount` 减 `dbRegistrations` 就是这类人数（切主丢过位的话会偏小），现在只展示、不告警。
 - **死信没有重放工具**：死信队列不空时开抽前检查一直是 false，现在只能人工处理。
 - **单节点 classic 队列**：确认只说明这一个节点写了盘。生产上应该是三节点集群 + quorum 队列。
+- **`SYNC_DB` 的截止看各实例本机的时钟**：几台实例的时钟差几百毫秒，截止点就差几百毫秒；开抽前检查看的也只是被调用的那台实例的时钟。
+- **`SYNC_DB` 的静置期不保证等到所有 INSERT**：判过阶段以后，INSERT 还要从连接池拿连接，洪峰时可能排队（HikariCP 默认最多等 30 秒），比 15 秒的静置期长。这样的登记受理时间在截止前，提交却在开抽前检查通过之后。没有测。
 - **压测数字受本机环境限制**：所有压测档位都把宿主机 CPU 压满了（平均 94%–97%），QPS 是这台笔记本加容器虚拟机的上限，不是 MySQL 或 Redis 的上限。在这个吞吐下消费端一直跟得上，「截止后积压多久排空」没测出有意义的数字。
 
 ## 和黑马点评的差异

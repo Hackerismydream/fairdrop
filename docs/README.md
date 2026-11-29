@@ -8,7 +8,7 @@
 |---|---|
 | [getting-started.md](getting-started.md) | 从零到跑通：环境要求、起中间件、端口表、跑测试、启动后端、种子数据、用 curl 走一遍登录、建发售和登记、起前端、full profile |
 | [api.md](api.md) | 接口说明：接口表、错误响应格式、错误码、登记接口的回答、压测 profile 的接口 |
-| [design.md](design.md) | 设计说明：表结构的取舍、外壳扩展点、登录和鉴权、管理接口的设计、登记链路 v1（流程、两种确认模式、202、开抽前检查、Redis key、配置项）、已知的不足、和黑马点评的差异 |
+| [design.md](design.md) | 设计说明：表结构的取舍、外壳扩展点、登录和鉴权、管理接口的设计、登记链路 v1（流程、三种确认模式、202、开抽前检查、Redis key、配置项）、已知的不足、和黑马点评的差异 |
 | [testing.md](testing.md) | 测试：后端测试的组织和共享状态的恢复、前端测试、故障注入测试、用 Toxiproxy 干扰 RabbitMQ、CI |
 | [benchmark.md](benchmark.md) | 压测和切主演练：测试条件、结果、怎么理解、怎么复现，切主演练的准备 |
 | [frontend.md](frontend.md) | 演示前端：怎么跑、页面、登记结果的说法、开抽前检查面板、外壳、走查和截图 |

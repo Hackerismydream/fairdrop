@@ -36,6 +36,7 @@
   - 开抽前检查：截止、过了静置期、队列和 Stream 都排空才算可以开抽；
   - Redis 切主以后进入核对模式，丢了去重位的人换款式不会再拿到错误的「登记成功」。
 - **对照组**：黑马点评秒杀的做法（Lua 里 `XADD`，脚本返回就算成功）保留成 `REDIS_STREAM` 模式，压测和切主演练拿它做对比。
+- **同步写库**：最朴素的登记（判阶段、判资格、INSERT，唯一索引一人一签，截止看应用的时钟）保留成 `SYNC_DB` 模式，课程第 10、11 章拿它做基线。
 - **压测和切主演练**：压测客户端、Toxiproxy 注入复制延迟和切主的脚本、原始结果，都在 `bench/`。
 - **演示前端**：用户端（发售列表、详情和登记、验证码登录、实名、我的登记）和管理端（门店、发售、开抽前检查面板）。
 
@@ -173,6 +174,7 @@ fairdrop/
     │   │   ├── registration/          # 登记链路 v1：接口、Lua 受理、确认点、批量写库
     │   │   │   ├── broker/            # BROKER_CONFIRM：拓扑、发消息等确认、批量消费者
     │   │   │   ├── stream/            # REDIS_STREAM 对照组：Stream 消费组
+    │   │   │   ├── syncdb/            # SYNC_DB：同步写库的登记接口
     │   │   │   └── readiness/         # 开抽前检查
     │   │   ├── skin/                  # 三个扩展点接口 + SkinRegistry，外壳接口 /api/skin
     │   │   │   └── trendytoy/         # 潮玩外壳的实现
@@ -201,7 +203,7 @@ make test           # 全部测试，会先起中间件：docker compose up -d -
 make web-test       # 前端：lint、类型检查、Vitest
 ```
 
-后端一共 189 个测试：33 个单元测试，156 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个）。集成测试连 compose 起的真实 MySQL、Redis 和 RabbitMQ，用单独的测试库、Redis db 和队列，不碰开发数据；故障注入的测试经 Toxiproxy 断开 broker、加延迟，或者把库改成只读。前端有 55 个 Vitest 测试，另有一个 Playwright 走查脚本。
+后端一共 215 个测试：51 个单元测试，164 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个）。集成测试连 compose 起的真实 MySQL、Redis 和 RabbitMQ，用单独的测试库、Redis db 和队列，不碰开发数据；故障注入的测试经 Toxiproxy 断开 broker、加延迟，或者把库改成只读。前端有 56 个 Vitest 测试，另有一个 Playwright 走查脚本。
 
 推到 main 和每个 pull request 都会跑 [CI](.github/workflows/ci.yml)：后端先跑单元测试，再起中间件跑集成测试；前端跑 lint、类型检查、测试和打包；另外构建两个镜像。
 

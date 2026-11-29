@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 第三种确认模式 `SYNC_DB`（同步写库），课程第 10、11 章的基线：请求线程里判阶段、判资格后 INSERT 一行，提交了才回 200；一人一签靠 `(drop_id, user_id)` 唯一索引，重复的回「已登记」，换款式 409；截止和受理时间看应用的 `Clock`。不用 Redis 去重，不走 MQ，不回 202。开抽前检查在这个模式下按应用的时钟判截止，管理端面板的提示跟着改；压测脚本多一个模式值。
 - 根目录 `Dockerfile`（后端，多阶段构建）和 `web/Dockerfile`（前端，node 构建、nginx 提供静态文件并反代 `/api`）。
 - `docker-compose.yml` 加了可选的 `full` profile，把后端 `app` 和前端 `web` 也跑在容器里；不带 profile 时的行为不变。
 - `Makefile`：`up`、`down`、`full-up`、`test`、`unit-test`、`integration-test`、`run`、`package`、`web-dev`、`web-build`、`web-test`、`bench` 等入口。

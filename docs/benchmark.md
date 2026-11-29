@@ -64,6 +64,7 @@
 ```bash
 bench/run-load-suite.sh BROKER_CONFIRM          # 冒烟 → 预热 → 10 万人并发 200 → 并发 500
 bench/run-load-suite.sh REDIS_STREAM
+bench/run-load-suite.sh SYNC_DB                 # 同步写库，课程第 10、11 章的基线；还没有正式跑过
 bench/leak-check.sh                             # 只 kill 主节点会不会丢
 bench/drill.sh BROKER_CONFIRM 1000 20 200 100000 run1   # 模式、复制延迟 ms、第几秒切主、并发、用户数、后缀
 bench/drill.sh REDIS_STREAM   1000 20 200 100000 run1
@@ -71,7 +72,9 @@ bench/drill.sh BROKER_CONFIRM 1000 20 200 100000 skuswitch-after1 --sku-switch  
 python3 -I bench/summarize.py
 ```
 
-`make bench` 等于 `bench/run-load-suite.sh BROKER_CONFIRM "200 500" local-broker-confirm`，`make bench MODE=REDIS_STREAM` 跑对照组。结果目录的前缀默认是 `local-<模式>`，不会覆盖上面表里引用的那些目录（直接跑 `bench/run-load-suite.sh BROKER_CONFIRM` 不带前缀时会覆盖 `broker-confirm-*`）；`local-` 开头的目录不进 git。`bench/summarize.py` 只读上面表里那些固定的目录名，不会汇总 `local-` 目录，自己跑出来的数看 `bench/results/local-<模式>-c<并发>/summary.json`。并发档位和前缀可以用 `LEVELS`、`BENCH_TAG` 改。跑之前先 `make up`；它会先打包，再重建 `fairdrop_bench` 库、清空 Redis db 2，只能在本机开发环境上跑。
+`make bench` 等于 `bench/run-load-suite.sh BROKER_CONFIRM "200 500" local-broker-confirm`，`make bench MODE=REDIS_STREAM` 跑对照组，`make bench MODE=SYNC_DB` 跑同步写库。结果目录的前缀默认是 `local-<模式>`，不会覆盖上面表里引用的那些目录（直接跑 `bench/run-load-suite.sh BROKER_CONFIRM` 不带前缀时会覆盖 `broker-confirm-*`）；`local-` 开头的目录不进 git。`bench/summarize.py` 只读上面表里那些固定的目录名（另外留了 `sync-db-c200`、`sync-db-c500` 两个，同步写库正式跑过以后就有），不会汇总 `local-` 目录，自己跑出来的数看 `bench/results/local-<模式>-c<并发>/summary.json`。并发档位和前缀可以用 `LEVELS`、`BENCH_TAG` 改。跑之前先 `make up`；它会先打包，再重建 `fairdrop_bench` 库、清空 Redis db 2，只能在本机开发环境上跑。
+
+`SYNC_DB` 的截止按应用的时钟判，bench 的提前截止接口也按应用的时钟定截止时间。`summary.json` 里 `afterClose` 下名字带 `RedisMs` 的几项，是开抽前检查响应里的 Redis 时间减去这个截止时间，所以含着宿主机和虚拟机两边时钟的差。
 
 ## Redis 主从切换演练的准备
 

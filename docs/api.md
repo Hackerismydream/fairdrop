@@ -69,8 +69,8 @@ Spring MVC 自己处理的错误没有 `code` 字段，前端按 `status` 判断
 | 404 | `STORE_NOT_FOUND` | 门店不存在 |
 | 409 | `ID_NUMBER_ALREADY_BOUND` | 这个证件号已经绑定了别的账号 |
 | 409 | `REAL_NAME_ALREADY_VERIFIED` | 当前账号已经实名，不能更换 |
-| 409 | `REGISTRATION_NOT_OPEN` | 登记还没开始（按 Redis 时钟） |
-| 409 | `REGISTRATION_CLOSED` | 登记已截止（按 Redis 时钟） |
+| 409 | `REGISTRATION_NOT_OPEN` | 登记还没开始（按 Redis 时钟；`SYNC_DB` 模式下按应用的时钟） |
+| 409 | `REGISTRATION_CLOSED` | 登记已截止（按 Redis 时钟；`SYNC_DB` 模式下按应用的时钟） |
 | 409 | `REGISTRATION_SKU_LOCKED` | 登记过以后换了款式。款式以第一次提交的为准 |
 | 409 | `DROP_NOT_DRAFT` | 只有草稿能修改、能发布 |
 | 409 | `DROP_TIME_INVALID` | 发布前检查：不满足开放登记 < 登记截止 ≤ 抽签 |
@@ -91,15 +91,17 @@ Spring MVC 自己处理的错误没有 `code` 字段，前端按 `status` 判断
 
 | HTTP | `status` | 含义 |
 |---|---|---|
-| 200 | `REGISTERED` | 登记成功。默认的 BROKER_CONFIRM 模式下，表示 RabbitMQ 已经确认收下持久化消息；写进名单还要一小会儿 |
+| 200 | `REGISTERED` | 登记成功。默认的 BROKER_CONFIRM 模式下，表示 RabbitMQ 已经确认收下持久化消息；写进名单还要一小会儿。`SYNC_DB` 模式下表示这一行已经写进库 |
 | 200 | `ALREADY_REGISTERED` | 已经登记过，重复提交不会多占名额。款式和受理时间取库里的 |
-| 202 | `PROCESSING` | 这次没拿到 broker 的确认，不是失败也不是成功，要按 `GET /api/drops/{id}/registrations/me` 查 |
+| 202 | `PROCESSING` | 这次没拿到 broker 的确认，不是失败也不是成功，要按 `GET /api/drops/{id}/registrations/me` 查。`SYNC_DB` 模式不会回 202 |
 
 Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。202 分哪几种情况、`/me` 的三种状态（`REGISTERED`、`PROCESSING`、`NOT_REGISTERED`）和 `verifying` 字段，见 [design.md 的「202 是什么意思」](design.md#202-是什么意思)。
 
+`SYNC_DB` 模式（见 [design.md 的「三种确认模式」](design.md#三种确认模式)）的响应字段和上面一样，只是少了几种情况：登记接口只回 200 和 4xx，200 的 `skuId`、`acceptedAt` 总是有；`/me` 只有 `REGISTERED` 和 `NOT_REGISTERED`，`verifying` 总是 `false`。登记过以后换款式同样是 409 `REGISTRATION_SKU_LOCKED`，提示里是库里的款式。
+
 ## 开抽前检查的响应
 
-`GET /api/admin/drops/{id}/draw-readiness` 返回 `ready` 和不满足的原因 `reasons`，另外带截止和静置期、主队列和死信队列的 ready / unacked、Stream 的积压、库里的登记数 `dbRegistrations` 和 Redis 的 `redisBitcount`。判断规则见 [design.md 的「开抽前检查」](design.md#开抽前检查)。
+`GET /api/admin/drops/{id}/draw-readiness` 返回 `ready` 和不满足的原因 `reasons`，另外带截止和静置期、主队列和死信队列的 ready / unacked、Stream 的积压、库里的登记数 `dbRegistrations` 和 Redis 的 `redisBitcount`。判断规则见 [design.md 的「开抽前检查」](design.md#开抽前检查)。`SYNC_DB` 模式下 `deadlinePassed`、`settled` 按应用的时钟判，`redisTime` 照样是 Redis 的时间，`redisBitcount` 一般是 0。
 
 ## 压测 profile 的接口
 
@@ -109,3 +111,5 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 |---|---|---|
 | POST | `/api/admin/bench/drops` | 建一场压测用的发售：开放时间按 Redis 时钟往前推 1 分钟，2 小时后截止，两个款式。参数 `title`（可选） |
 | POST | `/api/admin/bench/drops/{id}/close` | 提前截止：截止时间改成 Redis 时钟加 `delayMs`（默认 1000，200–60000），同时更新 Redis 里的登记窗口。`delayMs` 不在范围内 400 `BENCH_DELAY_INVALID`；截止时间已经比这次要改的早 409 `BENCH_ALREADY_CLOSING` |
+
+`SYNC_DB` 模式下，这两个接口里的「现在」换成应用的时钟，和这个模式的登记接口判阶段用同一个钟。
