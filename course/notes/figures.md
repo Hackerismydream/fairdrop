@@ -1,0 +1,113 @@
+# 配图和组件
+
+这份文件记这门课的图和交互组件怎么做：谁画哪一种、配色、命名、生图流程、审图清单，以及每章出图的记录。写作规范第 6 节只写章里怎么用图，细节都在这里。
+
+## 1. 分工
+
+| 画什么 | 用什么画 | 谁来写 | 放在哪 |
+|---|---|---|---|
+| 静态的机制图：组件之间怎么连、数据放在哪、一个请求经过哪几层 | Codex 的 `image_gen` | prompt 由写作的人写，Codex 只负责调一次生图 | `course/figures/NN-短名.png`，竖版 `NN-短名-m.png` |
+| 有先后、有状态的过程：一次请求走哪条路、演练一步步发生了什么 | 交互组件（HTML） | 写作的人自己写 | `course/widgets/NN-短名.html` |
+| 数据图：压测、演练的数字 | matplotlib，从 `bench/results` 读 | 写作的人自己写 | 脚本在 `course/figures/src/`，图在 `course/figures/` |
+| 精确的表结构、ER 图 | Mermaid 写在章里，或者 SVG | 写作的人自己写 | 章里，或者 `course/figures/` |
+
+凡是用 HTML 画的东西，包括交互组件、SVG、动图，都由写作的人自己写，不交给 Codex。Codex 只用来跑 `image_gen` 出静态图。生图失败（没有额度、被沙箱拦住）时停下来报告，不改用别的方式造图。
+
+一章 3 到 8 张图，组件至少一个。
+
+## 2. 配色
+
+照 personal-agent 课程的风格 A，只换了强调色：
+
+| 用在哪 | 颜色 |
+|---|---|
+| 底色 | `#FAF9F5` |
+| 线和字 | 近黑 `#141413`，线宽 2.5px，圆头 |
+| 次要的字、虚线框 | 灰 `#B0AEA5` |
+| 强调色 | 蓝 `#2b7de9`，只用在 prompt 的 `accent` 里点名的地方 |
+| 出错、丢失 | 红 `#E5534B`，只用在 prompt 的 `red` 里点名的地方 |
+
+强调色用蓝，因为这门课放在 huangtongxue 的网站上，组件用的是 `course/widgets/_shared/theme.css`，那里的 `--accent` 就是 `#2b7de9`，图和组件的强调色要一致。风格 A 原来的橙色 `#D97757` 不用。
+
+matplotlib 的数据图用同一套颜色：`BROKER_CONFIRM` 用 `#2b7de9`，对照组用 `#B0AEA5`，底色 `#FAF9F5`，字和坐标轴 `#141413`，网格线灰色细虚线。中文字体用系统的 Hiragino Sans GB。
+
+组件的颜色只用 `theme.css` 的变量，含义全书统一：`--accent` 是当前这一步、读者选中或猜的；`--ok` 是通过；`--warn` 是变了、部分成功；`--bad` 是出错、丢了；`--muted` 是还没走到。
+
+## 3. 文件和命名
+
+- 每张机制图出两张：横版 `NN-短名.png`（生图实际给 1672×941 左右）和竖版 `NN-短名-m.png`（约 1003×1568，单列从上往下排）。matplotlib 的图也出两张，竖版把两个子图上下排。
+- 章里只引用横版：`![替代文字](../figures/12-confirm-point.png)`，下面一行斜体图注。
+- 网站在窄屏上要不要自动换成 `-m.png`，要问站点主人。personal-agent 的网站是 640px 以下换竖版，huangtongxue 的网站还不知道。
+- prompt 在 `course/figures/prompts/NN.yaml`，一张图一条：`id`、`goal`（就是图注）、`alt`、`layout`、`layout_m`、`accent`、`red`、`content`；竖版的字和横版不一样时另给 `content_m`（比如横版写「越往右」，竖版写「越往下」）。图里的每个字都在 `content` 里用引号写出来。
+- 拼 prompt 的脚本是 `course/figures/src/build_prompts.py`，它把风格段、`content` 和版式段拼成 `prompts/sent/<id>.txt` 和 `<id>-m.txt`。
+- `prompts/sent/` 和生图用的临时目录 `gen/` 都是过程目录，不提交；要重画时用脚本重新拼。
+- 没过审的旧版放 `course/notes/review/rejected/<id>-vN.png`。
+
+## 4. 生图
+
+在仓库根目录：
+
+```bash
+uv run --with pyyaml python course/figures/src/build_prompts.py course/figures/prompts/12.yaml 12-confirm-point
+mkdir -p course/figures/gen && ln -s ../prompts course/figures/gen/prompts
+codex exec -m gpt-6.2-sol -s workspace-write -C course/figures/gen "读 prompts/sent/12-confirm-point.txt，原样传给生图工具调用一次，存成 12-confirm-point.png；不许用代码改图、叠字、裁切，不重试。"
+```
+
+一次调用出一张图，横版和竖版各调一次。`-C` 给的目录就是 Codex 的工作区，`gen/prompts` 是指回 `prompts/` 的链接，这样 Codex 用相对路径就能读到 prompt。不用 `danger-full-access`。出图以后逐张过第 5 节的清单，过了才挪进 `course/figures/`，最后删掉 `gen/`。
+
+不过审就改 prompt 重画，一张最多重画两次。常见的改法：
+
+- 多了一根箭头：在 `layout` 里写明「这两个框之间没有箭头」；
+- 竖版的字太小：把那段字挪到单独一行，写明「至少 32px 高」；
+- 多了一个圈号：写明「这根箭头没有圈号」；
+- 容器把不该包的框包进去了：竖版干脆不画容器，在副标题里写「应用：……」。
+
+## 5. 审图清单
+
+每张都过一遍，有一条不过就重画：
+
+- **字**：每个字都在 `content` 里，一字不差；没有多出来的字、圈号和空格。
+- **强调**：蓝色只在 `accent` 列的地方，红色只在 `red` 列的地方。
+- **语义**：箭头从哪到哪、方向、顺序和正文对得上；容器只包它该包的框。
+- **手机**：竖版缩到 343px 宽，最小的字不小于 9px（约等于 900px 画布上 24px）。
+- **一致**：和同一章的其他图风格一致。
+
+## 6. 交互组件
+
+- 文件放 `course/widgets/NN-短名.html`，章里单独一行 `:::widget widgets/NN-短名.html height=600`。
+- 共用文件从 hello-backend 和 huangtongxue 复制到 `course/widgets/_shared/`，不引用别的仓库：`theme.css`、`player.js`、`piconav.html`、`inline_nav.py`。组件用相对路径引用 `_shared/theme.css` 和 `_shared/player.js`。
+- 逐步播放的组件用 PicoNav：`piconav.html` 的内容内联进每个组件，夹在 `<!-- piconav:start -->` 和 `<!-- piconav:end -->` 之间，不在组件里手改；改了 `piconav.html` 以后用 `python3 course/widgets/_shared/inline_nav.py course/widgets/*.html` 统一替换。`piconav.html` 复制过来时只改了开头注释里的路径。
+- 文件开头写注释：目的、数据来源、控件、正文链接能带哪些参数。
+- 组件里的数据只用真实的：README 和章里贴的真实输出、代码里的原文、测试断言、`bench/results` 下的结果文件。从结果文件来的数据由 `course/figures/src/` 里的脚本生成，不手抄。
+- 有明确结局的组件，开始播放前让读者先猜；没走到的行在走完之前不变灰。
+- 正文里放 3 到 6 个跳到组件状态的链接：`[组件里看找不到门店的那条路](#widget:06-request-path?path=notfound&step=end)`。
+- 交稿前：每个组件的脚本用 `node --check` 查过；375px 宽、亮色和暗色下都没有横向溢出；截图放 `course/notes/review/`。
+
+## 7. 出图记录
+
+第 06 章（3 张图，6 个文件）：
+
+| 图 | Codex 调用 | 重画的原因 |
+|---|---|---|
+| `06-layers` | 2 | 第 1 版箭头 ④ 的标签用了强调色 |
+| `06-layers-m` | 3 | 第 1 版箭头 ③ 穿过数据类的框、④ 压在 MySQL 上；第 2 版 ④ 的标签只有 20px 高 |
+| `06-request-path` | 1 | |
+| `06-request-path-m` | 1 | |
+| `06-error-response` | 1 | |
+| `06-error-response-m` | 2 | 第 1 版四个异常从一个框里出来，四种响应串成了一条链 |
+
+第 12 章（4 张生图、2 张 matplotlib，12 个文件）：
+
+| 图 | Codex 调用 | 重画的原因 |
+|---|---|---|
+| `12-replication` | 1 | |
+| `12-replication-m` | 1 | |
+| `12-confirm-point` | 2 | 第 1 版横轴的标签前多了一个圈号 ① |
+| `12-confirm-point-m` | 2 | 第 1 版竖着的箭头写的是「越往右」，标签也太小 |
+| `12-architecture` | 3 | 第 1 版多了一根从发送线程池到批量消费者的箭头；第 2 版 `register.lua` 中间多了一个空格 |
+| `12-architecture-m` | 2 | 第 1 版「应用」容器把 `register.lua` 和 RabbitMQ 队列也包了进去 |
+| `12-draw-ready` | 1 | |
+| `12-draw-ready-m` | 1 | |
+| `12-bench`、`12-c200-compare` 和竖版 | 0 | matplotlib，`course/figures/src/bench_charts.py` |
+
+一共调了 23 次 Codex：第一遍 14 次，重画 9 次。重画了两次的是 `06-layers-m` 和 `12-architecture`，第二次重画都过了审，没有一张停在没过审的状态。`12-draw-ready` 横版的时间轴三个刻度不按比例（3 秒和 12 秒画得差不多长），刻度下写了时间，没有重画。

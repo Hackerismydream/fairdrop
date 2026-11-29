@@ -30,8 +30,8 @@ grep -HniE 'sk-[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|(api[_-]?key|secret|password|to
 section 'C 腔调（逐条看）'
 grep -HnE '先说结论|说白了|本质上|值钱|闭环|拉开差距|工程感|真正的|一句话总结|总结一下|总而言之|综上|不难发现|值得注意的是|毋庸置疑|显而易见|显然|众所周知|即可|彻底|完美|赋能|抓手|硬核|干货|有没有想过|让我们|接下来我们|后面会讲|后文|稍后|会看到|下一节会|下一章会' "${files[@]}"
 
-section 'D1 标题带编号或冒号'
-grep -HnE '^#{2,4} ([一二三四五六七八九十]+、|[0-9]+(\.[0-9]+)+ |.*[：:])' "${files[@]}"
+section 'D1 口号式标题：标题里有逗号，或者带对照、带判断的词（编号和冒号可以用）'
+grep -HnE '^#{2,4} .*([，,]|不是|而是|才是|说明不了|真正|值钱|本质)' "${files[@]}"
 
 section 'D2 一级标题个数（代码块里的 # 不算，每个文件应该是 1）'
 for f in "${files[@]}"; do
@@ -39,8 +39,8 @@ for f in "${files[@]}"; do
   [ "$n" = 1 ] || echo "$f: $n 个一级标题"
 done
 
-section 'D3 整句加粗（加粗超过 20 个字符，问答的「**问：」行除外）'
-grep -HnE '\*\*[^*]{20,}\*\*' "${files[@]}" | grep -vE ':[0-9]+:\*\*问：'
+section 'D3 整句加粗（加粗超过 20 个字符，问答的「**问：」行和「**问题1：」这种分条标签除外）'
+grep -HnE '\*\*[^*]{20,}\*\*' "${files[@]}" | grep -vE ':[0-9]+:\*\*(问|问题[0-9]+)：'
 
 section 'D4 勾叉、emoji'
 perl -CSD -ne 'print "$ARGV:$.: $_" if /[\x{2600}-\x{27BF}\x{1F300}-\x{1FAFF}]/; close ARGV if eof' "${files[@]}"
@@ -53,6 +53,19 @@ for f in "${files[@]}"; do
   awk '{ if (match($0, /^`+/) && RLENGTH >= 3) { if (!c) { c = 1; L = RLENGTH; next } else if (RLENGTH >= L && $0 ~ /^`+[ \t]*$/) { c = 0; next } } } !c' "$f" | grep -oE '\]\([^)#[:space:]]+\.md' | sed 's/^](//' | while IFS= read -r p; do
     [ -e "$(dirname "$f")/$p" ] || echo "$f: 链接的文件不存在：$p"
   done
+done
+
+section 'F 对照句：先否定、再纠正（逐条看，代码块里摘来的行不改）'
+grep -HnE '不是[^。]{0,30}[，,][^。]{0,6}是|而是|才是|与其' "${files[@]}"
+
+section 'F2 F 抓不到的同类句式：「不是……也不……」、倒过来的「是 A，不是 B」、「不只」「光是」「宁可」（逐条看）'
+grep -HnE '不是|并非|不只|光是|宁可|不在于' "${files[@]}"
+
+section 'G 提示框和组件：提示框开头的格式、predict 的选项、组件文件和组件链接'
+perl -ne 'if (/^<callout /) { print "$ARGV:$.: 提示框开头的格式不对：$_" unless /^<callout kind="(abstract|question|predict|info|warning|danger|note)" title="[^"]*">\s*$/; if (/kind="predict"/) { ($p, $o, $x, $st) = (1, 0, 0, $.) } } elsif ($p && /^- \[[ x]\] /) { $o++; $x++ if /^- \[x\]/ } elsif ($p && /^<\/callout>/) { print "$ARGV:$st: predict 有 $o 个选项、$x 个 [x]\n" unless $o >= 2 && $x == 1; $p = 0 } close ARGV if eof' "${files[@]}"
+for f in "${files[@]}"; do
+  grep -oE '^:::widget [^ ]+' "$f" | awk '{print $2}' | while IFS= read -r w; do [ -e "course/$w" ] || echo "$f: 组件文件不存在：$w"; done
+  grep -oE '#widget:[A-Za-z0-9_-]+' "$f" | sed 's/#widget://' | sort -u | while IFS= read -r w; do [ -e "course/widgets/$w.html" ] || echo "$f: 链接的组件不存在：$w"; done
 done
 
 exit 0
