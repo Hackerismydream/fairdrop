@@ -122,7 +122,7 @@ erDiagram
 
 ### 2.2 状态和阶段
 
-库里一场发售只存一个 `status`：草稿、已发布、已抽签、已取消，只有管理员发布、取消，或者抽签的时候才改。用户在 App 里看到的「未开始」「登记中」「已截止」不存在库里，每次查询时拿服务端的当前时间和 `opens_at`、`closes_at` 比出来，叫**阶段**（phase）。看图里上下两行：上面一行发布以后就一直是 `PUBLISHED`，下面一行随着时间往前走自己变：
+库里一场发售只存一个 `status`：草稿、已发布、已抽签、已取消，只有管理员发布、取消，或者抽签的时候才改。用户在 App 里看到的「未开始」「登记中」「已截止」不存在库里，每次查询时拿服务端的当前时间和 `opens_at`、`closes_at` 比出来，叫**阶段**（phase）。看图里上下两行：上面一行发布以后就一直是 `PUBLISHED`，到了抽签时间也不会自己变，要等抽签真的做完，抽签的代码才把它改成 `DRAWN`；下面一行随着时间往前走自己变：
 
 ![一条从左到右的时间轴，刻度是新建草稿、发布、开放登记、登记截止、抽签。上面一行是存在库里的 status，只分 DRAFT 和 PUBLISHED 两段；下面一行是现算的 phase，分 UNAVAILABLE、UPCOMING、OPEN、CLOSED 四段，OPEN 那一段是强调色。](../figures/07-phase-timeline.png)
 
@@ -447,9 +447,41 @@ public class AdminDropService {
 
 构造方法的六个参数里，`RegistrationGate gate` 这一章先不写：它和日志对象 `log` 都是发布以后预热登记窗口用的，「登记洪峰与截止对账」一章补上。你的工程里现在没有 `RegistrationGate` 这个类，构造方法里先不加这个参数，`log` 也可以先不写。另外几个：
 
-- `SkinRegistry skins`：当前部署用的是哪个外壳。它的 `activeSkin()` 返回配置项 `fairdrop.skin` 的值，参考项目配的是 `trendy-toy`，也就是潮玩外壳。`SkinRegistry` 在 `com.fairdrop.skin` 包里，它的三个扩展点在「实名和资格」一章第一次用上；你的工程里还没有这个包的话，先从参考项目把 `src/main/java/com/fairdrop/skin/` 整个复制过来；
+- `SkinRegistry skins`：当前部署用的是哪个外壳。它的 `activeSkin()` 返回配置项 `fairdrop.skin` 的值，参考项目配的是 `trendy-toy`，也就是潮玩外壳。`SkinRegistry` 在 `com.fairdrop.skin` 包里，它的三个扩展点在「实名和资格」一章第一次用上；
 - `TransactionTemplate tx`：发布时用，2.10 节讲。Spring Boot 已经配好了一个，直接注入就能用；
-- `Clock clock`：应用里的时钟，「门店管理」里说过，它由 `ClockConfig` 提供，时区固定是 Asia/Shanghai。代码里取当前时间一律写 `LocalDateTime.now(clock)`，测试时可以换成一个固定的时钟。
+- `Clock clock`：应用里的时钟，由 `com.fairdrop.config` 包里的 `ClockConfig` 提供，时区固定是 Asia/Shanghai。代码里取当前时间一律写 `LocalDateTime.now(clock)`，测试时可以换成一个固定的时钟。
+
+`SkinRegistry`、`ClockConfig` 和它们读的配置是「架构设计」里的东西。你的工程里还没有的话，先从参考项目把这几样搬过来，不然编译时找不到 `SkinRegistry` 这个类，启动时也找不到 `Clock`：
+
+1. `src/main/java/com/fairdrop/config/` 下的 `FairdropProperties.java` 和 `ClockConfig.java`。`FairdropProperties` 把 `application.yml` 里 `fairdrop:` 下面的配置读成一个对象，`ClockConfig` 用它的 `zone` 建出 `Clock`；
+2. `src/main/java/com/fairdrop/skin/` 整个包，只有 `SkinController.java` 先不复制：它用到的 `@PublicApi` 注解是「短信验证码登录」一章写的，到那一章再复制；
+3. 启动类 `FairdropApplication` 上，`@SpringBootApplication` 下面加一行 `@ConfigurationPropertiesScan`。Spring 看到它，才会去找 `FairdropProperties` 这种带 `@ConfigurationProperties` 的类，把配置填进去；
+4. `src/main/resources/application.yml` 里加上 `fairdrop:` 这一段（省掉了原文件里的注释）：
+
+```yaml
+fairdrop:
+  skin: trendy-toy
+  zone: Asia/Shanghai
+  auth:
+    token-ttl: 30m
+    code-ttl: 5m
+    code-resend-interval: 60s
+    code-max-attempts: 5
+  real-name:
+    pepper: ${FAIRDROP_REAL_NAME_PEPPER:}
+```
+
+`auth` 是登录用的，`real-name` 是实名用的，这一章都用不到，可是 `FairdropProperties` 上写了校验：`zone`、`auth`、`real-name` 缺了任何一个，应用都起不来，所以先照抄。比如少了 `real-name` 这一段，启动时报的是：
+
+```text
+Binding to target com.fairdrop.config.FairdropProperties failed:
+
+    Property: fairdrop.realName
+    Value: "null"
+    Reason: 不能为null
+```
+
+`pepper` 那一行的意思是「读环境变量 `FAIRDROP_REAL_NAME_PEPPER`，没有设就是空的」，它是实名用的密钥，怎么配在「实名和资格」一章讲，现在空着就行。
 
 新建草稿的方法：
 
@@ -471,7 +503,7 @@ public class AdminDropService {
     }
 ```
 
-`@Transactional` 告诉 Spring：调用这个方法之前开一个事务，方法正常返回就提交，方法里抛出运行时异常（`RuntimeException` 和它的子类）就回滚。`dropMapper.insert(drop)` 执行完，MySQL 生成的 id 已经填回了 `drop`，下一行插款式时用它当 `drop_id`。最后的 `detail` 按 id 把发售和款式查出来，拼成 `DropView` 返回，2.12 节写。
+`@Transactional` 告诉 Spring：调用这个方法之前开一个事务，方法正常返回就提交，方法里抛出运行时异常（`RuntimeException` 和它的子类）就回滚。`dropMapper.insert(drop)` 执行完，MySQL 生成的 id 已经填回了 `drop`，下一行插款式时用它当 `drop_id`。最后的 `detail` 按 id 把发售和款式查出来，拼成 `DropView` 返回，下面就写。
 
 插款式的 `insertSkus`，和两个小工具方法：
 
@@ -506,6 +538,61 @@ public class AdminDropService {
 ```
 
 款式名重复时，第二条 INSERT 撞上唯一索引 `uk_drop_sku_name`，MySQL 报 1062，Spring 把它翻译成 `DuplicateKeyException`，这里抓住它，换成一个 400 的 `BizException` 再抛出去。门店重名回的是 409，这里回 400，因为两件事不一样：门店重名是和库里已有的另一家门店冲突，款式重名是这一个请求自己写错了。`BizException` 是 `RuntimeException` 的子类，它从 `createDraft` 里抛出去，Spring 看到运行时异常，就把这个事务里已经执行的 INSERT 全部回滚。
+
+`createDraft` 最后调的 `detail`，先按 id 查发售，再查它的款式，用 2.5 节的 `DropView.of` 拼起来：
+
+```java
+    /** 详情：任何状态、任何外壳的都能看。 */
+    public DropView detail(long dropId) {
+        Drop drop = requireExists(dropId);
+        return DropView.of(drop, skuMapper.selectByDropId(dropId), now());
+    }
+```
+
+```java
+    private Drop requireExists(long dropId) {
+        Drop drop = dropMapper.selectById(dropId);
+        if (drop == null) {
+            throw BizException.notFound("DROP_NOT_FOUND", "发售不存在");
+        }
+        return drop;
+    }
+```
+
+`requireExists` 按 id 查一场发售，查不到就抛 404。后面的修改、发布、取消也要用它。
+
+Service 有了，再写接口。在同一个包下新建 `AdminDropController.java`，先写新建和按 id 查看两个：
+
+```java
+@RestController
+@RequestMapping("/api/admin/drops")
+public class AdminDropController {
+
+    private final AdminDropService adminDropService;
+
+    public AdminDropController(AdminDropService adminDropService) {
+        this.adminDropService = adminDropService;
+    }
+
+    // ...
+
+    @GetMapping("/{dropId}")
+    public DropView detail(@PathVariable long dropId) {
+        return adminDropService.detail(dropId);
+    }
+
+    /** 新建草稿（发售和款式一起）。 */
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public DropView createDraft(@Valid @RequestBody DropForm form) {
+        return adminDropService.createDraft(form);
+    }
+
+    // ...
+}
+```
+
+和门店的 Controller 一样，这里只做参数和返回，状态怎么变、事务怎么划都在 Service 里。`@Valid` 让 Spring 按 2.4 节写在 `DropForm` 上的规则校验请求体，`@ResponseStatus(HttpStatus.CREATED)` 让新建成功时回 201。前一个 `// ...` 是分页列表，2.12 节加；后一个是修改、发布、取消，后面每写一个 Service 方法，就在这里加一个接口。类上还有一段注释，讲的是登录以后谁能调这些接口，「短信验证码登录」一章再看。
 
 想亲眼看到回滚，启动时把两个日志级别调到 DEBUG：`com.fairdrop.drop` 包会打出 MyBatis 执行的每一条 SQL，`JdbcTransactionManager` 会打出事务什么时候开始、提交还是回滚：
 
@@ -568,7 +655,7 @@ curl -s -X POST -H 'Content-Type: application/json' \
 
 所以自增 id 有空洞很正常，代码里不要拿「id 连续」做任何判断。下面这个组件把新建、回滚、发布、两个人同时发布、取消几种情况一步步走一遍，右边的两张表跟着每一步变，没提交的行用虚线框标出来。用上面的下拉框切换请求：
 
-:::widget widgets/07-drop-lifecycle.html height=700
+:::widget widgets/07-drop-lifecycle.html height=1040
 
 [组件里看正常新建时，两张表在提交之前的样子](#widget:07-drop-lifecycle?path=create&step=4)，再对比[款式重名时两张表怎么一起回滚](#widget:07-drop-lifecycle?path=rollback&step=end)。
 
@@ -592,17 +679,9 @@ curl -s -X POST -H 'Content-Type: application/json' \
 
 修改草稿时，发售的基本信息整体覆盖，款式整组替换：先把这场发售的款式全删了，再按请求重新插。草稿还没有人登记，没有别的数据引用款式的 id，删了重插没关系，只是款式的 id 会变。
 
-只有草稿能改。最直接的写法是先 `selectById` 查出状态，在 Java 里判断是不是草稿，是的话再 UPDATE。可是两个请求同时来的时候，判断和修改之间有一段空隙：管理员 A 正在改草稿，管理员 B 刚好点了发布，两边可能都先读到 `DRAFT`，再各自往下走。参考项目把判断写进 UPDATE 的 WHERE 里，在 `DropMapper` 里加第一条 UPDATE：
+只有草稿能改。最直接的写法是先 `selectById` 查出状态，在 Java 里判断是不是草稿，是的话再 UPDATE。可是两个请求同时来的时候，判断和修改之间有一段空隙：管理员 A 正在改草稿，管理员 B 刚好点了发布，两边可能都先读到 `DRAFT`，再各自往下走。参考项目把判断写进 UPDATE 的 WHERE 里，在 `DropMapper` 里加第一条 UPDATE（类上的注释留到 2.10 节两个人同时发布时再看）：
 
 ```java
-/**
- * 发售表的 SQL。
- *
- * <p>改状态、改草稿的三条 UPDATE 都把「当前状态」写进 WHERE（条件更新），返回影响的行数：
- * 1 表示这一次改成了，0 表示行不存在或者状态已经不对了。判断和修改在同一条语句里，
- * 两个请求同时来，InnoDB 的行锁让它们排队，后一个看到的是前一个改完的状态，只会有一个返回 1。
- * 先 SELECT 出状态、在 Java 里判断、再 UPDATE 就做不到：两个请求可能都在对方 UPDATE 之前读到 DRAFT。
- */
 @Mapper
 public interface DropMapper extends BaseMapper<Drop> {
 
@@ -659,17 +738,21 @@ Service 里的修改方法：
         Drop drop = requireExists(dropId);
         return BizException.conflict("DROP_NOT_DRAFT", "只有草稿能" + action + "，这场发售现在是 " + drop.getStatus());
     }
+```
 
-    private Drop requireExists(long dropId) {
-        Drop drop = dropMapper.selectById(dropId);
-        if (drop == null) {
-            throw BizException.notFound("DROP_NOT_FOUND", "发售不存在");
-        }
-        return drop;
+返回 0 有两种可能，所以用 2.7 节的 `requireExists` 再查一次：查不到就是 404，查到了就把现在的状态写进提示里。这次查询只用来拼错误信息，改没改成已经由 UPDATE 的返回值决定了。
+
+Controller 里加修改的接口：
+
+```java
+    /** 修改草稿，整体覆盖。已发布的不能改。 */
+    @PutMapping("/{dropId}")
+    public DropView updateDraft(@PathVariable long dropId, @Valid @RequestBody DropForm form) {
+        return adminDropService.updateDraft(dropId, form);
     }
 ```
 
-返回 0 有两种可能，所以再查一次：查不到就是 404，查到了就把现在的状态写进提示里。这次查询只用来拼错误信息，改没改成已经由 UPDATE 的返回值决定了。改一场已经发布的发售，回的是：
+`@PutMapping` 对应 HTTP 的 PUT 方法，习惯上用来把一样东西整个换掉，正好是这里「整体覆盖」的意思。请求体和新建用的是同一个 `DropForm`，校验规则也一样。下一节写完发布以后，再去改一场已经发布的发售，回的是：
 
 ```text
 {"type":"about:blank","title":"Conflict","status":409,"detail":"只有草稿能修改，这场发售现在是 PUBLISHED","instance":"/api/admin/drops/5","code":"DROP_NOT_DRAFT"}
@@ -715,9 +798,9 @@ Service 里的修改方法：
     int publishDraft(@Param("id") long id);
 ```
 
-参数只有一个 `long`，没有对象可以调 getter，MyBatis 不知道 SQL 里的 `#{id}` 对应哪个参数，`@Param("id")` 给它起个名字。
+参数只是一个 `long`，没有对象可以调 getter。`@Param("id")` 给这个参数起个明确的名字，SQL 里的 `#{id}` 按这个名字取值。只有一个参数时不写也对得上，参数有两个以上时就要靠它区分。
 
-发布的方法：
+发布的方法（方法上的注释先省掉，它讲的就是下面这个问题的答案和用 `TransactionTemplate` 的理由）：
 
 ```java
     public DropView publish(long dropId) {
@@ -745,6 +828,17 @@ Service 里的修改方法：
 `tx.execute(...)` 是另一种开事务的写法。`TransactionTemplate` 是 Spring 提供的类，`execute` 收一段代码，开事务、执行这段代码，正常执行完就提交，抛出运行时异常就回滚，最后把这段代码的返回值交回来，这里是查出来的 `drop`。`status -> { ... }` 是一个 lambda，Spring 执行时把这个事务的状态对象作为 `status` 传进来，这里没有用到它。
 
 为什么不在 `publish` 上写 `@Transactional`？因为参考项目在 `// ...` 那一行还有一件事要做：提交以后，用 `published` 把这场发售的登记时间窗口写进 Redis（叫预热）。Redis 不归 MySQL 的事务管，写进去以后事务回滚了也撤不回来，所以这一步必须在事务提交之后做。整个方法加 `@Transactional` 的话，方法结束才提交，预热就落在了事务里面；把事务部分拆成同一个类里另一个带 `@Transactional` 的方法也不行，那就是 2.8 节说的类内部调用，注解不起作用。`TransactionTemplate` 可以把事务的边界写在方法中间。你的工程里现在还没有预热这一步，在 `publish` 上写 `@Transactional` 结果一样；照参考项目这样写，到「登记洪峰与截止对账」一章只要在 `// ...` 的位置补一行。
+
+Controller 里加发布的接口：
+
+```java
+    @PostMapping("/{dropId}/publish")
+    public DropView publish(@PathVariable long dropId) {
+        return adminDropService.publish(dropId);
+    }
+```
+
+发布用的是单独的 `POST /{dropId}/publish`，没有让前端用 PUT 传一个带 `status` 字段的请求体：状态只能按规定的方向走，每个动作一个接口，每个接口只做一件事，前端没法把状态随便改成任意一个值。下一节的取消也是这样。
 
 发布一场还没有款式的草稿（就是上面建的 5 号），回 409，再查这场发售，状态还是草稿：
 
@@ -783,6 +877,19 @@ seq 1 10 | xargs -P 10 -I{} curl -s -o /dev/null -w '%{http_code}\n' -X POST loc
 
 `seq 1 10` 输出 1 到 10 十行，`xargs -P 10` 对每一行执行一次后面的 `curl`，最多 10 个同时跑；`-w '%{http_code}\n'` 让 curl 只打印状态码；`sort | uniq -c` 数一数每种状态码各出现几次。[组件里看两个发布请求怎么排队](#widget:07-drop-lifecycle?path=race&step=3)：请求 B 的 UPDATE 卡在行锁上，等 A 提交以后才执行。
 
+现在回头看 2.9 节省掉的 `DropMapper` 类上的注释，说的就是这件事：
+
+```java
+/**
+ * 发售表的 SQL。
+ *
+ * <p>改状态、改草稿的三条 UPDATE 都把「当前状态」写进 WHERE（条件更新），返回影响的行数：
+ * 1 表示这一次改成了，0 表示行不存在或者状态已经不对了。判断和修改在同一条语句里，
+ * 两个请求同时来，InnoDB 的行锁让它们排队，后一个看到的是前一个改完的状态，只会有一个返回 1。
+ * 先 SELECT 出状态、在 Java 里判断、再 UPDATE 就做不到：两个请求可能都在对方 UPDATE 之前读到 DRAFT。
+ */
+```
+
 ### 2.11 取消
 
 草稿和已发布的发售都能取消，`DropMapper` 里加第三条条件更新：
@@ -793,7 +900,7 @@ seq 1 10 | xargs -P 10 -I{} curl -s -o /dev/null -w '%{http_code}\n' -X POST loc
     int cancel(@Param("id") long id);
 ```
 
-Service 里：
+Service 里（方法上的注释省掉了，它的第二段讲取消以后 Redis 里的登记窗口怎么办，「登记洪峰与截止对账」一章再说）：
 
 ```java
     public DropView cancel(long dropId) {
@@ -808,19 +915,18 @@ Service 里：
 
 取消只有一条 UPDATE，一条语句本身是原子的，不需要事务。和修改、发布一样，影响 0 行时再查一次，给出 404 或者带着当前状态的 409。取消以后，用户端的列表里就没有这场发售了。[组件里看同一场发售取消两次](#widget:07-drop-lifecycle?path=cancel&step=end)：第一次回 200，第二次回 409。
 
-### 2.12 列表和详情
-
-详情先按 id 查发售，再查它的款式，拼成 `DropView`：
+Controller 里加取消的接口：
 
 ```java
-    /** 详情：任何状态、任何外壳的都能看。 */
-    public DropView detail(long dropId) {
-        Drop drop = requireExists(dropId);
-        return DropView.of(drop, skuMapper.selectByDropId(dropId), now());
+    @PostMapping("/{dropId}/cancel")
+    public DropView cancel(@PathVariable long dropId) {
+        return adminDropService.cancel(dropId);
     }
 ```
 
-列表页一页 20 场发售，每场都要带上款式。照详情的写法，先查出这一页的 20 场，再对每一场调一次 `selectByDropId`，一共是 1 条查发售的 SQL 加 20 条查款式的 SQL。一页有 N 场发售就要 N + 1 条 SQL，这叫 **N+1 查询**：每条 SQL 都要和 MySQL 来回一趟，页越大、来回越多。参考项目改成一次查出这一页全部发售的款式，再在 Java 里按发售分组。看图里左右两边的合计：
+### 2.12 分页列表
+
+2.7 节的详情是先按 id 查发售，再查它的款式。列表页一页 20 场发售，每场都要带上款式。照详情的写法，先查出这一页的 20 场，再对每一场调一次 `selectByDropId`，一共是 1 条查发售的 SQL 加 20 条查款式的 SQL。一页有 N 场发售就要 N + 1 条 SQL，这叫 **N+1 查询**：每条 SQL 都要和 MySQL 来回一趟，页越大、来回越多。参考项目改成一次查出这一页全部发售的款式，再在 Java 里按发售分组。看图里左右两边的合计：
 
 ![左右两半。左边每场发售查一次款式：一条查发售的 SQL 下面挂着 20 条按 drop_id 查款式的 SQL，合计 21 条；右边一条查发售的 SQL 加一条 drop_id IN 的 SQL，再在 Java 里分组，合计 2 条，右边的合计是强调色。](../figures/07-n-plus-one.png)
 
@@ -854,7 +960,23 @@ Service 里：
 
 `Collectors.groupingBy(DropSku::getDropId)` 按 `dropId` 把款式分组，得到一个 `Map`：键是发售的 id，值是这场发售的款式列表。然后按 `drops` 原来的顺序，每场发售从 `Map` 里取出自己的款式。还没有款式的草稿在 `Map` 里没有这个键，`getOrDefault` 拿不到就用后面给的空列表 `List.of()`。
 
-打开 DEBUG 日志查一页，能看到正好三条 SQL：
+Controller 里加列表的接口，放在 2.7 节类里第一个 `// ...` 的位置：
+
+```java
+    /** 分页列表：所有外壳、所有状态，新建的在前；status 按状态过滤。 */
+    @GetMapping
+    public PageResult<DropView> list(
+            @RequestParam(required = false) DropStatus status,
+            @RequestParam(defaultValue = "1") @Min(value = 1, message = "页码从 1 开始") int page,
+            @RequestParam(defaultValue = "20") @Min(value = 1, message = "每页 1 到 100 条")
+            @Max(value = 100, message = "每页 1 到 100 条") int size) {
+        return adminDropService.page(status, page, size);
+    }
+```
+
+`page` 和 `size` 的写法和门店的列表一样，新的只有 `status` 这个参数：`required = false` 表示可以不传，不传时是 `null`，查全部；传了的话，Spring 按枚举的名字把字符串 `DRAFT` 转成 `DropStatus.DRAFT`，名字要一个字母不差（见 4.2）。
+
+打开 DEBUG 日志查一页，能看到正好三条 SQL（省掉了每行开头的时间和线程名，只留关键的几行）：
 
 ```bash
 curl -s 'localhost:8080/api/admin/drops?page=1&size=20'
@@ -871,70 +993,7 @@ c.f.drop.DropSkuMapper.selectList        : <==      Total: 10
 
 这一页有 8 场发售，查款式只用了一条 SQL，`IN` 里正好 8 个问号。
 
-### 2.13 写 Controller
-
-管理端的 Controller `AdminDropController.java` 只做参数和返回，状态怎么变、事务怎么划都在 Service 里：
-
-```java
-@RestController
-@RequestMapping("/api/admin/drops")
-public class AdminDropController {
-
-    private final AdminDropService adminDropService;
-
-    public AdminDropController(AdminDropService adminDropService) {
-        this.adminDropService = adminDropService;
-    }
-
-    /** 分页列表：所有外壳、所有状态，新建的在前；status 按状态过滤。 */
-    @GetMapping
-    public PageResult<DropView> list(
-            @RequestParam(required = false) DropStatus status,
-            @RequestParam(defaultValue = "1") @Min(value = 1, message = "页码从 1 开始") int page,
-            @RequestParam(defaultValue = "20") @Min(value = 1, message = "每页 1 到 100 条")
-            @Max(value = 100, message = "每页 1 到 100 条") int size) {
-        return adminDropService.page(status, page, size);
-    }
-
-    @GetMapping("/{dropId}")
-    public DropView detail(@PathVariable long dropId) {
-        return adminDropService.detail(dropId);
-    }
-
-    /** 新建草稿（发售和款式一起）。 */
-    @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public DropView createDraft(@Valid @RequestBody DropForm form) {
-        return adminDropService.createDraft(form);
-    }
-
-    // ...
-}
-```
-
-和门店的 Controller 比，新的只有 `status` 这个参数：`required = false` 表示可以不传，不传时是 `null`，查全部；传了的话，Spring 按枚举的名字把字符串 `DRAFT` 转成 `DropStatus.DRAFT`，名字要一个字母不差（见 4.2）。`// ...` 省掉的是另外三个方法，写法都一样：
-
-```java
-    /** 修改草稿，整体覆盖。已发布的不能改。 */
-    @PutMapping("/{dropId}")
-    public DropView updateDraft(@PathVariable long dropId, @Valid @RequestBody DropForm form) {
-        return adminDropService.updateDraft(dropId, form);
-    }
-
-    @PostMapping("/{dropId}/publish")
-    public DropView publish(@PathVariable long dropId) {
-        return adminDropService.publish(dropId);
-    }
-
-    @PostMapping("/{dropId}/cancel")
-    public DropView cancel(@PathVariable long dropId) {
-        return adminDropService.cancel(dropId);
-    }
-```
-
-发布和取消各有一个 `POST /{dropId}/publish` 这样的接口，请求体里也没有 `status` 字段：状态只能按规定的方向走，每个动作一个接口，每个接口只做一件事，前端没法把状态随便改成任意一个值。
-
-### 2.14 用户端的发售列表
+### 2.13 用户端的发售列表
 
 用户端只看当前外壳下已发布和已抽签的发售。新建 `DropQueryService.java`：
 
@@ -1012,7 +1071,7 @@ public class DropController {
 
 ## 三、跑起来验证
 
-下面把 7 个接口从头走一遍，成功的和失败的都有。命令里的 id 是在库里已经有两场发售时跑出来的，你那里拿到的 id 可能不同，后面的命令按你拿到的 id 改。先带着 DEBUG 日志启动应用：
+下面把 7 个接口从头走一遍，成功的和失败的都有。命令里的 id 是在库里已经有两场发售时跑出来的，你那里拿到的 id 可能不同，后面的命令按你拿到的 id 改。请求体里写的是固定的日期，你跑的时候这些时间要是已经过去了，把开放、截止、抽签三个时间一起往后挪，不然发布会回 409（见 4.4）。先带着 DEBUG 日志启动应用：
 
 ```bash
 mvn spring-boot:run -Dspring-boot.run.arguments="--logging.level.com.fairdrop.drop=DEBUG --logging.level.org.springframework.jdbc.support.JdbcTransactionManager=DEBUG"

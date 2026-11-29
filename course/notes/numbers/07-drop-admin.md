@@ -9,6 +9,8 @@
 - 库里原来有两场示例发售（1、2 号，别人建的），所以这一章新建的第一场是 3 号。
 - 章里写的 `mvn spring-boot:run -Dspring-boot.run.arguments="..."` 另外在 18083 上起过一次，确认两个 DEBUG 日志都打出来了，然后停掉。
 - 跑到取消 5 号那一步时，共用的 MySQL 被另一个 worktree 的测试临时切成了只读，三个请求回了 500（日志里是 `The MySQL server is running with the --read-only option`）。这三个请求没有改到数据，等只读解除以后重跑，章里用的是重跑的输出。
+- 2.7 节「要从参考项目搬的东西」另外在一个照读者工程搭的小工程上验证过（在临时目录里，不进仓库）：只放 `common` 包、`drop` 包（`AdminDropService` 去掉 `RegistrationGate` 和预热，`DropController` 只留列表）、`config/FairdropProperties.java`、`config/ClockConfig.java`、`skin/`（不含 `SkinController.java`），启动类加 `@ConfigurationPropertiesScan`，`application.yml` 加章里那段 `fairdrop:`。编译通过，启动日志里有当前外壳 `trendy-toy`，新建回 201（10 号），发布回 `PUBLISHED`、`UPCOMING`，取消回 `CANCELLED`。10 号是这次留下的，已经是已取消。
+- 同一个小工程，换一份去掉 `real-name` 的配置（`--spring.config.location=...`）启动，失败，报 `Binding to target com.fairdrop.config.FairdropProperties failed`、`Property: fairdrop.realName`、`Reason: 不能为null`，就是 2.7 节贴的那几行。
 - 跑完以后把还处在已发布的 6、7 号和 4.1 节演示用的 9 号取消了，免得出现在别人的用户端列表里。3、8 号是草稿，留着。
 
 ## 数字出处

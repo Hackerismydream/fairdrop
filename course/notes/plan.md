@@ -302,7 +302,7 @@
 - **写这一章时记下的事**
   - 章里的请求和输出是对着参考项目（dev profile，库里已有两场示例发售）真实跑出来的，命令写成读者工程的样子：8080 端口、不带 token。实际跑的命令和原始输出记在 `numbers/07-drop-admin.md`。
   - 发布时的预热登记窗口（`warmRegistrationWindow`）在 `publish` 里用 `// ...` 略掉了，构造方法照原文摘、正文说明 `RegistrationGate` 先不加；为什么用 `TransactionTemplate`，正文按「提交之后还要预热」讲，读者现在的工程里没有这一步，写 `@Transactional` 结果一样。第 12 章补这一行时可以接着讲。
-  - `AdminDropService` 依赖 `SkinRegistry`（`skin` 列不能为空，`setSkin(skins.activeSkin())` 省不掉）。章里说 `SkinRegistry` 在 `com.fairdrop.skin` 包里、扩展点在第 09 章第一次用上，读者工程里还没有的话先从参考项目复制整个包。第 05 章写的时候要对一下：如果第 05 章已经让读者写 `SkinRegistry`，第 07 章这句可以删。
+  - `AdminDropService` 依赖 `SkinRegistry`（`skin` 列不能为空，`setSkin(skins.activeSkin())` 省不掉）和 `Clock`（`ClockConfig` 提供，它又依赖 `FairdropProperties`）。第 06 章没有让读者写这几样，所以 2.7 节列了要从参考项目搬的东西：`config/FairdropProperties.java`、`config/ClockConfig.java`、`skin/` 整个包（`SkinController.java` 除外，它用到第 08 章的 `@PublicApi`）、启动类上的 `@ConfigurationPropertiesScan`、`application.yml` 里 `fairdrop:` 下的 `skin`、`zone`、`auth`、`real-name`（`FairdropProperties` 有 `@NotNull`，缺一个就起不来）。这份清单在一个照读者工程搭的小工程上验证过：编译通过、能启动，新建、发布、取消都对。第 05 章写的时候要对一下：第 05 章已经让读者写了这些的话，第 07 章这段可以删短。
   - 代码里的过程用语，摘代码时略掉的：`DropStatus` 里 `DRAWN` 的注释「已抽签（后续章节）」（用 `// ...` 代替）；`DropController` 资格检查接口注释里的「登记接口本身在后续「登记洪峰」一章实现」（整个方法略掉）。没摘到、但同一批文件里有的：`AdminDropService` 类注释的状态图里「抽签（后续章节）」，`ClockConfig` 类注释「后续章节讲「服务端时间权威」时……」，`schema.sql` 里 `fd_registration` 上面的「后续章节」。
   - 跑的时候发现：请求体里的时间带 `Z`（`2026-12-20T12:00:00Z`）时 Jackson 不报错，按 UTC 读出 12 点存进 `LocalDateTime`，和北京时间差 8 小时；带 `+08:00` 反而回 400。章里写成了常见错误 4.1。要不要在代码里拒掉带时区的时间，由作者定。
   - 第 06 章「跑起来验证」最后一步的 `docker exec ... mysql ...` 没带 `--default-character-set=utf8mb4`，这台机器上中文会显示成问号；第 07 章的命令带上了。第 06 章要不要补，由作者定。
