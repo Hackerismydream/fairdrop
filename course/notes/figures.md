@@ -85,6 +85,19 @@ codex exec -m gpt-6.2-sol -s workspace-write -C course/figures/gen "读 prompts/
 
 ## 7. 出图记录
 
+第 01 章（3 张图，6 个文件）：
+
+| 图 | Codex 调用 | 重画的原因 |
+|---|---|---|
+| `01-roadmap` | 1 | |
+| `01-roadmap-m` | 1 | |
+| `01-follow-along` | 1 | |
+| `01-follow-along-m` | 1 | |
+| `01-skins` | 2 | 第 1 版三根连线上多了「设置规则」「划分名额」「选择履约」和圈号 |
+| `01-skins-m` | 2 | 第 1 版连线上多了圈号和字，圈号还是倒着排的，另多了一根「接入核心」 |
+
+第 01 章一共调了 8 次 Codex：第一遍 6 次，重画 2 次，重画的都过了审。旧版在 `course/notes/review/rejected/`。
+
 第 06 章（3 张图，6 个文件）：
 
 | 图 | Codex 调用 | 重画的原因 |
