@@ -98,6 +98,19 @@ codex exec -m gpt-6.2-sol -s workspace-write -C course/figures/gen "读 prompts/
 
 第 01 章一共调了 8 次 Codex：第一遍 6 次，重画 2 次，重画的都过了审。旧版在 `course/notes/review/rejected/`。
 
+第 02 章（3 张图，6 个文件）：
+
+| 图 | Codex 调用 | 重画的原因 |
+|---|---|---|
+| `02-compose` | 1 | |
+| `02-compose-m` | 2 | 第 1 版 MySQL 的框压在 Docker 容器框的边上，一半在外面 |
+| `02-profiles` | 1 | |
+| `02-profiles-m` | 1 | |
+| `02-two-projects` | 3 | 第 1 版箭头标签带了引号；第 2 版多了一根箭头；之后图的内容改成两根箭头（起中间件并连接、连接），第 3 版过了审 |
+| `02-two-projects-m` | 2 | 第 1 版是按改之前的内容画的，内容改了以后作废重画 |
+
+第 02 章一共调了 10 次 Codex 生图：第一遍 6 次，重画 4 次，最后一版都过了审。另有 2 次 Codex 没有读到输入、卡住被停掉，没有出图，不算在里面。旧版在 `course/notes/review/rejected/`。
+
 第 06 章（3 张图，6 个文件）：
 
 | 图 | Codex 调用 | 重画的原因 |

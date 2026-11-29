@@ -1,0 +1,88 @@
+# 第 02 章「环境准备」的生图 prompt。写法见 course/notes/figures.md。
+# 发出去的完整 prompt 由 course/figures/src/build_prompts.py 拼成 prompts/sent/<id>.txt 和 <id>-m.txt。
+
+- id: 02-compose
+  goal: compose 在 Docker 里起 5 个容器；应用跑在你的电脑上，连 MySQL 是直连，连 Redis 主节点和 RabbitMQ 都要经过 Toxiproxy 转一手
+  alt: 外面一个大框是你的电脑，左边是 curl 和应用，右边一个容器框是 Docker，里面有 Toxiproxy、MySQL、Redis 主、Redis 从、RabbitMQ；curl 发请求给应用，应用直连 MySQL，连 Redis 和 RabbitMQ 先到 Toxiproxy、再由它转发，Redis 主把数据复制给 Redis 从。
+  layout: |
+    One large outer container labeled at its top-left, filling the canvas.
+    Inside it, on the left third, two boxes stacked vertically: "curl" on top, "应用" below it.
+    On the right two thirds, an inner container labeled at its top-left, holding five boxes:
+    "Toxiproxy" in the left part of the inner container, vertically centered;
+    to its right, three boxes stacked vertically: "Redis 主" on top, "RabbitMQ" in the middle, "MySQL" at the bottom;
+    and "Redis 从" to the right of "Redis 主".
+    Arrows, each a straight or right-angled line:
+    ① from "curl" down to "应用";
+    ② from "应用" to "MySQL", routed along the bottom of the inner container, not through "Toxiproxy";
+    ③ from "应用" right to "Toxiproxy";
+    ④ from "Toxiproxy" to "Redis 主";
+    ⑤ from "Toxiproxy" to "RabbitMQ";
+    ⑥ from "Redis 主" right to "Redis 从".
+  layout_m: |
+    Single column, top to bottom, inside one outer container labeled at its top-left:
+    "curl", then "应用", each full width, arrow ① pointing down between them.
+    Below them, an inner container labeled at its top-left, holding, top to bottom:
+    "Toxiproxy" full width; then a row of two boxes "Redis 主" and "RabbitMQ" side by side; then "Redis 从" under "Redis 主"; then "MySQL" full width at the bottom.
+    The inner container is indented 90px from the left edge of the outer container, leaving an empty vertical lane on its left.
+    Every box below "应用", including "MySQL", sits completely inside the inner container; no box crosses the inner container's border.
+    Arrow ③ from "应用" down to "Toxiproxy"; ④ from "Toxiproxy" down to "Redis 主"; ⑤ from "Toxiproxy" down to "RabbitMQ";
+    ⑥ from "Redis 主" down to "Redis 从"; ② from "应用" down through the empty lane on the left, then right into the left side of "MySQL", not through "Toxiproxy".
+    Put every label on its own line, at least 32px tall.
+  accent: [框 "Toxiproxy" 的边框, 箭头 ③ 和它的标签]
+  red: []
+  content: |
+    Outer container label "你的电脑". Inner container label "Docker（Mac 上跑在虚拟机里）".
+    Box "curl", gray subtitle "发请求". Box "应用", gray subtitle "localhost:8080".
+    Box "Toxiproxy", gray subtitle "26379 和 26381".
+    Box "Redis 主", gray subtitle "16379". Box "Redis 从", gray subtitle "16380".
+    Box "RabbitMQ", gray subtitle "15673，管理界面 15674". Box "MySQL", gray subtitle "13306".
+    Arrow labels, exactly: ① "发请求", ② "直连", ③ "连代理", ④ "转发", ⑤ "转发", ⑥ "复制".
+
+- id: 02-profiles
+  goal: 带上 dev profile 启动时，application-dev.yml 里写了的项盖掉 application.yml 里的占位；不带 profile，占位没人填，应用启动就失败
+  alt: 左上是 application.yml，里面的连接地址是占位；右上是 application-dev.yml，里面是本机的连接地址；两根箭头汇到下面的生效的配置；另有一根红色箭头从 application.yml 单独指到右下的启动失败。
+  layout: |
+    Top row: two boxes side by side, "application.yml" on the left and "application-dev.yml" on the right.
+    Bottom row: two boxes side by side, "生效的配置" on the left under the middle of the canvas, and "启动失败" on the right.
+    Arrows:
+    ① from "application.yml" down to "生效的配置";
+    ② from "application-dev.yml" down-left to "生效的配置";
+    ③ from "application.yml" to "启动失败", a long diagonal line passing below "application-dev.yml", red.
+  layout_m: |
+    Single column, top to bottom: "application.yml", "application-dev.yml", "生效的配置", "启动失败", each full width.
+    Arrow ① from "application.yml" down to "生效的配置", running along the left edge of the column past "application-dev.yml".
+    Arrow ② from "application-dev.yml" down to "生效的配置".
+    Arrow ③ from "application.yml" to "启动失败", running along the right edge of the column, red.
+    Put every label on its own line, at least 32px tall.
+  accent: [箭头 ② 和它的标签, 框 "生效的配置" 的边框]
+  red: [箭头 ③ 和它的标签, 框 "启动失败" 的边框]
+  content: |
+    Box "application.yml", gray subtitle in monospace "url: ${FAIRDROP_DB_URL}".
+    Box "application-dev.yml", gray subtitle in monospace "url: jdbc:mysql://127.0.0.1:13306/fairdrop".
+    Box "生效的配置", gray subtitle "dev 里写了的项盖掉公共的".
+    Box "启动失败", gray subtitle "占位没人填".
+    Arrow labels, exactly: ① "公共配置", ② "带上 dev", ③ "不带 profile".
+
+- id: 02-two-projects
+  goal: 这一章里，中间件在参考项目的目录里起；参考项目和你的空工程连的是同一套中间件，两个应用都用 8080 端口，同一时间只起一个
+  alt: 左上是参考项目，右上是你的空工程，下面一个框是 compose 起的中间件；参考项目往下一根箭头，起中间件并连上它；你的空工程往下一根箭头，也连上它。
+  layout: |
+    Top row: two boxes side by side, "参考项目" on the left, "my-fairdrop" on the right.
+    Bottom: one wide box "中间件" centered under both.
+    Exactly two arrows in the whole picture, no others:
+    ① one vertical arrow from the bottom of "参考项目" down to "中间件";
+    ② one vertical arrow from the bottom of "my-fairdrop" down to "中间件".
+  layout_m: |
+    Single column, top to bottom: "参考项目", "my-fairdrop", "中间件", each full width.
+    Exactly two arrows in the whole picture, no others:
+    ① one arrow from "参考项目" down to "中间件", running along the left edge of the column past "my-fairdrop";
+    ② one arrow from "my-fairdrop" down to "中间件".
+    Put every label on its own line, at least 32px tall.
+  accent: [箭头 ② 和它的标签, 框 "my-fairdrop" 的边框]
+  red: []
+  content: |
+    Box "参考项目", gray subtitle "docker compose 在这里执行".
+    Box "my-fairdrop", gray subtitle "你的空工程".
+    Box "中间件", gray subtitle "MySQL、Redis、RabbitMQ、Toxiproxy".
+    Arrow ① carries the label 起中间件并连接, arrow ② carries the label 连接,
+    each written as bare Chinese characters after its circled number, with no quotation marks.

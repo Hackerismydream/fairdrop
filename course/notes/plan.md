@@ -15,7 +15,7 @@
 | 章 | 文件 | 标题 | 部分 | 格式 | 代码 | 状态 |
 |---|---|---|---|---|---|---|
 | 01 | `chapters/01-how-to-learn.md` | 这门课怎么学 | 一 | 导读 | 不涉及 | 已写 |
-| 02 | `chapters/02-setup.md` | 环境准备 | 一 | 入门 | 已有 | 待写 |
+| 02 | `chapters/02-setup.md` | 环境准备 | 一 | 入门 | 已有 | 已写 |
 | 03 | `chapters/03-requirements.md` | 需求分析 | 一 | 入门 | 不涉及 | 待写 |
 | 04 | `chapters/04-schema.md` | 库表设计 | 一 | 入门 | 已有 | 待写 |
 | 05 | `chapters/05-architecture.md` | 架构设计 | 一 | 入门 | 已有 | 待写 |
@@ -162,13 +162,15 @@
 - **对应的代码**：已有。`docker-compose.yml`；`docker/mysql/init/00-databases.sql`、`docker/rabbitmq/20-fairdrop.conf`、`docker/toxiproxy/toxiproxy.json`；`pom.xml`；`src/main/resources/application.yml`、`application-dev.yml`；`FairdropApplication.java`；`dev/DevDataInitializer.java`。`docs/getting-started.md` 里「走一遍登录流程」「走一遍登记」的命令和输出是在空数据卷上真跑出来的，可以照用，输出里的时间和 token 每次不同。读者空工程的起点用 Spring Initializr 生成，依赖照 `pom.xml` 选，不另建模板仓库。
 - **常见错误的素材**：端口被占用、没有 `docker compose` 子命令、Maven 走公司镜像卡住、不带 profile 启动失败、改了 `schema.sql` 开发库没变化，都在 `docs/faq.md` 里。
 - **计划的图**
-  1. compose 起的 5 个容器、端口，以及 Toxiproxy 夹在应用和中间件之间（image_gen）；
-  2. 宿主机、Colima 虚拟机、容器、应用、curl 的位置关系（image_gen）；
-  3. 启动顺序：compose 等健康、MySQL 执行建表脚本、应用启动、种子数据（交互组件，和第 5 项做成同一个）；
-  4. `application.yml` 和 `application-dev.yml` 怎么叠加（image_gen）；
-  5. 走一遍登录和登记的请求（交互组件，和第 3 项做成同一个）；
-  6. 读者自己的空工程目录长什么样（image_gen）。
-- **状态**：待写。
+  1. compose 起的 5 个容器、端口，以及 Toxiproxy 夹在应用和中间件之间（image_gen）：`02-compose`；
+  2. 宿主机、Colima 虚拟机、容器、应用、curl 的位置关系：和第 1 项合成了 `02-compose`，图里外框是你的电脑，Docker 是里面的一个框；Colima 虚拟机没有单独画，在 2.1 和 4.6 用话说；
+  3. 启动顺序：没画。compose 等健康、建表脚本只在空数据卷上执行、种子数据那一行，分别写在 2.2、2.4 和 4.6，没有能一步步点的过程；
+  4. `application.yml` 和 `application-dev.yml` 怎么叠加（image_gen）：`02-profiles`；
+  5. 走一遍登录和登记的请求：组件 `widgets/02-walkthrough.html`，分登录、实名和登记、管理员三条路，每一步的请求和响应都是章里贴的真实输出；
+  6. 读者自己的空工程目录长什么样：没画，写成了 2.8 里 `find` 的输出；
+  7. 计划外加了一张：参考项目和空工程连同一套中间件（image_gen）：`02-two-projects`。
+- **和计划不一样的地方**：start.spring.io 只给 Spring Boot 4.x，生成骨架以后整个换成参考项目的 `pom.xml`；compose 只在参考项目目录里起，读者的空工程连上去，读者自己的 compose 从第 04 章开始。
+- **状态**：已写。
 
 ### 03 需求分析
 
