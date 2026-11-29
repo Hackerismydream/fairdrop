@@ -6,12 +6,18 @@
 #   MVN_ARGS  加在每条 Maven 命令后面的参数，比如 -s <settings 文件>、-o
 #   NPM       npm 命令，默认 npm
 #   MODE      make bench 的确认模式：BROKER_CONFIRM（默认）或 REDIS_STREAM
+#   LEVELS    make bench 正式轮的并发档位，默认 "200 500"
+#   BENCH_TAG make bench 的结果目录名前缀，默认 local-<模式>（比如 local-broker-confirm）。
+#             不和仓库里已有的结果目录（broker-confirm-c200 这些，README 的数字出自它们）重名，
+#             跑一次不会覆盖它们；local- 开头的目录在 .gitignore 里
 #   COMPOSE   compose 命令：有 docker compose 子命令就用它，没有就用独立的 docker-compose
 
 MVN ?= mvn
 MVN_ARGS ?=
 NPM ?= npm
 MODE ?= BROKER_CONFIRM
+LEVELS ?= 200 500
+BENCH_TAG ?= local-$(shell echo $(MODE) | tr 'A-Z_' 'a-z-')
 COMPOSE ?= $(shell if docker compose version >/dev/null 2>&1; then echo "docker compose"; else echo docker-compose; fi)
 
 .DEFAULT_GOAL := help
@@ -60,5 +66,5 @@ web-build: web/node_modules ## 前端类型检查后打包到 web/dist/：npm ru
 web-test: web/node_modules ## 前端 lint、类型检查和 Vitest：npm run lint、typecheck、test
 	cd web && $(NPM) run lint && $(NPM) run typecheck && $(NPM) test
 
-bench: package ## 一种确认模式的整套登记压测（MODE=BROKER_CONFIRM|REDIS_STREAM）：bench/run-load-suite.sh。会重建 fairdrop_bench 库、清空 Redis db 2，只在本机开发环境跑
-	bench/run-load-suite.sh $(MODE)
+bench: package ## 一种确认模式的整套登记压测（MODE=BROKER_CONFIRM|REDIS_STREAM）：bench/run-load-suite.sh。结果写到 bench/results/local-<模式>-*（BENCH_TAG 可改），不覆盖已有结果。会重建 fairdrop_bench 库、清空 Redis db 2，只在本机开发环境跑
+	bench/run-load-suite.sh $(MODE) "$(LEVELS)" $(BENCH_TAG)
