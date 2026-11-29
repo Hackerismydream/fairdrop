@@ -809,7 +809,7 @@ user_id	accepted_at	created_at
 
 按 `accepted_at`，三条都在截止前；按 `created_at`，三条都在截止后。上面那段日志就是 62 号这一条：取完「现在」紧接着就发了 INSERT，中间只建了一个对象，可两列差了将近 100 毫秒。
 
-两列来自两个时钟。`accepted_at` 是应用读自己机器的时间，`created_at` 是 MySQL 读它那台机器的时间。我的机器是一台 Apple M1 Pro 的笔记本，应用直接跑在 macOS 上，MySQL 跑在 Docker Desktop 的虚拟机里，两边各有各的时钟。日志每行开头有应用记下的时间，MySQL 填 `created_at` 的那一刻，一定在发出这条 INSERT 和收到 `Updates: 1` 之间；拿 `created_at` 分别减去这两行的时间，就得到「MySQL 的时钟比应用快多少」的上下限。这一场收下的 13 条都算一遍、取交集，MySQL 的时钟比应用快 91 到 96 毫秒。两列差的将近 100 毫秒，大部分是这两个时钟的差。
+两列来自两个时钟。`accepted_at` 是应用读自己机器的时间，`created_at` 是 MySQL 读它那台机器的时间。我的机器是一台 Apple M1 Pro 的笔记本，应用直接跑在 macOS 上，MySQL 跑在 Colima 的虚拟机里，两边各有各的时钟。日志每行开头有应用记下的时间，MySQL 填 `created_at` 的那一刻，一定在发出这条 INSERT 和收到 `Updates: 1` 之间；拿 `created_at` 分别减去这两行的时间，就得到「MySQL 的时钟比应用快多少」的上下限。这一场收下的 13 条都算一遍、取交集，MySQL 的时钟比应用快 91 到 96 毫秒。两列差的将近 100 毫秒，大部分是这两个时钟的差。
 
 ![两条平行的横向时间轴，上面一条是应用的时钟，下面一条是 MySQL 的时钟，一条竖着的虚线穿过两条轴，标着截止 15:11:00.000。同一条登记在上面的轴上是 accepted_at 15:10:59.980，在虚线左边，蓝色，写着截止前，收下；在下面的轴上是 created_at 15:11:00.078，在虚线右边，红色，写着截止后才写进库。两个点之间一根灰色虚线连着，标着同一条登记。左下角一行灰字写着两个时钟差 91 到 96 毫秒。](../figures/10-clock-gap.png)
 
@@ -825,7 +825,7 @@ user_id	accepted_at	created_at
 docker exec fairdrop-mysql-1 mysql -ufairdrop -pfairdrop fairdrop -e "SELECT user_id, accepted_at, created_at FROM fd_registration ORDER BY id DESC LIMIT 5"
 ```
 
-差多少和你的机器有关。Linux 上的 Docker 容器直接用宿主机的时钟，两个时钟之间基本没有差；macOS、Windows 上的 Docker Desktop 跑在虚拟机里，虚拟机的时钟会和宿主机慢慢偏开，差多少每台都不一样。
+差多少和你的机器有关。Linux 上的 Docker 容器直接用宿主机的时钟，两个时钟之间基本没有差。macOS 上的 Docker Desktop、Colima 这类工具都把容器跑在虚拟机里，虚拟机的时钟会和宿主机慢慢偏开，差多少每台都不一样。
 
 这两个现象，下一章先用压测量第一个；两个都在第 12 章改。
 
@@ -887,7 +887,7 @@ org.springframework.dao.DuplicateKeyException:
 
 `'1-88'` 是撞上的那个唯一索引的值：1 号发售、88 号用户。
 
-几个请求同时查到「没有」，都去 INSERT，唯一索引只放一条进去，剩下的撞上它抛 `DuplicateKeyException`，没人接，变成 500。每次有几个 500，看那一次有几个请求赶在第一条提交之前查完。唯一索引保证了库里只有一行，可是用户看到了「服务器内部错误」。去掉先查的那一步，照 2.5 节接住 `DuplicateKeyException`。
+几个请求同时查到「没有」，都去 INSERT，唯一索引只放一条进去，剩下的撞上它抛 `DuplicateKeyException`，没人接，变成 500。每次有几个 500，看那一次有几个请求赶在第一条提交之前查完。唯一索引保证了库里只有一行，可是用户看到了「服务器内部错误」。去掉先查的那一步，直接 INSERT，照 2.5 节接住 `DuplicateKeyException`，再照 2.6 节查一次库里那一行，用它回答用户。
 
 ### 4.2 参考项目上「我的登记」还是 PROCESSING
 
