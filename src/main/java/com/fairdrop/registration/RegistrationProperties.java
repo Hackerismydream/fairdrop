@@ -14,7 +14,8 @@ import org.springframework.validation.annotation.Validated;
  *
  * @param ackMode          确认点，见 {@link AckMode}
  * @param confirmTimeout   BROKER_CONFIRM 下等 broker 确认的上限，超时返回 202。必须小于 spring.mvc.async.request-timeout
- * @param settleAfterClose 截止后要再等多久，开抽前检查才可能返回 ready：等在途的确认回来，等管理 API 的队列统计刷新
+ * @param settleAfterClose 截止后要再等多久，开抽前检查才可能返回 ready：等在途的确认回来，等管理 API 的队列统计刷新；
+ *                         SYNC_DB 下等截止前已经判过阶段、还没提交完的 INSERT
  * @param redisRetention   登记窗口和去重位在 Redis 里保留到截止后多久
  * @param publisher        BROKER_CONFIRM 发消息用的线程池
  * @param verify           核对模式的退出检查，见 {@link RegistrationVerifyRecovery}

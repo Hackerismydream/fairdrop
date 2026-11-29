@@ -81,6 +81,7 @@ fairdrop:
     ack-mode: BROKER_CONFIRM
     confirm-timeout: 3s
     # 截止后静置期 = 确认超时 3s + 管理 API 统计的采样延迟（实测最长约 5s）+ 余量
+    # （SYNC_DB 下没有确认要等，静置期等的是截止前已经判过阶段、还没提交完的 INSERT）
     settle-after-close: 15s
     redis-retention: 30d
     publisher:

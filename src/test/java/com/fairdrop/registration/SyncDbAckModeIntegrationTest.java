@@ -196,6 +196,37 @@ class SyncDbAckModeIntegrationTest extends RegistrationTestBase {
         assertThat(dbCount(drop)).isEqualTo(1);
     }
 
+    @Test
+    void drawReadiness_judgesTheDeadlineByTheAppClock_andIsReadyAfterSettle() {
+        TestDrop drop = dropClosingIn(Duration.ofSeconds(2));
+        TestUser admin = admin();
+        for (TestUser u : verifiedUsers(5)) {
+            assertThat(register(u, drop).text("status")).isEqualTo("REGISTERED");
+        }
+
+        Response open = readiness(admin.token(), drop.id());
+        assertThat(open.body().get("ready").asBoolean()).isFalse();
+        assertThat(open.body().get("deadlinePassed").asBoolean()).isFalse();
+        assertThat(open.body().get("reasons").toString()).contains("按应用时钟");
+
+        awaitAppClockPast(drop.closesAt());
+        Response settling = readiness(admin.token(), drop.id());
+        assertThat(settling.body().get("deadlinePassed").asBoolean()).isTrue();
+        assertThat(settling.body().get("ready").asBoolean()).isFalse();
+        assertThat(settling.body().get("reasons").toString()).contains("还没提交完");
+
+        // 队列和 Stream 都没有东西，静置期一过就 ready，不用等排空
+        awaitAppClockPast(drop.closesAt().plus(properties.settleAfterClose()));
+        Response ready = Await.until(Duration.ofSeconds(10), "开抽前检查变成 ready",
+                () -> readiness(admin.token(), drop.id()), r -> r.body().get("ready").asBoolean());
+        assertThat(ready.body().get("settled").asBoolean()).isTrue();
+        assertThat(ready.body().get("reasons")).isEmpty();
+        assertThat(ready.body().get("dbRegistrations").asLong()).isEqualTo(5);
+        assertThat(ready.body().get("redisBitcount").asLong()).isZero();
+        assertThat(ready.body().at("/mainQueue/error").isMissingNode()).isTrue();
+        assertThat(ready.text("ackMode")).isEqualTo("SYNC_DB");
+    }
+
     /** 等应用的时钟过了某个业务时间（SYNC_DB 按它判截止）。 */
     private void awaitAppClockPast(LocalDateTime businessTime) {
         Await.until(Duration.ofSeconds(60), "应用时钟过 " + businessTime, () -> LocalDateTime.now(clock),
