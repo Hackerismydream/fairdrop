@@ -1,0 +1,32 @@
+[
+  {
+    "id": "T1",
+    "question": "图书馆预约座位系统迁移了本章的队列方案。一位学生选靠窗位后收到成功，缓存切主后又改选靠门位，此刻第一次写库仍在排队。接口此刻能保证哪种答复？第一条落库后又该如何处理改选？给出能推翻「先查不到就可承诺新位置」的演练证据。",
+    "rubric": [
+      "切主可能丢去重和首次选择，空库不能推出第一次未受理",
+      "核对模式下库中无行返回处理中，不承诺靠门位",
+      "库中已有靠窗位时按已存选项判断，冲突拒绝改选",
+      "旧逻辑有 1795 次成功回显与数据库选择不符，修复后三轮均为 0"
+    ],
+    "evidence": [
+      "src/main/java/com/fairdrop/registration/RegistrationService.java",
+      "src/test/java/com/fairdrop/registration/RegistrationFailoverSkuIntegrationTest.java",
+      "bench/results/broker-confirm-drill-skuswitch-before1/summary.json#reconcile.toldSkuDiffersFromDb",
+      "bench/results/broker-confirm-drill-skuswitch-after{1,2,3}/summary.json#reconcile.toldSkuDiffersFromDb"
+    ]
+  },
+  {
+    "id": "T2",
+    "question": "博物馆预约在闭馆时刻生成参观名单。管理员发现数据库行数已达到预期，主队列界面也显示 0，便要立刻导出。用本章规则判断还要查什么，并解释为什么六次压测的就绪时间不能作为消费变慢后的排空上限。",
+    "rubric": [
+      "按统一时钟确认过截止并过静置期，覆盖在途发送和采样滞后",
+      "主队列和死信队列都要统计可知、ready 与 unacked 均为零，使用 Stream 时也检查其积压",
+      "按条件通过后读取库中最终名单，计数相等本身不能替代检查",
+      "六轮第一次查询库已追平，约 15.1–15.3 秒主要是静置期，缺少带积压样本"
+    ],
+    "evidence": [
+      "src/main/java/com/fairdrop/registration/readiness/DrawReadinessRules.java#evaluate",
+      "bench/results/{broker-confirm,redis-stream}-{low-c50,c200,c500}/summary.json#afterClose"
+    ]
+  }
+]

@@ -1,5 +1,9 @@
 # 第 12 章改写实验
 
+[四条件正式比较及结果判定](results/formal-comparison.md) · [场景与事实核查](results/draft-precheck.md) · [匿名双评、裁决及逐点成绩](results/formal-ballots.json)
+
+正式运行采用冻结协议 v1/v1.1 和 formal-settings.json。用 `python3 -B course/notes/experiments/12/tools/compare_readers.py` 可从发布的逐点成绩重算范围、均值和门槛判定。下文两道题的流程属于早期试通。
+
 [本轮结果](results/baseline.md) · [历史盲测逐段票](results/blind-v2.json) · [模型读者试跑](results/reader-smoke.json)
 
 在仓库根目录运行，Python 3.9+。文体比较在本机运行；模型读者使用已经登录的 Codex CLI。V1 固定为 cde1b8f，V2 的正文哈希见核对报告。新稿另存输出，以保留基线。
