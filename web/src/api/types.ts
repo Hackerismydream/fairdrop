@@ -126,7 +126,7 @@ export interface PageResult<T> {
   size: number;
 }
 
-export type AckMode = 'BROKER_CONFIRM' | 'REDIS_STREAM';
+export type AckMode = 'BROKER_CONFIRM' | 'REDIS_STREAM' | 'SYNC_DB';
 
 /** 查询失败时 error 有值，数字是 -1。 */
 export interface QueueDepth {

@@ -144,7 +144,14 @@ export function ReadinessPanel({
       </section>
 
       <div className="fd-metrics">
-        <MetricCard title="截止和静置期" hint="按 Redis 的时钟判断，和登记接口用的是同一个钟">
+        <MetricCard
+          title="截止和静置期"
+          hint={
+            data.ackMode === 'SYNC_DB'
+              ? '按应用的时钟判断，和登记接口用的是同一个钟；倒计时按 Redis 时间算，可能差一秒'
+              : '按 Redis 的时钟判断，和登记接口用的是同一个钟'
+          }
+        >
           <Check ok={data.deadlinePassed} label="已过截止时间">
             {data.deadlinePassed ? null : <span className="fd-small">还差 {formatCountdown(closesAt - redisNow)}</span>}
           </Check>

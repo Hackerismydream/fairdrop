@@ -54,6 +54,14 @@ describe('开抽前检查面板', () => {
     expect(await screen.findByText('可以开抽')).toBeInTheDocument();
   });
 
+  it('SYNC_DB：截止和静置期注明按应用的时钟判断', async () => {
+    mockFetch({ 'GET /api/skin': { body: { skin: 'trendy-toy' } } });
+    renderPage(<ReadinessPanel data={{ ...base, ackMode: 'SYNC_DB', reasons: ['还没到截止时间（按应用时钟，还差 1 分 0 秒）'] }} />);
+    expect(await screen.findByText('SYNC_DB')).toBeInTheDocument();
+    expect(screen.getByLabelText(/按应用的时钟判断/)).toBeInTheDocument();
+    expect(screen.getByText(/当前不是这个模式，照样要排空/)).toBeInTheDocument();
+  });
+
   it('查不到的队列显示查询失败，不显示成 0', async () => {
     mockFetch({ 'GET /api/skin': { body: { skin: 'trendy-toy' } } });
     renderPage(

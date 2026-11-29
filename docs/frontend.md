@@ -64,7 +64,7 @@ npm run dev                            # http://127.0.0.1:5173
 
 面板最上面先给结论：「可以开抽」或「还不能开抽」，后面列出后端给的原因。下面几张卡片依次是：
 
-- 截止和静置期：两项各自是否满足，按 Redis 时钟计算。
+- 截止和静置期：两项各自是否满足，按 Redis 时钟计算；`SYNC_DB` 模式下后端按应用的时钟判，提示里写明，倒计时仍按 Redis 时间算，可能差一秒。
 - 登记名单：大字显示库里的登记数，开抽以它为准。旁边的 Redis BITCOUNT 标着「只用于监控，不参与判断」，并写明比库里多几个或少几个。
 - 主队列、死信队列：ready 和 unacked。
 - Stream：pending、未投递、死信这三个数。当前不是 REDIS_STREAM 模式时也显示，因为一样要排空。
@@ -99,7 +99,7 @@ npm run dev                            # http://127.0.0.1:5173
 | `npm run dev` | 开发服务器，5173 端口 |
 | `npm run lint` | ESLint，警告也算失败。`no-console` 和 `@typescript-eslint/no-deprecated` 都设成报错（Ant Design 6 改了名的旧属性不能用） |
 | `npm run typecheck` | `tsc -b --noEmit` |
-| `npm test` | Vitest + Testing Library，共 55 个测试。登录页、登记面板、开抽前检查面板，加上时间、服务端时钟、登记结果映射、外壳、接口客户端、管理端导航 |
+| `npm test` | Vitest + Testing Library，共 56 个测试。登录页、登记面板、开抽前检查面板，加上时间、服务端时钟、登记结果映射、外壳、接口客户端、管理端导航 |
 | `npm run build` | 类型检查后打包到 `web/dist/` |
 | `npm run e2e` | Playwright 走查，同时截图，见下文 |
 
