@@ -23,7 +23,7 @@
 | 07 | `chapters/07-drop-admin.md` | 发售和款式的管理 | 二 | 入门 | 已有 | 已写 |
 | 08 | `chapters/08-login.md` | 短信验证码登录 | 二 | 入门 | 已有 | 已写 |
 | 09 | `chapters/09-real-name.md` | 实名和资格 | 二 | 入门 | 已有 | 已写 |
-| 10 | `chapters/10-first-registration.md` | 第一版登记 | 二 | 入门 | 没有 | 待写 |
+| 10 | `chapters/10-first-registration.md` | 第一版登记 | 二 | 入门 | 没有 | 已写 |
 | 11 | `chapters/11-load-testing.md` | 压测 | 三 | 进阶 | 部分 | 待写 |
 | 12 | `chapters/12-registration.md` | 登记洪峰与截止对账 | 三 | 进阶 | 已有 | 已写 |
 | 13 | `chapters/13-drop-cache.md` | 发售页缓存 | 三 | 进阶 | 没有 | 待写 |
@@ -393,7 +393,7 @@
   - 读者工程和参考项目连的是同一个库、用的不是同一个密钥，所以第 02 章在参考项目上绑过的证件号，在读者工程里还能给另一个账号再绑一次（实测回 200）。2.4 节的 predict 和 4.2 节照实写了。第 02 章 4.8「实名回 409 ID_NUMBER_ALREADY_BOUND」说的是在参考项目上重复绑，不受影响，没有改它。
   - 摘代码时略掉的：`ChineseIdNumber` 的类注释（里面有「这一批没有接」）、`UserController` 里 `RealNameRequest` 的 `@param` 注释（「这一批只检查非空和长度」）、`DropController.eligibility` 的方法注释（「后续「登记洪峰」一章实现」），这三处整段注释直接去掉、没有留 `// ...`，正文用自己的话讲了要点；`DropController` 的公开列表和 `DropListView`、`SkinRegistry` 的 `quotaBucketing()` 和 `fulfillment()` 用 `// ...` 略掉了。`EligibilityPolicy` 的「（后续）」和 `Registrant` 的「后续外壳」照原文摘，正文说那是需求文档里计划中的外壳。`QuotaBucketing`、`FulfillmentMethod` 和潮玩的两个骨架实现注释里也有「这一批」，这一章没摘它们。
   - 「发售和款式的管理」里 `DropQueryService` 略掉的 `requireVisible`，这一章 2.8 节补上了。
-  - 结尾用一句话说下一章「第一版登记」把登录、实名、登记串起来，没有写成链接（第 10 章还没有文件）。第 10 章写好以后，把这一句换成「下一章：[第一版登记](10-first-registration.md)」，和第 07、08 章一样。
+  - 结尾原来用一句话说下一章「第一版登记」把登录、实名、登记串起来，没有写成链接（当时第 10 章还没有文件）。第 10 章写好以后，这一段换成了「下一章：[第一版登记](10-first-registration.md)」，和第 07、08 章一样。
   - 「面试会怎么问」第一问里的枚举速度（单线程每秒约 250 万个、一个地区码 100 年约 3650 万个、14 秒左右）是在作者机器上测的，条件记在 `numbers/09-real-name.md`。
 - **状态**：已写。
 
@@ -401,19 +401,35 @@
 
 - **学习目标**
   - 把前面几章串成第一条完整的用户链路：登录、实名、登记、查自己的登记；
-  - 判阶段（登记中才收）、判资格，然后 INSERT 一行；
+  - 判资格、判阶段（登记中才收），然后 INSERT 一行（代码里资格在前、阶段在后，取「现在」紧挨着 INSERT）；
   - 用 `(drop_id, user_id)` 唯一索引做一人一签，重复键转成「已登记」；
   - 受理时间取服务端 `Clock`；
   - 看到这一版的两个现象：每次登记都同步写库、截止看的是各实例本机的时钟。只讲现象，方案留给第 12 章。
 - **前置知识**：07、09。
-- **对应的代码**：没有。`registration/Registration.java`、`RegistrationMapper.java`、`RegistrationStatus.java`、`RegistrationController.java` 的路由可以复用，但 main 上的 `RegistrationService` 已经是第 12 章的版本。要实现同步写库的登记，建议做成第三种确认模式（比如 `ack-mode=SYNC_DB`）留在 main 上，第 11 章拿它压基线，第 12 章拿它做对照。截止判断照这一版的写法用应用的 `Clock`，第 12 章改的正是这里。
+- **对应的代码**：规划时没有。后来做成了第三种确认模式 `ack-mode=SYNC_DB`，在 main 上（`95f7eb7` 到 `90ea519`）：`registration/syncdb/SyncDbRegistrationService.java`、`SyncDbRegistrationController.java`，复用 `registration/Registration.java`、`RegistrationMapper.java`、`RegistrationStatus.java`；测试 `SyncDbRegistrationServiceTest`、`SyncDbAckModeIntegrationTest`。截止判断用应用的 `Clock`，第 12 章改的正是这里。
 - **计划的图**
   1. 第一版登记的处理顺序（交互组件，和第 2、3 项做成同一个）；
   2. 同一个人并发登记两次，唯一索引挡住第二次（交互组件，和第 1、3 项做成同一个）；
   3. 从登录到登记的完整链路（交互组件，和第 1、2 项做成同一个）；
   4. 两台实例的时钟差几百毫秒时，截止点不一样（时间轴，image_gen）；
   5. 洪峰时每个请求都要等一次 INSERT（image_gen）。
-- **状态**：待写。
+
+  实际用的：3 张 image_gen、1 个交互组件，另有两张表格。
+  1. 处理顺序、同一个人并发登记、完整链路做成一个组件，七条路：没实名就登记、第一次登记、查我的登记、同一个人再登记、换款式再登记、同一个人同时登记（10 个里取两个看）、截止以后登记；泳道是 Spring MVC、Controller、Service、发售和款式、用户和资格规则、Clock、MySQL、异常处理，右边是库里相关的行和代码这一步手上拿着的「现在」、库里那一行，在 2.8（交互组件 `widgets/10-registration-flow.html`，原计划的第 1、2、3 项）；
+  2. 截止前不到 1 毫秒的受理时间，不截到毫秒就存会四舍五入成正好截止，在 2.4（image_gen，`10-truncate-millis.png`，原计划里没有）；
+  3. 每个登记在自己的请求线程里写一次库，所有 INSERT 落在同一个 MySQL 上，在 2.10（image_gen，`10-sync-write.png`，原计划的第 5 项，图里没有任何数字）；
+  4. 同一条登记，应用的时钟说截止前受理、MySQL 的时钟说截止后写进库，两个时钟差 91 到 96 毫秒，在 2.10（image_gen，`10-clock-gap.png`）。原计划的第 4 项是两台实例的时钟差几百毫秒，没有照画：一是「几百毫秒」没有实测，二是两台实例各用各的时钟、截止点不止一个，「架构设计」已经有图 `05-two-clocks`，正文指过去；这里画的是这一章真实跑出来的应用和 MySQL 两个时钟。
+- **写这一章时记下的事**
+  - 章里的请求和输出几乎都是在照读者工程搭的小工程 reader10 上真实跑出来的（第 09 章的 reader09 加上这一章正文让读者写的全部内容），参考项目用 `SYNC_DB` 起在 18082 上把同样的请求跑了一遍，结果一样。实际跑的命令、手机号、用户 id 和发售记在 `numbers/10-first-registration.md`。
+  - 处理顺序照代码写：资格在前、判登记期在后（`eligibility_isCheckedBeforeThePhase` 测的就是这个），没实名的人在截止以后来登记，回 403。上面「学习目标」原来写的是「判阶段、判资格」，按代码改了顺序。2.3 节的 predict 讲的就是这一点。
+  - 读者的工程只写同步写库这一个 Controller，不写 `@Conditional(AckModeConditions.SyncDb.class)` 那一行和对应的 `import`，也不写 `ack-mode` 配置；2.8 节照原文摘了参考项目 `application.yml` 的那几行，说明参考项目有三种模式、这一行是做什么的、读者为什么不用写，另外两种一句话带过，指到第 12 章。写第 12 章的人没有让读者加 `RegistrationController` 或 `@Conditional`，这里不会和第 12 章冲突；第 12 章要是以后让读者在自己的工程里同时留着两种登记，到时候再补这一行。
+  - `BizException.forbidden` 前几章没让读者加（资格检查接口是把结果放在响应体里回的），2.3 节补上了。
+  - 第二个现象「截止看的是各实例本机的时钟」：参考项目的 `ClockConfig` 是 `Clock.system(...)`，没有可以拨快拨慢的配置，不改代码起不了两个时钟不一样的实例。章里用了两样真实跑出来的东西：一是截止演示里应用和 Docker Desktop 里的 MySQL 两个时钟差 91 到 96 毫秒（机器和办法写在正文和 `numbers/` 里），收下的最后三条按应用的时钟在截止前、按 MySQL 的时钟在截止后；二是参考项目里两个 `Clock.fixed` 的用例，当成两台实例来读，差 1 毫秒判的结果就不一样。没有写「要是换成一个时钟」这类方案。
+  - 不写压测数字：截止演示只贴了收下的最后三条，没写收下了几个、每个用了多久；日志去掉了时间；测试输出去掉了耗时。`accepted_at` 和 `created_at` 差将近 100 毫秒，正文按两个时钟的差来解释，给了上下限的算法。
+  - 摘代码时略掉的：`Registration` 的 getter 和 setter；`RegistrationMapper` 里第 12 章用的 `insertIgnoringDuplicates`、`countByDrop`、`existsByDrop`、`findAllByDrop`；`SyncDbRegistrationService` 在 2.3 节先略掉 `alreadyRegistered` 和 `findMine`，2.6、2.7 节补上；`SyncDbRegistrationController` 的类注释和 `@Conditional` 那一行直接去掉、没有留 `// ...`，2.8 节用自己的话讲了；`application.yml` 用 `# ...` 略掉了 `fairdrop:` 下别的配置和 `registration:` 上面那行注释（「第 3 章：登记洪峰与截止对账」，章号是旧的）；测试类略掉了另外 9 个用例和几个小工具方法。所有代码块都省掉了 `package` 和 `import`。
+  - 第 04 章 2.6 节「所以先查后插可以留着，用来给用户一个友好的提示」和这一版的写法（不先查，撞了唯一索引再查）不矛盾，但读起来像是建议先查；第 12 章开头几处说「同步写库的模式不存在、没有测过」，`SYNC_DB` 上了 main 以后已经不对了。这两处都不是这一章的，没有改，报告里提了。
+  - 结尾用一句话说下一章「压测」，没有写成链接（第 11 章还没有文件）。第 11 章写好以后，把这一句换成「下一章：[压测](11-load-testing.md)」。
+- **状态**：已写。
 
 ### 11 压测
 

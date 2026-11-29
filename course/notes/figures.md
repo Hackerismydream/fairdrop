@@ -204,6 +204,19 @@ codex exec -m gpt-6.2-sol -s workspace-write -C course/figures/gen "读 prompts/
 
 第 09 章一共调了 8 次 Codex：第一遍 6 次，都调了生图工具；重画 `09-skin-registry` 2 次，其中 1 次卡住、没有出图就停掉了，所以出图的是 7 次。重画以前 prompt 的版式说明里加了一句：灰字是一行 YAML，冒号后面正好一个空格。第 1 版在 `course/notes/review/rejected/`。原计划里「三个外壳的资格规则对照」没画，改成了表格，原因见 `plan.md`。
 
+第 10 章（3 张图，6 个文件）：
+
+| 图 | Codex 调用 | 重画的原因 |
+|---|---|---|
+| `10-truncate-millis` | 1 | |
+| `10-truncate-millis-m` | 1 | |
+| `10-sync-write` | 1 | |
+| `10-sync-write-m` | 2 | 第 1 版三根进线程的箭头上多了「① 提交」「② 提交」「③ 提交」，三个线程框被竖线串在一起，进 MySQL 的箭头有一根从「登记请求 C」出来 |
+| `10-clock-gap` | 1 | |
+| `10-clock-gap-m` | 1 | |
+
+第 10 章一共调了 7 次 Codex，都调了生图工具。`10-sync-write-m` 重画以前改了竖版的版式：三个请求、三个线程改成并排三列，三根箭头直着下到 MySQL，竖版另给了 `content_m`（框名缩短成「请求 A」「线程 A」，线程框的副标题是「等 INSERT 提交」，「每个登记一条 INSERT」放进 MySQL 框的副标题，「三次 SELECT、一次 INSERT」放到 MySQL 下面一行灰字），prompt 里写明这张图的上两行不按单列排。第 1 版在 `course/notes/review/rejected/`。`10-clock-gap-m` 过了审，但比 prompt 多了几个箭头头：两条时间轴的右端、两个标签指向圆点的短线、连两个圆点的虚线（从 accepted_at 指向 created_at），意思没有变，没有重画。原计划里「两台实例的时钟差几百毫秒」没有照画，原因见 `plan.md`。
+
 第 12 章（4 张生图、2 张 matplotlib，12 个文件）：
 
 | 图 | Codex 调用 | 重画的原因 |
