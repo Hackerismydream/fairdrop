@@ -60,7 +60,7 @@
 ### M01 消息进了 MQ 就不会丢
 
 - **对的说法**：发送、broker、消费三段都可能丢，每段要各自的条件。发送方法返回只说明写进了本机的连接，要等 publisher confirm 的回执（`BrokerConfirmPublisher` 类注释）；broker 那边要队列是 durable（`RegistrationBrokerConfig` 里 `QueueBuilder.durable`）、消息是 persistent（`BrokerConfirmPublisher.toAmqp` 里 `MessageDeliveryMode.PERSISTENT`），broker 写盘以后才回 ack；消费端要等 INSERT 提交以后才 ack（`RegistrationBatchListener` 里先 `writer.write` 再 `basicAck`）。用的是单节点 classic 队列，确认只说明这一个节点写了盘。
-- **来源**：面经 1（项目用了 MQ，追问怎么防止消息丢失）；面经 4（MQ 的作用答成削峰：请求积压在队列里）；面经 5（Kafka 怎么保证消息不丢，标准答案按生产端、broker、消费端三段答）；原版话术「必背的核心问题」第 5 条（怎么保证消息不丢）。
+- **来源**：面经 1（项目用了 MQ，追问怎么防止消息丢失）；面经 4（MQ 的作用答成削峰：请求积压在队列里）；面经 5（问用 Kafka 时如何做到不丢消息，标准答案按生产端、broker、消费端三段答）；原版话术「必背的核心问题」第 5 条（怎么保证消息不丢）。
 - **正文**：部分。三段分在四处讲：2.3 第 1 段（持久队列、持久化消息）、3.2·实现 第 1 段（方法返回不等于 broker 收到）、3.5·设计目的 第 1 段（先 ack 再写库会丢）、3.8 第 2 段（单节点）。没有一处把三段放在一起，也没有点出「进了 MQ 就不丢」这个说法。面经 5 那种按三段问的题，读者要自己拼。
 
 ### M02 发消息的方法没抛异常，就说明发成功了
@@ -102,7 +102,7 @@
 ### M08 防消息丢失的标准做法是本地消息表（outbox），这个项目也该这么做
 
 - **对的说法**：本地消息表是先在数据库里记一笔发送任务，再发 MQ，发不出去由定时任务扫表补发。它要求请求里先同步写一次库，登记的写入洪峰又压回 MySQL。这个项目里 Redis 是第一个写入的地方，补发靠的是用户再提交：去重位在、库里没行、冷却过了就重发（`RegistrationService.onAlreadyMarked`），用户看到的是 202 和「我的登记」里的 `PROCESSING`。代价是没人再提交就没人补发：截止前最后一个冷却期里拿到 202 的人，冷却过了也已经截止，补发不了（章 3.8 第 2 段写了这一条）。这几句是按代码推的，outbox 没有实现，也没有压过。
-- **来源**：面经 1（中奖记录旁边写一条发送任务记录，扫描补发）；面经 2（task 表，定时任务扫「处理中」的记录）；魔改第 04 篇第五节 5.2（为什么要引入 outbox）。
+- **来源**：面经 1（中奖记录旁边写一条发送任务记录，扫描补发）；面经 2（task 表，定时任务扫「处理中」的记录）；魔改第 04 篇第五节 5.2（讲引入本地消息表的理由）。
 - **正文**：没有。outbox、本地消息表、扫表补发都没有出现。被问「为什么不用本地消息表」，读者在章里找不到答案。
 
 ## 二、Redis 主从和持久化
@@ -110,7 +110,7 @@
 ### M09 Redis 开了 AOF（或者 RDB）就不会丢
 
 - **对的说法**：AOF、RDB 管的是同一个进程重启以后能恢复多少。切主时接手的是从节点，用的是从节点内存里的数据，旧主磁盘上的 AOF 帮不上忙。演练环境主从都开着 AOF（`docker-compose.yml` 里 `redis-master`、`redis-replica` 都是 `--appendonly yes`，`appendfsync` 是默认的 `everysec`，`bench/REPORT.md` 第 1 节），对照组三次照样丢了 20、113、23 人（`redis-stream-drill-run{1,2,3}/summary.json` 的 `reconcile.toldSuccessButNotInDb`）。
-- **来源**：面经 6（Redis 持久化讲一下，追问 AOF 重写会不会阻塞）；面经 1（Redis 什么时候延迟大，答案里有 RDB、AOF 重写时的 fork）。
+- **来源**：面经 6（讲讲 Redis 的持久化，追问 AOF 重写会不会阻塞）；面经 1（Redis 什么时候延迟大，答案里有 RDB、AOF 重写时的 fork）。
 - **正文**：没有。AOF 只在 4.1 第 2 段的测试条件表里出现一次（「AOF，`appendfsync everysec`」），没有讲它是什么，也没有讲它为什么挡不住切主丢数据。面经 6 那种题，读者可能拿「开了 AOF」来回答切主丢数据。
 
 ### M10 Redis 主从会保证从节点和主节点一样，切主不丢
@@ -210,7 +210,7 @@
 ### M25 重复消息要在消费端用内存或 Redis 去重，重发会让一个人在名单里出现两次
 
 - **对的说法**：同一个人的重复消息到了库里，被 `(drop_id, user_id)` 唯一索引吸收（`RegistrationMapper.insertIgnoringDuplicates` 的 `ON DUPLICATE KEY UPDATE user_id = user_id`；测试 `RegistrationWriterIntegrationTest.duplicatesInsideTheBatchAndAgainstTheTable_areAbsorbedByOneStatement`）。
-- **来源**：魔改第 04 篇第六节（为什么不能只靠 JVM 内存去重，唯一约束做最终闸门）；面经 2（核心是做好幂等）。
+- **来源**：魔改第 04 篇第六节（讲进程内存里去重不够，最后要靠唯一约束兜底）；面经 2（核心是做好幂等）。
 - **正文**：有，3.4·重试时去重位已经在 第 3 段、3.5·为什么这样写 INSERT 第 2 段、五 第 27、28 段。
 
 ### M26 批量写库用 `INSERT IGNORE` 或者 `ON DUPLICATE KEY UPDATE id = id` 就能跳过重复
@@ -304,8 +304,8 @@
 | 面经 4-b | 消息队列有什么用（解耦、异步、削峰） | MQ | M01 |
 | 面经 5-a | 讲秒杀的核心流程（BitMap 一人一单、Lua 扣库存防超卖、MQ 异步下单） | 秒杀、一人一单、超卖、Lua | M15、M19 |
 | 面经 5-b | 还有什么办法提高秒杀的并发（热 key 分片） | 秒杀 | 章里没有对应的内容 |
-| 面经 5-c | Kafka 怎么保证消息不丢 | MQ 可靠性 | M01、M04 |
-| 面经 6-a | Redis 持久化讲一下，AOF 重写会不会阻塞 | Redis 持久化 | M09 |
+| 面经 5-c | 用 Kafka 时如何做到不丢消息 | MQ 可靠性 | M01、M04 |
+| 面经 6-a | 讲讲 Redis 的持久化，AOF 重写会不会阻塞 | Redis 持久化 | M09 |
 
 没有找到的：Redis 主从复制、切主丢数据，0 道；截止判定，0 道。「一人一单」只在面经 5-a 里作为流程的一步出现，没有单独问。
 
