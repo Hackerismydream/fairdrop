@@ -44,23 +44,17 @@ def evaluate(bank, ballots):
         else by_q
     )
     targets["ALL"] = points
-    agreement = {}
-    for name, conditions in (
-        ("baseline", CONDITIONS[:2]),
-        ("followup", CONDITIONS[2:]),
-    ):
-        rows = [r for c in conditions for r in runs[c]]
-        total = len(points) * len(rows)
-        differences = 0
-        for r in rows:
-            assert set(points) == set(r["first"]) == set(r["second"]) == set(r["final"])
-            disputes = {k for k in points if r["first"][k] != r["second"][k]}
-            assert disputes == set(r["third"])
-            assert all(
-                r["final"][k] == r["third"].get(k, r["first"][k]) for k in points
-            )
-            differences += len(disputes)
-        agreement[name] = [total - differences, total]
+    total = len(points) * len(ballots)
+    differences = 0
+    for r in ballots:
+        assert set(points) == set(r["first"]) == set(r["second"]) == set(r["final"])
+        disputes = {k for k in points if r["first"][k] != r["second"][k]}
+        assert disputes == set(r["third"])
+        assert all(
+            r["final"][k] == r["third"].get(k, r["first"][k]) for k in points
+        )
+        differences += len(disputes)
+    agreement = (total - differences, total)
 
     def metric(target, denom, pairs):
         ids = [k for k in target if k in denom]
@@ -69,12 +63,7 @@ def evaluate(bank, ballots):
         }
         decisions = {}
         for a, b in pairs:
-            required = (
-                ["baseline"]
-                if b == "C1"
-                else (["followup"] if a == "C1p" else list(agreement))
-            )
-            if any(Fraction(*agreement[s]) < Fraction(4, 5) for s in required):
+            if Fraction(*agreement) < Fraction(4, 5):
                 verdict = "测不出"
             elif len(ids) < 4:
                 verdict = "只报数"
