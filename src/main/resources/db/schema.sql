@@ -3,7 +3,10 @@
 -- 谁会执行它：
 --   1. docker compose 首次创建 MySQL 数据卷时，容器入口脚本在 fairdrop 库上执行（挂载为 10-schema.sql）。
 --   2. mvn test 时，Spring 在 fairdrop_test 库上先删表、再执行本文件。
---   改了表结构之后，开发库要 docker compose down -v 再 up 才会重建（入口脚本只在空数据卷上执行）。
+--   3. bench profile 启动时在 fairdrop_bench 库上执行（全是 CREATE TABLE IF NOT EXISTS，库是空的才建表）。
+-- 这里始终是最终形态。已有的库（旧数据卷）加列、加索引靠 db/migrations/ 下的迁移：改了这里的表结构，
+-- 同时加一个迁移文件，make db-migrate 对 fairdrop、fairdrop_bench 执行；bench/check-migrations.sh 检查两边一致。
+-- 用 ALTER TABLE 加的索引排在表的最后，这里也写在最后，SHOW CREATE TABLE 才对得上。
 --
 -- 约定：
 --   1. 表名统一加 fd_ 前缀。user 是 MySQL 关键字、drop 是保留字，加前缀免得每条 SQL 都写反引号。
@@ -96,5 +99,7 @@ CREATE TABLE IF NOT EXISTS fd_registration (
     PRIMARY KEY (id),
     -- 一场发售一人只能登记一次；Redis 去重丢了位，这里是最终兜底
     UNIQUE KEY uk_registration_drop_user (drop_id, user_id),
-    KEY idx_registration_drop_sku (drop_id, sku_id)
+    KEY idx_registration_drop_sku (drop_id, sku_id),
+    -- 「我的登记」列表：WHERE user_id = ? AND drop_id IN (...) ORDER BY created_at DESC, id DESC（迁移 0001-walkfix）
+    KEY idx_registration_user (user_id, created_at)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '登记';

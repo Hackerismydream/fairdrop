@@ -5,6 +5,7 @@
 # 结果决定演练怎么切：如果 A 会送到，说明光 kill 主节点并不会丢掉延迟窗口里的写入，要在 kill 的同时断开复制链路。
 #   bench/leak-check.sh   结果写到 bench/results/leak-check/result.txt
 source "$(dirname "$0")/lib.sh"
+compose_lock_hold "bench/leak-check.sh"
 
 dir="$RESULTS_DIR/leak-check"
 mkdir -p "$dir"
