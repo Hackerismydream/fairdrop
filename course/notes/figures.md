@@ -37,7 +37,7 @@ matplotlib 的数据图用同一套颜色：`BROKER_CONFIRM` 用 `#2b7de9`，对
 
 - 每张机制图出两张：横版 `NN-短名.png`（生图实际给 1672×941 左右）和竖版 `NN-短名-m.png`（约 1003×1568，单列从上往下排）。matplotlib 的图也出两张，竖版把两个子图上下排。
 - 章里只引用横版：`![替代文字](../figures/12-confirm-point.png)`，下面一行斜体图注。
-- 网站在窄屏上要不要自动换成 `-m.png`，要问站点主人。personal-agent 的网站是 640px 以下换竖版，huangtongxue 的网站还不知道。
+- 网站在 560px 及以下的宽度自动换成同名的 `-m.png`（站点生成的是 `<source media="(max-width: 560px)">`），章里不用写竖版。换图只认上一条那种写法，细节见 [site.md](site.md) 第 2 节。
 - prompt 在 `course/figures/prompts/NN.yaml`，一张图一条：`id`、`goal`（就是图注）、`alt`、`layout`、`layout_m`、`accent`、`red`、`content`；竖版的字和横版不一样时另给 `content_m`（比如横版写「越往右」，竖版写「越往下」）。图里的每个字都在 `content` 里用引号写出来。
 - 拼 prompt 的脚本是 `course/figures/src/build_prompts.py`，它把风格段、`content` 和版式段拼成 `prompts/sent/<id>.txt` 和 `<id>-m.txt`。
 - `prompts/sent/` 和生图用的临时目录 `gen/` 都是过程目录，不提交；要重画时用脚本重新拼。
@@ -76,6 +76,7 @@ codex exec -m gpt-6.2-sol -s workspace-write -C course/figures/gen "读 prompts/
 
 - 文件放 `course/widgets/NN-短名.html`，章里单独一行 `:::widget widgets/NN-短名.html height=600`。
 - 共用文件从 hello-backend 和 huangtongxue 复制到 `course/widgets/_shared/`，不引用别的仓库：`theme.css`、`player.js`、`piconav.html`、`inline_nav.py`。组件用相对路径引用 `_shared/theme.css` 和 `_shared/player.js`。
+- 组件上站时，站点的构建会检查写法：引 `_shared` 只认两种写法，有几种写法会让整个构建失败，组件里用本书的图要写发布以后的地址。规则见 [site.md](site.md) 第 3 节。
 - 逐步播放的组件用 PicoNav：`piconav.html` 的内容内联进每个组件，夹在 `<!-- piconav:start -->` 和 `<!-- piconav:end -->` 之间，不在组件里手改；改了 `piconav.html` 以后用 `python3 course/widgets/_shared/inline_nav.py course/widgets/*.html` 统一替换。`piconav.html` 复制过来时只改了开头注释里的路径。
 - 文件开头写注释：目的、数据来源、控件、正文链接能带哪些参数。
 - 组件里的数据只用真实的：README 和章里贴的真实输出、代码里的原文、测试断言、`bench/results` 下的结果文件。从结果文件来的数据由 `course/figures/src/` 里的脚本生成，不手抄。
