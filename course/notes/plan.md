@@ -233,7 +233,7 @@
   2. 一次请求经过的层：没画，第 06 章有组件 `06-request-path`；
   3. 按层分包和按业务分包对照（image_gen）：`05-packages`；
   4. 需求到组件：写成了 2.3 节的表格；另画了一张各个实例各用自己的时钟、截止点不止一个（image_gen）：`05-two-clocks`；
-  5. 外壳扩展点（image_gen）：`05-skin-points`，三个接口、三个外壳的实现、`SkinRegistry` 按配置挑一行；
+  5. 外壳扩展点（image_gen）：没画，`05-skin-points` 竖版重画两次还错字，2.7 节改成一段文字，2.8 节的组件演示 `SkinRegistry` 怎么挑；
   6. profile 和环境变量：没画，第 02 章讲过 profile，有图 `02-profiles`；
   - 组件 `widgets/05-skin-pick.html`：`SkinRegistry` 按配置挑实现，配对了、配了没有实现的外壳、同一个外壳有两个实现三条路。
 - **和计划不一样的地方**：读者在这一章写的是 `application.yml` 的 `fairdrop:` 一段、`FairdropProperties`、`ClockConfig` 和启动类上的 `@ConfigurationPropertiesScan`。`skin` 包的代码这一章只讲、不让读者放进工程：`EligibilityPolicy.check` 要一个 `Drop`，第 07 章才写，现在放进去编译不过；第 07 章 2.7 节让读者把 `skin/` 复制过去。演示配错外壳用的是参考项目。profile 第 02 章讲过，这一章不重复；`WebMvcConfig` 留给第 08 章。第 07 章 2.7 节的搬运清单里 `FairdropProperties`、`ClockConfig`、`@ConfigurationPropertiesScan`、`fairdrop:` 配置这几项读者在第 05 章已经写了，那段是「还没有的话」的写法，不删也对，要不要删短由写第 07 章的人定。

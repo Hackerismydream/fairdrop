@@ -296,9 +296,7 @@ public class ClockConfig {
 
 把这三个问题各写成一个 Java 接口，叫**扩展点**。核心流程只调接口，不判断现在是哪个外壳；每个外壳为三个接口各写一个实现类。换外壳，就是换一套实现。
 
-![最上面一个框是 SkinRegistry，写着按 fairdrop.skin 挑一行；下面一排三个框是三个接口：谁能登记、名额怎么分桶、怎么履约。再下面三行，每行一个外壳：潮玩一行三个实现，必须实名、按款式、到店提货，用强调色；演唱会、校园两行是灰色虚线框，写着第 22 章、第 23 章。一根箭头从 SkinRegistry 指向潮玩那一行。](../figures/05-skin-points.png)
-
-*三个扩展点是三个接口，每个外壳为每个接口各写一个实现。SkinRegistry 启动时按 fairdrop.skin 挑出一个外壳的三个实现；演唱会和校园的实现在第 22、23 章写。*
+三个接口是 `EligibilityPolicy`（谁能登记）、`QuotaBucketing`（名额怎么分桶）、`FulfillmentMethod`（怎么履约）。参考项目里现在只有潮玩的三个实现，演唱会和校园的在第 22、23 章写。应用启动时，`SkinRegistry` 按配置 `fairdrop.skin` 挑出一个外壳的三个实现，2.8 节讲。
 
 这一节和下一节的代码，现在先读懂，不放进你的工程。第一个接口的 `check` 方法要传进一场发售，参数类型是发售的实体类 `Drop`，它在第 07 章才写，现在放进去编译不过。第 07 章写完 `Drop`、第一次用到 `SkinRegistry` 时，那一章会让你把整个 `skin` 包放进工程。
 
@@ -657,7 +655,7 @@ Parameter 0 of method clock in com.fairdrop.config.ClockConfig required a bean o
 
 ### 4.4 存进库的时间比北京时间早 8 小时
 
-机器或者容器的系统时区是 UTC，代码里用了不带参数的 `LocalDateTime.now()`。2.6 节的 `jshell` 里看到过，两者正好差 8 小时。改成 `LocalDateTime.now(clock)`，`clock` 从构造方法传进来。如果早 8 小时的是 `created_at` 这种 MySQL 填的列，原因在 MySQL 的时区，见第 04 章 4.6 节。
+机器或者容器的系统时区是 UTC，代码里用了不带参数的 `LocalDateTime.now()`。2.6 节的 `jshell` 里看到过，两者差 8 小时。改成 `LocalDateTime.now(clock)`，`clock` 从构造方法传进来。如果早 8 小时的是 `created_at` 这种 MySQL 填的列，原因在 MySQL 的时区，见第 04 章 4.6 节。
 
 ## 五、面试会怎么问
 

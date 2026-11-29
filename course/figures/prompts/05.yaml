@@ -86,6 +86,7 @@
     Result label under "实例 2": "已截止，拒绝".
     Gray note at the bottom: "各看各的时钟，截止点就不止一个".
 
+# 没画：竖版第 3 版把「名额怎么分桶」画成了「名能怎么分桶」，两次重画用完。正文 2.7 节改成一段文字，2.8 节有组件。
 - id: 05-skin-points
   goal: 外壳的三个扩展点是三个接口；每个外壳为每个接口各写一个实现；SkinRegistry 启动时按 fairdrop.skin 挑出一个外壳的三个实现；演唱会和校园的实现还没有写
   alt: 最上面一个框是 SkinRegistry，写着按 fairdrop.skin 挑一行；下面一排三个框是三个接口：谁能登记、名额怎么分桶、怎么履约。再下面三行，每行一个外壳：潮玩一行三个实现，必须实名、按款式、到店提货，用强调色；演唱会、校园两行是灰色虚线框，写着第 22 章、第 23 章。一根箭头从 SkinRegistry 指向潮玩那一行。
@@ -104,8 +105,8 @@
     One arrow ① from "SkinRegistry" down the left side of the column to the first row container, never crossing the header boxes.
     No other arrows.
     The arrow label is plain text: draw no quotation marks around it.
-    Put every label on its own line, at least 32px tall.
-  accent: [第一行容器 "trendy-toy 潮玩" 的边框, 箭头 ①]
+    Put every label on its own line, at least 32px tall. The gray subtitles under "SkinRegistry" and the three header names are at least 32px tall too, the same size as the texts in the row boxes.
+  accent: [第一行容器 "trendy-toy 潮玩" 的边框, 箭头 ① 和它的标签 "fairdrop.skin=trendy-toy"]
   red: []
   content: |
     Top-left box: monospace name "SkinRegistry", gray subtitle "按 fairdrop.skin 挑一行".
