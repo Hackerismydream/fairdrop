@@ -25,14 +25,14 @@
 | 13908080016 | 16 | 读者工程 reader08-wrong（路由前缀判断） |
 | 13908080017 | 17 | 18082 签发的 token 拿到刚启动的 reader08 上用 |
 
-12 号是我自己的用户，按 2.11 节改成了 ADMIN；写完第 09 章收尾时改回 USER 或者在这里记下。
+12 号是我自己的用户，按 2.11 节改成了 ADMIN；写完第 09 章收尾时改回了 USER。它的两个 token 那时已经闲置过期，登出回 401。
 
 ## 数字出处
 
 | 数字 | 章里哪一节 | 出处 |
 |---|---|---|
 | 冷却 60 秒、验证码 300 秒、试错计数 300 秒、token 1800 秒、试错上限 5 次 | 第一节、2.4、2.7 | `application.yml` 的 `fairdrop.auth`；实测 `TTL` 冷却 60、验证码 300、计数 -2（还没输错），输错一次后计数 1、`TTL` 300；登录后 token 的 `TTL` 1799 |
-| 第二次发码 429，`Retry-After: 59` | 2.7 | 9 号的手机号连发两次，`curl -i` 的响应头 |
+| 第二次发码 429，`Retry-After: 59` | 2.7 | 9 号的手机号连发两次，`curl -i` 的响应头。紧接着用 `redis-cli TTL` 查冷却 key 是 60：`RedisTemplate.getExpire(key, SECONDS)` 调的是 `PTTL` 再按 `TimeUnit` 换算（往下取整，spring-data-redis 3.5.13 的字节码里看过），Redis 的 `TTL` 是四舍五入 |
 | 10 个并发登录：1 个 200、9 个 400 | 2.8 的 predict 和命令输出；五、第二问 | 13908080003 上跑 `seq 1 10 \| xargs -P 10 ... \| sort \| uniq -c`，输出 `1 200`、`9 400`；13908080005 上又跑一次、按响应体的 `code` 统计，`9 CODE_EXPIRED`、`1 OK` |
 | 前 4 次 `CODE_MISMATCH`，第 5 次 `CODE_ATTEMPTS_EXCEEDED` | 2.8；第三节第 6 步 | 13908080002 上连输错 5 次，之后输对回 `CODE_EXPIRED` |
 | 续期：1779 → 闲置 20 秒 1758 → 请求一次公开接口 1800 | 2.9 | 9 号的 token，脚本里 `redis-cli TTL`、`sleep 20`、`GET /api/drops`、再 `TTL` |

@@ -176,6 +176,19 @@ codex exec -m gpt-6.2-sol -s workspace-write -C course/figures/gen "读 prompts/
 
 第 08 章一共调了 9 次 Codex，其中 7 次调了生图工具：第一遍 8 次，重画 1 次。重画以后 prompt 里写明了标记上没有圈号、红色那一段里面是空的。`08-route-template` 的 prompt 里有能绕过管理接口判断的请求路径，横版、竖版 Codex 都拒了，没有换说法重试，2.10 节改用表格和组件。旧版在 `course/notes/review/rejected/`。
 
+第 09 章（3 张图，6 个文件）：
+
+| 图 | Codex 调用 | 重画的原因 |
+|---|---|---|
+| `09-hash-vs-hmac` | 1 | |
+| `09-hash-vs-hmac-m` | 1 | |
+| `09-key-and-hash` | 1 | |
+| `09-key-and-hash-m` | 1 | |
+| `09-skin-registry` | 3 | 第 1 版 `application.yml` 下面的灰字写成了 `fairdrop.skin:trendy-toy`，冒号后面少了空格，不是合法的 YAML 写法；第 2 次 Codex 卡了 14 分钟没有出图，停掉了；第 3 次过了审 |
+| `09-skin-registry-m` | 1 | |
+
+第 09 章一共调了 8 次 Codex：第一遍 6 次，都调了生图工具；重画 `09-skin-registry` 2 次，其中 1 次卡住、没有出图就停掉了，所以出图的是 7 次。重画以前 prompt 的版式说明里加了一句：灰字是一行 YAML，冒号后面正好一个空格。第 1 版在 `course/notes/review/rejected/`。原计划里「三个外壳的资格规则对照」没画，改成了表格，原因见 `plan.md`。
+
 第 12 章（4 张生图、2 张 matplotlib，12 个文件）：
 
 | 图 | Codex 调用 | 重画的原因 |
