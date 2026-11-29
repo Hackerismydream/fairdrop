@@ -1,0 +1,116 @@
+# 第 05 章「架构设计」的生图 prompt。写法见 course/notes/figures.md。
+# 发出去的完整 prompt 由 course/figures/src/build_prompts.py 拼成 prompts/sent/<id>.txt 和 <id>-m.txt。
+
+- id: 05-architecture
+  goal: 应用跑多个实例；Redis 放所有实例共用的东西，RabbitMQ 让登记先排队、再批量写进 MySQL，MySQL 里的登记名单是最后的依据
+  alt: 左边是用户和管理员；中间一个容器是应用，里面有实例 1 和实例 2；右边从上到下是 Redis、RabbitMQ、MySQL。应用连 Redis 写着登录 token、判截止、去重；应用到 RabbitMQ 写着登记先排队；RabbitMQ 到 MySQL 写着批量写库，用强调色；应用到 MySQL 写着其他读写。
+  layout: |
+    Left: one box, vertically centered.
+    Middle: one container labeled at its top-left, holding two boxes stacked vertically.
+    Right: three boxes stacked vertically, in the order given in Content, with clear gaps.
+    Arrow ① from the left box to the middle container.
+    Arrow ② from the middle container to the first right box.
+    Arrow ③ from the middle container to the second right box.
+    Arrow ④ from the second right box straight down to the third right box.
+    Arrow ⑤ from the middle container to the third right box.
+    No other arrows. No arrows between the two boxes inside the container.
+  layout_m: |
+    Single column, top to bottom: the box "用户和管理员", then the container with its two boxes side by side, then the three boxes stacked, in the order given in Content.
+    Arrow ① down from "用户和管理员" to the container.
+    Arrows ②, ③ and ⑤ go down from the container to "Redis", "RabbitMQ" and "MySQL" respectively; ⑤ runs along the left side of the column and never crosses "Redis" or "RabbitMQ".
+    Arrow ④ down from "RabbitMQ" to "MySQL".
+    Each arrow label on its own line next to its arrow, at least 32px tall.
+  accent: [箭头 ④ 和它的标签 "批量写库", 框 "RabbitMQ" 的边框]
+  red: []
+  content: |
+    Left box: bold name "用户和管理员", gray subtitle "App 和管理后台".
+    Container label "应用，多个实例". Its two boxes: "实例 1" with gray subtitle "Spring Boot"; "实例 2" with gray subtitle "Spring Boot".
+    Right boxes, top to bottom:
+    "Redis" with gray subtitle "所有实例共用";
+    "RabbitMQ" with gray subtitle "登记消息排队";
+    "MySQL" with gray subtitle "登记名单以它为准".
+    Arrow labels: ① "HTTP 请求"; ② "登录 token、判截止、去重"; ③ "登记先排队"; ④ "批量写库"; ⑤ "其他读写".
+
+- id: 05-packages
+  goal: 按层分包，改门店的功能要动三个包；按业务分包，门店的 Controller、Service、Mapper 都在 store 一个包里
+  alt: 左右两个容器。左边按层分包，有 controller、service、mapper 三个框，每个框里都有门店和发售的类；右边按业务分包，有 store、drop 两个框，每个框里是这个业务自己的三层，右边容器用强调色。两个容器下面各有一行灰字。
+  layout: |
+    Two side-by-side containers of equal width, each labeled at its top-left, with a wide empty gap between them.
+    Left container: three boxes stacked vertically, in the order given in Content.
+    Right container: two boxes stacked vertically, in the order given in Content, each the same width as the left boxes.
+    Under each container, one gray note line, centered under that container.
+    There are NO arrows and NO lines anywhere in the picture.
+  layout_m: |
+    Single column, top to bottom: the left container (its boxes stacked, full width), its gray note on its own line, then the right container (its boxes stacked, full width), its gray note on its own line.
+    There are NO arrows and NO lines anywhere in the picture.
+    Put every label on its own line, at least 32px tall.
+  accent: [右边容器的边框]
+  red: []
+  content: |
+    Left container label "按层分包". Its boxes, top to bottom:
+    monospace name "controller", gray subtitle "StoreController、AdminDropController";
+    monospace name "service", gray subtitle "StoreService、AdminDropService";
+    monospace name "mapper", gray subtitle "StoreMapper、DropMapper".
+    Gray note under the left container: "改门店要动三个包".
+    Right container label "按业务分包". Its boxes, top to bottom:
+    monospace name "store", gray subtitle "StoreController、StoreService、StoreMapper";
+    monospace name "drop", gray subtitle "AdminDropController、AdminDropService、DropMapper".
+    Gray note under the right container: "改门店只动 store 一个包".
+    No circled numbers anywhere.
+
+- id: 05-two-clocks
+  goal: 两个实例各用自己的时钟判截止，两台机器的时钟有一点差；截止前后的同一时刻，一台收下登记，另一台已经拒绝，截止点就不止一个
+  alt: 上面一个框是负载均衡，下面两个框是实例 1 和实例 2，各自写着本机时钟慢一点、快一点；两根箭头从负载均衡分别指向两个实例；实例 1 下面写着收下，实例 2 下面用红色写着已截止，拒绝；最下面一行灰字。
+  layout: |
+    Top center: one box.
+    Below it, with a gap: two boxes side by side, in the order given in Content.
+    Arrow ① from the top box down to the left box; arrow ② from the top box down to the right box.
+    Directly under each of the two boxes, one short result label (no box around it).
+    At the bottom, one gray note line, centered.
+    No other arrows and no other boxes.
+    Arrow labels and result labels are plain text: draw no quotation marks around them.
+  layout_m: |
+    Single column, top to bottom: the top box, then the left box, its result label on its own line, then the right box, its result label on its own line, then the gray note.
+    Arrow ① from the top box down to the left box. Arrow ② runs down the right side of the column from the top box to the right box, never crossing the left box.
+    The result labels are plain text with no box around them, placed directly under their box. There are exactly two arrows, ① and ②; no arrow goes from an instance box to its result label.
+    Arrow labels and result labels are plain text: draw no quotation marks around them.
+    Put every label on its own line, at least 32px tall.
+  accent: []
+  red: [结果标签 "已截止，拒绝"]
+  content: |
+    Top box: bold name "负载均衡", gray subtitle "把请求分给不同的实例".
+    Left box: bold name "实例 1", gray subtitle "本机时钟慢一点".
+    Right box: bold name "实例 2", gray subtitle "本机时钟快一点".
+    Arrow labels: ① "截止前后的一个登记"; ② "同一时刻的另一个登记".
+    Result label under "实例 1": "还没截止，收下".
+    Result label under "实例 2": "已截止，拒绝".
+    Gray note at the bottom: "各看各的时钟，截止点就不止一个".
+
+- id: 05-skin-points
+  goal: 外壳的三个扩展点是三个接口；每个外壳为每个接口各写一个实现；SkinRegistry 启动时按 fairdrop.skin 挑出一个外壳的三个实现；演唱会和校园的实现还没有写
+  alt: 最上面一个框是 SkinRegistry，写着按 fairdrop.skin 挑一行；下面一排三个框是三个接口：谁能登记、名额怎么分桶、怎么履约。再下面三行，每行一个外壳：潮玩一行三个实现，必须实名、按款式、到店提货，用强调色；演唱会、校园两行是灰色虚线框，写着第 22 章、第 23 章。一根箭头从 SkinRegistry 指向潮玩那一行。
+  layout: |
+    Top left: one box.
+    To the right of it, one header row of three boxes, evenly spaced, in the order given in Content.
+    Below the header row: three rows, each a container spanning the width under the three header boxes, labeled at its left, in the order given in Content.
+    Each row container holds three boxes, each directly under the matching header box.
+    The second and third row containers and all their boxes are drawn with dashed gray borders and gray text.
+    One arrow ① from the top-left box down to the left edge of the first row container.
+    No other arrows and no lines between the header boxes and the rows.
+    The arrow label is plain text: draw no quotation marks around it.
+  layout_m: |
+    Single column, top to bottom: the box "SkinRegistry"; then the three header boxes stacked; then the three row containers stacked, each holding its three boxes stacked vertically, full width.
+    The second and third row containers and all their boxes are drawn with dashed gray borders and gray text.
+    One arrow ① from "SkinRegistry" down the left side of the column to the first row container, never crossing the header boxes.
+    No other arrows.
+    The arrow label is plain text: draw no quotation marks around it.
+    Put every label on its own line, at least 32px tall.
+  accent: [第一行容器 "trendy-toy 潮玩" 的边框, 箭头 ①]
+  red: []
+  content: |
+    Top-left box: monospace name "SkinRegistry", gray subtitle "按 fairdrop.skin 挑一行".
+    Header boxes, in order: monospace name "EligibilityPolicy" with gray subtitle "谁能登记"; monospace name "QuotaBucketing" with gray subtitle "名额怎么分桶"; monospace name "FulfillmentMethod" with gray subtitle "怎么履约".
+    First row container label "trendy-toy 潮玩". Its boxes, in order: "必须实名"; "按款式"; "到店提货".
+    Second row container label "concert 演唱会，第 22 章". Its boxes, in order: "同行人也要实名"; "按场次和票档"; "电子票入场".
+    Third row container label "campus 校园，第 23 章". Its boxes, in order: "学号认证"; "按院系配额"; "现场签到".
+    Arrow label: ① "fairdrop.skin=trendy-toy".

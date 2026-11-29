@@ -16,7 +16,7 @@
 | [02 环境准备](chapters/02-setup.md) | 在自己的电脑上把参考项目跑起来，走通登录和登记，再新建一个能启动的空工程 |
 | [03 需求分析](chapters/03-requirements.md) | 把限量发售的三种玩法写成业务流程和用户故事，把「公平」「不丢登记」写成能验证的需求 |
 | [04 库表设计](chapters/04-schema.md) | 从需求推出五张表，说得清字段类型、主键、唯一索引和约束为什么这样定，为什么不建外键，时间按哪个时区存 |
-| 05 架构设计 | 把工程按业务分包、按 Controller、Service、Mapper 分层，说得清为什么要用 Redis 和 MQ，以及外壳的扩展点怎么设计 |
+| [05 架构设计](chapters/05-architecture.md) | 把工程按业务分包、按 Controller、Service、Mapper 分层，说得清为什么要用 Redis 和 MQ，以及外壳的扩展点怎么设计 |
 
 ## 第二部分 写出第一批业务接口
 
