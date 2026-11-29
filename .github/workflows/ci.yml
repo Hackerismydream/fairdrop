@@ -1,0 +1,109 @@
+# 推到 main、每个 pull request 时跑。后端、前端、镜像三个 job 互不依赖，并行跑。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一个分支或 PR 有新的提交时，取消还在跑的旧一轮
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: 后端测试
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 装 JDK 21，缓存 Maven 依赖
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: 单元测试
+        run: mvn -B -ntp test -DexcludedGroups=integration
+
+      - name: 起中间件（MySQL、Redis 主从、RabbitMQ、Toxiproxy）
+        run: docker compose up -d --wait
+
+      - name: 集成测试
+        run: mvn -B -ntp test -Dgroups=integration
+
+      - name: 失败时打印容器状态和日志
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color --tail=200
+
+      - name: 失败时上传测试报告
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: surefire-reports
+          path: target/surefire-reports/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: 停掉中间件
+        if: always()
+        run: docker compose down -v
+
+  frontend:
+    name: 前端检查和打包
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 装 Node 24，缓存 npm
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint
+        run: npm run lint
+
+      - name: 类型检查
+        run: npm run typecheck
+
+      - name: 单元测试
+        run: npm test
+
+      - name: 打包
+        run: npm run build
+
+  docker:
+    name: 构建镜像
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 检查 compose 文件（默认和 full profile）
+        run: |
+          docker compose config -q
+          docker compose --profile full config -q
+
+      - name: 构建后端镜像
+        run: docker build -t fairdrop-app:ci .
+
+      - name: 构建前端镜像
+        run: docker build -t fairdrop-web:ci web
