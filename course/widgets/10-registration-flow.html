@@ -1,0 +1,541 @@
+<!doctype html>
+<!--
+  组件：一次登记经过的类（第 10 章「第一版登记」）
+
+  目的：选一个请求，一步步看它经过 Spring MVC 和两层拦截器、SyncDbRegistrationController、SyncDbRegistrationService、
+  发售和款式（DropQueryService、DropSkuMapper）、用户和资格规则（UserService、TrendyToyEligibilityPolicy）、
+  应用的 Clock 和 Drop.phaseAt、MySQL 的 fd_registration，出错时再交给 GlobalExceptionHandler；
+  右边是库里相关的几行，以及代码这一步手上拿着的「现在」和库里那一行。
+  七条路：没实名就登记、第一次登记、查我的登记、同一个人再登记、换款式再登记、同一个人同时登记（10 个里取两个看）、
+  截止以后登记。
+  数据来源：用户 id、发售、款式、受理时间、响应都是第 10 章里贴的真实输出（第一节、2.4 到 2.7 节）；
+  「同一个人同时登记」的响应框是 2.6 节那条命令的真实输出（按 status 数个数），甲、乙两个请求各自的响应没有单独记，组件里不编；
+  没有记下受理时间的请求（换款式、截止以后），组件里不写具体的时刻。
+  每一步做了什么照参考项目的 SyncDbRegistrationController、SyncDbRegistrationService、DropQueryService、
+  UserService、TrendyToyEligibilityPolicy、Drop.phaseAt 写。
+
+  控件：请求下拉框；播放 / 暂停、上一步、单步、重置、速度，左右方向键也能前后走（player.js 外包一层 PicoNav）；
+  点已经走过的一步回到那一步。
+  先猜：每换一个请求，开始之前可以先猜它最后回什么状态码，猜完自动播放揭晓。
+  正文里的链接可以把组件设成某个状态（PicoNav.onGo）：path=norealname|ok|me|again|sku|race|closed，step=数字|end。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一次登记经过的类</title>
+<link rel="stylesheet" href="_shared/theme.css">
+<style>
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-bottom: 6px; }
+  .head .name { font-weight: 600; }
+  .head .sub { color: var(--muted); font-size: 12px; }
+  .pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--muted); }
+  .pick select { font: inherit; font-size: 13px; max-width: 100%; padding: 3px 6px; border-radius: var(--radius-node); border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+  .req { margin: 8px 0 0; padding: 6px 10px; border-radius: var(--radius-node); background: var(--surface); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+  .caption { min-height: 2.8em; }
+
+  .guess { margin: 8px 0 2px; padding: 6px 10px; border-radius: var(--radius-node); border: 1px dashed var(--accent); font-size: 13px; }
+  .guess button { font: inherit; font-size: 12px; padding: 1px 10px; margin: 2px 0 2px 4px; border-radius: var(--radius-node); border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; }
+  .guess button:hover { border-color: var(--accent); }
+  .guess.right { border-style: solid; border-color: var(--ok); background: var(--ok-soft); }
+  .guess.wrong { border-style: solid; border-color: var(--warn); background: var(--warn-soft); }
+
+  .body { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; margin-top: 10px; align-items: start; }
+  .lanes { border: 1px solid var(--border); border-radius: var(--radius-node); overflow: hidden; }
+  .lane { display: grid; grid-template-columns: minmax(0, 9.5em) 1fr; gap: 0 10px; padding: 6px 10px; border-top: 1px solid var(--border); font-size: 12px; }
+  .lane:first-child { border-top: 0; }
+  .lane .nm { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+  .lane .nm small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
+  .lane.cur { background: var(--accent-soft); }
+  .lane.never .nm { opacity: 0.4; }
+  .evs { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .ev { display: flex; gap: 6px; align-items: baseline; padding: 1px 4px; border-radius: 6px; color: var(--muted); }
+  .ev .no { font-family: var(--font-mono); color: var(--muted); flex: none; }
+  .ev .tx { min-width: 0; overflow-wrap: anywhere; }
+  .ev.cur { color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
+  .ev.pn-jump:not(.cur):hover { background: var(--surface); }
+  .ev .wait { color: var(--muted); opacity: 0.6; }
+  .tag { display: inline-block; padding: 0 6px; border-radius: 6px; font-size: 11px; line-height: 18px; white-space: nowrap; flex: none; }
+  .tag.ok { background: var(--ok-soft); color: var(--ok); }
+  .tag.acc { background: var(--accent-soft); color: var(--accent); }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); }
+  .tag.bad { background: var(--bad-soft); color: var(--bad); }
+  .tag.skip { background: var(--surface); color: var(--muted); }
+
+  .side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .box { border: 1px solid var(--border); border-radius: var(--radius-node); padding: 6px 8px; font-size: 12px; }
+  .box .k { color: var(--muted); margin-bottom: 4px; }
+  .kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 3px 6px; margin-top: 3px; border: 1px solid var(--border); border-radius: 6px; font-family: var(--font-mono); font-size: 11px; line-height: 1.45; color: var(--text); }
+  .kv span { min-width: 0; overflow-wrap: anywhere; }
+  .kv .key { grid-column: 1 / -1; font-weight: 600; }
+  .kv .ttl { color: var(--muted); text-align: right; white-space: nowrap; }
+  .kv .note { grid-column: 1 / -1; font-family: var(--font); font-size: 11px; color: var(--muted); }
+  .kv.u { border-style: dashed; border-color: var(--accent); background: var(--accent-soft); }
+  .kv.u .note { color: var(--accent); }
+  .kv.x { border-style: dashed; color: var(--muted); }
+  .kv.x .key, .kv.x .val { text-decoration: line-through; }
+  .kv.x .note { color: var(--bad); }
+  .empty { color: var(--muted); font-size: 11px; padding: 2px 6px; }
+  .ctx { margin-top: 3px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; font-family: var(--font-mono); font-size: 11.5px; }
+  .ctx.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .ctx.off { color: var(--muted); }
+  .ctx.plain { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); }
+  .legend2 { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; color: var(--muted); font-size: 11px; }
+  .legend2 i { display: inline-block; width: 14px; height: 10px; margin-right: 4px; vertical-align: -1px; border: 1px solid var(--border); border-radius: 3px; }
+  .legend2 i.u { border-style: dashed; border-color: var(--accent); background: var(--accent-soft); }
+  .legend2 i.x { border-style: dashed; }
+
+  .resp { margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius-node); padding: 6px 10px; }
+  .resp .k { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .resp pre { margin: 0; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+  .resp .waiting { color: var(--muted); font-size: 12px; }
+  .resp.ok { border-color: var(--ok); }
+  .resp.bad { border-color: var(--bad); }
+  @media (max-width: 640px) {
+    .body { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 520px) {
+    .lane { grid-template-columns: 1fr; gap: 2px; }
+  }
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="head">
+    <div class="name">一次登记经过的类</div>
+    <div class="sub">用户、受理时间和响应都是这一章贴的真实输出</div>
+  </div>
+  <div class="pick">
+    <label for="path">请求</label>
+    <select id="path"></select>
+  </div>
+  <div class="req" id="req"></div>
+  <div class="controls" id="controls"></div>
+  <div class="caption" id="caption" aria-live="polite"></div>
+  <div class="guess" id="guess" hidden></div>
+  <div class="body">
+    <div class="lanes" id="lanes"></div>
+    <div class="side">
+      <div class="box" id="db"></div>
+      <div class="box" id="held"></div>
+    </div>
+  </div>
+  <div class="resp" id="resp"></div>
+</div>
+<script src="_shared/player.js"></script>
+<!-- piconav:start（这一段由 course/widgets/_shared/piconav.html 统一替换（inline_nav.py），不要在单个组件里手改） -->
+<script>
+/*
+  PicoNav：在 _shared/player.js 外面包一层，课程的组件共用（每个组件各内联一份，
+  因为课程媒体只复制正文里引用到的文件）。
+  多出来的：上一步按钮、「第 n / N 步」计数、键盘（← → 单步，空格播放 / 暂停）、goto(n) 跳到任意一步、
+  bindJumps() 让一组元素可以点击或回车跳转，以及三个样式：.pn-enter（新出现的内容淡入）、
+  .pn-flash（数值变化时闪一下）、.pn-grow（条形从 0 长出来）。动画只在系统没有开启「减少动画」时生效。
+  可选参数：opts.keyActive() 返回 false 时键盘不起作用（比如播放器所在的页签没显示）；
+  opts.label(i, total) 自定义计数文字。
+  PicoNav.onGo(fn)：正文里的链接可以让组件跳到某个状态（site.js 调 window.PicoWidget.go(参数)），
+  组件用 onGo 注册怎么处理，参数是 URLSearchParams。打开组件页时地址栏的 ?xx=yy 也走同一个入口。
+*/
+(function () {
+  "use strict";
+  const css =
+    ".pn-count { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }" +
+    ".pn-jump { cursor: pointer; }" +
+    ".pn-jump:hover { border-color: var(--accent); }" +
+    ".pn-jump:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }" +
+    "@media (prefers-reduced-motion: no-preference) {" +
+    "  @keyframes pn-enter { from { opacity: 0; transform: translateY(-4px); } }" +
+    "  @keyframes pn-flash { from { box-shadow: inset 0 0 0 999px var(--accent-soft); } }" +
+    "  @keyframes pn-grow { from { width: 0; } }" +
+    "  .pn-enter { animation: pn-enter 0.32s ease-out; }" +
+    "  .pn-flash { animation: pn-flash 0.9s ease-out; }" +
+    "  .pn-grow { animation: pn-grow 0.5s ease-out; }" +
+    "}";
+  const style = document.createElement("style");
+  style.textContent = css;
+  document.head.appendChild(style);
+
+  function create(opts) {
+    let total = opts.total;
+    let ready = false;
+    let jumping = false;
+    const back = document.createElement("button");
+    back.type = "button";
+    back.textContent = "上一步";
+    const counter = document.createElement("span");
+    counter.className = "pn-count";
+    counter.setAttribute("aria-live", "off");
+    const label = opts.label || function (i, n) { return i === 0 ? "共 " + n + " 步" : "第 " + i + " / " + n + " 步"; };
+
+    function sync(i) {
+      if (!ready) return;
+      counter.textContent = label(i, total);
+      back.disabled = i <= 0;
+    }
+    const player = HBPlayer.create(Object.assign({}, opts, {
+      render: function (i) {
+        // goto 时中间各步只算不画动画：最后一步才是用户看到的
+        opts.render(i, { jumping: jumping });
+        sync(i);
+      },
+    }));
+    const buttons = opts.mount.querySelectorAll("button");
+    const playBtn = buttons[0];
+    opts.mount.insertBefore(back, buttons[1] || null);
+    opts.mount.appendChild(counter);
+    ready = true;
+
+    function goto(n) {
+      n = Math.max(0, Math.min(total, n));
+      jumping = true;
+      player.reset();
+      for (let k = 0; k < n; k++) {
+        if (k === n - 1) jumping = false;
+        player.step();
+      }
+      jumping = false;
+      if (n === 0) player.redraw();
+    }
+    back.addEventListener("click", function () { goto(player.current() - 1); });
+    document.addEventListener("keydown", function (e) {
+      const t = e.target;
+      if (t && t.closest && t.closest("input, select, textarea")) return;
+      if (opts.keyActive && !opts.keyActive()) return;
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        if (player.current() < total) player.step();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goto(player.current() - 1);
+      } else if (e.key === " " && !(t && t.closest && t.closest("button, [role=button], a"))) {
+        e.preventDefault();
+        if (playBtn && !playBtn.disabled) playBtn.click();
+      }
+    });
+    sync(player.current());
+    return {
+      step: player.step,
+      reset: player.reset,
+      redraw: player.redraw,
+      current: player.current,
+      goto: goto,
+      setTotal: function (n) { total = n; player.setTotal(n); },
+    };
+  }
+
+  // 一组可点击跳转的元素：点击、回车、空格都触发 fn(元素)。元素上要有 selector 能选中的属性。
+  function bindJumps(container, selector, fn) {
+    const hit = function (e) {
+      const el = e.target.closest(selector);
+      if (el && container.contains(el)) { fn(el); return true; }
+      return false;
+    };
+    container.addEventListener("click", hit);
+    container.addEventListener("keydown", function (e) {
+      if ((e.key === "Enter" || e.key === " ") && hit(e)) e.preventDefault();
+    });
+  }
+
+  let goHandler = null;
+  function onGo(fn) {
+    goHandler = fn;
+    const q = new URLSearchParams(location.search);
+    if ([...q.keys()].length) fn(q);
+  }
+  window.PicoWidget = {
+    go: function (spec) {
+      if (!goHandler) return false;
+      goHandler(new URLSearchParams(spec));
+      return true;
+    },
+  };
+  window.PicoNav = { create: create, bindJumps: bindJumps, onGo: onGo };
+})();
+</script>
+<!-- piconav:end -->
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const NUM = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮";
+
+  const LAYERS = [
+    { nm: "Spring MVC", sub: "路由、两层拦截器、@Valid" },
+    { nm: "Controller", sub: "SyncDbRegistrationController" },
+    { nm: "Service", sub: "SyncDbRegistrationService" },
+    { nm: "发售和款式", sub: "DropQueryService、DropSkuMapper" },
+    { nm: "用户和资格规则", sub: "UserService、TrendyToyEligibilityPolicy" },
+    { nm: "Clock", sub: "应用的时钟、Drop.phaseAt" },
+    { nm: "MySQL", sub: "fd_registration" },
+    { nm: "GlobalExceptionHandler", sub: "BizException 变成 Problem Details" },
+  ];
+
+  const BASE = "localhost:8080";
+  const J = "-H 'Content-Type: application/json'";
+  const AUTH = "-H \"Authorization: Bearer $TOKEN\"";
+  const regReq = (who, d, sku) => "# " + who + "\ncurl -s " + AUTH + " " + J + " \\\n  -d '{\"skuId\":" + sku + "}' " + BASE + "/api/drops/" + d + "/registrations";
+  const AT90 = "2026-11-29T15:09:11.544";
+  const AT92 = "2026-11-29T15:24:34.452";
+
+  // 库里的一行：[名字, 值, 右边的小字, 样子, 备注]；样子：c 已有，u 这一步写的或查的（虚线框），x 这一步没写成的（划掉）
+  const row = (key, val, right, st, note) => [key, val, right || "", st || "c", note || ""];
+  const d1 = (st, note) => row("fd_drop · 1 号", "trendy-toy · PUBLISHED", "截止 12-06 09:00", st, note);
+  const d2 = (st, note) => row("fd_drop · 2 号", "trendy-toy · PUBLISHED", "截止 11-29 10:35", st, note);
+  const u90 = (verified, st, note) => row("fd_user · 90 号", verified ? "已实名" : "real_name_hash = NULL", "", st, note);
+  const r46 = (st, note) => row("fd_registration · 46 号", "drop 1 · user 90 · sku 1", "受理 15:09:11.544", st, note);
+  const r105 = (st, note) => row("fd_registration · 105 号", "drop 1 · user 92 · sku 2", "受理 15:24:34.452", st, note);
+  const rx = (val, note) => row("fd_registration · 想写的新行", val, "", "x", note);
+
+  // 手上拿着的：[文字, 样子]
+  const NOW = (t) => ["now = " + t + "（应用的 Clock，截到毫秒）", "on"];
+  const NOWX = (t) => ["now = " + t, "on"];
+
+  const ENTER = (who, sku) => [
+    [0, "acc", "路由", "匹配到 SyncDbRegistrationController.register；第一层从 token 认出" + who + "，第二层：没标 @PublicApi，已经登录，放行"],
+    [0, "ok", "@Valid", "skuId 是 " + sku + "：不为空，是正数"],
+  ];
+  const CHECK_DROP = (d, sku) => [3, "ok", "requireVisible、exists", "查 fd_drop 和 fd_drop_sku：" + d + " 号发售看得到，" + sku + " 号款式属于它"];
+  const CHECK_USER = [4, "ok", "require、check", "查 fd_user 的 90 号：已实名，资格规则回 ok()"];
+
+  // 每一步：[第几层, 标签样式, 标签, 做了什么, 这一步之后库里的行（不写就和上一步一样）, 这一步之后手上拿着的（undefined 不变）]
+  const PATHS = {
+    norealname: {
+      label: "没实名就登记：90 号登记 1 号发售",
+      req: regReq("90 号，还没实名", 1, 1),
+      status: 403,
+      db0: [d1(), u90(false)],
+      resp: "{\"type\":\"about:blank\",\"title\":\"Forbidden\",\"status\":403,\"detail\":\"潮玩发售需要先完成实名认证\",\"instance\":\"/api/drops/1/registrations\",\"code\":\"REAL_NAME_REQUIRED\"}",
+      steps: ENTER(" 90 号", 1).concat([
+        [1, "acc", "register", "UserContext.require() 拿到 90 号，交给 registrationService.register(90, 1, 1)"],
+        [3, "ok", "requireVisible", "查 fd_drop 的 1 号：trendy-toy、PUBLISHED，看得到", [d1("u", "看得到"), u90(false)]],
+        [3, "ok", "exists", "查 fd_drop_sku：1 号款式属于 1 号发售"],
+        [4, "acc", "require", "查 fd_user 的 90 号：real_name_hash 是 NULL", [d1(), u90(false, "u", "realNameVerified() 是 false")]],
+        [4, "warn", "deny", "潮玩的资格规则：没实名，deny(\"REAL_NAME_REQUIRED\", \"潮玩发售需要先完成实名认证\")"],
+        [2, "bad", "抛异常", "BizException.forbidden(eligibility.reasonCode(), eligibility.message())"],
+        [7, "bad", "403", "转成 Problem Details，带上 code"],
+      ]),
+      end: "资格在登记期之前判，所以没实名的人在截止以后来登记，看到的也是 403。没有取「现在」，也没有碰 fd_registration。",
+    },
+    ok: {
+      label: "第一次登记：90 号登记 1 号发售的 1 号款式",
+      req: regReq("90 号，刚实名", 1, 1),
+      status: 200,
+      db0: [d1(), u90(true)],
+      resp: "{\"status\":\"REGISTERED\",\"message\":\"登记成功\",\"dropId\":1,\"skuId\":1,\"acceptedAt\":\"" + AT90 + "\"}",
+      steps: ENTER(" 90 号", 1).concat([
+        [1, "acc", "register", "UserContext.require() 拿到 90 号，交给 registrationService.register(90, 1, 1)"],
+        [3, "ok", "requireVisible", "查 fd_drop 的 1 号：trendy-toy、PUBLISHED，看得到", [d1("u", "看得到"), u90(true)]],
+        [3, "ok", "exists", "查 fd_drop_sku：1 号款式属于 1 号发售"],
+        [4, "ok", "require", "查 fd_user 的 90 号：已实名；潮玩的资格规则回 ok()", [d1(), u90(true, "u", "realNameVerified() 是 true")]],
+        [5, "acc", "now", "LocalDateTime.now(clock).truncatedTo(MILLIS)：读应用这台机器的时钟", [d1(), u90(true)], NOW("15:09:11.544")],
+        [5, "ok", "phaseAt", "开放 11-29 09:00，截止 12-06 09:00，now 早于截止：OPEN"],
+        [6, "ok", "INSERT", "INSERT INTO fd_registration (drop_id, user_id, sku_id, accepted_at) VALUES (1, 90, 1, 15:09:11.544)：Updates: 1，自动提交", [d1(), u90(true), r46("u", "刚写进去，已经提交")], ["row：46 号，受理时间就是 now", "on"]],
+        [2, "ok", "REGISTERED", "没有 DuplicateKeyException：Result(REGISTERED, row)"],
+        [1, "ok", "返回", "提示「登记成功」，款式和受理时间从 row 取，回 200"],
+      ]),
+      end: "判阶段用的「现在」和写进 accepted_at 的是同一个值。接口返回时这一行已经提交，马上查「我的登记」就是已登记。",
+    },
+    me: {
+      label: "查我的登记：90 号查 1 号发售",
+      req: "# 90 号，刚登记完\ncurl -s " + AUTH + " " + BASE + "/api/drops/1/registrations/me",
+      status: 200,
+      db0: [d1(), r46()],
+      resp: "{\"dropId\":1,\"status\":\"REGISTERED\",\"skuId\":1,\"acceptedAt\":\"" + AT90 + "\",\"message\":\"已登记\",\"verifying\":false}",
+      steps: [
+        [0, "acc", "路由", "匹配到 SyncDbRegistrationController.me；第一层从 token 认出 90 号，第二层：已经登录，放行"],
+        [1, "acc", "me", "交给 registrationService.findMine(90, 1)"],
+        [3, "ok", "requireVisible", "查 fd_drop 的 1 号：看得到", [d1("u", "看得到"), r46()]],
+        [6, "ok", "findOne", "SELECT ... FROM fd_registration WHERE (drop_id = 1 AND user_id = 90)：Total: 1", [d1(), r46("u", "查到这一行")], ["row：46 号，款式 1，受理时间 15:09:11.544", "on"]],
+        [2, "ok", "REGISTERED", "库里有这一行：MyRegistration(REGISTERED, 款式和受理时间从库里取，verifying 是 false)"],
+        [1, "ok", "返回", "回 200"],
+      ],
+      end: "「我的登记」只看库里有没有这一行。同步写库没有「处理中」，verifying 总是 false。",
+    },
+    again: {
+      label: "同一个人再登记：90 号又登记 1 号款式",
+      req: regReq("90 号，已经登记过", 1, 1),
+      status: 200,
+      db0: [d1(), u90(true), r46()],
+      resp: "{\"status\":\"ALREADY_REGISTERED\",\"message\":\"你已经登记过这场发售\",\"dropId\":1,\"skuId\":1,\"acceptedAt\":\"" + AT90 + "\"}",
+      steps: ENTER(" 90 号", 1).concat([
+        [1, "acc", "register", "交给 registrationService.register(90, 1, 1)"],
+        CHECK_DROP(1, 1),
+        CHECK_USER,
+        [5, "acc", "now", "这一次的「现在」", undefined, NOW("15:27:47.632")],
+        [5, "ok", "phaseAt", "还在登记期内：OPEN"],
+        [6, "bad", "INSERT", "要写 (drop_id 1, user_id 90)，唯一索引 uk_registration_drop_user 里已经有了，MySQL 拒绝；日志里没有 Updates 那一行", [d1(), u90(true), r46("u", "唯一索引里已经有 (1, 90)"), rx("drop 1 · user 90 · sku 1 · 受理 15:27:47.632", "被唯一索引拒绝，没有写进去")]],
+        [2, "acc", "DuplicateKey", "Spring 把 MySQL 的错误翻译成 DuplicateKeyException，接住，交给 alreadyRegistered(1, 90, 1)", [d1(), u90(true), r46()]],
+        [6, "ok", "findOne", "SELECT ... WHERE (drop_id = 1 AND user_id = 90)：Total: 1", [d1(), u90(true), r46("u", "查到第一次写的这一行")], ["existing：46 号，款式 1，受理时间 15:09:11.544", "on"]],
+        [2, "ok", "款式一样", "existing 的款式是 1，这次也是 1：Result(ALREADY_REGISTERED, existing)"],
+        [1, "ok", "返回", "提示「你已经登记过这场发售」，款式和受理时间都是库里那一行的，回 200"],
+      ]),
+      end: "这一次的 now 没有用上：响应里的受理时间还是第一次的 15:09:11.544。",
+    },
+    sku: {
+      label: "换款式再登记：90 号改登记 2 号款式",
+      req: regReq("90 号，已经登记了 1 号款式", 1, 2),
+      status: 409,
+      db0: [d1(), u90(true), r46()],
+      resp: "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"detail\":\"你在这场发售已经选了款式 1，登记后不能更换；登记状态请查看「我的登记」\",\"instance\":\"/api/drops/1/registrations\",\"code\":\"REGISTRATION_SKU_LOCKED\"}",
+      steps: ENTER(" 90 号", 2).concat([
+        [1, "acc", "register", "交给 registrationService.register(90, 1, 2)"],
+        CHECK_DROP(1, 2),
+        CHECK_USER,
+        [5, "acc", "now", "这一次的「现在」", undefined, NOWX("这次请求的时刻")],
+        [5, "ok", "phaseAt", "还在登记期内：OPEN"],
+        [6, "bad", "INSERT", "要写 (drop_id 1, user_id 90)，唯一索引里已经有了，MySQL 拒绝", [d1(), u90(true), r46("u", "唯一索引里已经有 (1, 90)"), rx("drop 1 · user 90 · sku 2", "被唯一索引拒绝，没有写进去")]],
+        [2, "acc", "DuplicateKey", "接住 DuplicateKeyException，交给 alreadyRegistered(1, 90, 2)", [d1(), u90(true), r46()]],
+        [6, "ok", "findOne", "SELECT ... WHERE (drop_id = 1 AND user_id = 90)：Total: 1", [d1(), u90(true), r46("u", "库里是 1 号款式")], ["existing：46 号，款式 1", "on"]],
+        [2, "bad", "款式不一样", "existing 的款式是 1，这次是 2：BizException.conflict(\"REGISTRATION_SKU_LOCKED\", ...)，提示里写着款式 1"],
+        [7, "bad", "409", "转成 Problem Details"],
+      ]),
+      end: "登记以后款式不能换。库里那一行没有变，还是 1 号款式。",
+    },
+    race: {
+      label: "同一个人同时登记：92 号同时发 10 个，取其中两个看",
+      req: "# 92 号，刚实名，还没登记过；同时发 10 个一样的请求\nseq 1 10 | xargs -P 10 -I{} curl -s -X POST " + AUTH + " " + J + " \\\n  -d '{\"skuId\":2}' " + BASE + "/api/drops/1/registrations | grep -o '\"status\":\"[A-Z_]*\"' | sort | uniq -c",
+      status: 200,
+      db0: [d1()],
+      resp: "   9 \"status\":\"ALREADY_REGISTERED\"\n   1 \"status\":\"REGISTERED\"",
+      steps: [
+        [0, "acc", "路由", "10 个请求同时到，各占一个 Tomcat 线程。取其中两个看，叫它们甲和乙：都是 92 号，都选 2 号款式"],
+        [1, "acc", "register", "甲、乙各自交给 registrationService.register(92, 1, 2)"],
+        [3, "ok", "requireVisible、exists", "甲、乙各自查发售和款式：1 号发售看得到，2 号款式属于它"],
+        [4, "ok", "require、check", "甲、乙各自查 fd_user 的 92 号：已实名，资格规则回 ok()。两边都没有先查「登记过没有」"],
+        [5, "ok", "phaseAt", "甲、乙各取一次「现在」，都在登记期内：OPEN", undefined, ["甲、乙各有一个 now", "on"]],
+        [6, "ok", "INSERT 甲", "甲的 INSERT 写进 (drop_id 1, user_id 92)：Updates: 1，自动提交", [d1(), r105("u", "甲写的，已经提交")]],
+        [6, "bad", "INSERT 乙", "乙的 INSERT 也要写 (1, 92)：唯一索引里已经有了，MySQL 拒绝", [d1(), r105("u", "唯一索引里已经有 (1, 92)"), rx("drop 1 · user 92 · sku 2", "乙想写的，被唯一索引拒绝")]],
+        [1, "ok", "甲返回", "甲：REGISTERED，受理时间是甲的 now，15:24:34.452", [d1(), r105()]],
+        [2, "acc", "乙 DuplicateKey", "乙：接住 DuplicateKeyException，findOne 查出甲写的那一行，款式也是 2", undefined, ["existing：105 号，款式 2，受理时间 15:24:34.452", "on"]],
+        [1, "ok", "乙返回", "乙：ALREADY_REGISTERED，款式和受理时间都是甲写的那一行的"],
+      ],
+      end: "10 条 INSERT 都到了 MySQL，唯一索引只让一条写进去：1 个 REGISTERED，9 个 ALREADY_REGISTERED，库里 1 行。",
+    },
+    closed: {
+      label: "截止以后登记：90 号登记 2 号发售",
+      req: regReq("90 号，已实名", 2, 3),
+      status: 409,
+      db0: [d2(), u90(true)],
+      resp: "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"detail\":\"登记已截止\",\"instance\":\"/api/drops/2/registrations\",\"code\":\"REGISTRATION_CLOSED\"}",
+      steps: ENTER(" 90 号", 3).concat([
+        [1, "acc", "register", "交给 registrationService.register(90, 2, 3)"],
+        [3, "ok", "requireVisible", "查 fd_drop 的 2 号：trendy-toy、PUBLISHED，看得到", [d2("u", "看得到"), u90(true)]],
+        [3, "ok", "exists", "查 fd_drop_sku：3 号款式属于 2 号发售"],
+        [4, "ok", "require", "查 fd_user 的 90 号：已实名；资格规则回 ok()", [d2(), u90(true, "u", "realNameVerified() 是 true")]],
+        [5, "acc", "now", "读应用这台机器的时钟", [d2(), u90(true)], NOWX("这次请求的时刻，已经过了 11-29 10:35")],
+        [5, "bad", "phaseAt", "now 不早于截止时间 11-29 10:35：CLOSED"],
+        [2, "bad", "抛异常", "不是 OPEN：BizException.conflict(\"REGISTRATION_CLOSED\", \"登记已截止\")，没有 INSERT"],
+        [7, "bad", "409", "转成 Problem Details"],
+      ]),
+      end: "截止只看应用这台机器的时钟读到的「现在」。409 的时候没有往 fd_registration 写任何东西。",
+    },
+  };
+
+  const ORDER = ["norealname", "ok", "me", "again", "sku", "race", "closed"];
+  const CHOICES = [200, 400, 403, 404, 409];
+
+  let pid = "ok", P = PATHS[pid];
+  let guess = null; // null 还没猜；数字是猜的状态码
+
+  function stateAt(i) {
+    let db = P.db0, held = null;
+    for (let s = 0; s < Math.min(i, P.steps.length); s++) {
+      const st = P.steps[s];
+      if (st[4]) db = st[4];
+      if (st.length > 5 && st[5] !== undefined) held = st[5];
+    }
+    return { db: db, held: held };
+  }
+
+  function renderSide(i) {
+    const s = stateAt(i);
+    const rows = s.db.map((x) => '<div class="kv ' + x[3] + '"><span class="key">' + esc(x[0]) + '</span><span class="val">' + esc(x[1]) +
+      '</span><span class="ttl">' + esc(x[2]) + "</span>" + (x[4] ? '<span class="note">' + esc(x[4]) + "</span>" : "") + "</div>").join("");
+    $("db").innerHTML = '<div class="k">库里相关的行</div>' + (rows || '<div class="empty">没有相关的行</div>') +
+      '<div class="legend2"><span><i></i>已有</span><span><i class="u"></i>这一步写的或查的</span><span><i class="x"></i>这一步没写成的</span></div>';
+    $("held").innerHTML = '<div class="k">代码这一步手上拿着的</div>' +
+      (s.held ? '<div class="ctx ' + s.held[1] + '">' + esc(s.held[0]) + "</div>" : '<div class="ctx off">还没取「现在」</div>');
+  }
+
+  function render(i) {
+    const n = P.steps.length;
+    const done = i > n;
+    const curStep = i >= 1 && i <= n ? i - 1 : -1;
+    const curLane = curStep >= 0 ? P.steps[curStep][0] : -1;
+    $("lanes").innerHTML = LAYERS.map((lane, li) => {
+      const evs = [];
+      P.steps.forEach((s, j) => {
+        if (s[0] !== li || j >= Math.min(i, n)) return;
+        const cls = "ev pn-jump" + (j === curStep ? " cur pn-enter" : "");
+        evs.push('<div class="' + cls + '" role="button" tabindex="0" data-s="' + (j + 1) + '" title="回到这一步"><span class="no">' + NUM[j] +
+          '</span><span class="tag ' + s[1] + '">' + esc(s[2]) + '</span><span class="tx">' + esc(s[3]) + "</span></div>");
+      });
+      const visited = P.steps.some((s) => s[0] === li);
+      let cls = "lane";
+      if (li === curLane) cls += " cur";
+      if (done && !visited) { cls += " never"; evs.push('<div class="ev"><span class="tag skip">没走到</span></div>'); }
+      if (!evs.length) evs.push('<div class="ev"><span class="wait">…</span></div>');
+      return '<div class="' + cls + '"><div class="nm">' + esc(lane.nm) + "<small>" + esc(lane.sub) + '</small></div><div class="evs">' + evs.join("") + "</div></div>";
+    }).join("");
+
+    renderSide(i);
+
+    const rp = $("resp");
+    rp.className = "resp" + (done ? (P.status < 300 ? " ok" : " bad") : "");
+    rp.innerHTML = '<div class="k">' + (pid === "race" ? "命令的输出" : "响应") + "</div>" + (done ? '<pre class="pn-enter">' + esc(P.resp) + "</pre>" : '<div class="waiting">走完以后显示</div>');
+
+    let cap;
+    if (i === 0) cap = "按播放或单步，从第一步开始。右边是库里相关的行，和代码这一步手上拿着的「现在」、库里那一行。";
+    else if (!done) cap = NUM[i - 1] + " " + LAYERS[curLane].nm + "：" + P.steps[i - 1][3] + "。";
+    else cap = "回 " + P.status + "。" + P.end;
+    $("caption").textContent = cap;
+
+    const gl = $("guess");
+    gl.className = "guess";
+    const guessing = i === 0 && guess === null;
+    if (guessing) {
+      gl.innerHTML = esc(pid === "race" ? "先猜：乙最后回什么状态码？" : "先猜：这个请求最后回什么状态码？") + CHOICES.map((c) => '<button type="button" data-guess="' + c + '">' + c + "</button>").join("");
+    } else if (guess !== null) {
+      if (!done) gl.textContent = "你猜回 " + guess + "。接着往下看。";
+      else {
+        gl.className = "guess pn-enter " + (guess === P.status ? "right" : "wrong");
+        gl.textContent = guess === P.status ? "猜对了：回 " + P.status + "。" : "没猜对：你猜 " + guess + "，实际回 " + P.status + "。";
+      }
+    }
+    gl.hidden = !(guessing || guess !== null);
+  }
+
+  const sel = $("path");
+  sel.innerHTML = ORDER.map((key) => '<option value="' + key + '">' + esc(PATHS[key].label) + "</option>").join("");
+  sel.value = pid;
+  const player = PicoNav.create({ mount: $("controls"), total: P.steps.length + 1, render: render, interval: 1300 });
+  const playBtn = $("controls").querySelector("button");
+  function takeGuess(g) {
+    guess = g;
+    player.redraw();
+    if (playBtn) playBtn.click();
+  }
+  PicoNav.bindJumps($("lanes"), "[data-s]", function (el) { player.goto(Number(el.dataset.s)); });
+  PicoNav.bindJumps($("guess"), "[data-guess]", function (el) { takeGuess(Number(el.dataset.guess)); });
+
+  function update() {
+    pid = sel.value;
+    P = PATHS[pid];
+    guess = null;
+    $("req").textContent = P.req;
+    player.setTotal(P.steps.length + 1);
+  }
+  sel.addEventListener("change", update);
+  update();
+
+  // 正文里的链接：#widget:10-registration-flow?path=race&step=end
+  PicoNav.onGo(function (q) {
+    if (q.get("path") && PATHS[q.get("path")]) sel.value = q.get("path");
+    update();
+    if (q.has("step")) player.goto(q.get("step") === "end" ? P.steps.length + 1 : Number(q.get("step")));
+  });
+})();
+</script>
+</body>
+</html>
