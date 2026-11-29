@@ -384,11 +384,12 @@
   4. `fairdrop.skin` 选外壳、`SkinRegistry` 给三个扩展点各挑一个实现、资格检查接口只问它要资格规则，在 2.7（image_gen，`09-skin-registry.png`，原计划里没有）；
   5. 三个外壳的资格规则对照：没画，2.7 节改成一张三行的表。参考项目只实现了潮玩，演唱会和校园在 `docs/requirements.md` 里是计划中的，画成图容易让人以为三个都有了，表里多一列「参考项目里」写清楚。
 - **写这一章时记下的事**
-  - 章里的请求和输出是对着参考项目（dev profile）真实跑出来的，命令写成读者工程的样子。密钥相关的几处（没配密钥启动失败、换密钥以后同一个证件号绑上第二个账号、参考项目和读者工程各绑一次、SQL 的 DEBUG 日志、配错外壳启动失败、10 个账号并发绑定）是在照读者工程搭的小工程上跑的，密钥每次用 `openssl rand -base64 48` 现生成、只放在启动它的那个子 shell 的环境变量里，没有写进任何文件。实际跑的命令、手机号和用户 id 记在 `numbers/09-real-name.md`。
+  - 章里的请求和输出几乎都是在照读者工程搭的小工程 reader09 上真实跑出来的（dev profile，第 08 章的 reader08 加上这一章正文让读者写的全部内容，只有一个 `application.yml`，pepper 只从环境变量读），只有 2.4 节 predict 里「参考项目上绑一次」那一步是在参考项目上跑的。命令写成读者工程的样子。密钥每次用 `openssl rand -base64 48` 现生成、只放在启动它的那个子 shell 的环境变量里，没有写进任何文件。实际跑的命令、手机号和用户 id 记在 `numbers/09-real-name.md`。
+  - 第 02 章让读者摘 `application-dev.yml` 时略掉了 `fairdrop:` 那一段，第 07 章照抄了 `application.yml` 里的 `pepper: ${FAIRDROP_REAL_NAME_PEPPER:}`，所以读者工程里 pepper 只有环境变量这一个来源，和 reader09 一样；2.4 节「不设环境变量起不来」和那个 predict 的答案对读者成立。
   - 章里和截图里没有任何真实密钥：`application-dev.yml` 里那个值没有出现，生成的值只写成 `<上面生成的那一串>`。提交前用那个值在 `course/` 和暂存区里搜过，0 处。
   - 参考项目的 `application-dev.yml` 里写了一个只给本机开发用的 pepper。章里让读者的工程从一开始就从环境变量读（dev 也一样），没有照抄这一行，2.4 节说了参考项目为什么这样写、读者为什么不照抄。参考项目要不要也去掉这个值、改成和读者一样，由作者定。
   - 读者工程和参考项目连的是同一个库、用的不是同一个密钥，所以第 02 章在参考项目上绑过的证件号，在读者工程里还能给另一个账号再绑一次（实测回 200）。2.4 节的 predict 和 4.2 节照实写了。第 02 章 4.8「实名回 409 ID_NUMBER_ALREADY_BOUND」说的是在参考项目上重复绑，不受影响，没有改它。
-  - 摘代码时略掉的：`ChineseIdNumber` 的类注释（里面有「这一批没有接」）、`UserController` 里 `RealNameRequest` 的 `@param` 注释（「这一批只检查非空和长度」）、`DropController.eligibility` 的方法注释（「后续「登记洪峰」一章实现」），这三处正文用自己的话讲了要点；`DropController` 的公开列表和 `DropListView`、`SkinRegistry` 的 `quotaBucketing()` 和 `fulfillment()` 用 `// ...` 略掉了。`EligibilityPolicy` 的「（后续）」和 `Registrant` 的「后续外壳」照原文摘，正文说那是需求文档里计划中的外壳。`QuotaBucketing`、`FulfillmentMethod` 和潮玩的两个骨架实现注释里也有「这一批」，这一章没摘它们。
+  - 摘代码时略掉的：`ChineseIdNumber` 的类注释（里面有「这一批没有接」）、`UserController` 里 `RealNameRequest` 的 `@param` 注释（「这一批只检查非空和长度」）、`DropController.eligibility` 的方法注释（「后续「登记洪峰」一章实现」），这三处整段注释直接去掉、没有留 `// ...`，正文用自己的话讲了要点；`DropController` 的公开列表和 `DropListView`、`SkinRegistry` 的 `quotaBucketing()` 和 `fulfillment()` 用 `// ...` 略掉了。`EligibilityPolicy` 的「（后续）」和 `Registrant` 的「后续外壳」照原文摘，正文说那是需求文档里计划中的外壳。`QuotaBucketing`、`FulfillmentMethod` 和潮玩的两个骨架实现注释里也有「这一批」，这一章没摘它们。
   - 「发售和款式的管理」里 `DropQueryService` 略掉的 `requireVisible`，这一章 2.8 节补上了。
   - 结尾用一句话说下一章「第一版登记」把登录、实名、登记串起来，没有写成链接（第 10 章还没有文件）。第 10 章写好以后，把这一句换成「下一章：[第一版登记](10-first-registration.md)」，和第 07、08 章一样。
   - 「面试会怎么问」第一问里的枚举速度（单线程每秒约 250 万个、一个地区码 100 年约 3650 万个、14 秒左右）是在作者机器上测的，条件记在 `numbers/09-real-name.md`。
