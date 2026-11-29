@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS fd_store (
     y          DOUBLE          NOT NULL COMMENT '纬度',
     address    VARCHAR(255)    NOT NULL,
     open_time  TIME            NOT NULL COMMENT '每日营业开始',
-    close_time TIME            NOT NULL COMMENT '每日营业结束（这一批不支持跨零点营业）',
+    close_time TIME            NOT NULL COMMENT '每日营业结束（不支持跨零点营业）',
     -- 门店只停用、不删除：后续章节的提货预约和核销记录按 store_id 引用门店，又没有外键，删掉之后这些记录就查不到门店了
     enabled    BOOLEAN         NOT NULL DEFAULT TRUE COMMENT '是否启用；停用的门店不出现在用户端门店列表',
     created_at DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),

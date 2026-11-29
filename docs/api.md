@@ -23,7 +23,7 @@
 | GET | `/api/skin` | 否 | 当前外壳（配置项 `fairdrop.skin`），`{"skin":"trendy-toy"}`，前端按它选主题和文案 |
 | POST | `/api/drops/{id}/registrations` | 是 | 登记，body `{"skuId": 1}`；200 成功或已登记，202 处理中，409 不在登记期或换了款式（`REGISTRATION_SKU_LOCKED`） |
 | GET | `/api/drops/{id}/registrations/me` | 是 | 我的登记状态（以数据库为准）；`verifying` 为 `true` 表示这场发售在核对模式 |
-| GET | `/api/admin/drops` | ADMIN | 发售分页列表，含草稿和其他外壳，新建的在前。参数 `status`（可选）、`page`（从 1 开始，默认 1）、`size`（1–100，默认 20）。返回 `{"items":[...],"total":N,"page":1,"size":20}`（这一版之前返回的是数组） |
+| GET | `/api/admin/drops` | ADMIN | 发售分页列表，含草稿和其他外壳，新建的在前。参数 `status`（可选）、`page`（从 1 开始，默认 1）、`size`（1–100，默认 20）。返回 `{"items":[...],"total":N,"page":1,"size":20}`（0.4.0 之前返回的是数组） |
 | POST | `/api/admin/drops` | ADMIN | 新建草稿，发售和款式一起写（一个事务），201。款式可以先传 `[]`；同一场里款式名重复 400 `DROP_SKU_NAME_DUPLICATE` |
 | GET | `/api/admin/drops/{id}` | ADMIN | 发售详情，任何状态、任何外壳 |
 | PUT | `/api/admin/drops/{id}` | ADMIN | 修改草稿：整体覆盖，款式整组替换；不是草稿 409 `DROP_NOT_DRAFT` |

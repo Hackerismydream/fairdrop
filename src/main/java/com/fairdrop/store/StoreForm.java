@@ -44,7 +44,7 @@ public record StoreForm(
      * 两个字段之间的关系也是参数校验，写成 @AssertTrue，和单个字段的校验走同一个 400 响应，
      * errors 里的 field 是 openTimeBeforeCloseTime。有一个为空时交给上面的 @NotNull 报错，这里不重复报。
      */
-    @AssertTrue(message = "营业开始时间要早于结束时间（这一批不支持跨零点营业）")
+    @AssertTrue(message = "营业开始时间要早于结束时间（不支持跨零点营业）")
     public boolean isOpenTimeBeforeCloseTime() {
         return openTime == null || closeTime == null || openTime.isBefore(closeTime);
     }

@@ -48,7 +48,7 @@ MySQL 初始化脚本只在空数据卷上执行，要 `docker compose down -v` 
 
 ### 开发库里没有 `fd_store.enabled` 列
 
-管理接口那一版给 `fd_store` 加了这一列，更早建的数据卷里没有，查门店会失败。重建数据卷，或者只加这一列，命令见 [getting-started.md 的「用管理接口建一场发售」](getting-started.md#用管理接口建一场发售)。
+0.4.0 加管理接口时给 `fd_store` 加了这一列，更早建的数据卷里没有，查门店会失败。重建数据卷，或者只加这一列，命令见 [getting-started.md 的「用管理接口建一场发售」](getting-started.md#用管理接口建一场发售)。
 
 ### 容器名不是 `fairdrop-mysql-1`
 

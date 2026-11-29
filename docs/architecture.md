@@ -28,7 +28,7 @@
 - **「现在」只有一个来源**：应用里的时间都来自 `ClockConfig` 提供的 `Clock` bean（业务时区 Asia/Shanghai）。登记窗口例外，用 Redis 的 `TIME`（见第 8.4 节）；
 - **登录态在拦截器里**：`TokenRefreshInterceptor` 读 token、续期、放进 `UserContext`；`LoginRequiredInterceptor` 默认要求登录，标了 `@PublicApi` 的才放行，`/api/admin` 下按 Spring 匹配到的路由模板要求 ADMIN。两个都在 `WebMvcConfig` 里注册。
 
-现在不按这几层走的地方（**已实现**，记下来，这一批不改）：
+现在不按这几层走的地方（**已实现**，记下来，暂时不改）：
 
 - **登记包直接用发售包的 Mapper**：`RegistrationService` 用 `DropSkuMapper` 查款式；`RegistrationWindowWarmer`、`RegistrationVerifyRecovery`、`DrawReadinessService` 用 `DropMapper` 查发售。没有经过发售包的 Service；
 - **`dev` 和 `bench` 直接用各包的 Mapper 写种子数据**：它们只在 dev、bench profile 下加载，`BenchController` 还直接插 `fd_drop` 和 `fd_drop_sku`；

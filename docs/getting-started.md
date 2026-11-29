@@ -146,7 +146,7 @@ curl -s -X POST -H "Authorization: Bearer <token>" localhost:8080/api/auth/logou
 
 ## 用管理接口建一场发售
 
-这一版给 `fd_store` 加了一列 `enabled`。之前建的开发库数据卷里没有这一列，查门店的 SQL 会因为找不到列而失败。二选一：
+0.4.0 给 `fd_store` 加了一列 `enabled`。更早建的开发库数据卷里没有这一列，查门店的 SQL 会因为找不到列而失败。二选一：
 
 - `docker compose down -v && docker compose up -d --wait`：重建数据卷，开发数据全部清掉；
 - 保留数据，只加这一列：`docker exec fairdrop-mysql-1 mysql -ufairdrop -pfairdrop fairdrop -e "ALTER TABLE fd_store ADD COLUMN enabled BOOLEAN NOT NULL DEFAULT TRUE AFTER close_time"`。
