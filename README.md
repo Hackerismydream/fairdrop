@@ -37,6 +37,11 @@
 - 门店：新建、修改、按 id 查、分页列表（按名字模糊查）、停用和启用（只停用，不删除）
 - 发售和款式：新建和修改草稿、发布（条件更新防并发，发布后预热登记窗口）、取消、分页列表、详情
 
+演示前端（`web/`），见下文[前端](#前端)：
+
+- 用户端：发售列表、详情和登记（每种登记结果都有对应的说法）、验证码登录、实名、我的登记
+- 管理端：门店、发售（草稿、发布、取消）、开抽前检查面板
+
 还没有的：抽签、支付与递补、先到先得、门店分时提货、缓存、分库分表、分布式 ID、AI 部分。这些在后续章节一章章加上。
 
 ## 技术栈和版本
@@ -63,10 +68,12 @@ fairdrop/
 ├── docker-compose.yml                 # MySQL、Redis 主从、RabbitMQ、Toxiproxy
 ├── bench/                             # 压测和切主演练（只用于压测）：LoadGen.java、脚本、results/ 原始结果
 ├── course/                            # 课程文档：00-overview.md（项目总览）、03-registration.md（登记洪峰与截止对账）
+├── docs/                              # 产品文档；screenshots/ 是前端走查的截图
 ├── docker/
 │   ├── mysql/init/00-databases.sql    # 建测试库 fairdrop_test 并授权
 │   ├── rabbitmq/20-fairdrop.conf      # 内存水位
 │   └── toxiproxy/toxiproxy.json       # 三个代理：redis-app、redis-replication、rabbitmq-app
+├── web/                               # 演示前端（React + Vite + Ant Design），见「前端」
 └── src/
     ├── main/
     │   ├── java/com/fairdrop/
@@ -156,7 +163,7 @@ mvn test
 
 > `~/.m2/settings.xml` 配了公司内网镜像、下载很慢或卡住的话，换一份只连 Maven Central 的 settings 跑，写法见[常见问题](#常见问题)。下面的命令都一样，加上 `-s <settings 文件>` 就行。
 
-一共 163 个测试：33 个单元测试，130 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个）。其中管理接口占 73 个：`AdminStoreIntegrationTest` 30 个、`AdminDropIntegrationTest` 36 个、单元测试 `PublishRulesTest` 7 个。还是 90 个测试的时候，在作者机器上删掉 `target/` 之后跑一次 `mvn test` 用了 117 秒，含编译（2026-11-29，Apple M1 Pro，compose 已起好，依赖已下载）；加了管理接口的测试之后没有重新计时。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
+一共 181 个测试：33 个单元测试，148 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个）。其中管理接口占 73 个：`AdminStoreIntegrationTest` 30 个、`AdminDropIntegrationTest` 36 个、单元测试 `PublishRulesTest` 7 个。还是 90 个测试的时候，在作者机器上删掉 `target/` 之后跑一次 `mvn test` 用了 117 秒，含编译（2026-11-29，Apple M1 Pro，compose 已起好，依赖已下载）；加了管理接口的测试之后没有重新计时。前端那次加了 18 个集成测试：`SkinApiIntegrationTest` 16 个（外壳接口不用登录，带上路径花招也进不了管理接口），`MyRegistrationVerifyingIntegrationTest` 2 个（`/me` 的 `verifying` 字段）。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
 
 集成测试起真实端口的 Tomcat，用 MockMvc 或 HTTP 调接口；MySQL、Redis、RabbitMQ 都是 compose 起的真实实例：
 
@@ -341,8 +348,9 @@ curl -s localhost:8080/api/stores
 | GET | `/api/drops` | 否 | 当前外壳下的发售列表，带服务端时间 |
 | GET | `/api/drops/{id}/eligibility` | 是 | 按当前外壳的资格规则判断能否登记 |
 | GET | `/api/stores` | 否 | 门店列表，只列启用的 |
+| GET | `/api/skin` | 否 | 当前外壳（配置项 `fairdrop.skin`），`{"skin":"trendy-toy"}`，前端按它选主题和文案 |
 | POST | `/api/drops/{id}/registrations` | 是 | 登记，body `{"skuId": 1}`；200 成功或已登记，202 处理中，409 不在登记期或换了款式（`REGISTRATION_SKU_LOCKED`） |
-| GET | `/api/drops/{id}/registrations/me` | 是 | 我的登记状态（以数据库为准） |
+| GET | `/api/drops/{id}/registrations/me` | 是 | 我的登记状态（以数据库为准）；`verifying` 为 `true` 表示这场发售在核对模式 |
 | GET | `/api/admin/drops` | ADMIN | 发售分页列表，含草稿和其他外壳，新建的在前。参数 `status`（可选）、`page`（从 1 开始，默认 1）、`size`（1–100，默认 20）。返回 `{"items":[...],"total":N,"page":1,"size":20}`（这一版之前返回的是数组） |
 | POST | `/api/admin/drops` | ADMIN | 新建草稿，发售和款式一起写（一个事务），201。款式可以先传 `[]`；同一场里款式名重复 400 `DROP_SKU_NAME_DUPLICATE` |
 | GET | `/api/admin/drops/{id}` | ADMIN | 发售详情，任何状态、任何外壳 |
@@ -366,6 +374,151 @@ curl -s localhost:8080/api/stores
 ```
 
 Spring MVC 自己处理的错误没有 `code` 字段，前端按 `status` 判断。这类错误包括路径不存在（404）、请求方法不对（405）、请求体不是合法 JSON（400）等。
+
+## 前端
+
+`web/` 是一个演示前端，用户端（先按手机屏幕设计）和管理端都在里面。它只用后端现有的接口，抽签、支付、提货和 AI 都还没有，前端也没有这些页面。
+
+### 怎么跑
+
+要求 Node 22.12 或更高（作者用的是 Node 26）。先按上文起好 compose 和后端（dev profile，8080 端口），再：
+
+```bash
+cd web
+npm ci
+npm run dev                            # http://127.0.0.1:5173
+```
+
+- Vite 把 `/api` 转发到 `http://127.0.0.1:8080`，后端在别处时设环境变量 `FAIRDROP_API`。浏览器只访问 5173，后端不用开 CORS。
+- npm 源在 `web/.npmrc` 里固定为 `https://registry.npmjs.org/`，`package-lock.json` 里的包都从这个源下载。
+
+演示账号：
+
+- 管理员：`13800000000`（dev 种子数据）。
+- 普通用户：任意一个 170 开头的 11 位号码，第一次登录时自动注册。
+- 验证码：dev 环境下直接显示在登录页上，标着「仅开发环境」。同一个号码 60 秒内只能获取一次，按钮上有倒计时。
+- 实名：演示版只检查证件号的格式和校验位。一个证件号只能绑定一个账号，换账号就要换一个证件号。走查脚本里的 `demoIdNumber()` 会生成格式正确、地区码明显是假的号码。
+
+### 页面
+
+| 页面 | 路径 | 内容 |
+|---|---|---|
+| 发售列表 | `/` | 按未开始、登记中、已截止筛选。倒计时按服务端时间走：用 `/api/drops` 返回的 `serverTime` 校准本机时钟 |
+| 发售详情和登记 | `/drops/:id` | 时间安排、登记须知、选款式、提交登记，下面是「我的登记」 |
+| 登录 | `/login` | 手机号和验证码，60 秒冷却 |
+| 实名认证 | `/me/real-name` | 姓名和证件号 |
+| 我的登记 | `/me` | 每场发售里自己的登记状态，以数据库为准 |
+| 发售管理 | `/admin/drops` | 按状态筛选；草稿可以编辑、发布，草稿和已发布的可以取消 |
+| 新建、编辑发售 | `/admin/drops/new`、`/admin/drops/:id/edit` | 可以只存草稿，也可以保存并发布；时间都按北京时间填 |
+| 门店管理 | `/admin/stores` | 新建、修改、按名字查、停用和启用 |
+| 开抽前检查 | `/admin/readiness`、`/admin/drops/:id/readiness` | 每 3 秒自动刷新，详见下文 |
+
+`/admin` 下的页面只对管理员开放。普通用户打开这些页面会看到 403 提示，接口也会返回 403。
+
+### 登记结果的说法
+
+提交登记时，按钮只在请求进行中禁用，防的是一次点击发出两个请求。重复登记和换款式都交给后端判断，前端不拦。登记成功之后按钮还能再点，再点得到的就是后端的回答。每种回答在页面上的说法：
+
+| 接口回答 | 页面上 |
+|---|---|
+| 200 `REGISTERED` | 登记成功。200 表示消息已经可靠送达，写进名单还要一小会儿。下面的「我的登记」先显示处理中，再自动变成已登记 |
+| 200 `ALREADY_REGISTERED` | 已经登记过，重复提交不会多占名额。款式和受理时间以名单为准 |
+| 202 `PROCESSING` | 已受理，正在写入名单，这不是失败。页面自动查 `/me`，直到出结果：前 10 秒每秒查一次，30 秒内每 2 秒一次，之后每 5 秒一次。出结果后显示「处理完成：已登记」 |
+| 202，没有 `skuId` | 核对模式（Redis 切过主或重启过）。显示「已受理，系统正在核对」，不显示款式，同样自动查 `/me` |
+| 409 `REGISTRATION_SKU_LOCKED` | 登记后不能换款式。款式按 `/me` 显示，也就是第一次提交的那个（核对模式下按库里的） |
+| 403 `REAL_NAME_REQUIRED` | 需要先实名，有「去实名」按钮，实名完成后回到这场发售 |
+| 409 `REGISTRATION_NOT_OPEN`、`REGISTRATION_CLOSED` | 还没开始或者已经截止 |
+| 其他（网络错误、5xx 等） | 不能说明成功还是失败，请到「我的登记」查看 |
+
+每种结果下面都列出接口的原始回答：HTTP 状态码，加上成功响应里的 `status` 或错误响应里的 `code`（没有 `code` 的错误只显示状态码），方便对照上文的接口说明。
+
+「我的登记」用 `/me` 返回的 `verifying` 字段区分核对模式：
+
+- 核对模式下的 `PROCESSING` 显示「处理中 · 核对中」，不显示款式。
+- 核对模式下的 `NOT_REGISTERED` 显示「名单里暂时没有 · 系统核对中」，并说明：刚提交过的话，记录可能还在路上；没提交过的话，可以直接登记。
+
+### 开抽前检查面板
+
+面板最上面先给结论：「可以开抽」或「还不能开抽」，后面列出后端给的原因。下面几张卡片依次是：
+
+- 截止和静置期：两项各自是否满足，按 Redis 时钟计算。
+- 登记名单：大字显示库里的登记数，开抽以它为准。旁边的 Redis BITCOUNT 标着「只用于监控，不参与判断」，并写明比库里多几个或少几个。
+- 主队列、死信队列：ready 和 unacked。
+- Stream：pending、未投递、死信这三个数。当前不是 REDIS_STREAM 模式时也显示，因为一样要排空。
+
+数字是 0 时显示绿色，大于 0 时显示橙色，查询失败时显示「—」和错误信息。
+
+### 外壳
+
+后端加了一个不用登录的 `GET /api/skin`，返回配置项 `fairdrop.skin`，比如 `{"skin":"trendy-toy"}`。前端按这个 id 选外壳。
+
+- 潮玩外壳的文案、主题色（浅色和深色两套 Ant Design token）和封面图形，都在 `web/src/skins/trendy-toy.ts` 里。
+- 加一个外壳只需在 `web/src/skins/` 下加一个文件，默认导出一个 `Skin`，`id` 和后端的 `fairdrop.skin` 一致。`index.ts` 会自动收进来。
+- 后端返回的 id 在前端找不到时，退回潮玩外壳，并在页脚说明。
+
+### 登录状态和隐私
+
+- token 放在 sessionStorage 里，关掉标签页就退出登录。
+- 任何接口返回 401 时，前端清掉 token，跳到 `/login?expired=1&redirect=<原页面>`。
+- 前端不往 console 打印验证码和 token：ESLint 的 `no-console` 设成报错，单元测试和走查脚本也会检查 console 输出。
+- 顶栏和「我的登记」里的手机号，用的是后端打过码的版本。
+
+### 可用性
+
+- 375px 宽的屏幕上没有横向滚动，走查脚本截每张图时都会检查。
+- 深色模式跟随系统设置。
+- 能用键盘完成全部操作：有「跳到正文」链接，焦点有明显的描边，表单项都有标签。
+
+### 脚本
+
+| 命令 | 做什么 |
+|---|---|
+| `npm run dev` | 开发服务器，5173 端口 |
+| `npm run lint` | ESLint，警告也算失败。`no-console` 和 `@typescript-eslint/no-deprecated` 都设成报错（Ant Design 6 改了名的旧属性不能用） |
+| `npm run typecheck` | `tsc -b --noEmit` |
+| `npm test` | Vitest + Testing Library，共 50 个测试。登录页、登记面板、开抽前检查面板，加上时间、服务端时钟、登记结果映射、外壳、接口客户端 |
+| `npm run build` | 类型检查后打包到 `web/dist/` |
+| `npm run e2e` | Playwright 走查，同时截图，见下文 |
+
+### 走查和截图
+
+`npm run e2e` 用真实的 Chromium 把下面两个流程走一遍，每一步截 1280px 和 375px 两种宽度的图，存到 `docs/screenshots/`：
+
+- 用户端：登录（用键盘操作）→ 没实名就登记，被拒绝 → 实名 → 登记成功 → 马上再点一次，得到处理中，页面自动变成已登记 → 换款式，得到 409。
+- 管理端：新建门店 → 新建发售并发布 → 截止前看一次开抽前检查 → 等截止和静置期过去，再看一次。
+
+准备工作：
+
+- 起好 compose 和后端（dev profile）。
+- 第一次跑之前执行 `npx playwright install chromium`。
+- Vite 没起的话，Playwright 会自己起一个。已经起了的话，设 `FAIRDROP_WEB=http://127.0.0.1:5173`。
+
+走查会往开发库里写数据：几个 170 开头的演示用户、一家示例门店、一场几分钟后截止的示例发售。要等这场发售截止、静置期过去，所以跑一次要几分钟。
+
+脚本里有两处专门为截图做的安排，接口本身没有改：
+
+- **处理中**：平时只持续零点几秒，截不到。脚本另开一个 MySQL 会话，用 `LOCK TABLES fd_registration READ` 拿住读锁几秒。这期间消费端写不进库，登记接口照常返回 202，锁放开后就落库。设 `FAIRDROP_E2E_SLOW_CONSUMER=0` 可以关掉。
+- **核对模式**：脚本最后执行 `docker restart fairdrop-redis-master-1`。Redis 的 `run_id` 一变，后端就进入核对模式，脚本截下核对中的登记结果和「我的登记」。设 `FAIRDROP_E2E_VERIFY=0` 可以关掉。
+
+管理员号码 60 秒内只能获取一次验证码。连着跑两次时，脚本按 `Retry-After` 等冷却结束。
+
+截图的文件名是 `<序号>-<页面>-<宽度>[-dark].png`：
+
+| 序号 | 截的是 |
+|---|---|
+| 01 | 发售列表（另有深色） |
+| 02 | 发售详情，未登录 |
+| 03、04 | 登录页；获取验证码后，显示 dev 验证码和冷却倒计时 |
+| 05 | 没实名就登记：403 和「去实名」 |
+| 06 | 实名认证 |
+| 07、08 | 立刻再点得到 202 处理中；自动变成「处理完成：已登记」（08 另有深色） |
+| 09 | 换款式：409，显示第一次提交的款式 |
+| 10 | 我的登记 |
+| 11、12 | 门店管理；新建门店 |
+| 13、14 | 新建发售；发布后的发售管理 |
+| 15 | 新发售登记成功：200 |
+| 16、17 | 开抽前检查，截止前和截止后（都另有深色） |
+| 18、19 | 核对模式下的登记结果和「我的登记」 |
 
 ## 设计要点
 
@@ -550,6 +703,8 @@ java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev --fair
 | `REGISTERED` | 库里有这条登记 |
 | `PROCESSING` | 库里没有，但 Redis 去重位在：在路上，或者上次没确认上。带首次受理的款式和时间；核对模式下不带 |
 | `NOT_REGISTERED` | 都没有。核对模式下提示「系统正在核对，刚提交过的请稍后再查」：去重位可能是切主丢的 |
+
+响应里的 `verifying`：核对模式下的 `PROCESSING` 和 `NOT_REGISTERED` 是 `true`，其余都是 `false`（`REGISTERED` 以库为准，核对模式下也是 `false`）。前端靠它区分「核对中」和平常的处理中、未登记，不用从提示文字里猜。
 
 用户再点一次登记（款式要和第一次一样）就会走「去重位已经在 → 查库 → 没行 → 冷却已过 → 重发」，拿到确认就是 200。冷却期内再点还是 202，不会多发消息。截止之前都可以这样补，截止之后不能再补。
 
