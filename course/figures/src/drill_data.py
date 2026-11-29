@@ -35,6 +35,9 @@ QPS_P99 = {
 def one(mode, i):
     s = json.loads((RESULTS / f"{mode}-drill-run{i}" / "summary.json").read_text(encoding="utf-8"))
     f, r, m = s["failover"], s["reconcile"], s["main"]
+    # 组件里写的来源是 summary.json 和 failover.json：两份的 failover 一段要一致（summary 多一项复制延迟统计）
+    fo = json.loads((RESULTS / f"{mode}-drill-run{i}" / "failover.json").read_text(encoding="utf-8"))
+    assert {k: v for k, v in f.items() if k != "replicationLagBeforeFailoverMs"} == fo, (mode, i)
     assert s["users"] == 100000 and s["concurrency"] == 200, (mode, i)
     steps = f["steps"]
     d = {

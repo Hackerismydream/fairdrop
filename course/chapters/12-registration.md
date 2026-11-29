@@ -781,7 +781,7 @@ Redis 切主以后，有些人的去重位和首次受理记录跟着丢了。�
 
 下面的组件回放这三次演练，左右两边是同一次演练的两种模式，从主轮开始，经过切主的七步，一直到对账，页签切换第几次。组件顶上写了数据来源：`bench/results` 下六次演练的 `summary.json`，组件里的数由 `course/figures/src/drill_data.py` 生成，生成时和上面这张表逐个核对过。
 
-:::widget widgets/12-failover-drill.html height=900
+:::widget widgets/12-failover-drill.html height=1080
 
 [第 2 次演练走到对账](#widget:12-failover-drill?run=2&step=end)，对照组那边旧主 Stream 里没投递的是 113 条，收到 200 却不在名单里的也是 113 人；`BROKER_CONFIRM` 那边新主上同样少了 1281 个去重位，丢的人是 0。
 

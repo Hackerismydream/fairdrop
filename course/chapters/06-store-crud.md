@@ -578,7 +578,7 @@ curl -s localhost:8080/api/admin/stores/1
 
 返回的 JSON 和上面那行一样。刚才那条 POST 在应用里走过的路，可以在下面的组件里一步步看。组件默认是这条正常新建的路，注意 id 是在哪一步出现的；另外三条路（校验失败、同名、找不到）要等 2.8 写完 `GlobalExceptionHandler` 以后，才会和组件里的一样，写到那里再回来看。
 
-:::widget widgets/06-request-path.html height=760
+:::widget widgets/06-request-path.html height=880
 
 [组件里看正常新建这条路走完](#widget:06-request-path?path=ok&step=end)：Controller 和 Service 都没有碰 SQL，id 是 MySQL 生成、MyBatis-Plus 填回 `store` 的。
 
