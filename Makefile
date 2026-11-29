@@ -5,7 +5,7 @@
 #   MVN       Maven 命令，默认 mvn
 #   MVN_ARGS  加在每条 Maven 命令后面的参数，比如 -s <settings 文件>、-o
 #   NPM       npm 命令，默认 npm
-#   MODE      make bench 的确认模式：BROKER_CONFIRM（默认）或 REDIS_STREAM
+#   MODE      make bench 的确认模式：BROKER_CONFIRM（默认）、REDIS_STREAM 或 SYNC_DB
 #   LEVELS    make bench 正式轮的并发档位，默认 "200 500"
 #   BENCH_TAG make bench 的结果目录名前缀，默认 local-<模式>（比如 local-broker-confirm）。
 #             不和仓库里已有的结果目录（broker-confirm-c200 这些，README 的数字出自它们）重名，
@@ -66,5 +66,5 @@ web-build: web/node_modules ## 前端类型检查后打包到 web/dist/：npm ru
 web-test: web/node_modules ## 前端 lint、类型检查和 Vitest：npm run lint、typecheck、test
 	cd web && $(NPM) run lint && $(NPM) run typecheck && $(NPM) test
 
-bench: package ## 一种确认模式的整套登记压测（MODE=BROKER_CONFIRM|REDIS_STREAM）：bench/run-load-suite.sh。结果写到 bench/results/local-<模式>-*（BENCH_TAG 可改），不覆盖已有结果。会重建 fairdrop_bench 库、清空 Redis db 2，只在本机开发环境跑
+bench: package ## 一种确认模式的整套登记压测（MODE=BROKER_CONFIRM|REDIS_STREAM|SYNC_DB）：bench/run-load-suite.sh。结果写到 bench/results/local-<模式>-*（BENCH_TAG 可改），不覆盖已有结果。会重建 fairdrop_bench 库、清空 Redis db 2，只在本机开发环境跑
 	bench/run-load-suite.sh $(MODE) "$(LEVELS)" $(BENCH_TAG)

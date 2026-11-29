@@ -4,11 +4,11 @@
 #   2. 冒烟：1000 人、并发 50，要求全部 200、库里正好 1000 行；
 #   3. 预热：2 万人、并发 200（JIT 预热，不计入结果）；
 #   4. 正式：10 万人各登记一次，默认并发 200 和 500 各一轮，每轮一场新发售。
-#   bench/run-load-suite.sh BROKER_CONFIRM|REDIS_STREAM [并发列表，默认 "200 500"] [结果目录名前缀，默认按模式]
+#   bench/run-load-suite.sh BROKER_CONFIRM|REDIS_STREAM|SYNC_DB [并发列表，默认 "200 500"] [结果目录名前缀，默认按模式]
 # 结果目录：<前缀>-smoke、<前缀>-warmup、<前缀>-c<并发>。已经存在的会被覆盖，换并发档位时记得换前缀。
 source "$(dirname "$0")/lib.sh"
 
-mode="${1:?BROKER_CONFIRM 或 REDIS_STREAM}"
+mode="${1:?BROKER_CONFIRM、REDIS_STREAM 或 SYNC_DB}"
 levels="${2:-200 500}"
 tag="${3:-$(echo "$mode" | tr 'A-Z_' 'a-z-')}"
 

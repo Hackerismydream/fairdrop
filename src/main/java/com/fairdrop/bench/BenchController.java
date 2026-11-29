@@ -6,8 +6,11 @@ import com.fairdrop.drop.DropMapper;
 import com.fairdrop.drop.DropSku;
 import com.fairdrop.drop.DropSkuMapper;
 import com.fairdrop.drop.DropStatus;
+import com.fairdrop.registration.AckMode;
 import com.fairdrop.registration.RegistrationGate;
+import com.fairdrop.registration.RegistrationProperties;
 import com.fairdrop.skin.SkinRegistry;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -29,6 +32,8 @@ import org.springframework.web.bind.annotation.RestController;
  * </ul>
  * 截止时间留一点余量（默认 1 秒）再生效：先把数据库和 Redis 窗口都改好，到点由 register.lua 按 Redis 时钟拒收。
  * 如果直接取「现在」，改窗口之前的那几毫秒里还会有登记被受理，受理时间却晚于截止时间。
+ *
+ * <p>SYNC_DB 的登记接口按应用的 Clock 判阶段，这两个接口里的「现在」也跟着换成应用的 Clock。
  */
 @RestController
 @Profile("bench")
@@ -42,9 +47,11 @@ public class BenchController {
     private final RegistrationGate gate;
     private final SkinRegistry skins;
     private final TransactionTemplate tx;
+    private final AckMode ackMode;
+    private final Clock clock;
 
     public BenchController(DropMapper dropMapper, DropSkuMapper skuMapper, RegistrationGate gate, SkinRegistry skins,
-                           TransactionTemplate tx, Environment env) {
+                           TransactionTemplate tx, Environment env, RegistrationProperties properties, Clock clock) {
         if (!env.matchesProfiles("dev")) {
             // bench 会签出大量 token、提供改截止时间的接口，只允许和本机开发环境一起用
             throw new IllegalStateException("bench profile 只能和 dev 一起用：--spring.profiles.active=dev,bench");
@@ -54,6 +61,13 @@ public class BenchController {
         this.gate = gate;
         this.skins = skins;
         this.tx = tx;
+        this.ackMode = properties.ackMode();
+        this.clock = clock;
+    }
+
+    /** 登记接口判阶段用的那个钟的当前时间（epoch 毫秒）：SYNC_DB 是应用的 Clock，另外两种是 Redis 的 TIME。 */
+    private long registrationClockMillis() {
+        return ackMode == AckMode.SYNC_DB ? clock.millis() : gate.redisTimeMillis();
     }
 
     public record BenchDrop(long dropId, List<Long> skuIds, LocalDateTime opensAt, LocalDateTime closesAt) {
@@ -64,8 +78,8 @@ public class BenchController {
 
     @PostMapping
     public BenchDrop create(@RequestParam(defaultValue = "压测发售") String title) {
-        // 开放时间按 Redis 时钟往前推 1 分钟：register.lua 用 Redis 的 TIME 判窗口
-        LocalDateTime now = gate.toBusinessTime(gate.redisTimeMillis());
+        // 开放时间按 Redis 时钟往前推 1 分钟：register.lua 用 Redis 的 TIME 判窗口（SYNC_DB 按应用的 Clock）
+        LocalDateTime now = gate.toBusinessTime(registrationClockMillis());
         Drop drop = new Drop();
         drop.setTitle(title.length() > 100 ? title.substring(0, 100) : title);
         drop.setSkin(skins.activeSkin());
@@ -95,7 +109,7 @@ public class BenchController {
         if (drop == null) {
             throw BizException.notFound("DROP_NOT_FOUND", "发售不存在");
         }
-        long closesAtMs = gate.redisTimeMillis() + delayMs;
+        long closesAtMs = registrationClockMillis() + delayMs;
         LocalDateTime closesAt = gate.toBusinessTime(closesAtMs);
         if (!closesAt.isBefore(drop.getClosesAt())) {
             throw BizException.conflict("BENCH_ALREADY_CLOSING", "这场发售的截止时间已经比这次要改的早");

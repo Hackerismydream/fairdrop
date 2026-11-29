@@ -4,7 +4,7 @@
 //   1. 用管理员 token 调 POST /api/admin/bench/drops 建一场新发售（只在 bench profile 下有这个接口）；
 //   2. 主轮：N 个用户各登记一次，C 个线程闭环并发（一个请求回来才发下一个），不重试。QPS、延迟只按主轮算；
 //   3. 补登轮（可选）：主轮里没拿到 200 的人，等过重发冷却后再提交，最多 R 轮，模拟用户看到「处理中」后再点一次；
-//   4. 调 POST /api/admin/bench/drops/{id}/close 截止（Redis 现在 + 1 秒），然后每 250ms 查一次开抽前检查，直到 ready；
+//   4. 调 POST /api/admin/bench/drops/{id}/close 截止（Redis 现在 + 1 秒；SYNC_DB 是应用时钟），然后每 250ms 查一次开抽前检查，直到 ready；
 //   5. 用 docker exec 直接查 MySQL，把「收到 200 的用户」和库里的名单对账；
 //   6. 切主演练（--failover-at-s）：主轮开始后第 X 秒隔离并 kill 掉 Redis 主节点，把从节点提升为主，代理切过去。
 //   7. 丢位后换款式（--sku-switch，只和 --failover-at-s 一起用）：代理切到新主之后马上，把「旧主上有去重位、新主上没有」

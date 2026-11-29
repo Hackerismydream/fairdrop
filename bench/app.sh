@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 起停压测用的应用（宿主机上的 JVM，profile dev,bench）。
-#   bench/app.sh start BROKER_CONFIRM|REDIS_STREAM [压测用户数，默认 100000]
+#   bench/app.sh start BROKER_CONFIRM|REDIS_STREAM|SYNC_DB [压测用户数，默认 100000]
 #   bench/app.sh stop
 # 启动后等压测初始化写完 token 文件才返回。JVM 参数和应用配置都用默认值，只固定了堆大小。
 source "$(dirname "$0")/lib.sh"
@@ -23,7 +23,7 @@ stop_app() {
 
 case "${1:-}" in
   start)
-    mode="${2:?要指定 BROKER_CONFIRM 或 REDIS_STREAM}"
+    mode="${2:?要指定 BROKER_CONFIRM、REDIS_STREAM 或 SYNC_DB}"
     users="${3:-100000}"
     stop_app
     [[ -f "$JAR" ]] || (cd "$REPO_DIR" && mvn -q -DskipTests package)
@@ -55,6 +55,6 @@ case "${1:-}" in
     stop_app
     ;;
   *)
-    echo "用法：$0 start BROKER_CONFIRM|REDIS_STREAM [用户数] | stop" >&2; exit 2
+    echo "用法：$0 start BROKER_CONFIRM|REDIS_STREAM|SYNC_DB [用户数] | stop" >&2; exit 2
     ;;
 esac

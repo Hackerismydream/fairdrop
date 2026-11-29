@@ -146,7 +146,9 @@ def sku_switch_table(names):
 
 
 def main():
-    loads = ["broker-confirm-c200", "broker-confirm-c500", "redis-stream-c200", "redis-stream-c500"]
+    # 后两个是同步写库 SYNC_DB（bench/run-load-suite.sh SYNC_DB 的默认目录名），还没跑过时目录不在，表里没有这两行
+    loads = ["broker-confirm-c200", "broker-confirm-c500", "redis-stream-c200", "redis-stream-c500",
+             "sync-db-c200", "sync-db-c500"]
     extra = sorted(p.name for p in RESULTS.iterdir() if p.is_dir() and p.name.endswith(("-c50",)))
     print("### 登记压测（主轮）\n")
     load_table(loads + extra)
