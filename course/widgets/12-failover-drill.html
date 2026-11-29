@@ -1,0 +1,332 @@
+<!doctype html>
+<!--
+  组件：切主演练回放（第 12 章「登记洪峰与截止对账」）
+
+  目的：选第几次演练，一步步回放切主的过程，BROKER_CONFIRM 和对照组 REDIS_STREAM 并排看：复制延迟多少、
+  什么时候隔离、新主上少了多少去重位、旧主的 Stream 里还有多少条没投递，最后有几个人收到 200 却不在名单里。
+  数据来源：bench/results 下 broker-confirm-drill-run1..3、redis-stream-drill-run1..3 的 summary.json，
+  其中的 failover 一段和同目录的 failover.json 是同一份。下面 DATA 由 course/figures/src/drill_data.py 生成，
+  生成时和第 12 章 4.2、4.5 节表格里的数逐个核对过，不要手改。
+  条件：一台 Apple M1 Pro 笔记本，中间件在 Colima 虚拟机里（4 vCPU、6GiB），10 万个不同用户、并发 200，
+  复制链路经过 Toxiproxy 加 1000ms 延迟，主轮第 20 秒切主。
+
+  控件：第几次演练的页签；播放 / 暂停、上一步、单步、重置、速度，左右方向键也能前后走（player.js 外包一层 PicoNav）；
+  点过程表里已经走过的一行回到那一步。
+  先猜：每换一次演练，开始之前可以先猜对照组丢的人数和哪个数一样多，猜完自动播放揭晓。
+  正文里的链接可以把组件设成某个状态（PicoNav.onGo）：run=1|2|3，step=数字|end。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>切主演练回放</title>
+<link rel="stylesheet" href="_shared/theme.css">
+<style>
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-bottom: 6px; }
+  .head .name { font-weight: 600; }
+  .head .sub { color: var(--muted); font-size: 12px; }
+  .src { font-size: 12px; color: var(--muted); padding: 6px 10px; border-radius: var(--radius-node); background: var(--surface); overflow-wrap: anywhere; }
+  .src code { font-size: 11px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .tabs button { font: inherit; font-size: 13px; padding: 4px 12px; border-radius: var(--radius-node); border: 1px solid var(--border); background: var(--bg); color: var(--muted); cursor: pointer; }
+  .tabs button.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .caption { min-height: 2.8em; }
+
+  .guess { margin: 8px 0 2px; padding: 6px 10px; border-radius: var(--radius-node); border: 1px dashed var(--accent); font-size: 13px; }
+  .guess button { font: inherit; font-size: 12px; padding: 1px 10px; margin: 2px 0 2px 4px; border-radius: var(--radius-node); border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; }
+  .guess button:hover { border-color: var(--accent); }
+  .guess.right { border-style: solid; border-color: var(--ok); background: var(--ok-soft); }
+  .guess.wrong { border-style: solid; border-color: var(--warn); background: var(--warn-soft); }
+
+  .tt { margin-top: 10px; font-size: 12px; color: var(--muted); }
+  table.grid { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 12px; table-layout: fixed; }
+  table.grid th, table.grid td { border-top: 1px solid var(--border); padding: 4px 6px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  table.grid th { color: var(--muted); font-weight: 400; }
+  table.grid th:first-child, table.grid td:first-child { width: 46%; }
+  table.grid td.v { font-family: var(--font-mono); font-size: 11.5px; color: var(--text); }
+  table.grid tr.pending td { color: var(--muted); }
+  table.grid tr.pending td.v { opacity: 0.5; }
+  table.grid tr.cur td { background: var(--accent-soft); }
+  table.grid tr.pn-jump:not(.cur):hover td { background: var(--surface); }
+  td.v.bad { color: var(--bad); font-weight: 600; }
+  td.v.ok { color: var(--ok); font-weight: 600; }
+  .no { font-family: var(--font-mono); color: var(--muted); margin-right: 4px; }
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="head">
+    <div class="name">切主演练回放</div>
+    <div class="sub">BROKER_CONFIRM 和对照组并排，各 3 次</div>
+  </div>
+  <div class="src">数据来源：<code>bench/results</code> 下 <code>broker-confirm-drill-run1..3</code>、<code>redis-stream-drill-run1..3</code> 的 <code>summary.json</code> 和 <code>failover.json</code>。条件：一台 Apple M1 Pro 笔记本，10 万人、并发 200，复制链路加 1000ms 延迟，主轮第 20 秒切主。</div>
+  <div class="tabs" id="tabs" role="tablist">
+    <button type="button" data-run="1" class="on">第 1 次</button>
+    <button type="button" data-run="2">第 2 次</button>
+    <button type="button" data-run="3">第 3 次</button>
+  </div>
+  <div class="controls" id="controls"></div>
+  <div class="caption" id="caption" aria-live="polite"></div>
+  <div class="guess" id="guess" hidden></div>
+  <div class="tt">过程（时间从主轮开始算）</div>
+  <table class="grid" id="steps"></table>
+  <div class="tt">数字</div>
+  <table class="grid" id="nums"></table>
+</div>
+<script src="_shared/player.js"></script>
+<!-- piconav:start（这一段由 course/widgets/_shared/piconav.html 统一替换（inline_nav.py），不要在单个组件里手改） -->
+<script>
+/*
+  PicoNav：在 _shared/player.js 外面包一层，课程的组件共用（每个组件各内联一份，
+  因为课程媒体只复制正文里引用到的文件）。
+  多出来的：上一步按钮、「第 n / N 步」计数、键盘（← → 单步，空格播放 / 暂停）、goto(n) 跳到任意一步、
+  bindJumps() 让一组元素可以点击或回车跳转，以及三个样式：.pn-enter（新出现的内容淡入）、
+  .pn-flash（数值变化时闪一下）、.pn-grow（条形从 0 长出来）。动画只在系统没有开启「减少动画」时生效。
+  可选参数：opts.keyActive() 返回 false 时键盘不起作用（比如播放器所在的页签没显示）；
+  opts.label(i, total) 自定义计数文字。
+  PicoNav.onGo(fn)：正文里的链接可以让组件跳到某个状态（site.js 调 window.PicoWidget.go(参数)），
+  组件用 onGo 注册怎么处理，参数是 URLSearchParams。打开组件页时地址栏的 ?xx=yy 也走同一个入口。
+*/
+(function () {
+  "use strict";
+  const css =
+    ".pn-count { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }" +
+    ".pn-jump { cursor: pointer; }" +
+    ".pn-jump:hover { border-color: var(--accent); }" +
+    ".pn-jump:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }" +
+    "@media (prefers-reduced-motion: no-preference) {" +
+    "  @keyframes pn-enter { from { opacity: 0; transform: translateY(-4px); } }" +
+    "  @keyframes pn-flash { from { box-shadow: inset 0 0 0 999px var(--accent-soft); } }" +
+    "  @keyframes pn-grow { from { width: 0; } }" +
+    "  .pn-enter { animation: pn-enter 0.32s ease-out; }" +
+    "  .pn-flash { animation: pn-flash 0.9s ease-out; }" +
+    "  .pn-grow { animation: pn-grow 0.5s ease-out; }" +
+    "}";
+  const style = document.createElement("style");
+  style.textContent = css;
+  document.head.appendChild(style);
+
+  function create(opts) {
+    let total = opts.total;
+    let ready = false;
+    let jumping = false;
+    const back = document.createElement("button");
+    back.type = "button";
+    back.textContent = "上一步";
+    const counter = document.createElement("span");
+    counter.className = "pn-count";
+    counter.setAttribute("aria-live", "off");
+    const label = opts.label || function (i, n) { return i === 0 ? "共 " + n + " 步" : "第 " + i + " / " + n + " 步"; };
+
+    function sync(i) {
+      if (!ready) return;
+      counter.textContent = label(i, total);
+      back.disabled = i <= 0;
+    }
+    const player = HBPlayer.create(Object.assign({}, opts, {
+      render: function (i) {
+        // goto 时中间各步只算不画动画：最后一步才是用户看到的
+        opts.render(i, { jumping: jumping });
+        sync(i);
+      },
+    }));
+    const buttons = opts.mount.querySelectorAll("button");
+    const playBtn = buttons[0];
+    opts.mount.insertBefore(back, buttons[1] || null);
+    opts.mount.appendChild(counter);
+    ready = true;
+
+    function goto(n) {
+      n = Math.max(0, Math.min(total, n));
+      jumping = true;
+      player.reset();
+      for (let k = 0; k < n; k++) {
+        if (k === n - 1) jumping = false;
+        player.step();
+      }
+      jumping = false;
+      if (n === 0) player.redraw();
+    }
+    back.addEventListener("click", function () { goto(player.current() - 1); });
+    document.addEventListener("keydown", function (e) {
+      const t = e.target;
+      if (t && t.closest && t.closest("input, select, textarea")) return;
+      if (opts.keyActive && !opts.keyActive()) return;
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        if (player.current() < total) player.step();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goto(player.current() - 1);
+      } else if (e.key === " " && !(t && t.closest && t.closest("button, [role=button], a"))) {
+        e.preventDefault();
+        if (playBtn && !playBtn.disabled) playBtn.click();
+      }
+    });
+    sync(player.current());
+    return {
+      step: player.step,
+      reset: player.reset,
+      redraw: player.redraw,
+      current: player.current,
+      goto: goto,
+      setTotal: function (n) { total = n; player.setTotal(n); },
+    };
+  }
+
+  // 一组可点击跳转的元素：点击、回车、空格都触发 fn(元素)。元素上要有 selector 能选中的属性。
+  function bindJumps(container, selector, fn) {
+    const hit = function (e) {
+      const el = e.target.closest(selector);
+      if (el && container.contains(el)) { fn(el); return true; }
+      return false;
+    };
+    container.addEventListener("click", hit);
+    container.addEventListener("keydown", function (e) {
+      if ((e.key === "Enter" || e.key === " ") && hit(e)) e.preventDefault();
+    });
+  }
+
+  let goHandler = null;
+  function onGo(fn) {
+    goHandler = fn;
+    const q = new URLSearchParams(location.search);
+    if ([...q.keys()].length) fn(q);
+  }
+  window.PicoWidget = {
+    go: function (spec) {
+      if (!goHandler) return false;
+      goHandler(new URLSearchParams(spec));
+      return true;
+    },
+  };
+  window.PicoNav = { create: create, bindJumps: bindJumps, onGo: onGo };
+})();
+</script>
+<!-- piconav:end -->
+<script>
+/* drill-data:start */
+const DATA = {"steps":["禁用 redis-app（应用连不上主节点）","禁用 redis-replication（复制链路断开）","直连旧主拍快照","docker kill fairdrop-redis-master-1","从节点 REPLICAOF NO ONE","新主拍快照","redis-app 改指向 redis-replica:6379 并启用"],"runs":{"1":{"bc":{"qps":1654.0,"p99":410.1,"http200":100000,"http202":0,"errors":0,"lagP50":1034,"isolatedAt":20024,"oldBits":31668,"newBits":30120,"lostBits":1548,"streamUndelivered":0,"streamPending":0,"steps":[[20002.8,20.6],[20024.5,3.5],[20028.7,11.5],[20040.9,209.3],[20250.7,2.5],[20253.4,4.1],[20257.8,1.3]],"switchMs":256.3,"told":100000,"dbRows":100000,"lost":0,"lostAt":null,"readyMs":15245},"rs":{"qps":1893.0,"p99":367.8,"http200":100000,"http202":0,"errors":0,"lagP50":1033,"isolatedAt":20028,"oldBits":36591,"newBits":34972,"lostBits":1619,"streamUndelivered":20,"streamPending":128,"steps":[[20004.1,22.9],[20028.3,6.2],[20034.9,10.9],[20046.3,244.4],[20291.1,2.0],[20293.4,3.7],[20297.2,1.5]],"switchMs":294.6,"told":100000,"dbRows":99980,"lost":20,"lostAt":{"max":-13,"min":-32},"readyMs":15139}},"2":{"bc":{"qps":1616.0,"p99":423.2,"http200":100000,"http202":0,"errors":0,"lagP50":1028,"isolatedAt":20059,"oldBits":30747,"newBits":29466,"lostBits":1281,"streamUndelivered":0,"streamPending":0,"steps":[[20003.6,52.8],[20059.6,8.1],[20068.4,22.7],[20091.6,225.9],[20318.0,3.6],[20322.0,6.0],[20328.3,1.7]],"switchMs":326.4,"told":100000,"dbRows":100000,"lost":0,"lostAt":null,"readyMs":15176},"rs":{"qps":1919.0,"p99":376.2,"http200":100000,"http202":0,"errors":0,"lagP50":1036,"isolatedAt":20027,"oldBits":36632,"newBits":34631,"lostBits":2001,"streamUndelivered":113,"streamPending":218,"steps":[[20009.8,16.7],[20027.5,3.2],[20031.7,9.9],[20042.0,194.0],[20236.6,2.0],[20239.1,3.8],[20243.4,1.5]],"switchMs":235.1,"told":100000,"dbRows":99887,"lost":113,"lostAt":{"max":-10,"min":-60},"readyMs":15035}},"3":{"bc":{"qps":1569.0,"p99":449.0,"http200":100000,"http202":0,"errors":0,"lagP50":1013,"isolatedAt":20049,"oldBits":30202,"newBits":28545,"lostBits":1657,"streamUndelivered":0,"streamPending":0,"steps":[[20006.0,39.7],[20050.0,7.9],[20058.8,18.2],[20077.3,210.5],[20288.3,4.5],[20293.1,4.2],[20297.6,1.6]],"switchMs":293.2,"told":100000,"dbRows":100000,"lost":0,"lostAt":null,"readyMs":15253},"rs":{"qps":1863.0,"p99":398.4,"http200":100000,"http202":0,"errors":0,"lagP50":1010,"isolatedAt":20016,"oldBits":36830,"newBits":34897,"lostBits":1933,"streamUndelivered":23,"streamPending":384,"steps":[[20002.9,12.6],[20016.4,3.1],[20019.9,16.0],[20036.4,217.0],[20253.8,2.2],[20256.3,4.2],[20260.8,1.5]],"switchMs":259.4,"told":100000,"dbRows":99977,"lost":23,"lostAt":{"max":-8,"min":-19},"readyMs":15163}}}};
+/* drill-data:end */
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const NUM = "①②③④⑤⑥⑦⑧⑨";
+  const ms = (x) => (Math.round(x * 10) / 10).toFixed(1) + "ms";
+
+  // 回放的 9 步：第 1 步主轮开始，第 2–8 步是 failover.json 里切主的 7 步，第 9 步对账
+  const ROWS = ["复制链路加 1000ms 延迟，主轮开始"].concat(DATA.steps, ["主轮跑完，截止，开抽前检查 ready 以后和 MySQL 逐个对账"]);
+  function stepCell(v, k) {
+    if (k === 0) return "1000ms 延迟";
+    if (k === ROWS.length - 1) return "截止后 " + v.readyMs + "ms ready";
+    const s = v.steps[k - 1];
+    return ms(s[0]) + " 起，用 " + ms(s[1]);
+  }
+  // [第几步出现, 名字, 取值, 着色]
+  const NUMS = [
+    [1, "复制延迟实测 P50", (v) => v.lagP50 + "ms"],
+    [3, "隔离时刻（主轮第几毫秒）", (v) => v.isolatedAt + "ms"],
+    [3, "隔离时旧主上的去重位", (v) => v.oldBits],
+    [3, "旧主 Stream 未投递 / 待确认", (v) => v.streamUndelivered + " / " + v.streamPending],
+    [7, "新主上的去重位", (v) => v.newBits],
+    [7, "新主上少的去重位", (v) => v.lostBits],
+    [8, "从禁用 redis-app 到改指向新主", (v) => ms(v.switchMs)],
+    [9, "收到 200 的人", (v) => v.told],
+    [9, "库里行数", (v) => v.dbRows],
+    [9, "收到 200 却不在名单里", (v) => v.lost, (v) => (v.lost > 0 ? "bad" : "ok")],
+    [9, "这些人拿到 200 的时刻", (v) => (v.lostAt ? "隔离前 " + -v.lostAt.max + "–" + -v.lostAt.min + "ms" : "没有这样的人")],
+    [9, "主轮 QPS / P99", (v) => Math.round(v.qps) + " / " + v.p99.toFixed(1) + "ms"],
+  ];
+  const CHOICES = ["一个都没有", "新主上少的去重位", "旧主 Stream 里还没投递的条数"];
+  const ANSWER = 2;
+
+  let run = 1, R = DATA.runs[run];
+  let guess = null;
+
+  function caption(i) {
+    const bc = R.bc, rs = R.rs;
+    switch (i) {
+      case 0: return "按播放或单步。两种模式条件一样，主轮第 20 秒切主。";
+      case 1: return "复制链路上加了 1000ms 延迟，从节点落后主节点 1 秒左右：复制延迟实测 P50，BROKER_CONFIRM " + bc.lagP50 + "ms，对照组 " + rs.lagP50 + "ms。";
+      case 2: return "先禁用 redis-app，应用连不上旧主。";
+      case 3: return "再禁用 redis-replication，复制链路断开，这一刻记作隔离。对照组旧主的 Stream 里还有 " + rs.streamUndelivered + " 条没投递给消费者。";
+      case 4: return "直连旧主记下它的去重位和 Stream，用来和新主比。";
+      case 5: return "kill 旧主。先断复制再 kill，旧主死的时候手里还有没复制出去的写入。";
+      case 6: return "从节点执行 REPLICAOF NO ONE，升为新主。";
+      case 7: return "新主上少了一批去重位：BROKER_CONFIRM 少 " + bc.lostBits + " 个，对照组少 " + rs.lostBits + " 个。";
+      case 8: return "redis-app 改指向新主，应用接着登记。从禁用 redis-app 到这里，BROKER_CONFIRM 用了 " + ms(bc.switchMs) + "，对照组 " + ms(rs.switchMs) + "。";
+      default: return "对账：BROKER_CONFIRM 收到 200 的 " + bc.told + " 人都在名单里；对照组有 " + rs.lost + " 人收到 200 却不在名单里，正好是旧主 Stream 里没投递的 " + rs.streamUndelivered + " 条，比新主上少的 " + rs.lostBits + " 个去重位少得多。";
+    }
+  }
+
+  function render(i) {
+    const total = ROWS.length;
+    $("steps").innerHTML = '<tr><th>步骤</th><th>BROKER_<wbr>CONFIRM</th><th>对照组</th></tr>' + ROWS.map((name, k) => {
+      const reached = k < i;
+      let cls = reached ? "pn-jump" : "pending";
+      if (k === i - 1) cls += " cur";
+      const attrs = reached ? ' role="button" tabindex="0" data-s="' + (k + 1) + '" title="回到这一步"' : "";
+      const cell = (v) => '<td class="v' + (k === i - 1 ? " pn-enter" : "") + '">' + (reached ? esc(stepCell(v, k)) : "…") + "</td>";
+      return '<tr class="' + cls + '"' + attrs + '><td><span class="no">' + NUM[k] + "</span>" + esc(name) + "</td>" + cell(R.bc) + cell(R.rs) + "</tr>";
+    }).join("");
+    $("nums").innerHTML = '<tr><th>项</th><th>BROKER_<wbr>CONFIRM</th><th>对照组</th></tr>' + NUMS.map((row) => {
+      const shown = i >= row[0];
+      const cell = (v) => {
+        const tone = shown && row[3] ? " " + row[3](v) : "";
+        return '<td class="v' + tone + (shown && i === row[0] ? " pn-flash" : "") + '">' + (shown ? esc(row[2](v)) : "…") + "</td>";
+      };
+      return '<tr class="' + (shown ? "" : "pending") + '"><td>' + esc(row[1]) + "</td>" + cell(R.bc) + cell(R.rs) + "</tr>";
+    }).join("");
+    $("caption").textContent = caption(i);
+
+    const done = i >= total;
+    const gl = $("guess");
+    gl.className = "guess";
+    const guessing = i === 0 && guess === null;
+    if (guessing) {
+      gl.innerHTML = "先猜：对照组这一次收到 200 却不在名单里的人数，和哪个数一样多？" +
+        CHOICES.map((c, k) => '<button type="button" data-guess="' + k + '">' + esc(c) + "</button>").join("");
+    } else if (guess !== null) {
+      if (!done) gl.textContent = "你猜和「" + CHOICES[guess] + "」一样多。接着往下看。";
+      else {
+        gl.className = "guess pn-enter " + (guess === ANSWER ? "right" : "wrong");
+        const fact = "对照组丢了 " + R.rs.lost + " 人，旧主 Stream 里没投递的是 " + R.rs.streamUndelivered + " 条，新主上少的去重位是 " + R.rs.lostBits + " 个。";
+        gl.textContent = (guess === ANSWER ? "猜对了：" : "没猜对：") + fact;
+      }
+    }
+    gl.hidden = !(guessing || guess !== null);
+  }
+
+  const player = PicoNav.create({ mount: $("controls"), total: ROWS.length, render: render, interval: 1300 });
+  const playBtn = $("controls").querySelector("button");
+  function takeGuess(g) {
+    guess = g;
+    player.redraw();
+    if (playBtn) playBtn.click();
+  }
+  PicoNav.bindJumps($("steps"), "[data-s]", function (el) { player.goto(Number(el.dataset.s)); });
+  PicoNav.bindJumps($("guess"), "[data-guess]", function (el) { takeGuess(Number(el.dataset.guess)); });
+
+  function showRun(n) {
+    run = n;
+    R = DATA.runs[run];
+    guess = null;
+    document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", Number(b.dataset.run) === run));
+    player.setTotal(ROWS.length);
+  }
+  $("tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-run]");
+    if (b) showRun(Number(b.dataset.run));
+  });
+
+  // 正文里的链接：#widget:12-failover-drill?run=2&step=end
+  PicoNav.onGo(function (q) {
+    const n = Number(q.get("run"));
+    showRun(DATA.runs[n] ? n : run);
+    if (q.has("step")) player.goto(q.get("step") === "end" ? ROWS.length : Number(q.get("step")));
+  });
+})();
+</script>
+</body>
+</html>

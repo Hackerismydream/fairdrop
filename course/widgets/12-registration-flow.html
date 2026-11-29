@@ -1,0 +1,399 @@
+<!doctype html>
+<!--
+  组件：一次登记走哪条路（第 12 章「登记洪峰与截止对账」）
+
+  目的：选一种情况，一步步看一次登记经过 register.lua、RegistrationService、发送线程池、RabbitMQ、
+  RegistrationController、批量消费者和 MySQL：Lua 受理、发消息、等确认、回 200 或 202、消费落库、ack。
+  有五条路：正常、确认超时、去重位在库里没行（重发）、换款式（409）、核对模式。默认是 BROKER_CONFIRM 模式。
+  数据来源：响应的文字照参考项目 RegistrationController、RegistrationService 里的原文；200 REGISTERED 的字段
+  照 README 里贴的真实输出，受理时间每次不同，写成 "..."；重发那条路照 RegistrationIntegrationTest 的断言
+  （第一次 202 PROCESSING，过了重发冷却再登记 200 REGISTERED）；每一步做了什么照 register.lua、
+  RegistrationService、BrokerConfirmPublisher、RegistrationBatchListener 写。
+
+  控件：情况下拉框；播放 / 暂停、上一步、单步、重置、速度，左右方向键也能前后走（player.js 外包一层 PicoNav）；
+  点已经走过的一步回到那一步。
+  先猜：每换一种情况，开始之前可以先猜这次登记回什么状态码，猜完自动播放揭晓。
+  正文里的链接可以把组件设成某个状态（PicoNav.onGo）：path=ok|timeout|resend|sku|verify，step=数字|end。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一次登记走哪条路</title>
+<link rel="stylesheet" href="_shared/theme.css">
+<style>
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-bottom: 6px; }
+  .head .name { font-weight: 600; }
+  .head .sub { color: var(--muted); font-size: 12px; }
+  .pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--muted); }
+  .pick select { font: inherit; font-size: 13px; max-width: 100%; padding: 3px 6px; border-radius: var(--radius-node); border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+  .req { margin: 8px 0 0; padding: 6px 10px; border-radius: var(--radius-node); background: var(--surface); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+  .caption { min-height: 2.8em; }
+
+  .guess { margin: 8px 0 2px; padding: 6px 10px; border-radius: var(--radius-node); border: 1px dashed var(--accent); font-size: 13px; }
+  .guess button { font: inherit; font-size: 12px; padding: 1px 10px; margin: 2px 0 2px 4px; border-radius: var(--radius-node); border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; }
+  .guess button:hover { border-color: var(--accent); }
+  .guess.right { border-style: solid; border-color: var(--ok); background: var(--ok-soft); }
+  .guess.wrong { border-style: solid; border-color: var(--warn); background: var(--warn-soft); }
+
+  .lanes { margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius-node); overflow: hidden; }
+  .lane { display: grid; grid-template-columns: minmax(0, 11.5em) 1fr; gap: 0 10px; padding: 6px 10px; border-top: 1px solid var(--border); font-size: 12px; }
+  .lane:first-child { border-top: 0; }
+  .lane .nm { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+  .lane .nm small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
+  .lane.cur { background: var(--accent-soft); }
+  .lane.never .nm { opacity: 0.4; }
+  .evs { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .ev { display: flex; gap: 6px; align-items: baseline; padding: 1px 4px; border-radius: 6px; color: var(--muted); }
+  .ev .no { font-family: var(--font-mono); color: var(--muted); flex: none; }
+  .ev .tx { min-width: 0; overflow-wrap: anywhere; }
+  .ev.cur { color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
+  .ev.pn-jump:not(.cur):hover { background: var(--surface); }
+  .ev .wait { color: var(--muted); opacity: 0.6; }
+  .tag { display: inline-block; padding: 0 6px; border-radius: 6px; font-size: 11px; line-height: 18px; white-space: nowrap; flex: none; }
+  .tag.ok { background: var(--ok-soft); color: var(--ok); }
+  .tag.acc { background: var(--accent-soft); color: var(--accent); }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); }
+  .tag.bad { background: var(--bad-soft); color: var(--bad); }
+  .tag.skip { background: var(--surface); color: var(--muted); }
+
+  .resp { margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius-node); padding: 6px 10px; }
+  .resp .k { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .resp pre { margin: 0; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+  .resp .waiting { color: var(--muted); font-size: 12px; }
+  .resp.ok { border-color: var(--ok); }
+  .resp.bad { border-color: var(--bad); }
+  .resp.warn { border-color: var(--warn); }
+  @media (max-width: 520px) {
+    .lane { grid-template-columns: 1fr; gap: 2px; }
+  }
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="head">
+    <div class="name">一次登记走哪条路</div>
+    <div class="sub">BROKER_CONFIRM 模式，响应照代码里的原文</div>
+  </div>
+  <div class="pick">
+    <label for="path">情况</label>
+    <select id="path"></select>
+  </div>
+  <div class="req" id="req"></div>
+  <div class="controls" id="controls"></div>
+  <div class="caption" id="caption" aria-live="polite"></div>
+  <div class="guess" id="guess" hidden></div>
+  <div class="lanes" id="lanes"></div>
+  <div class="resp" id="resp"></div>
+</div>
+<script src="_shared/player.js"></script>
+<!-- piconav:start（这一段由 course/widgets/_shared/piconav.html 统一替换（inline_nav.py），不要在单个组件里手改） -->
+<script>
+/*
+  PicoNav：在 _shared/player.js 外面包一层，课程的组件共用（每个组件各内联一份，
+  因为课程媒体只复制正文里引用到的文件）。
+  多出来的：上一步按钮、「第 n / N 步」计数、键盘（← → 单步，空格播放 / 暂停）、goto(n) 跳到任意一步、
+  bindJumps() 让一组元素可以点击或回车跳转，以及三个样式：.pn-enter（新出现的内容淡入）、
+  .pn-flash（数值变化时闪一下）、.pn-grow（条形从 0 长出来）。动画只在系统没有开启「减少动画」时生效。
+  可选参数：opts.keyActive() 返回 false 时键盘不起作用（比如播放器所在的页签没显示）；
+  opts.label(i, total) 自定义计数文字。
+  PicoNav.onGo(fn)：正文里的链接可以让组件跳到某个状态（site.js 调 window.PicoWidget.go(参数)），
+  组件用 onGo 注册怎么处理，参数是 URLSearchParams。打开组件页时地址栏的 ?xx=yy 也走同一个入口。
+*/
+(function () {
+  "use strict";
+  const css =
+    ".pn-count { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }" +
+    ".pn-jump { cursor: pointer; }" +
+    ".pn-jump:hover { border-color: var(--accent); }" +
+    ".pn-jump:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }" +
+    "@media (prefers-reduced-motion: no-preference) {" +
+    "  @keyframes pn-enter { from { opacity: 0; transform: translateY(-4px); } }" +
+    "  @keyframes pn-flash { from { box-shadow: inset 0 0 0 999px var(--accent-soft); } }" +
+    "  @keyframes pn-grow { from { width: 0; } }" +
+    "  .pn-enter { animation: pn-enter 0.32s ease-out; }" +
+    "  .pn-flash { animation: pn-flash 0.9s ease-out; }" +
+    "  .pn-grow { animation: pn-grow 0.5s ease-out; }" +
+    "}";
+  const style = document.createElement("style");
+  style.textContent = css;
+  document.head.appendChild(style);
+
+  function create(opts) {
+    let total = opts.total;
+    let ready = false;
+    let jumping = false;
+    const back = document.createElement("button");
+    back.type = "button";
+    back.textContent = "上一步";
+    const counter = document.createElement("span");
+    counter.className = "pn-count";
+    counter.setAttribute("aria-live", "off");
+    const label = opts.label || function (i, n) { return i === 0 ? "共 " + n + " 步" : "第 " + i + " / " + n + " 步"; };
+
+    function sync(i) {
+      if (!ready) return;
+      counter.textContent = label(i, total);
+      back.disabled = i <= 0;
+    }
+    const player = HBPlayer.create(Object.assign({}, opts, {
+      render: function (i) {
+        // goto 时中间各步只算不画动画：最后一步才是用户看到的
+        opts.render(i, { jumping: jumping });
+        sync(i);
+      },
+    }));
+    const buttons = opts.mount.querySelectorAll("button");
+    const playBtn = buttons[0];
+    opts.mount.insertBefore(back, buttons[1] || null);
+    opts.mount.appendChild(counter);
+    ready = true;
+
+    function goto(n) {
+      n = Math.max(0, Math.min(total, n));
+      jumping = true;
+      player.reset();
+      for (let k = 0; k < n; k++) {
+        if (k === n - 1) jumping = false;
+        player.step();
+      }
+      jumping = false;
+      if (n === 0) player.redraw();
+    }
+    back.addEventListener("click", function () { goto(player.current() - 1); });
+    document.addEventListener("keydown", function (e) {
+      const t = e.target;
+      if (t && t.closest && t.closest("input, select, textarea")) return;
+      if (opts.keyActive && !opts.keyActive()) return;
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        if (player.current() < total) player.step();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goto(player.current() - 1);
+      } else if (e.key === " " && !(t && t.closest && t.closest("button, [role=button], a"))) {
+        e.preventDefault();
+        if (playBtn && !playBtn.disabled) playBtn.click();
+      }
+    });
+    sync(player.current());
+    return {
+      step: player.step,
+      reset: player.reset,
+      redraw: player.redraw,
+      current: player.current,
+      goto: goto,
+      setTotal: function (n) { total = n; player.setTotal(n); },
+    };
+  }
+
+  // 一组可点击跳转的元素：点击、回车、空格都触发 fn(元素)。元素上要有 selector 能选中的属性。
+  function bindJumps(container, selector, fn) {
+    const hit = function (e) {
+      const el = e.target.closest(selector);
+      if (el && container.contains(el)) { fn(el); return true; }
+      return false;
+    };
+    container.addEventListener("click", hit);
+    container.addEventListener("keydown", function (e) {
+      if ((e.key === "Enter" || e.key === " ") && hit(e)) e.preventDefault();
+    });
+  }
+
+  let goHandler = null;
+  function onGo(fn) {
+    goHandler = fn;
+    const q = new URLSearchParams(location.search);
+    if ([...q.keys()].length) fn(q);
+  }
+  window.PicoWidget = {
+    go: function (spec) {
+      if (!goHandler) return false;
+      goHandler(new URLSearchParams(spec));
+      return true;
+    },
+  };
+  window.PicoNav = { create: create, bindJumps: bindJumps, onGo: onGo };
+})();
+</script>
+<!-- piconav:end -->
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const NUM = "①②③④⑤⑥⑦⑧⑨⑩";
+
+  const LANES = [
+    { nm: "register.lua", sub: "Redis：判截止、去重" },
+    { nm: "RegistrationService", sub: "查库、决定发不发" },
+    { nm: "发送线程池", sub: "发持久化消息" },
+    { nm: "RabbitMQ", sub: "写盘以后回确认" },
+    { nm: "RegistrationController", sub: "回 200 或 202" },
+    { nm: "RegistrationBatchListener", sub: "批量落库，提交后 ack" },
+    { nm: "MySQL", sub: "fd_registration" },
+  ];
+
+  const NEW_LUA = [0, "ok", "新登记", "TIME 取 Redis 时间，在登记窗口内；SETBIT 返回旧值 0；记下首次受理（款式 1 和受理时间），设上重发冷却，返回 1"];
+  const HAND_OFF = [1, "acc", "交出去", "截止时刻是脚本返回那一刻加 3 秒，把发送交给发送线程池，请求线程不陪着等"];
+  const SEND = [2, "acc", "发送", "往交换机 fairdrop.registration 发一条持久化消息，带 mandatory"];
+  const ACK = [3, "ok", "ack", "消息写进磁盘以后回 basic.ack，消息没有被退回"];
+  const DELIVER = [3, "acc", "投递", "和别人的消息凑成一批投递给消费者，一批最多 500 条，最多等 1 秒"];
+  const INSERT = [5, "acc", "写库", "一条多行 INSERT ... ON DUPLICATE KEY UPDATE user_id = user_id"];
+  const ROW = [6, "ok", "落库", "fd_registration 里有了这一行；连接是自动提交，语句返回时已经提交"];
+  const BASIC_ACK = [5, "ok", "ack", "提交以后 basicAck，一次确认到这一批里最大的编号"];
+  const REGISTERED = "HTTP 200\n{\"status\":\"REGISTERED\",\"message\":\"登记成功\",\"dropId\":1,\"skuId\":1,\"acceptedAt\":\"...\"}";
+
+  // 每一步：[第几个组件, 标签样式, 标签, 做了什么]
+  const PATHS = {
+    ok: {
+      label: "正常：第一次登记，选款式 1",
+      req: "POST /api/drops/1/registrations  {\"skuId\":1}",
+      status: 200,
+      resp: REGISTERED,
+      steps: [NEW_LUA, HAND_OFF, SEND, ACK, [4, "ok", "200", "确认成功，回 200 REGISTERED「登记成功」"], DELIVER, INSERT, ROW, BASIC_ACK],
+      end: "用户拿到 200 的时候，消息已经在 RabbitMQ 的磁盘上；写进 MySQL 是之后的事。acceptedAt 是 Redis 的受理时间，每次不同。",
+    },
+    timeout: {
+      label: "确认超时：3 秒内没等到确认",
+      req: "POST /api/drops/1/registrations  {\"skuId\":1}",
+      status: 202,
+      resp: "HTTP 202\n{\"status\":\"PROCESSING\",\"message\":\"处理中，请稍后查看\",\"dropId\":1,\"skuId\":1,\"acceptedAt\":\"...\"}",
+      steps: [
+        NEW_LUA, HAND_OFF, SEND,
+        [3, "warn", "没回", "截止时刻之前没有回确认"],
+        [1, "warn", "超时", "completeOnTimeout 到点完成，日志里记「受理后 3000ms 内没等到确认」；之后才回来的确认改不了它"],
+        [4, "warn", "202", "没等到确认，回 202 PROCESSING「处理中，请稍后查看」，不说成功"],
+        [5, "skip", "说不准", "消息可能已经进了队列、过一会儿落库，也可能根本没进去；这时查「我的登记」是 PROCESSING"],
+      ],
+      end: "被退回、broker 回 nack、发送线程池满了、连接被 broker 阻塞，也都按没等到确认回 202。过了重发冷却再提交，走「去重位在、库里没行」那条路。",
+    },
+    resend: {
+      label: "去重位在、库里没行：拿到 202 以后再提交",
+      req: "上一次拿到 202，过了重发冷却再用款式 1 提交\nPOST /api/drops/1/registrations  {\"skuId\":1}",
+      status: 200,
+      resp: REGISTERED,
+      steps: [
+        [0, "warn", "受理过", "SETBIT 返回旧值 1；款式和首次受理记录一样；SET NX PX 抢到了重发冷却，permit 是 1，返回 0"],
+        [1, "acc", "查库", "去重位已经在，先查库：findOne 没有这一行，上一条可能根本没进队列"],
+        [1, "acc", "重发", "permit 是 1：按首次受理的款式和受理时间重发一条，截止时刻按这一次算"],
+        SEND, ACK,
+        [4, "ok", "200", "确认成功，回 200 REGISTERED「登记成功」"],
+        [5, "acc", "写库", "多行 INSERT；同一个人要是有两条消息，后到的撞上唯一索引被吸收"],
+        ROW, BASIC_ACK,
+      ],
+      end: "这条路有集成测试：临时解绑主队列让消息被退回，第一次回 202、去重位在、库里没有；过了重发冷却再登记，回 200，随后落库。",
+    },
+    sku: {
+      label: "换款式：首次受理是款式 1，这次选款式 2",
+      req: "首次受理的是款式 1\nPOST /api/drops/1/registrations  {\"skuId\":2}",
+      status: 409,
+      resp: "HTTP 409\ncode: REGISTRATION_SKU_LOCKED\ndetail: 你在这场发售已经选了款式 1，登记后不能更换；登记状态请查看「我的登记」",
+      steps: [
+        [0, "bad", "拦下", "SETBIT 返回旧值 1；这次的款式 2 和首次受理记录里的款式 1 不一样，返回 -4"],
+        [1, "bad", "409", "抛出 409 的 BizException，code 是 REGISTRATION_SKU_LOCKED；不查库，也不发消息"],
+      ],
+      end: "款式在首次受理时就定了，重发、回显都用首次受理记录；这次请求换了款式，一律 409，不说成功。响应只列了 Problem Details 里的 code 和 detail。",
+    },
+    verify: {
+      label: "核对模式：Redis 切过主以后",
+      req: "Redis 切过主，窗口里记的 runId 和现在执行脚本的进程不一样\nPOST /api/drops/1/registrations  {\"skuId\":1}",
+      status: 202,
+      resp: "HTTP 202\n{\"status\":\"PROCESSING\",\"message\":\"处理中，最终款式以「我的登记」为准，请稍后查看\",\"dropId\":1}",
+      steps: [
+        [0, "warn", "换了进程", "INFO server 读到的 run_id 和窗口里的 runId 不一样：改记 runId，verifySince 记成现在，返回 verify = 2"],
+        [0, "ok", "新登记", "新主上没有这个人的去重位，SETBIT 返回旧值 0，按新登记受理"],
+        [1, "acc", "交出去", "核对模式下新登记不查库，照常交给发送线程池"],
+        SEND, ACK,
+        [4, "warn", "202", "核对模式下确认了也只回 202，不带款式和受理时间"],
+        DELIVER, INSERT,
+        [6, "ok", "落库", "这个人要是切主前还有一条消息排在前面，先落库的那条留下，后到的被唯一索引吸收"],
+        BASIC_ACK,
+      ],
+      end: "核对模式下只有库里的行能说成功。用户再提交一次会先查库：有行、款式一样回 200「你已经登记过这场发售」，款式不一样回 409。",
+    },
+  };
+  const ORDER = ["ok", "timeout", "resend", "sku", "verify"];
+  const CHOICES = [200, 202, 409];
+
+  let pid = "ok", P = PATHS[pid];
+  let guess = null; // null 还没猜；数字是猜的状态码
+
+  function render(i) {
+    const n = P.steps.length;
+    const done = i > n;
+    const curStep = i >= 1 && i <= n ? i - 1 : -1;
+    const curLane = curStep >= 0 ? P.steps[curStep][0] : -1;
+    $("lanes").innerHTML = LANES.map((lane, li) => {
+      const evs = [];
+      P.steps.forEach((s, k) => {
+        if (s[0] !== li || k >= Math.min(i, n)) return;
+        const cls = "ev pn-jump" + (k === curStep ? " cur pn-enter" : "");
+        evs.push('<div class="' + cls + '" role="button" tabindex="0" data-s="' + (k + 1) + '" title="回到这一步"><span class="no">' + NUM[k] +
+          '</span><span class="tag ' + s[1] + '">' + esc(s[2]) + '</span><span class="tx">' + esc(s[3]) + "</span></div>");
+      });
+      const visited = P.steps.some((s) => s[0] === li);
+      let cls = "lane";
+      if (li === curLane) cls += " cur";
+      if (done && !visited) { cls += " never"; evs.push('<div class="ev"><span class="tag skip">没走到</span></div>'); }
+      if (!evs.length) evs.push('<div class="ev"><span class="wait">…</span></div>');
+      return '<div class="' + cls + '"><div class="nm">' + esc(lane.nm) + "<small>" + esc(lane.sub) + '</small></div><div class="evs">' + evs.join("") + "</div></div>";
+    }).join("");
+
+    const r = $("resp");
+    r.className = "resp" + (done ? (P.status === 200 ? " ok" : P.status === 202 ? " warn" : " bad") : "");
+    r.innerHTML = '<div class="k">响应</div>' + (done ? '<pre class="pn-enter">' + esc(P.resp) + "</pre>" : '<div class="waiting">走完以后显示</div>');
+
+    let cap;
+    if (i === 0) cap = "按播放或单步，从执行 register.lua 开始。资格检查（潮玩要求实名）在这之前，这里都按合格算。";
+    else if (!done) cap = NUM[i - 1] + " " + LANES[curLane].nm + "：" + P.steps[i - 1][3] + "。";
+    else cap = "回 " + P.status + "。" + P.end;
+    $("caption").textContent = cap;
+
+    const gl = $("guess");
+    gl.className = "guess";
+    const guessing = i === 0 && guess === null;
+    if (guessing) {
+      gl.innerHTML = "先猜：这次登记回什么状态码？" + CHOICES.map((c) => '<button type="button" data-guess="' + c + '">' + c + "</button>").join("");
+    } else if (guess !== null) {
+      if (!done) gl.textContent = "你猜回 " + guess + "。接着往下看。";
+      else {
+        gl.className = "guess pn-enter " + (guess === P.status ? "right" : "wrong");
+        gl.textContent = guess === P.status ? "猜对了：回 " + P.status + "。" : "没猜对：你猜 " + guess + "，实际回 " + P.status + "。";
+      }
+    }
+    gl.hidden = !(guessing || guess !== null);
+  }
+
+  const sel = $("path");
+  sel.innerHTML = ORDER.map((k) => '<option value="' + k + '">' + esc(PATHS[k].label) + "</option>").join("");
+  const player = PicoNav.create({ mount: $("controls"), total: P.steps.length + 1, render: render, interval: 1200 });
+  const playBtn = $("controls").querySelector("button");
+  function takeGuess(g) {
+    guess = g;
+    player.redraw();
+    if (playBtn) playBtn.click();
+  }
+  PicoNav.bindJumps($("lanes"), "[data-s]", function (el) { player.goto(Number(el.dataset.s)); });
+  PicoNav.bindJumps($("guess"), "[data-guess]", function (el) { takeGuess(Number(el.dataset.guess)); });
+
+  function update() {
+    pid = sel.value;
+    P = PATHS[pid];
+    guess = null;
+    $("req").textContent = P.req;
+    player.setTotal(P.steps.length + 1);
+  }
+  sel.addEventListener("change", update);
+  update();
+
+  // 正文里的链接：#widget:12-registration-flow?path=timeout&step=end
+  PicoNav.onGo(function (q) {
+    if (q.get("path") && PATHS[q.get("path")]) sel.value = q.get("path");
+    update();
+    if (q.has("step")) player.goto(q.get("step") === "end" ? P.steps.length + 1 : Number(q.get("step")));
+  });
+})();
+</script>
+</body>
+</html>
