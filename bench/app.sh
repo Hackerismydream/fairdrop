@@ -22,8 +22,7 @@ stop_app() {
     fi
     rm -f "$PID_FILE"
     # 锁是 start 时记在这个 JVM 名下的才放（上层脚本拿的锁不动）
-    if [[ "$(cat "$COMPOSE_LOCK/pid" 2>/dev/null || true)" == "$pid" ]]; then
-      rm -rf "$COMPOSE_LOCK"
+    if _lock_remove_if_pid "$pid"; then
       log "放开 compose 锁"
     fi
   fi

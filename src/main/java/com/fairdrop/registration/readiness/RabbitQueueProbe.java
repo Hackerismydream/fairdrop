@@ -15,8 +15,9 @@ import org.springframework.web.client.RestClientException;
  * 查 RabbitMQ 队列积压：ready、unacked 走管理 API（GET /api/queues/{vhost}/{name}），
  * 再用 AMQP 被动声明拿一个实时的 ready 数交叉核对。
  *
- * <p>为什么要交叉核对：管理 API 的队列计数是 broker 定期采样的。实测（RabbitMQ 4.3.6 默认配置）消息进队后，
- * 管理 API 最长约 5 秒还显示 0。只看它的话，「刚进队的登记」会被当成「已排空」。
+ * <p>为什么要交叉核对：管理 API 的队列计数是 broker 定期采样的。实测（RabbitMQ 4.3.6）消息进队后，管理 API
+ * 还显示 0 的时间：默认配置 4.23–9.27 秒；compose 里设了 collect_statistics_interval = 1000 以后 4.14–5.33 秒
+ * （见 docs/design.md「开抽前检查」）。只看它的话，「刚进队的登记」会被当成「已排空」。
  */
 @Component
 public class RabbitQueueProbe {
