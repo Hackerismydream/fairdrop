@@ -1,0 +1,1131 @@
+{
+  "chapter_sha256": "b9b8995b0c03eea28bc480cfaa005dece13da30272568037a2615cfd3e3a1d5a",
+  "scope": "人工复核自动报告中 candidate only 的上下文。原始记录限制、计量单位和限定条件见各行。",
+  "rows": [
+    {
+      "pid": "P20",
+      "values": [
+        "1",
+        "3"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P21",
+      "values": [
+        "2"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P23",
+      "values": [
+        "113"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P25",
+      "values": [
+        "2",
+        "4.2"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P26",
+      "values": [
+        "3"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P63",
+      "values": [
+        "1"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P66",
+      "values": [
+        "10"
+      ],
+      "review": [
+        {
+          "group": "压测人数、档位、预热、轮询",
+          "source": "bench/REPORT.md §3.1–3.2；六轮 summary.json 的 users、concurrency、startedAt、main.qps。1500 上下是 1608、1462、1505 的概括。"
+        }
+      ]
+    },
+    {
+      "pid": "P67",
+      "values": [
+        "3",
+        "0",
+        "1",
+        "313"
+      ],
+      "review": [
+        {
+          "group": "换款式演练",
+          "source": "bench/REPORT.md §4.5；各 skuswitch 目录 summary.json 的 failover.skuSwitch、reconcile.toldSkuDiffersFromDb。P67「条件同上一行」不能覆盖同时发生的并发 50 换款式请求。"
+        }
+      ]
+    },
+    {
+      "pid": "P78",
+      "values": [
+        "0",
+        "1",
+        "1",
+        "1"
+      ],
+      "review": [
+        {
+          "group": "位值、返回值、重发许可和核对状态",
+          "source": "src/main/resources/lua/register.lua，查 SETBIT、old、permit、verify 及各 return。"
+        }
+      ]
+    },
+    {
+      "pid": "P80",
+      "values": [
+        "10",
+        "1",
+        "10",
+        "7.4.12"
+      ],
+      "review": [
+        {
+          "group": "位图规模与内存",
+          "source": "docs/design.md:143。10 万人的实测只有文字记录；1000 万连续位÷8=1,250,000 字节，约 1.19 MiB。「1.2MB」用的是二进制近似，若按十进制 MB 应为 1.25。"
+        }
+      ]
+    },
+    {
+      "pid": "P81",
+      "values": [
+        "1000",
+        "1000"
+      ],
+      "review": [
+        {
+          "group": "位图规模与内存",
+          "source": "docs/design.md:143。10 万人的实测只有文字记录；1000 万连续位÷8=1,250,000 字节，约 1.19 MiB。「1.2MB」用的是二进制近似，若按十进制 MB 应为 1.25。"
+        }
+      ]
+    },
+    {
+      "pid": "P89",
+      "values": [
+        "0"
+      ],
+      "review": [
+        {
+          "group": "位值、返回值、重发许可和核对状态",
+          "source": "src/main/resources/lua/register.lua，查 SETBIT、old、permit、verify 及各 return。"
+        }
+      ]
+    },
+    {
+      "pid": "P90",
+      "values": [
+        "1",
+        "0"
+      ],
+      "review": [
+        {
+          "group": "位值、返回值、重发许可和核对状态",
+          "source": "src/main/resources/lua/register.lua，查 SETBIT、old、permit、verify 及各 return。"
+        }
+      ]
+    },
+    {
+      "pid": "P97",
+      "values": [
+        "1",
+        "0"
+      ],
+      "review": [
+        {
+          "group": "位值、返回值、重发许可和核对状态",
+          "source": "src/main/resources/lua/register.lua，查 SETBIT、old、permit、verify 及各 return。"
+        }
+      ]
+    },
+    {
+      "pid": "P98",
+      "values": [
+        "1"
+      ],
+      "review": [
+        {
+          "group": "位值、返回值、重发许可和核对状态",
+          "source": "src/main/resources/lua/register.lua，查 SETBIT、old、permit、verify 及各 return。"
+        }
+      ]
+    },
+    {
+      "pid": "P99",
+      "values": [
+        "0",
+        "1"
+      ],
+      "review": [
+        {
+          "group": "位值、返回值、重发许可和核对状态",
+          "source": "src/main/resources/lua/register.lua，查 SETBIT、old、permit、verify 及各 return。"
+        }
+      ]
+    },
+    {
+      "pid": "P106",
+      "values": [
+        "10",
+        "7.4.12"
+      ],
+      "review": [
+        {
+          "group": "位图规模与内存",
+          "source": "docs/design.md:143。10 万人的实测只有文字记录；1000 万连续位÷8=1,250,000 字节，约 1.19 MiB。「1.2MB」用的是二进制近似，若按十进制 MB 应为 1.25。"
+        }
+      ]
+    },
+    {
+      "pid": "P118",
+      "values": [
+        "3.4"
+      ],
+      "review": [
+        {
+          "group": "章内引用与四步示例",
+          "source": "P118 引 3.4 节；P229–232 的 1–4 是案例顺序，置 1 是 SETBIT 的参数。"
+        }
+      ]
+    },
+    {
+      "pid": "P121",
+      "values": [
+        "1"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P124",
+      "values": [
+        "200"
+      ],
+      "review": [
+        {
+          "group": "运行时线程和握手上限",
+          "source": "Spring Boot 3.5.16 spring-boot-autoconfigure.jar 内 META-INF/spring-configuration-metadata.json 的 server.tomcat.threads.max.defaultValue=200；本地缓存已核。10 秒见 BrokerConfirmPublisher.java:46，为客户端默认值的项目记录。"
+        }
+      ]
+    },
+    {
+      "pid": "P131",
+      "values": [
+        "10"
+      ],
+      "review": [
+        {
+          "group": "运行时线程和握手上限",
+          "source": "Spring Boot 3.5.16 spring-boot-autoconfigure.jar 内 META-INF/spring-configuration-metadata.json 的 server.tomcat.threads.max.defaultValue=200；本地缓存已核。10 秒见 BrokerConfirmPublisher.java:46，为客户端默认值的项目记录。"
+        }
+      ]
+    },
+    {
+      "pid": "P133",
+      "values": [
+        "3",
+        "3"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P141",
+      "values": [
+        "200"
+      ],
+      "review": [
+        {
+          "group": "运行时线程和握手上限",
+          "source": "Spring Boot 3.5.16 spring-boot-autoconfigure.jar 内 META-INF/spring-configuration-metadata.json 的 server.tomcat.threads.max.defaultValue=200；本地缓存已核。10 秒见 BrokerConfirmPublisher.java:46，为客户端默认值的项目记录。"
+        }
+      ]
+    },
+    {
+      "pid": "P142",
+      "values": [
+        "10"
+      ],
+      "review": [
+        {
+          "group": "运行时线程和握手上限",
+          "source": "Spring Boot 3.5.16 spring-boot-autoconfigure.jar 内 META-INF/spring-configuration-metadata.json 的 server.tomcat.threads.max.defaultValue=200；本地缓存已核。10 秒见 BrokerConfirmPublisher.java:46，为客户端默认值的项目记录。"
+        }
+      ]
+    },
+    {
+      "pid": "P149",
+      "values": [
+        "1"
+      ],
+      "review": [
+        {
+          "group": "位值、返回值、重发许可和核对状态",
+          "source": "src/main/resources/lua/register.lua，查 SETBIT、old、permit、verify 及各 return。"
+        }
+      ]
+    },
+    {
+      "pid": "P153",
+      "values": [
+        "1"
+      ],
+      "review": [
+        {
+          "group": "位值、返回值、重发许可和核对状态",
+          "source": "src/main/resources/lua/register.lua，查 SETBIT、old、permit、verify 及各 return。"
+        }
+      ]
+    },
+    {
+      "pid": "P161",
+      "values": [
+        "3"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P184",
+      "values": [
+        "500"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P188",
+      "values": [
+        "5",
+        "2"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P205",
+      "values": [
+        "15"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P206",
+      "values": [
+        "0"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P207",
+      "values": [
+        "0"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P209",
+      "values": [
+        "3",
+        "15"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P210",
+      "values": [
+        "3",
+        "15"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P213",
+      "values": [
+        "0"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P214",
+      "values": [
+        "15"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P216",
+      "values": [
+        "15"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P217",
+      "values": [
+        "3"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P218",
+      "values": [
+        "4",
+        "6",
+        "4.3.6",
+        "1",
+        "50",
+        "10",
+        "1000"
+      ],
+      "review": [
+        {
+          "group": "管理 API 刷新时延的试验设置",
+          "source": "docs/design.md:232–237 记载单条、每 50ms、每配置 10 轮、采样间隔 1000；无逐次原始记录。"
+        }
+      ]
+    },
+    {
+      "pid": "P223",
+      "values": [
+        "3",
+        "15"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P229",
+      "values": [
+        "1",
+        "1"
+      ],
+      "review": [
+        {
+          "group": "章内引用与四步示例",
+          "source": "P118 引 3.4 节；P229–232 的 1–4 是案例顺序，置 1 是 SETBIT 的参数。"
+        }
+      ]
+    },
+    {
+      "pid": "P230",
+      "values": [
+        "2"
+      ],
+      "review": [
+        {
+          "group": "章内引用与四步示例",
+          "source": "P118 引 3.4 节；P229–232 的 1–4 是案例顺序，置 1 是 SETBIT 的参数。"
+        }
+      ]
+    },
+    {
+      "pid": "P231",
+      "values": [
+        "3"
+      ],
+      "review": [
+        {
+          "group": "章内引用与四步示例",
+          "source": "P118 引 3.4 节；P229–232 的 1–4 是案例顺序，置 1 是 SETBIT 的参数。"
+        }
+      ]
+    },
+    {
+      "pid": "P232",
+      "values": [
+        "4"
+      ],
+      "review": [
+        {
+          "group": "章内引用与四步示例",
+          "source": "P118 引 3.4 节；P229–232 的 1–4 是案例顺序，置 1 是 SETBIT 的参数。"
+        }
+      ]
+    },
+    {
+      "pid": "P238",
+      "values": [
+        "40"
+      ],
+      "review": [
+        {
+          "group": "run_id 长度",
+          "source": "RegistrationTestBase.java:319 明记 40 位十六进制；不是 bench 实测。"
+        }
+      ]
+    },
+    {
+      "pid": "P239",
+      "values": [
+        "0",
+        "2",
+        "1"
+      ],
+      "review": [
+        {
+          "group": "位值、返回值、重发许可和核对状态",
+          "source": "src/main/resources/lua/register.lua，查 SETBIT、old、permit、verify 及各 return。"
+        }
+      ]
+    },
+    {
+      "pid": "P246",
+      "values": [
+        "5",
+        "15"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P271",
+      "values": [
+        "3",
+        "0"
+      ],
+      "review": [
+        {
+          "group": "换款式演练",
+          "source": "bench/REPORT.md §4.5；各 skuswitch 目录 summary.json 的 failover.skuSwitch、reconcile.toldSkuDiffersFromDb。P67「条件同上一行」不能覆盖同时发生的并发 50 换款式请求。"
+        }
+      ]
+    },
+    {
+      "pid": "P279",
+      "values": [
+        "3"
+      ],
+      "review": [
+        {
+          "group": "请求查询次数",
+          "source": "RegistrationService.java:110–112 查发售、款式、用户三个前置对象。第 154、179 行的核对/重复分支还会 findOne。三次只描述前置查询，不能作整条登记链路的固定查询总数。"
+        }
+      ]
+    },
+    {
+      "pid": "P284",
+      "values": [
+        "10",
+        "8",
+        "2",
+        "16"
+      ],
+      "review": [
+        {
+          "group": "机器、软件和命令行",
+          "source": "bench/REPORT.md §1 的环境清单，与并发和延迟测值分列。"
+        }
+      ]
+    },
+    {
+      "pid": "P285",
+      "values": [
+        "4",
+        "6",
+        "4"
+      ],
+      "review": [
+        {
+          "group": "机器、软件和命令行",
+          "source": "bench/REPORT.md §1 的环境清单，与并发和延迟测值分列。"
+        }
+      ]
+    },
+    {
+      "pid": "P286",
+      "values": [
+        "21",
+        "2",
+        "2"
+      ],
+      "review": [
+        {
+          "group": "机器、软件和命令行",
+          "source": "bench/REPORT.md §1 的环境清单，与并发和延迟测值分列。"
+        }
+      ]
+    },
+    {
+      "pid": "P287",
+      "values": [
+        "8.4.13",
+        "1",
+        "1"
+      ],
+      "review": [
+        {
+          "group": "机器、软件和命令行",
+          "source": "bench/REPORT.md §1 的环境清单，与并发和延迟测值分列。"
+        }
+      ]
+    },
+    {
+      "pid": "P288",
+      "values": [
+        "7.4.12"
+      ],
+      "review": [
+        {
+          "group": "机器、软件和命令行",
+          "source": "bench/REPORT.md §1 的环境清单，与并发和延迟测值分列。"
+        }
+      ]
+    },
+    {
+      "pid": "P289",
+      "values": [
+        "4.3.6"
+      ],
+      "review": [
+        {
+          "group": "机器、软件和命令行",
+          "source": "bench/REPORT.md §1 的环境清单，与并发和延迟测值分列。"
+        }
+      ]
+    },
+    {
+      "pid": "P290",
+      "values": [
+        "1",
+        "250",
+        "1000",
+        "2"
+      ],
+      "review": [
+        {
+          "group": "压测人数、档位、预热、轮询",
+          "source": "bench/REPORT.md §3.1–3.2；六轮 summary.json 的 users、concurrency、startedAt、main.qps。1500 上下是 1608、1462、1505 的概括。"
+        }
+      ]
+    },
+    {
+      "pid": "P295",
+      "values": [
+        "1000"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P296",
+      "values": [
+        "1"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P298",
+      "values": [
+        "2"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P299",
+      "values": [
+        "1000"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P300",
+      "values": [
+        "200"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P310",
+      "values": [
+        "3"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P312",
+      "values": [
+        "2",
+        "113"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P314",
+      "values": [
+        "50"
+      ],
+      "review": [
+        {
+          "group": "换款式演练",
+          "source": "bench/REPORT.md §4.5；各 skuswitch 目录 summary.json 的 failover.skuSwitch、reconcile.toldSkuDiffersFromDb。P67「条件同上一行」不能覆盖同时发生的并发 50 换款式请求。"
+        }
+      ]
+    },
+    {
+      "pid": "P319",
+      "values": [
+        "0"
+      ],
+      "review": [
+        {
+          "group": "换款式演练",
+          "source": "bench/REPORT.md §4.5；各 skuswitch 目录 summary.json 的 failover.skuSwitch、reconcile.toldSkuDiffersFromDb。P67「条件同上一行」不能覆盖同时发生的并发 50 换款式请求。"
+        }
+      ]
+    },
+    {
+      "pid": "P326",
+      "values": [
+        "1500"
+      ],
+      "review": [
+        {
+          "group": "压测人数、档位、预热、轮询",
+          "source": "bench/REPORT.md §3.1–3.2；六轮 summary.json 的 users、concurrency、startedAt、main.qps。1500 上下是 1608、1462、1505 的概括。"
+        }
+      ]
+    },
+    {
+      "pid": "P328",
+      "values": [
+        "10",
+        "200",
+        "500",
+        "50"
+      ],
+      "review": [
+        {
+          "group": "压测人数、档位、预热、轮询",
+          "source": "bench/REPORT.md §3.1–3.2；六轮 summary.json 的 users、concurrency、startedAt、main.qps。1500 上下是 1608、1462、1505 的概括。"
+        }
+      ]
+    },
+    {
+      "pid": "P336",
+      "values": [
+        "50",
+        "200",
+        "500"
+      ],
+      "review": [
+        {
+          "group": "压测人数、档位、预热、轮询",
+          "source": "bench/REPORT.md §3.1–3.2；六轮 summary.json 的 users、concurrency、startedAt、main.qps。1500 上下是 1608、1462、1505 的概括。"
+        }
+      ]
+    },
+    {
+      "pid": "P337",
+      "values": [
+        "50",
+        "500"
+      ],
+      "review": [
+        {
+          "group": "压测人数、档位、预热、轮询",
+          "source": "bench/REPORT.md §3.1–3.2；六轮 summary.json 的 users、concurrency、startedAt、main.qps。1500 上下是 1608、1462、1505 的概括。"
+        }
+      ]
+    },
+    {
+      "pid": "P338",
+      "values": [
+        "10"
+      ],
+      "review": [
+        {
+          "group": "压测人数、档位、预热、轮询",
+          "source": "bench/REPORT.md §3.1–3.2；六轮 summary.json 的 users、concurrency、startedAt、main.qps。1500 上下是 1608、1462、1505 的概括。"
+        }
+      ]
+    },
+    {
+      "pid": "P340",
+      "values": [
+        "200"
+      ],
+      "review": [
+        {
+          "group": "并发 200 配对、吞吐与 P99 范围",
+          "source": "bench/results/{broker-confirm,redis-stream}-{c200,drill-run1,drill-run2,drill-run3}/summary.json 的 main；各 drill 的复制延迟、第 20 秒切主和丢人看 bench/REPORT.md §4；ab-before-c200 和 ab2-before-c200 的 startedAt 相差约 10 分钟。"
+        }
+      ]
+    },
+    {
+      "pid": "P341",
+      "values": [
+        "200",
+        "21.4",
+        "123.4",
+        "200",
+        "1000",
+        "20"
+      ],
+      "review": [
+        {
+          "group": "并发 200 配对、吞吐与 P99 范围",
+          "source": "bench/results/{broker-confirm,redis-stream}-{c200,drill-run1,drill-run2,drill-run3}/summary.json 的 main；各 drill 的复制延迟、第 20 秒切主和丢人看 bench/REPORT.md §4；ab-before-c200 和 ab2-before-c200 的 startedAt 相差约 10 分钟。"
+        }
+      ]
+    },
+    {
+      "pid": "P349",
+      "values": [
+        "200",
+        "21.4",
+        "123.4",
+        "200",
+        "10"
+      ],
+      "review": [
+        {
+          "group": "并发 200 配对、吞吐与 P99 范围",
+          "source": "bench/results/{broker-confirm,redis-stream}-{c200,drill-run1,drill-run2,drill-run3}/summary.json 的 main；各 drill 的复制延迟、第 20 秒切主和丢人看 bench/REPORT.md §4；ab-before-c200 和 ab2-before-c200 的 startedAt 相差约 10 分钟。"
+        }
+      ]
+    },
+    {
+      "pid": "P352",
+      "values": [
+        "6",
+        "1",
+        "100000",
+        "300",
+        "598",
+        "82",
+        "373"
+      ],
+      "review": [
+        {
+          "group": "排空、峰值和 CPU",
+          "source": "六个主压测 summary.json 的 afterClose、cpu.hostCpuLoadAvg 和六个 monitor.csv 每秒采样的 max(ok200-dbRegistrations)；bench/REPORT.md §3.3–3.4。"
+        }
+      ]
+    },
+    {
+      "pid": "P358",
+      "values": [
+        "1000"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P364",
+      "values": [
+        "1",
+        "3"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P365",
+      "values": [
+        "3",
+        "0"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P373",
+      "values": [
+        "200",
+        "10"
+      ],
+      "review": [
+        {
+          "group": "并发 200 配对、吞吐与 P99 范围",
+          "source": "bench/results/{broker-confirm,redis-stream}-{c200,drill-run1,drill-run2,drill-run3}/summary.json 的 main；各 drill 的复制延迟、第 20 秒切主和丢人看 bench/REPORT.md §4；ab-before-c200 和 ab2-before-c200 的 startedAt 相差约 10 分钟。"
+        }
+      ]
+    },
+    {
+      "pid": "P376",
+      "values": [
+        "1",
+        "3"
+      ],
+      "review": [
+        {
+          "group": "第二次演练、序号、丢位与丢人",
+          "source": "bench/REPORT.md §§4.1–4.3; bench/results/{broker-confirm,redis-stream}-drill-run{1,2,3}/{summary,failover}.json。P25 的 4.2 是本章节号，P298 的 2 万来自预热而非主轮。"
+        }
+      ]
+    },
+    {
+      "pid": "P381",
+      "values": [
+        "3"
+      ],
+      "review": [
+        {
+          "group": "确认、凑批、退避、静置和队列为空的条件",
+          "source": "src/main/resources/application.yml 的 confirm-timeout、batch-size、db-retry-max-backoff、settle-after-close；DrawReadinessRules.java 的 checkQueue 和 checkStream；docs/design.md:147 的每 5 秒检查。P188 的 2 是本段步骤号。"
+        }
+      ]
+    },
+    {
+      "pid": "P390",
+      "values": [
+        "1795",
+        "0"
+      ],
+      "review": [
+        {
+          "group": "换款式演练",
+          "source": "bench/REPORT.md §4.5；各 skuswitch 目录 summary.json 的 failover.skuSwitch、reconcile.toldSkuDiffersFromDb。P67「条件同上一行」不能覆盖同时发生的并发 50 换款式请求。"
+        }
+      ]
+    },
+    {
+      "pid": "P392",
+      "values": [
+        "94",
+        "97"
+      ],
+      "review": [
+        {
+          "group": "排空、峰值和 CPU",
+          "source": "六个主压测 summary.json 的 afterClose、cpu.hostCpuLoadAvg 和六个 monitor.csv 每秒采样的 max(ok200-dbRegistrations)；bench/REPORT.md §3.3–3.4。"
+        }
+      ]
+    },
+    {
+      "pid": "P397",
+      "values": [
+        "1",
+        "200",
+        "20",
+        "113",
+        "200"
+      ],
+      "review": [
+        {
+          "group": "并发 200 配对、吞吐与 P99 范围",
+          "source": "bench/results/{broker-confirm,redis-stream}-{c200,drill-run1,drill-run2,drill-run3}/summary.json 的 main；各 drill 的复制延迟、第 20 秒切主和丢人看 bench/REPORT.md §4；ab-before-c200 和 ab2-before-c200 的 startedAt 相差约 10 分钟。"
+        }
+      ]
+    },
+    {
+      "pid": "P399",
+      "values": [
+        "1",
+        "0"
+      ],
+      "review": [
+        {
+          "group": "并发 200 配对、吞吐与 P99 范围",
+          "source": "bench/results/{broker-confirm,redis-stream}-{c200,drill-run1,drill-run2,drill-run3}/summary.json 的 main；各 drill 的复制延迟、第 20 秒切主和丢人看 bench/REPORT.md §4；ab-before-c200 和 ab2-before-c200 的 startedAt 相差约 10 分钟。"
+        }
+      ]
+    },
+    {
+      "pid": "P401",
+      "values": [
+        "20",
+        "113",
+        "3",
+        "10"
+      ],
+      "review": [
+        {
+          "group": "并发 200 配对、吞吐与 P99 范围",
+          "source": "bench/results/{broker-confirm,redis-stream}-{c200,drill-run1,drill-run2,drill-run3}/summary.json 的 main；各 drill 的复制延迟、第 20 秒切主和丢人看 bench/REPORT.md §4；ab-before-c200 和 ab2-before-c200 的 startedAt 相差约 10 分钟。"
+        }
+      ]
+    },
+    {
+      "pid": "P402",
+      "values": [
+        "4"
+      ],
+      "review": [
+        {
+          "group": "机器、软件和命令行",
+          "source": "bench/REPORT.md §1 的环境清单，与并发和延迟测值分列。"
+        }
+      ]
+    },
+    {
+      "pid": "P403",
+      "values": [
+        "3",
+        "0"
+      ],
+      "review": [
+        {
+          "group": "换款式演练",
+          "source": "bench/REPORT.md §4.5；各 skuswitch 目录 summary.json 的 failover.skuSwitch、reconcile.toldSkuDiffersFromDb。P67「条件同上一行」不能覆盖同时发生的并发 50 换款式请求。"
+        }
+      ]
+    }
+  ]
+}
