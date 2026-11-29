@@ -6,7 +6,7 @@
 # 后缀以 local- 开头时，目录改成 bench/results/local-<模式>-drill-<后缀去掉 local->（.gitignore 里的 local-*，不进 git），
 # 构建阶段的冒烟用它：
 #   bench/drill.sh BROKER_CONFIRM 1000 5 200 30000 local-smoke --sku-switch
-#   结果在 bench/results/local-broker-confirm-drill-smoke/。3 万人、并发 200 的主轮大约要 30 秒，第 5 秒切主落在主轮当中
+#   结果在 bench/results/local-broker-confirm-drill-smoke/。3 万人、并发 200 的主轮这台机器上实测 33 秒（2026-11-29），第 5 秒切主落在主轮当中
 # 第 7 个参数起原样交给 LoadGen，比如 --sku-switch：切主后让丢了去重位的人马上提交另一个款式（丢位后换款式）。
 # 结果目录里的 build.txt 记下这次用的提交、src/main 有没有未提交的改动、jar 的 sha256，修复前后的结果不会搞混；
 # windows.json 是主轮按隔离前后切开的 QPS 和延迟（见 failover_windows.py），verify-mode.log 是核对模式进入、退出的日志行。

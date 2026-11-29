@@ -82,6 +82,8 @@ python3 -I bench/summarize.py
 
 用户数小于 2 万时也按 2 万人准备（预热要用 2 万人）。
 
+2026-11-29 在作者机器上跑过一次（walkfix 的代码，冒烟，不算正式数字）：主轮 33.1 秒，第 5.05 秒切主；新主上少了 941 个去重位，这 941 人换款式全部 202；主轮 5346 个 200、24654 个 202，补登一轮后全部 200「已登记」；库里 30000 行，告诉了成功却不在名单里 0 人，款式对不上 0 人；四项检查都通过。
+
 `make bench` 等于 `bench/run-load-suite.sh BROKER_CONFIRM "200 500" local-broker-confirm`，`make bench MODE=REDIS_STREAM` 跑对照组，`make bench MODE=SYNC_DB` 跑同步写库。结果目录的前缀默认是 `local-<模式>`，不会覆盖上面表里引用的那些目录（直接跑 `bench/run-load-suite.sh BROKER_CONFIRM` 不带前缀时会覆盖 `broker-confirm-*`）；`local-` 开头的目录不进 git。`bench/summarize.py` 只读上面表里那些固定的目录名（另外留了 `sync-db-c200`、`sync-db-c500` 两个，同步写库正式跑过以后就有），不会汇总 `local-` 目录，自己跑出来的数看 `bench/results/local-<模式>-c<并发>/summary.json`。并发档位和前缀可以用 `LEVELS`、`BENCH_TAG` 改。跑之前先 `make up`；它会先打包，再重建 `fairdrop_bench` 库、清空 Redis db 2，只能在本机开发环境上跑。
 
 `SYNC_DB` 的截止按应用的时钟判，bench 的提前截止接口也按应用的时钟定截止时间。`summary.json` 里 `afterClose` 下名字带 `RedisMs` 的几项，是开抽前检查响应里的 Redis 时间减去这个截止时间，所以含着宿主机和虚拟机两边时钟的差。
