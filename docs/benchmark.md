@@ -71,7 +71,7 @@ bench/drill.sh BROKER_CONFIRM 1000 20 200 100000 skuswitch-after1 --sku-switch  
 python3 -I bench/summarize.py
 ```
 
-`make bench` 等于 `bench/run-load-suite.sh BROKER_CONFIRM "200 500" local-broker-confirm`，`make bench MODE=REDIS_STREAM` 跑对照组。结果目录的前缀默认是 `local-<模式>`，不会覆盖上面表里引用的那些目录（直接跑 `bench/run-load-suite.sh BROKER_CONFIRM` 不带前缀时会覆盖 `broker-confirm-*`）；`local-` 开头的目录不进 git。并发档位和前缀可以用 `LEVELS`、`BENCH_TAG` 改。跑之前先 `make up`；它会先打包，再重建 `fairdrop_bench` 库、清空 Redis db 2，只能在本机开发环境上跑。
+`make bench` 等于 `bench/run-load-suite.sh BROKER_CONFIRM "200 500" local-broker-confirm`，`make bench MODE=REDIS_STREAM` 跑对照组。结果目录的前缀默认是 `local-<模式>`，不会覆盖上面表里引用的那些目录（直接跑 `bench/run-load-suite.sh BROKER_CONFIRM` 不带前缀时会覆盖 `broker-confirm-*`）；`local-` 开头的目录不进 git。`bench/summarize.py` 只读上面表里那些固定的目录名，不会汇总 `local-` 目录，自己跑出来的数看 `bench/results/local-<模式>-c<并发>/summary.json`。并发档位和前缀可以用 `LEVELS`、`BENCH_TAG` 改。跑之前先 `make up`；它会先打包，再重建 `fairdrop_bench` 库、清空 Redis db 2，只能在本机开发环境上跑。
 
 ## Redis 主从切换演练的准备
 
