@@ -163,7 +163,7 @@ mvn test
 
 > `~/.m2/settings.xml` 配了公司内网镜像、下载很慢或卡住的话，换一份只连 Maven Central 的 settings 跑，写法见[常见问题](#常见问题)。下面的命令都一样，加上 `-s <settings 文件>` 就行。
 
-一共 181 个测试：33 个单元测试，148 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个）。其中管理接口占 73 个：`AdminStoreIntegrationTest` 30 个、`AdminDropIntegrationTest` 36 个、单元测试 `PublishRulesTest` 7 个。还是 90 个测试的时候，在作者机器上删掉 `target/` 之后跑一次 `mvn test` 用了 117 秒，含编译（2026-11-29，Apple M1 Pro，compose 已起好，依赖已下载）；加了管理接口的测试之后没有重新计时。前端那次加了 18 个集成测试：`SkinApiIntegrationTest` 16 个（外壳接口不用登录，带上路径花招也进不了管理接口），`MyRegistrationVerifyingIntegrationTest` 2 个（`/me` 的 `verifying` 字段）。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
+一共 189 个测试：33 个单元测试，156 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个）。其中管理接口占 73 个：`AdminStoreIntegrationTest` 30 个、`AdminDropIntegrationTest` 36 个、单元测试 `PublishRulesTest` 7 个。还是 90 个测试的时候，在作者机器上删掉 `target/` 之后跑一次 `mvn test` 用了 117 秒，含编译（2026-11-29，Apple M1 Pro，compose 已起好，依赖已下载）；加了管理接口的测试之后没有重新计时。前端加了 26 个集成测试：`SkinApiIntegrationTest` 24 个（外壳接口不用登录，带上路径花招也进不了管理接口；其中 8 个用真实 HTTP 发原样的路径，经过 Tomcat 自己的 URL 处理，MockMvc 测不到这一层），`MyRegistrationVerifyingIntegrationTest` 2 个（`/me` 的 `verifying` 字段）。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
 
 集成测试起真实端口的 Tomcat，用 MockMvc 或 HTTP 调接口；MySQL、Redis、RabbitMQ 都是 compose 起的真实实例：
 
@@ -476,7 +476,7 @@ npm run dev                            # http://127.0.0.1:5173
 | `npm run dev` | 开发服务器，5173 端口 |
 | `npm run lint` | ESLint，警告也算失败。`no-console` 和 `@typescript-eslint/no-deprecated` 都设成报错（Ant Design 6 改了名的旧属性不能用） |
 | `npm run typecheck` | `tsc -b --noEmit` |
-| `npm test` | Vitest + Testing Library，共 50 个测试。登录页、登记面板、开抽前检查面板，加上时间、服务端时钟、登记结果映射、外壳、接口客户端 |
+| `npm test` | Vitest + Testing Library，共 55 个测试。登录页、登记面板、开抽前检查面板，加上时间、服务端时钟、登记结果映射、外壳、接口客户端、管理端导航 |
 | `npm run build` | 类型检查后打包到 `web/dist/` |
 | `npm run e2e` | Playwright 走查，同时截图，见下文 |
 

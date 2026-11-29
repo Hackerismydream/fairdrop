@@ -8,15 +8,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fairdrop.support.IntegrationTestBase;
 import com.fairdrop.support.TestData;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.web.server.LocalServerPort;
 
 /**
  * GET /api/skin 是给前端选外壳用的公开接口。加了它之后，管理接口的鉴权不能跟着放宽：
  * 匿名照样 401，普通用户照样 403，路径变形照样绕不过去。
  */
 class SkinApiIntegrationTest extends IntegrationTestBase {
+
+    @LocalServerPort
+    private int port;
 
     @Test
     void anonymous_getsTheConfiguredSkin() throws Exception {
@@ -83,5 +91,34 @@ class SkinApiIntegrationTest extends IntegrationTestBase {
         String token = login(TestData.randomPhone());
         int status = mvc.perform(bearer(get(path), token)).andReturn().getResponse().getStatus();
         assertThat(status).as(path).isIn(403, 404);
+    }
+
+    /**
+     * 上面两组走 MockMvc，不经过 Tomcat 自己的 URL 处理（去分号参数、双斜杠、. 和 ..）。这里用真实 HTTP 再打一遍：
+     * 路径原样发出去，匿名的要么 401 要么 404，普通用户的要么 403 要么 404，绝不能 2xx。
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/api;x=1/admin/drops",
+            "/api/admin;x=1/stores",
+            "/api/admin/drops;x=1",
+            "/api//admin/drops",
+            "/api//admin/stores",
+            "/api/./admin/drops",
+            "/api/x/../admin/stores",
+            "/api/%2e/admin/drops"
+    })
+    void pathTricksOverRealHttp_doNotBypassAdminCheck(String path) throws Exception {
+        String token = login(TestData.randomPhone());
+        HttpClient http = HttpClient.newHttpClient();
+        URI uri = URI.create("http://localhost:" + port + path);
+
+        int anonymous = http.send(HttpRequest.newBuilder(uri).GET().build(),
+                HttpResponse.BodyHandlers.discarding()).statusCode();
+        assertThat(anonymous).as("匿名 " + path).isIn(401, 404);
+
+        int user = http.send(HttpRequest.newBuilder(uri).header("Authorization", "Bearer " + token).GET().build(),
+                HttpResponse.BodyHandlers.discarding()).statusCode();
+        assertThat(user).as("普通用户 " + path).isIn(403, 404);
     }
 }
