@@ -32,6 +32,11 @@
 - 开抽前检查接口
 - 压测和 Redis 切主演练：脚本和原始结果在 `bench/`，结论见下文[压测和切主演练的结果](#压测和切主演练的结果)
 
+管理接口（课程「第一个 CRUD」「发售和款式的管理」两章的代码），见下文[用管理接口建一场发售](#用管理接口建一场发售)和[管理接口的设计](#管理接口的设计)：
+
+- 门店：新建、修改、按 id 查、分页列表（按名字模糊查）、停用和启用（只停用，不删除）
+- 发售和款式：新建和修改草稿、发布（条件更新防并发，发布后预热登记窗口）、取消、分页列表、详情
+
 还没有的：抽签、支付与递补、先到先得、门店分时提货、缓存、分库分表、分布式 ID、AI 部分。这些在后续章节一章章加上。
 
 ## 技术栈和版本
@@ -69,8 +74,8 @@ fairdrop/
     │   │   ├── auth/                  # 登录：验证码、token、双拦截器、@PublicApi
     │   │   │   └── sms/               # 短信通道（dev 回显 / 未配置时返回 503）
     │   │   ├── user/                  # 用户、当前用户接口、实名绑定（HMAC）
-    │   │   ├── store/                 # 门店
-    │   │   ├── drop/                  # 发售、款式、公开列表、资格检查、管理端列表
+    │   │   ├── store/                 # 门店：用户端列表，管理端增改查、停用和启用
+    │   │   ├── drop/                  # 发售、款式、公开列表、资格检查，管理端草稿、发布、取消
     │   │   ├── registration/          # 登记链路 v1：接口、Lua 受理、确认点、批量写库
     │   │   │   ├── broker/            # BROKER_CONFIRM：拓扑、发消息等确认、批量消费者
     │   │   │   ├── stream/            # REDIS_STREAM 对照组：Stream 消费组
@@ -80,7 +85,7 @@ fairdrop/
     │   │   ├── dev/                   # dev profile 的种子数据
     │   │   ├── bench/                 # bench profile：批量准备压测用户和 token、建发售、提前截止（只用于压测）
     │   │   ├── config/                # 配置项、Clock、拦截器注册
-    │   │   └── common/                # 业务异常、统一错误响应
+    │   │   └── common/                # 业务异常、统一错误响应、分页结果
     │   └── resources/
     │       ├── application.yml        # 公共配置（不含连接信息）
     │       ├── application-dev.yml    # 本地开发连接信息
@@ -151,7 +156,7 @@ mvn test
 
 > `~/.m2/settings.xml` 配了公司内网镜像、下载很慢或卡住的话，换一份只连 Maven Central 的 settings 跑，写法见[常见问题](#常见问题)。下面的命令都一样，加上 `-s <settings 文件>` 就行。
 
-一共 90 个测试：26 个单元测试，64 个集成测试（类名以 `IntegrationTest` 结尾）。在作者机器上删掉 `target/` 之后跑一次 `mvn test` 用了 117 秒，含编译（2026-11-29，Apple M1 Pro，compose 已起好，依赖已下载）。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
+一共 163 个测试：33 个单元测试，130 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个）。其中管理接口占 73 个：`AdminStoreIntegrationTest` 30 个、`AdminDropIntegrationTest` 36 个、单元测试 `PublishRulesTest` 7 个。还是 90 个测试的时候，在作者机器上删掉 `target/` 之后跑一次 `mvn test` 用了 117 秒，含编译（2026-11-29，Apple M1 Pro，compose 已起好，依赖已下载）；加了管理接口的测试之后没有重新计时。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
 
 集成测试起真实端口的 Tomcat，用 MockMvc 或 HTTP 调接口；MySQL、Redis、RabbitMQ 都是 compose 起的真实实例：
 
@@ -238,7 +243,91 @@ curl -s -H "Authorization: Bearer <token>" localhost:8080/api/drops/1/eligibilit
 curl -s -X POST -H "Authorization: Bearer <token>" localhost:8080/api/auth/logout
 ```
 
-管理员用 `13800000000` 按同样的步骤登录，然后访问 `GET /api/admin/drops`。
+管理员用 `13800000000` 按同样的步骤登录，然后访问 `GET /api/admin/drops`。建门店、建发售见下一节。
+
+### 用管理接口建一场发售
+
+这一版给 `fd_store` 加了一列 `enabled`。之前建的开发库数据卷里没有这一列，查门店的 SQL 会因为找不到列而失败。二选一：
+
+- `docker compose down -v && docker compose up -d --wait`：重建数据卷，开发数据全部清掉；
+- 保留数据，只加这一列：`docker exec fairdrop-mysql-1 mysql -ufairdrop -pfairdrop fairdrop -e "ALTER TABLE fd_store ADD COLUMN enabled BOOLEAN NOT NULL DEFAULT TRUE AFTER close_time"`。
+
+下面的输出是 2026-11-29 按顺序跑出来的。开发库里原来只有种子数据（发售 1，门店 1–4），id 以你实际拿到的为准。示例里的时间要换成比你跑的时候晚的时间：截止时间已经过了的草稿，发布时回 409 `DROP_ALREADY_CLOSED`。时间都是业务时区（Asia/Shanghai）的本地时间，不带时区。
+
+```bash
+# 0. 按「走一遍登录流程」第 1、2 步用 13800000000 登录，把管理员 token 存进变量
+ADMIN=<管理员 token>
+
+# 1. 新建草稿。草稿可以先不带款式（"skus":[]），发布时才要求至少一个
+curl -s -X POST -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d '{"title":"【示例】云朵熊「星夜」系列 首发登记","opensAt":"2026-12-20T20:00:00","closesAt":"2026-12-27T20:00:00","drawAt":"2026-12-27T21:00:00","paymentWindowMinutes":30,"skus":[]}' \
+  localhost:8080/api/admin/drops
+# HTTP 201，响应体：{"id":2,"title":"【示例】云朵熊「星夜」系列 首发登记","skin":"trendy-toy","status":"DRAFT","phase":"UNAVAILABLE",
+#   "opensAt":"2026-12-20T20:00:00","closesAt":"2026-12-27T20:00:00","drawAt":"2026-12-27T21:00:00","paymentWindowMinutes":30,"skus":[]}
+
+# 参数不合法：400，errors 里列出每个字段（字段之间的先后关系也算一个「字段」；顺序不固定）
+curl -s -X POST -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d '{"title":"","opensAt":"2026-12-20T20:00:00","closesAt":"2026-12-20T19:00:00","drawAt":"2026-12-27T21:00:00","paymentWindowMinutes":30,"skus":[{"name":"A","totalQuota":0}]}' \
+  localhost:8080/api/admin/drops
+# {"type":"about:blank","title":"Bad Request","status":400,"detail":"请求参数不合法",...,"code":"INVALID_REQUEST",
+#  "errors":[{"field":"opensAtBeforeClosesAt","message":"开放登记时间要早于登记截止时间"},{"field":"title","message":"标题不能为空"},
+#            {"field":"skus[0].totalQuota","message":"名额要大于 0"}]}
+
+# 2. 没有款式就发布：409，状态还是草稿
+curl -s -X POST -H "Authorization: Bearer $ADMIN" localhost:8080/api/admin/drops/2/publish
+# {"type":"about:blank","title":"Conflict","status":409,"detail":"至少要有一个款式才能发布",...,"code":"DROP_SKUS_EMPTY"}
+
+# 3. 修改草稿，补上款式。修改是整体覆盖，款式整组替换
+curl -s -X PUT -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d '{"title":"【示例】云朵熊「星夜」系列 首发登记","opensAt":"2026-12-20T20:00:00","closesAt":"2026-12-27T20:00:00","drawAt":"2026-12-27T21:00:00","paymentWindowMinutes":30,"skus":[{"name":"星夜·常规款","totalQuota":500},{"name":"星夜·夜光隐藏款","totalQuota":20}]}' \
+  localhost:8080/api/admin/drops/2
+# {"id":2,...,"status":"DRAFT",...,"skus":[{"id":3,"name":"星夜·常规款","totalQuota":500},{"id":4,"name":"星夜·夜光隐藏款","totalQuota":20}]}
+
+# 4. 发布：DRAFT → PUBLISHED。事务提交之后把登记窗口预热进 Redis
+curl -s -X POST -H "Authorization: Bearer $ADMIN" localhost:8080/api/admin/drops/2/publish
+# {"id":2,...,"status":"PUBLISHED","phase":"UPCOMING",...,"skus":[{"id":3,...},{"id":4,...}]}
+docker exec fairdrop-redis-master-1 redis-cli HGETALL 'reg:{2}:window'
+# opensAtMs 1797768000000 / closesAtMs 1798372800000 / runId 71f3da23...（2026-12-20 20:00 和 12-27 20:00，+08:00）
+
+# 5. 用户端列表里出现了（不用登录）
+curl -s localhost:8080/api/drops
+# {"serverTime":"2026-11-29T08:34:05.47495","drops":[{"id":2,...,"status":"PUBLISHED","phase":"UPCOMING",...},{"id":1,...,"phase":"OPEN",...}]}
+
+# 6. 已发布的不能再改：409，登记窗口保持不变
+curl -s -X PUT -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d '{"title":"【示例】云朵熊「星夜」系列 首发登记","opensAt":"2026-12-20T20:00:00","closesAt":"2026-12-28T20:00:00","drawAt":"2026-12-28T21:00:00","paymentWindowMinutes":30,"skus":[{"name":"星夜·常规款","totalQuota":500}]}' \
+  localhost:8080/api/admin/drops/2
+# {"type":"about:blank","title":"Conflict","status":409,"detail":"只有草稿能修改，这场发售现在是 PUBLISHED",...,"code":"DROP_NOT_DRAFT"}
+
+# 7. 管理端分页列表，按状态过滤
+curl -s -H "Authorization: Bearer $ADMIN" 'localhost:8080/api/admin/drops?status=PUBLISHED&size=1'
+# {"items":[{"id":2,...}],"total":2,"page":1,"size":1}
+```
+
+要取消就 `POST /api/admin/drops/2/cancel`：草稿和已发布的都能取消，取消后用户端列表里没有了，登记接口回 404。
+
+门店也一样：
+
+```bash
+# 新建
+curl -s -X POST -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d '{"name":"FairDrop 五角场店（示例）","x":121.5140,"y":31.2990,"address":"上海市杨浦区（示例地址）","openTime":"10:00","closeTime":"22:00"}' \
+  localhost:8080/api/admin/stores
+# HTTP 201，响应体：{"id":5,"name":"FairDrop 五角场店（示例）","x":121.514,"y":31.299,"address":"上海市杨浦区（示例地址）","openTime":"10:00:00","closeTime":"22:00:00","enabled":true}
+# 同名再建一次：409 STORE_NAME_TAKEN，「已经有叫「FairDrop 五角场店（示例）」的门店了（含已停用的）」
+
+# 按名字模糊查。中文参数要 URL 编码（-G --data-urlencode），直接写进 URL 的话 Tomcat 回 400
+curl -s -G -H "Authorization: Bearer $ADMIN" --data-urlencode 'name=五角场' localhost:8080/api/admin/stores
+# {"items":[{"id":5,...,"enabled":true}],"total":1,"page":1,"size":20}
+
+# 停用：用户端门店列表里就没有它了；管理端照样查得到，POST .../5/enable 恢复
+curl -s -X POST -H "Authorization: Bearer $ADMIN" localhost:8080/api/admin/stores/5/disable
+# {"id":5,...,"enabled":false}
+curl -s localhost:8080/api/stores
+# 只剩种子数据的 4 家（id 1–4）
+```
+
+普通用户的 token 调这些接口是 403，不带 token 是 401。
 
 ### 接口一览
 
@@ -251,11 +340,24 @@ curl -s -X POST -H "Authorization: Bearer <token>" localhost:8080/api/auth/logou
 | POST | `/api/users/me/real-name` | 是 | 绑定实名（演示：只校验证件号格式和校验位） |
 | GET | `/api/drops` | 否 | 当前外壳下的发售列表，带服务端时间 |
 | GET | `/api/drops/{id}/eligibility` | 是 | 按当前外壳的资格规则判断能否登记 |
-| GET | `/api/stores` | 否 | 门店列表 |
+| GET | `/api/stores` | 否 | 门店列表，只列启用的 |
 | POST | `/api/drops/{id}/registrations` | 是 | 登记，body `{"skuId": 1}`；200 成功或已登记，202 处理中，409 不在登记期或换了款式（`REGISTRATION_SKU_LOCKED`） |
 | GET | `/api/drops/{id}/registrations/me` | 是 | 我的登记状态（以数据库为准） |
-| GET | `/api/admin/drops` | ADMIN | 全部发售，含草稿和其他外壳 |
+| GET | `/api/admin/drops` | ADMIN | 发售分页列表，含草稿和其他外壳，新建的在前。参数 `status`（可选）、`page`（从 1 开始，默认 1）、`size`（1–100，默认 20）。返回 `{"items":[...],"total":N,"page":1,"size":20}`（这一版之前返回的是数组） |
+| POST | `/api/admin/drops` | ADMIN | 新建草稿，发售和款式一起写（一个事务），201。款式可以先传 `[]`；同一场里款式名重复 400 `DROP_SKU_NAME_DUPLICATE` |
+| GET | `/api/admin/drops/{id}` | ADMIN | 发售详情，任何状态、任何外壳 |
+| PUT | `/api/admin/drops/{id}` | ADMIN | 修改草稿：整体覆盖，款式整组替换；不是草稿 409 `DROP_NOT_DRAFT` |
+| POST | `/api/admin/drops/{id}/publish` | ADMIN | 发布 DRAFT → PUBLISHED，提交后预热登记窗口。不是草稿 409 `DROP_NOT_DRAFT`；发布前检查不过 409：`DROP_TIME_INVALID`、`DROP_ALREADY_CLOSED`、`DROP_SKUS_EMPTY`、`DROP_SKU_QUOTA_INVALID` |
+| POST | `/api/admin/drops/{id}/cancel` | ADMIN | 取消，草稿和已发布的都能取消；已抽签、已取消 409 `DROP_NOT_CANCELLABLE` |
 | GET | `/api/admin/drops/{id}/draw-readiness` | ADMIN | 开抽前检查 |
+| GET | `/api/admin/stores` | ADMIN | 门店分页列表，含停用的，按 id 排序。参数 `name`（可选，按名字模糊查，`%` 和 `_` 按普通字符算）、`page`、`size` 同上 |
+| POST | `/api/admin/stores` | ADMIN | 新建门店，201；重名（含已停用的）409 `STORE_NAME_TAKEN` |
+| GET | `/api/admin/stores/{id}` | ADMIN | 门店详情 |
+| PUT | `/api/admin/stores/{id}` | ADMIN | 修改门店：整体覆盖，不改启用状态；重名 409 `STORE_NAME_TAKEN` |
+| POST | `/api/admin/stores/{id}/disable` | ADMIN | 停用，用户端门店列表里不再出现；重复停用结果一样 |
+| POST | `/api/admin/stores/{id}/enable` | ADMIN | 重新启用 |
+
+管理接口里找不到 id 时回 404（`DROP_NOT_FOUND`、`STORE_NOT_FOUND`）。请求体和查询参数校验失败都是 400 `INVALID_REQUEST`，带 `errors`（字段名和提示）。
 
 错误响应统一用 Problem Details（`application/problem+json`）。业务错误、参数校验失败、401 和 403 另带一个 `code` 字段给前端判断：
 
@@ -274,7 +376,7 @@ Spring MVC 自己处理的错误没有 `code` 字段，前端按 `status` 判断
 | 表 | 主要字段 |
 |---|---|
 | `fd_user` 用户 | 自增 id、手机号（唯一）、昵称、角色 USER/ADMIN、`real_name_hash`（唯一，允许 NULL） |
-| `fd_store` 门店 | 名称、x（经度）、y（纬度）、地址、营业开始和结束时间 |
+| `fd_store` 门店 | 名称（唯一）、x（经度）、y（纬度）、地址、营业开始和结束时间、是否启用 `enabled` |
 | `fd_drop` 发售 | 标题、外壳、开放时间、截止时间、抽签时间、付款窗口分钟数、状态 |
 | `fd_drop_sku` 发售款式 | 发售 id、款式名、总名额 |
 | `fd_registration` 登记 | 发售 id、用户 id、款式 id、受理时间；`(drop_id, user_id)` 唯一索引 |
@@ -327,6 +429,41 @@ Spring MVC 自己处理的错误没有 `code` 字段，前端按 `status` 判断
   - 不用普通 SHA-256，是因为身份证号的取值空间小，库被拖走后可以逐个枚举还原；HMAC 的密钥不进数据库。
   - 唯一索引保证一证一号；更新条件带 `real_name_hash IS NULL`，保证一号只能实名一次。
   - 演示限制：没有接第三方实名核验服务，只能挡住手误，挡不住编造的号码。
+
+### 管理接口的设计
+
+门店和发售各三层，每层只做一件事：
+
+| 层 | 门店 | 发售和款式 | 做什么 |
+|---|---|---|---|
+| Controller | `AdminStoreController` | `AdminDropController` | 把请求变成参数（Bean Validation 在这一层），把返回值变成响应 |
+| Service | `StoreService` | `AdminDropService` | 事务和规则：什么状态能做什么、错误码 |
+| Mapper | `StoreMapper` | `DropMapper`、`DropSkuMapper` | 只有 SQL |
+
+几个取舍：
+
+- **门店只停用、不删除**：后续章节的提货预约、核销记录会按 `store_id` 引用门店，表之间又没有外键（要分库分表）。删了门店，这些记录就查不到门店名和地址了。停用还能恢复，删除不能。代价是停用的门店仍然占着名字（门店名唯一），而且多了一列，开发库要迁移（见上文[用管理接口建一场发售](#用管理接口建一场发售)）。
+- **400 和 409 分开**：
+  - 400：请求本身不合法。必填、长度、取值范围用 Bean Validation 校验，和表上的 VARCHAR 长度、CHECK 约束保持一致：漏拦的话，数据库拒绝写入，用户拿到的是 500。字段之间的先后关系（营业开始早于结束，开放 < 截止 ≤ 抽签）写成请求对象上的 `@AssertTrue`，走同一个 400。
+  - 409：请求没问题，和数据现在的状态冲突，比如重名、不是草稿、发布前检查不过。
+- **唯一性交给唯一索引**：门店名、同一场发售里的款式名都是撞上 `uk_store_name`、`uk_drop_sku_name` 之后再转成 409 / 400，不先查一遍「有没有同名的」。两个请求同时查，都查不到，接着都插入，先查后插挡不住。
+- **状态变化都是条件更新**：`UPDATE fd_drop SET status = 'PUBLISHED' WHERE id = ? AND status = 'DRAFT'`，影响 1 行才算这一次改成了。判断和修改在同一条语句里，同时来的请求被 InnoDB 行锁排成队，后一个看到的是前一个改完的状态。先 SELECT 状态、在 Java 里判断、再 UPDATE 的话，两个请求可能都读到 DRAFT。改草稿（`AND status = 'DRAFT'`）和取消（`AND status IN ('DRAFT', 'PUBLISHED')`）也一样。测试里 10 个请求同时发布同一场草稿，1 个 200、9 个 409。
+- **发布先改状态、再检查**：在同一个事务里，先做上面的条件更新拿到行锁，再按库里的数据检查：时间先后、截止时间还没过（应用的 `Clock`）、至少一个款式、每个款式名额大于 0。检查不过就抛异常，整个事务回滚，状态还是草稿。反过来先检查后更新，检查完、更新前，草稿可能刚被别人清空了款式。
+- **事务边界**：
+  - 新建草稿：一行发售加 N 行款式，`@Transactional`。款式写入失败（款式名重复），前面写进去的发售跟着回滚。
+  - 改草稿：条件更新、删掉旧款式、插入新款式，`@Transactional`。失败时原来的标题和款式都还在。
+  - 发布：用 `TransactionTemplate`，因为预热 Redis 要放在事务提交之后，边界得写在方法中间。拆成同一个类里的另一个 `@Transactional` 方法不行：类内部调用不经过 Spring 的代理，注解不生效。
+  - 取消，以及门店的所有写操作：都只有一条 SQL，一条语句本身是原子的，不开事务。
+  - 测试把 `@Transactional` 去掉试过：两个事务测试都会失败。
+- **发布后预热登记窗口**：沿用登记链路的 `RegistrationGate.warm`，登记链路本身没改。放在提交之后：Redis 不归数据库事务管，回滚了也撤不回来。预热失败只记一条 warn，发布照样成功：库里已经是 PUBLISHED，这时报错的话，管理员重试只会拿到「不是草稿」。第一次有人登记时，`tryAccept` 会从库里把窗口补上。
+- **已发布的发售整场不能改**：登记按 Redis 里预热好的窗口判时间，改库里的时间 Redis 不会跟着变；款式和名额是用户登记时选的。要改只能取消了重建。
+- **取消不动 Redis**：登记接口每次先按库里的状态判断发售是否可见，取消之后直接 404，走不到 Redis。预热过的窗口留着，到期自己过期。
+- **分页没用 MyBatis-Plus 的分页插件**：插件要另加依赖，而且没配好时 `selectPage` 不报错，只会悄悄返回全部行、`total` 为 0。现在一页就是两条 SQL，一条 COUNT，一条 `LIMIT ? OFFSET ?`，写在 Mapper 里。`size` 最大 100。
+- **代价**：
+  - 取消和登记之间有一个很短的空档：取消提交前已经通过了可见检查的登记，照样会被受理、落库。
+  - `total` 和这一页是两条语句查的，中间有人新建的话，两者可能差一行。
+  - OFFSET 翻得很深会慢，MySQL 要先数过前面的行。管理端数据少，这一版不处理。
+  - 发布时判断「截止时间还没过」用的是应用本机的时钟，登记判窗口用的是 Redis 的时钟。两边差几秒的话，离截止只剩几秒时发布的发售，可能一发布就截止了。
 
 ## 登记链路 v1（第 3 章）
 
@@ -610,7 +747,7 @@ curl -s -X POST localhost:8474/reset
   - 池里的线程可能卡在建连握手（amqp-client 默认 10 秒）或者通道的同步调用上。8 个线程全卡住时，新的登记在队列里排着，到点回 202；2000 的队列也排满之后直接回 202，直到连接恢复。请求线程不会被占住。
 - **库写不进去时一直重试，没有上限**：数据类错误以外的错误都按「库暂时写不进去」处理，包括其实不会自己好的那种（比如 SQL 写错、账号权限被收回）。这时消费者一直卡着，开抽前检查一直是 false，只有日志里的 warn，现在没有告警。
 - **对照组多实例时，长时间停库可能把消息送进死信**：单实例时消费线程卡在写库里，不会认领 pending 消息；多实例时，别的实例会把 pending 超过 `claim-idle` 的消息 XCLAIM 过去，每认领一次投递次数加 1，实例够多、停得够久就会到 `max-deliveries`，进死信 Stream。没有测。
-- **改了发售时间，Redis 里的窗口不会自动跟着变**：现在还没有改发售时间的接口；以后加的时候要在改完之后调 `RegistrationGate.warm`。
+- **改了发售时间，Redis 里的窗口不会自动跟着变**：管理接口只能改草稿，草稿还没有预热进 Redis；发布之后整场不能改，要改只能取消了重建（见[管理接口的设计](#管理接口的设计)）。能改已发布发售截止时间的只有 bench profile 的提前截止接口，它改完调了 `RegistrationGate.warm`。以后要加「改已发布发售的时间」，也要在改完之后调它。
 - **截止前最后几秒拿到 202、又没来得及重试的人，这次登记就没了**：去重位占着，库里没有，`/me` 一直是 PROCESSING。截止前一个冷却期内拿到 202 的人，冷却过了也已经截止，重试不了。排空之后，开抽前检查里 `redisBitcount` 减 `dbRegistrations` 就是这类人数（切主丢过位的话会偏小），现在只展示、不告警。
 - **死信没有重放工具**：死信队列不空时开抽前检查一直是 false，现在只能人工处理。
 - **单节点 classic 队列**：确认只说明这一个节点写了盘。生产上应该是三节点集群 + quorum 队列。
