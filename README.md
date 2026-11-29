@@ -497,7 +497,7 @@ npm run dev                            # http://127.0.0.1:5173
 
 脚本里有两处专门为截图做的安排，接口本身没有改：
 
-- **处理中**：平时只持续零点几秒，截不到。脚本另开一个 MySQL 会话，用 `LOCK TABLES fd_registration READ` 拿住读锁几秒。这期间消费端写不进库，登记接口照常返回 202，锁放开后就落库。设 `FAIRDROP_E2E_SLOW_CONSUMER=0` 可以关掉。
+- **处理中**：消费端收到消息就凑批写库（见配置项 `consumer.receive-timeout` 和 `batch-max-wait`），处理中一闪就过去了，截不到。脚本另开一个 MySQL 会话，用 `LOCK TABLES fd_registration READ` 拿住读锁几秒。这期间消费端写不进库，登记接口照常返回 202，锁放开后就落库。设 `FAIRDROP_E2E_SLOW_CONSUMER=0` 可以关掉。
 - **核对模式**：脚本最后执行 `docker restart fairdrop-redis-master-1`。Redis 的 `run_id` 一变，后端就进入核对模式，脚本截下核对中的登记结果和「我的登记」。设 `FAIRDROP_E2E_VERIFY=0` 可以关掉。
 
 管理员号码 60 秒内只能获取一次验证码。连着跑两次时，脚本按 `Retry-After` 等冷却结束。

@@ -239,7 +239,7 @@ export function describeMine(mine: MyRegistration): MineView {
             tone: 'info',
             label: '处理中',
             description:
-              '已受理，正在写进名单，通常几秒内完成。截止前一直没变成「已登记」的话，请按原来的款式重新提交一次。',
+              '已受理，正在写进名单。截止前一直没变成「已登记」的话，请按原来的款式重新提交一次。',
             verifying: false,
           };
     case 'NOT_REGISTERED':

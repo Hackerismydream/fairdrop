@@ -11,7 +11,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
  * 会往开发库里写数据：一个 170 开头的演示用户、一家示例门店、一场几分钟后截止的示例发售。
  *
  * 两处为了截图做了安排，接口本身没有改：
- * - 「处理中」平时只持续零点几秒（消费端凑一批最多等 100ms 就写库），截不到。脚本在那一步用
+ * - 「处理中」一闪就过去了（消费端收到消息就凑批写库，见配置项 consumer.receive-timeout、batch-max-wait），截不到。脚本在那一步用
  *   MySQL 的 LOCK TABLES fd_registration READ 让消费端写库慢几秒，登记接口照常回 202，锁一放开就落库。
  *   FAIRDROP_E2E_SLOW_CONSUMER=0 关掉。
  * - 核对模式：脚本最后 docker restart Redis 主节点（run_id 会变，后端就进核对模式），截核对中的「我的登记」。
