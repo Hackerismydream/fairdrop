@@ -124,9 +124,9 @@ curl -s -X POST localhost:8474/reset
 
 | job | 做什么 |
 |---|---|
-| `backend` | JDK 21（Temurin），先跑单元测试 `mvn test -DexcludedGroups=integration`；再 `docker compose up -d --wait` 起中间件，跑集成测试 `mvn test -Dgroups=integration`。失败时上传 surefire 报告和容器日志 |
+| `backend` | JDK 21（Temurin），先跑单元测试 `mvn test -DexcludedGroups=integration`；再 `docker compose up -d --wait` 起中间件，跑集成测试 `mvn test -Dgroups=integration`。失败时把容器状态和日志打印到 job 日志里，并上传 surefire 报告 |
 | `frontend` | Node 24，`npm ci`、`npm run lint`、`npm run typecheck`、`npm test`、`npm run build` |
-| `docker` | 用根目录 `Dockerfile` 和 `web/Dockerfile` 各构建一次镜像，不推送 |
+| `docker` | 检查 compose 文件（默认和 full profile），用根目录 `Dockerfile` 和 `web/Dockerfile` 各构建一次镜像，不推送 |
 
 Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带的缓存，按 `pom.xml` 和 `web/package-lock.json` 的内容做 key。
 

@@ -40,7 +40,7 @@ Docker 镜像里的构建不受影响：`Dockerfile` 用的 Maven 镜像没有�
 
 - **仓库要放在家目录下面**。Colima 默认只把家目录挂进虚拟机。compose 里挂载了 `docker/mysql/init/`、`src/main/resources/db/schema.sql` 和 `docker/toxiproxy/toxiproxy.json`，仓库在 `/tmp` 这类目录下时，这些文件在容器里看不到：MySQL 起来了但没有建表和测试库，Toxiproxy 没有代理。挪到家目录下以后要 `docker compose down -v` 再 `up`，因为初始化脚本只在空数据卷上执行一次。
 - **内存**：作者的 Colima 虚拟机是 4 vCPU、6GiB。compose 给每个容器设了内存上限（MySQL 768MB、两个 Redis 各 384MB、RabbitMQ 512MB、Toxiproxy 64MB；full profile 再加后端 768MB、前端 64MB）。虚拟机内存小，或者同时跑着别的容器时，可以 `colima stop` 后用 `colima start --memory 6` 调大。
-- **没有 buildx**：Homebrew 装的 Docker CLI 往往没有 buildx 插件，`docker build` 会提示 BuildKit 不可用。`docker-compose build` 会退回经典构建器，两个 Dockerfile 都只用了经典构建器支持的语法，可以直接构建。
+- **没有 buildx**：Homebrew 装的 Docker CLI 往往没有 buildx 插件。这时 `docker build` 用已经弃用的经典构建器，会打印一段 `DEPRECATED` 警告；`docker-compose build` 也会提示要装 buildx，然后照样用经典构建器构建。两个 Dockerfile 只用了经典构建器支持的语法，警告可以不管。
 
 ### 改了 `schema.sql`，开发库没变化
 
