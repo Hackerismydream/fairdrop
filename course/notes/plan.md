@@ -1,0 +1,681 @@
+# 课程计划
+
+这份文件是写课程用的过程材料，读者不看。它管三件事：
+
+- 目录：一共几章、每章的文件名和格式、现在的状态；
+- 每章的学习目标、前置知识、对应的代码、计划的图；
+- 目录为什么这样排，和最初的方向比改了哪些地方。
+
+怎么写见同目录的 [style.md](style.md)，代码基线见 [pins.md](pins.md)。给读者看的目录是 [../README.md](../README.md)，它从下面的总表派生，两边要一起改。
+
+## 目录总表
+
+格式一列：入门 = 入门章，进阶 = 进阶章，导读和面试章见 style.md 第 3 节。代码一列说的是 main 上有没有这一章要讲的代码：已有、部分、没有，按 [pins.md](pins.md) 里记的提交看。状态只有三种：已写、待写、待重写。
+
+| 章 | 文件 | 标题 | 部分 | 格式 | 代码 | 状态 |
+|---|---|---|---|---|---|---|
+| 01 | `chapters/01-how-to-learn.md` | 这门课怎么学 | 一 | 导读 | 不涉及 | 待重写（底稿 legacy/00） |
+| 02 | `chapters/02-setup.md` | 环境准备 | 一 | 入门 | 已有 | 待写 |
+| 03 | `chapters/03-requirements.md` | 需求分析 | 一 | 入门 | 不涉及 | 待写 |
+| 04 | `chapters/04-schema.md` | 库表设计 | 一 | 入门 | 已有 | 待写 |
+| 05 | `chapters/05-architecture.md` | 架构设计 | 一 | 入门 | 已有 | 待写 |
+| 06 | `chapters/06-store-crud.md` | 门店管理 | 二 | 入门 | 已有 | 待写 |
+| 07 | `chapters/07-drop-admin.md` | 发售和款式的管理 | 二 | 入门 | 已有 | 待写 |
+| 08 | `chapters/08-login.md` | 短信验证码登录 | 二 | 入门 | 已有 | 待写 |
+| 09 | `chapters/09-real-name.md` | 实名和资格 | 二 | 入门 | 已有 | 待写 |
+| 10 | `chapters/10-first-registration.md` | 第一版登记 | 二 | 入门 | 没有 | 待写 |
+| 11 | `chapters/11-load-testing.md` | 压测 | 三 | 进阶 | 部分 | 待写 |
+| 12 | `chapters/12-registration.md` | 登记洪峰与截止对账 | 三 | 进阶 | 已有 | 待重写（底稿 course/03-registration.md） |
+| 13 | `chapters/13-drop-cache.md` | 发售页缓存 | 三 | 进阶 | 没有 | 待写 |
+| 14 | `chapters/14-draw.md` | 可复算抽签 | 三 | 进阶 | 没有 | 待写 |
+| 15 | `chapters/15-payment.md` | 中签支付与递补 | 三 | 进阶 | 没有 | 待写 |
+| 16 | `chapters/16-first-come.md` | 先到先得与写热点 | 三 | 进阶 | 没有 | 待写 |
+| 17 | `chapters/17-pickup.md` | 提货预约与核销 | 三 | 进阶 | 没有 | 待写 |
+| 18 | `chapters/18-id-sharding.md` | 分布式 ID 与分库分表 | 三 | 进阶 | 没有 | 待写 |
+| 19 | `chapters/19-anti-scalper.md` | 反黄牛：限流与两段式 token | 三 | 进阶 | 没有 | 待写 |
+| 20 | `chapters/20-ai-scalper-posts.md` | AI：黄牛帖识别 | 三 | 进阶 | 没有 | 待写 |
+| 21 | `chapters/21-ai-rule-check.md` | AI：发售规则一致性检查 | 三 | 进阶 | 没有 | 待写 |
+| 22 | `chapters/22-skin-concert.md` | 换外壳：演唱会 | 四 | 进阶 | 没有 | 待写 |
+| 23 | `chapters/23-skin-campus.md` | 换外壳：校园 | 四 | 进阶 | 没有 | 待写 |
+| 24 | `chapters/24-resume.md` | 简历怎么写 | 五 | 面试 | 不涉及 | 待写 |
+| 25 | `chapters/25-pitch.md` | 项目话术和自我介绍 | 五 | 面试 | 不涉及 | 待写 |
+| 26 | `chapters/26-interview-questions.md` | 高频追问 | 五 | 面试 | 不涉及 | 待写 |
+
+一共 26 章：第一部分 5 章，第二部分 5 章，第三部分 11 章，第四部分 2 章，第五部分 3 章。路径都相对 `course/`。
+
+一章写完：把状态改成「已写」，在 [../README.md](../README.md) 里给这一章加上链接，在 [pins.md](pins.md) 记一行。
+
+## 对目录方向的调整
+
+最初的方向见任务说明。下面每一条是改了什么、为什么。
+
+1. **第二部分加了一章「第一版登记」（10）。**
+   - 原来第二部分写到实名和资格就结束，读者手上还没有一条从登录走到登记的完整链路。第三部分一上来就是 Redis Lua 加 MQ 的登记，跨度太大。
+   - 先用最直接的写法做一版：判阶段、判资格、INSERT 一行，靠唯一索引挡重复。读者入门阶段学的东西都用得上，第二部分也有了一个能交付的结尾。
+   - 它也给第 12 章补上了对照组。第 12 章的方案对比里，「同步写库」那一行现在写的是「没写，没测」，面试追问「为什么不直接同步写 DB」也只能答「没有单独压过」。有了这一版，第 11 章能给它压出基线，第 12 章能拿实测数字比。
+2. **压测从第三部分末尾挪到第三部分开头（11）。**
+   - 进阶章的「收益」一节要带压测数字和测试条件，读者第一次在第三部分看到 QPS、P99 时就要懂这些词，也要能自己跑。放在最后，前面每一章都得重新解释一遍。
+   - 这台机器上同一配置跑出过很不一样的数（README 里不切主的背靠背 A/B：1267 对 1028、1147 对 359 QPS），交替跑、看 CPU 这些方法要在第一次测之前讲。
+   - 压测的对象用第 10 章的同步登记和公开的发售接口，压出来的就是第 12、13 章的「改之前」。
+   - 「数字怎么写进简历」的部分放到第 24 章。
+3. **登记洪峰（12）挪到发售页缓存（13）前面。**
+   - main 上登记已经写完，缓存还没有。按原来的顺序，第 12 章要假装读者已经有了缓存，等缓存写好还得回来改。
+   - 第 13 章的痛点可以直接来自读者自己的代码：登记每次按主键查 3 次库（发售、款式、用户），README「已知的不足」第一条就是这个。
+   - 缓存写好之后，第 12 章里登记读发售、款式的那一段要回来改，见下文第 12 章的备注。
+4. **「统一返回」按项目现在的做法讲。** 项目里成功直接返回数据，失败统一用 Problem Details（`application/problem+json`，多带一个 `code` 字段），没有黑马点评那种 `Result{success, errorMsg, data}` 包装。第 06 章讲这样选的原因：HTTP 状态码本身有含义，登记要靠 200 和 202 区分结果，网关和监控按状态码统计。「为什么不包一层 Result」放进第 06 章的面试题。
+5. **第四部分用进阶章的格式**，第五部分用单独的面试章格式（见 style.md）。两个外壳都要改核心流程（同行人、按组抽签、二次抽取），有方案取舍，也要自己测数字。
+6. **01 用导读格式。** 这一章没有代码，套入门章的「跑起来验证」「常见错误」是硬凑。03、04、05 三个设计章照入门章写，「一步步写」换成一步步推导，「跑起来验证」改成拿参考项目或 MySQL 检查：03 拿跑起来的参考项目逐条走用户故事；04 执行几条故意违反约束的 INSERT；05 看启动日志里外壳那一行，再把外壳配错看启动失败。
+7. **编号从 01 开始。** 旧稿的「第 0 章」「第 3 章」作废，新旧对应和仓库里还写着旧编号的地方见下文。
+
+保留了方向但要写明的两个决定：
+
+- **门店管理（06）和发售管理（07）排在登录（08）前面。** 这两章只学 CRUD，不同时学鉴权，所以这时 `/api/admin/...` 谁都能调。第 08 章加上拦截器之后，这些管理接口才要求 ADMIN。原版点评「匿名用户能调管理接口」的问题，读者会在自己的代码里先遇到一次，第 08 章的「默认拒绝」就有了来由。
+- **AI 两章分开。** 旧稿 00 里是一章，方向里已经拆成两章，这里照方向。
+
+## 读者从哪份代码开始
+
+方向要求「每一章都在上一章的代码上往前走」，但 main 不是一章一章长出来的：第 12 章的登记最先写完，第 06、07 章的管理接口后来才补上，第 10 章的同步登记还没有。所以这样安排：
+
+- 第 02 章分两半：前一半在读者机器上把参考项目（这个仓库的 main）跑起来，走一遍登录、实名、登记、开抽前检查，先看到要做成什么样；后一半读者新建自己的空工程，连上同一套 compose，能启动、健康检查是 UP。
+- 从第 04 章起，读者在自己的工程里写：第 04 章写 `schema.sql`，第 06 章起每章加一块。`docker-compose.yml` 和 `docker/` 从参考项目复制。
+- 参考项目的 main 是标准答案。章里的代码都从 main 摘，读者写完拿自己的代码和 main 对照。main 里有些代码是给后面的章用的（比如 `TokenRefreshInterceptor` 里给异步请求的那一段），章里只讲这一章用到的部分，并说清楚剩下的那段在哪一章讲。
+- 每章结束时代码的快照（tag 或单独的分支）现在没有。要做的话，得在一条单独的分支上按章重新提交一遍，工作量大，等第二部分的代码都进了 main 再定。没有快照之前，章里不写「切到某个 tag」。
+- 读者自己的工程也就是他简历上的项目，提交历史是他自己的。
+
+## 现有两份稿子怎么处理
+
+| 旧稿 | 现在在哪 | 怎么处理 |
+|---|---|---|
+| `course/00-overview.md`（第 0 章 项目总览） | 已用 `git mv` 挪到 `course/notes/legacy/00-overview.md` | 批量写时拆开重写，不整篇搬。取材：第一节「这门课是什么」→ 01；第二节「三种发售方式」→ 03；第三节「30 秒讲清业务」→ 25；第四节「换外壳」→ 01（一段）、05（扩展点）、22、23；第五节「关于数字」→ 11、24；第六节「怎么把项目跑起来」→ 02。文件里的相对链接（`../README.md`）挪过来以后已经失效，它只当底稿，不修 |
+| `course/03-registration.md`（第 3 章 登记洪峰与截止对账） | 原地没动 | 另一个 agent 按 style.md 重写成 `course/chapters/12-registration.md`，重写完旧稿删掉或挪进 `legacy/`。要改的地方见下文第 12 章的备注 |
+
+## 旧编号和新编号
+
+| 旧的说法 | 新的章 |
+|---|---|
+| 第 0 章 项目总览 | 01 这门课怎么学（主体），内容分到 02、03、25 |
+| 第 1 章 登录与实名 | 08 短信验证码登录、09 实名和资格 |
+| 第 2 章 发售页缓存 | 13 发售页缓存 |
+| 第 3 章 登记洪峰与截止对账 | 12 登记洪峰与截止对账 |
+| 第 4 章 可复算抽签 | 14 |
+| 第 5 章 中签支付与递补 | 15 |
+| 第 6 章 先到先得首发 | 16 |
+| 第 7 章 分布式 ID 与分库分表 | 18 |
+| 第 8 章 反黄牛 | 19 |
+| 第 9 章 AI | 20、21 |
+| 第 10 章 压测 | 11 |
+
+仓库里还写着旧编号、不归这一批课程文件管的地方（改这些文件的人顺手改）：
+
+- 根目录 `README.md`：「项目基线（第 0 章）」、「登记链路 v1（第 3 章…）」和同名的小节标题及锚点、目录结构里 `course/` 那一行（还写着 `00-overview.md`、`03-registration.md`）、指向 `course/03-registration.md` 的链接、「第 3 章 3.3 节」；
+- `bench/REPORT.md` 第一行「第 3 章压测和 Redis 切主演练报告」；
+- `pom.xml` 里 amqp 依赖的注释「第 3 章登记削峰会用到」；
+- `src/main/resources/application.yml` 里「登记链路（第 3 章：登记洪峰与截止对账）」。
+
+## 可用的材料
+
+- 根目录 `README.md`：已实现的功能、接口、命令和真实输出、压测和演练的数字。
+- `bench/REPORT.md` 和 `bench/results/`：压测和切主演练的完整记录。
+- `docs/requirements.md`、`docs/database.md`，以及它们引用的 `docs/architecture.md`：别的 agent 在写的产品文档（需求清单和编号、现有表的设计理由、计划中的表）。写这份计划时还在工作区里、没有提交，用之前先确认进了 main。第 03、04、05 章主要取材于它们，第 14、15、17 章的表设计先看 `docs/database.md` 的计划。
+- `course/notes/legacy/00-overview.md`、`course/03-registration.md`：旧稿，怎么用见上文。
+- 作者以前写的点评话术原稿：只学结构（背景和痛点、方案和取舍、收益、面试追问），不学腔调。
+
+## 写作顺序
+
+1. 试写两章，给作者看过再批量写：第 12 章（进阶章样张，重写中）和第 08 章（入门章样张，代码齐全）。
+2. 代码已经齐的章：01、02、03、04、05、09。
+3. 06、07 的代码已经进了 main，可以写。10 要先实现代码再写。
+4. 11 等第 10 章的同步登记压出基线再写。
+5. 13 起，按代码进 main 的顺序写。一章的代码没进 main，不写这一章。
+6. 24、25、26 等第三部分写完大半再写，简历条目和追问从各章汇总。
+
+## 各章计划
+
+每章四项：学习目标、前置知识、对应的代码、计划的图。图标了 Mermaid 的在章里直接写；标了 SVG 的画成文件放 `course/figures/`，规范见 style.md 第 6 节。
+
+### 01 这门课怎么学
+
+- **学习目标**
+  - 说得出学完手上有什么：一个能跑的限量发售后端、自己测出来的数字、一份简历和一套话术；
+  - 知道每章怎么跟着做：在自己的工程里写，写完和参考项目的 main 对照；
+  - 知道入门章和进阶章各按什么顺序读；
+  - 知道有三个外壳、怎么选，第一次换外壳在哪一章；
+  - 知道简历上的数字为什么必须自己测。
+- **前置知识**：不需要。
+- **对应的代码**：不涉及。根目录 README 的「当前进度」「技术栈和版本」可以引用。底稿是 `legacy/00-overview.md` 第一节，以及第四节、第五节「关于数字」的一部分。
+- **计划的图**
+  1. 全书五个部分和各章的路线图（SVG）；
+  2. 三种玩法放在一起：登记抽签、先到先得、核销提货（SVG）；
+  3. 读者的工程和参考项目的关系：每章写完对照 main（Mermaid flowchart）；
+  4. 核心机制共用、三个扩展点可换（SVG）；
+  5. 入门章和进阶章的结构对照（SVG）。
+- **状态**：待重写。
+
+### 02 环境准备
+
+- **学习目标**
+  - 装好 JDK 17 或更高、Maven 3.9、Docker 和 compose、一个 IDE；
+  - 看懂 `docker-compose.yml` 起了哪几个容器、端口表里每个端口是干什么的、为什么应用连的是 Toxiproxy；
+  - 跑通 `mvn test` 和 `mvn spring-boot:run`，认得启动日志里外壳和种子数据那两行；
+  - 用 curl 走一遍登录、实名、登记、开抽前检查；
+  - 新建自己的空工程：`pom.xml` 里每个依赖做什么、`application.yml` 和 profile、为什么不带 profile 启动会失败。
+- **前置知识**：01；会在终端里敲命令。
+- **对应的代码**：已有。`docker-compose.yml`；`docker/mysql/init/00-databases.sql`、`docker/rabbitmq/20-fairdrop.conf`、`docker/toxiproxy/toxiproxy.json`；`pom.xml`；`src/main/resources/application.yml`、`application-dev.yml`；`FairdropApplication.java`；`dev/DevDataInitializer.java`。README 里「走一遍登录流程」「走一遍登记」的命令和输出是在空数据卷上真跑出来的，可以照用，输出里的时间和 token 每次不同。读者空工程的起点用 Spring Initializr 生成，依赖照 `pom.xml` 选，不另建模板仓库。
+- **常见错误的素材**：端口被占用、没有 `docker compose` 子命令、Maven 走公司镜像卡住、不带 profile 启动失败、改了 `schema.sql` 开发库没变化，都在 README「常见问题」里。
+- **计划的图**
+  1. compose 起的 5 个容器、端口，以及 Toxiproxy 夹在应用和中间件之间（Mermaid flowchart）；
+  2. 宿主机、Colima 虚拟机、容器、应用、curl 的位置关系（SVG）；
+  3. 启动顺序：compose 等健康、MySQL 执行建表脚本、应用启动、种子数据（Mermaid sequence）；
+  4. `application.yml` 和 `application-dev.yml` 怎么叠加（SVG）；
+  5. 走一遍登录和登记的请求（Mermaid sequence）；
+  6. 读者自己的空工程目录长什么样（SVG）。
+- **状态**：待写。
+
+### 03 需求分析
+
+- **学习目标**
+  - 说清限量发售是什么业务，热门款为什么用登记抽签、不用秒杀；
+  - 写出三种玩法的业务流程：登记抽签、先到先得、核销提货；
+  - 用「作为……我想……以便……」写用户故事，每条带验收条件；
+  - 把洪峰、公平、一致性写成能验证的需求，比如「截止前受理的登记都在名单里」「任何人能用公开数据复算出同一份中签名单」「同一个名额不会递补两次」；
+  - 分清这个项目做什么、不做什么（不做盲盒抽赏、不接真实支付和真实实名）。
+- **前置知识**：01；02（跑过参考项目更容易对上）。
+- **对应的代码**：不涉及。「跑起来验证」拿第 02 章跑起来的参考项目，按用户故事逐条走，标出哪些现在就能走通。材料：`docs/requirements.md`（需求清单、用户故事、主流程）；`legacy/00-overview.md` 第二节「三种发售方式」和「为什么是抽签购，不是盲盒抽赏」。
+- **计划的图**
+  1. 登记抽签的全流程：实名、登记、截止、抽签、付款或递补、提货（Mermaid flowchart）；
+  2. 先到先得的流程（Mermaid flowchart）；
+  3. 核销提货的流程（Mermaid flowchart）；
+  4. 角色和他们能做的事：用户、管理员、门店店员（SVG）；
+  5. 一场发售的时间线：开放、头几分钟的洪峰、截止前的洪峰、截止、抽签（SVG）；
+  6. 一个中签名额的状态：待付款、已付款、超时、递补（Mermaid stateDiagram）；
+  7. 非功能需求和验证方法的对照（SVG）。
+- **状态**：待写。
+
+### 04 库表设计
+
+- **学习目标**
+  - 从用户故事里找出实体和它们之间的关系；
+  - 选字段类型：`BIGINT` 主键、`CHAR(11)` 手机号、`DATETIME(3)`、`VARCHAR` 的长度；
+  - 主键先用自增，知道以后为什么要换分布式 ID；
+  - 用唯一索引表达业务规则：一证一号、一场发售一人一条登记；
+  - 说得出为什么不建外键（以后按 `user_id` 分库分表，外键跨不了分片）；
+  - 状态字段只记生命周期，「登记中、已截止」由时间现算；
+  - 时间和时区：业务时区 Asia/Shanghai、MySQL 的 `default-time-zone`、全应用一个 `Clock`；
+  - 用 CHECK 约束兜底；表名为什么加 `fd_` 前缀。
+- **前置知识**：03；SQL 的 `CREATE TABLE`、`INSERT`、`SELECT`（章里给最小背景）。
+- **对应的代码**：已有。`src/main/resources/db/schema.sql`（`fd_user`、`fd_store`、`fd_drop`、`fd_drop_sku`、`fd_registration`）；`docker-compose.yml` 里 MySQL 的时区设置；`config/ClockConfig.java`；`drop/DropStatus.java`、`drop/DropPhase.java`。后面各章要加的表（中签结果、订单、提货时段、核销记录）在各自的章里设计，这一章只从需求里列出实体名。材料：`docs/database.md` 的约定和第 2 节。第 06 章的代码给 `fd_store` 加了 `enabled` 列（门店只停用、不删除），这一章按加了这一列的表结构写，停用的理由可以在这里先讲，也可以留给第 06 章。
+- **计划的图**
+  1. 五张表的 ER 图（Mermaid erDiagram）；
+  2. 从用户故事到实体的推导（SVG）；
+  3. 发售状态：DRAFT、PUBLISHED、DRAWN、CANCELLED（Mermaid stateDiagram）；
+  4. 状态和阶段：阶段由开放、截止时间现算（时间轴 SVG）；
+  5. 唯一索引挡住第二次登记（Mermaid sequence）；
+  6. 分库以后外键为什么跨不了（SVG）；
+  7. `accepted_at` 和 `created_at` 的差别（时间线 SVG）。
+- **状态**：待写。
+
+### 05 架构设计
+
+- **学习目标**
+  - 分层：Controller、Service、Mapper 各管什么，为什么不在 Controller 里写 SQL；
+  - 按业务分包（`auth`、`user`、`store`、`drop`、`registration`、`skin`）和按层分包的区别；
+  - 为什么要 Redis（共享登录态、原子的判断和计数、热点数据）、为什么要 MQ（削峰、确认点、解耦），只讲需求，不讲实现；
+  - 配置和 profile：dev、test、bench 分开，公共配置不带连接默认值；
+  - 外壳扩展点：三个接口、每个外壳各写一个 `@Component` 实现、按配置选择、启动时校验。
+- **前置知识**：03、04；Java 的接口和实现类。
+- **对应的代码**：已有。包结构 `src/main/java/com/fairdrop/`；`skin/EligibilityPolicy.java`、`QuotaBucketing.java`、`FulfillmentMethod.java`、`SkinRegistry.java`、`skin/trendytoy/`；`config/FairdropProperties.java`、`ClockConfig.java`、`WebMvcConfig.java`；`application*.yml`；测试 `SkinRegistryTest`。材料：`docs/architecture.md`（进了 main 的话）。
+- **计划的图**
+  1. 整体架构：客户端、应用（拦截器、Controller、Service、Mapper）、MySQL、Redis、RabbitMQ（SVG）；
+  2. 一次请求经过的层（Mermaid sequence）；
+  3. 按层分包和按业务分包对照（SVG）；
+  4. 需求到组件：哪条需求要 Redis、哪条要 MQ（SVG）；
+  5. 外壳扩展点的类图：三个接口、潮玩的实现、`SkinRegistry`（Mermaid classDiagram）；
+  6. profile 和环境变量（SVG）。
+- **状态**：待写。
+
+### 06 门店管理
+
+- **学习目标**
+  - 写实体类和 MyBatis-Plus 的 Mapper（`BaseMapper`），知道列名和字段名怎么对上；
+  - 写 Service，知道哪些逻辑放这一层；
+  - 写 Controller：`@RestController`、`@RequestMapping`、`@PathVariable`、`@RequestBody`；
+  - 请求对象、实体、响应对象分开，用 record；
+  - 参数校验：Bean Validation 的注解和 `@Valid`，校验范围和表上的 CHECK 约束一致；
+  - 统一的错误响应：`BizException`、`GlobalExceptionHandler`、Problem Details 加 `code`；
+  - 分页：一条 COUNT、一条 LIMIT / OFFSET，返回总数；
+  - 名称重复（唯一索引冲突）转成 409；
+  - 门店只停用、不删除，以及原因。
+- **前置知识**：02（自己的空工程）、04（`fd_store`）、05（分层）。
+- **对应的代码**：已有（`67d2589` 进的 main）。
+  - `store/Store.java`、`StoreMapper.java`（分页的 COUNT 和 LIMIT / OFFSET 两条 SQL 写在这里）、`StoreService.java`、`StoreForm.java`（带校验注解的请求）、`StoreView.java`、`StoreController.java`（用户端，只列启用的门店）、`AdminStoreController.java`（`/api/admin/stores`：分页模糊查、按 id 查、新建、修改、停用、启用）；
+  - `common/PageResult.java`（没用 MyBatis-Plus 的分页插件，类注释里写了原因）、`BizException.java`、`ErrorCodes.java`、`GlobalExceptionHandler.java`（查询参数的校验失败也转成同一种 400）；
+  - `schema.sql` 里 `fd_store` 加了 `enabled` 列，门店只停用、不删除；
+  - 测试 `AdminStoreIntegrationTest`，管理接口测试的公共部分 `support/AdminApiTestBase.java`。
+  - `StoreService` 没有 `@Transactional`，类注释里写了原因（每个写操作只有一条 SQL），可以顺带讲「什么时候不需要事务」，事务本身放到第 07 章。
+  - 读者这时还没有登录，自己工程里的管理接口谁都能调，章里照实说，第 08 章再加保护。参考项目的 main 上这些接口已经要求 ADMIN，「跑起来验证」对照参考项目时，要先按第 02 章的步骤拿到管理员 token。
+- **计划的图**
+  1. 「新建门店」从 Controller 到 MySQL（Mermaid sequence）；
+  2. 三层各管什么（SVG）；
+  3. 请求对象、实体、响应对象之间的转换（SVG）；
+  4. 校验失败的响应长什么样，标出 `code` 和 `errors`（SVG）；
+  5. 异常从 Service 抛出，到 `GlobalExceptionHandler` 变成响应（Mermaid flowchart）；
+  6. 分页的两条 SQL 和 `total`（SVG）；
+  7. 名称重复时的分支（Mermaid flowchart）。
+- **状态**：待写。
+
+### 07 发售和款式的管理
+
+- **学习目标**
+  - 一对多：一场发售多个款式，怎么建、怎么查，避免一场发售查一次款式的 N+1；
+  - `@Transactional`：什么时候回滚、什么时候不生效（同类内部调用、检查型异常）；
+  - 状态流转：只允许 DRAFT 到 PUBLISHED、DRAFT 或 PUBLISHED 到 CANCELLED，用带条件的 UPDATE 防止两个人同时改，影响行数为 0 时回 409；
+  - 发布前检查：至少一个款式、每个款式名额大于 0、开放早于截止且截止不晚于抽签、截止时间还没过，不满足回 409；
+  - 「未开始、登记中、已截止」现算，不落库。
+- **前置知识**：06；04（`fd_drop`、`fd_drop_sku`、状态字段）。
+- **对应的代码**：已有（`06e5b45` 进的 main）。
+  - `drop/AdminDropService.java`（新建和修改草稿用 `@Transactional`，发布用 `TransactionTemplate`，类注释和方法注释里写了为什么：预热要在提交之后做，同类内部调用 `@Transactional` 不生效，异常要一直抛出去才回滚）、`DropForm.java`、`AdminDropController.java`（`/api/admin/drops`：分页列表、详情、新建草稿、修改草稿、发布、取消）、`DropMapper.java`、`DropSkuMapper.java`（条件更新）、`DropQueryService.java`、`DropView.java`；
+  - 原有的 `Drop.java`、`DropSku.java`、`DropStatus.java`、`DropPhase.java`、`DropController.java`（公开列表、资格检查）；
+  - 规则：只有草稿能改；发布之后整场不能改，要改只能取消了重建；改草稿、发布、取消都是条件更新，看影响行数判断这一次有没有改成；
+  - 测试 `AdminDropIntegrationTest`、`PublishRulesTest`。
+  - `bench/BenchController.java` 里也有建发售和提前截止，只在 bench profile 下、只给压测用，不当这一章的代码讲。
+  - 发布时 `AdminDropService` 会把登记窗口预热进 Redis（调 `RegistrationGate.warm`）。读者这时还没有登记链路，章里先不写这一步，第 12 章讲窗口预热时补上。
+  - 用户端还没有单个发售的详情接口（`GET /api/drops/{id}`），放到第 13 章和缓存一起做。
+- **计划的图**
+  1. 发售和款式的一对多（Mermaid erDiagram）；
+  2. 新建发售的事务边界，款式插入失败时整体回滚（Mermaid sequence）；
+  3. 状态机和每个状态允许的操作（Mermaid stateDiagram）；
+  4. 两个管理员同时发布和取消，条件 UPDATE 怎么挡（Mermaid sequence）；
+  5. 同一场发售在不同时刻的阶段（时间轴 SVG）；
+  6. N+1 查询和一次查出全部款式（SVG）。
+- **状态**：待写。
+
+### 08 短信验证码登录
+
+- **学习目标**
+  - 多实例下 Session 的问题，为什么改成 token 加 Redis；
+  - 验证码：`SecureRandom`、`SET NX EX` 限频、Lua 里原子地校验并删除、试错上限；
+  - token：随机串、Redis Hash、`MULTI` 里 `HSET` 和 `EXPIRE`、每次访问续期；
+  - 双拦截器：第一层只续期不拦截，第二层默认要求登录，`@PublicApi` 放行；
+  - `ThreadLocal` 和 `afterCompletion` 里的清理；
+  - `/api/admin` 按路由模板判 ADMIN，以及 `/api;x=1/admin/drops` 这类写法为什么能绕过按字符串前缀的判断；
+  - 和原版点评的差异：登出删 token、验证码不打日志、默认拒绝。
+- **前置知识**：05、06、07（要保护的管理接口）；Redis 的几个基本命令（章里给最小背景）。
+- **对应的代码**：已有。`auth/AuthController.java`、`AuthService.java`、`TokenStore.java`、`BearerToken.java`、`LoginUser.java`、`UserContext.java`、`PublicApi.java`、`RedisKeys.java`、`TokenRefreshInterceptor.java`、`LoginRequiredInterceptor.java`、`auth/sms/SmsGateway.java`、`SmsGatewayConfig.java`；`config/WebMvcConfig.java`；`user/User.java`、`UserMapper.java`、`UserRole.java`、`UserService.java`、`MeView.java`、`UserController.java`（`GET /api/users/me`）；`lua/verify_login_code.lua`；测试 `AuthFlowIntegrationTest`、`AdminAccessIntegrationTest`、`TokenRefreshInterceptorTest`、`DevProfileIntegrationTest`。
+  - `TokenRefreshInterceptor` 里 `afterConcurrentHandlingStarted` 和 ASYNC 二次分派那一段是给登记接口（返回 `CompletableFuture`）用的，这一章只讲同步请求，那一段放到第 12 章。
+  - `BenchTokenIssuer` 只给压测用，这一章不讲。
+- **计划的图**
+  1. 两台实例时 Session 找不到（SVG）；
+  2. 发码、登录、带 token 访问、登出（Mermaid sequence）；
+  3. 验证码在 Redis 里的三个 key 和各自的过期时间（SVG）；
+  4. 双拦截器：哪些请求过哪一层、谁放行谁拦（Mermaid flowchart）；
+  5. `ThreadLocal` 不清理时，下一个请求读到上一个人（SVG）；
+  6. 路由模板和原始 URL 前缀的区别（SVG）；
+  7. token 续期的时间线（SVG）。
+- **状态**：待写。建议做入门章的试写章。
+
+### 09 实名和资格
+
+- **学习目标**
+  - 身份证号的格式和校验位（GB 11643），以及它只能挡手误；
+  - 为什么不存明文，为什么普通 SHA-256 不够（取值空间小，可以逐个枚举），HMAC 和密钥放在哪；
+  - 唯一索引保证一证一号，条件 UPDATE（`real_name_hash IS NULL`）保证一号只实名一次；
+  - 证件号不出现在响应、日志和异常信息里（record 的 `toString`、校验失败不回显值）；
+  - 外壳扩展点第一次用上：`EligibilityPolicy`、`Registrant`、`EligibilityResult`、`SkinRegistry`；
+  - 资格检查接口。
+- **前置知识**：08；05（扩展点的设计）。
+- **对应的代码**：已有。`user/ChineseIdNumber.java`、`RealNameHasher.java`、`UserService.java`（绑定实名）、`UserController.java`（`POST /api/users/me/real-name`）；`config/FairdropProperties.java`（实名密钥）；`skin/EligibilityPolicy.java`、`EligibilityResult.java`、`Registrant.java`、`SkinRegistry.java`、`skin/trendytoy/TrendyToyEligibilityPolicy.java`、`TrendyToySkin.java`；`drop/DropController.java` 的资格检查；测试 `RealNameTest`、`RealNameIntegrationTest`、`SkinRegistryTest`、`TrendyToySkinTest`。
+- **计划的图**
+  1. 绑定实名的处理顺序：格式、校验位、HMAC、条件 UPDATE（Mermaid flowchart）；
+  2. 普通哈希被枚举、HMAC 枚举不了（SVG）；
+  3. 两个账号绑同一个证件，第二个撞唯一索引（Mermaid sequence）；
+  4. 资格检查的调用关系（Mermaid sequence）；
+  5. 三个外壳的资格规则对照（SVG）；
+  6. 证件号不能出现的地方（SVG）。
+- **状态**：待写。
+
+### 10 第一版登记
+
+- **学习目标**
+  - 把前面几章串成第一条完整的用户链路：登录、实名、登记、查自己的登记；
+  - 判阶段（登记中才收）、判资格，然后 INSERT 一行；
+  - 用 `(drop_id, user_id)` 唯一索引做一人一签，重复键转成「已登记」；
+  - 受理时间取服务端 `Clock`；
+  - 看到这一版的两个现象：每次登记都同步写库、截止看的是各实例本机的时钟。只讲现象，方案留给第 12 章。
+- **前置知识**：07、09。
+- **对应的代码**：没有。`registration/Registration.java`、`RegistrationMapper.java`、`RegistrationStatus.java`、`RegistrationController.java` 的路由可以复用，但 main 上的 `RegistrationService` 已经是第 12 章的版本。要实现同步写库的登记，建议做成第三种确认模式（比如 `ack-mode=SYNC_DB`）留在 main 上，第 11 章拿它压基线，第 12 章拿它做对照。截止判断照这一版的写法用应用的 `Clock`，第 12 章改的正是这里。
+- **计划的图**
+  1. 第一版登记的处理顺序（Mermaid flowchart）；
+  2. 同一个人并发登记两次，唯一索引挡住第二次（Mermaid sequence）；
+  3. 从登录到登记的完整链路（Mermaid sequence）；
+  4. 两台实例的时钟差几百毫秒时，截止点不一样（时间轴 SVG）；
+  5. 洪峰时每个请求都要等一次 INSERT（SVG）。
+- **状态**：待写。
+
+### 11 压测
+
+- **学习目标**
+  - QPS、延迟分位数（P50、P95、P99）、并发数、错误率各是什么；
+  - 准备压测数据：批量的已实名用户和 token，bench profile 用单独的库、Redis db 和队列；
+  - 冒烟、预热、主轮各做什么；
+  - 看 CPU：机器先满了，数字只能拿来比方案，不能当容量；
+  - 交替跑、至少 3 次；结果存成文件、写清条件；
+  - 改之前和改之后怎么比。
+- **前置知识**：10（压测对象）、02。
+- **对应的代码**：部分。
+  - 已有：`bench/LoadGen.java`、`lib.sh`、`load.sh`、`prepare.sh`、`app.sh`、`run-load-suite.sh`、`summarize.py`、`failover_windows.py`；`bench/BenchController.java`、`BenchSeeder.java`、`BenchProperties.java`、`auth/BenchTokenIssuer.java`、`application-bench.yml`；结果在 `bench/results/`；`bench/REPORT.md` 第 1 到 3 节是测试环境和方法。
+  - 要测：第 10 章的同步登记，条件和第 12 章一样（10 万个不同用户，并发 50、200、500，两种实现交替跑，每种至少 3 次）。脚本现在按 `ack-mode` 跑，加一个模式值可能就够，实现时核对。
+  - 现有可以引用的数字：第 12 章两种模式的压测、不切主时的背靠背 A/B（都在 README「压测和切主演练的结果」）。
+- **计划的图**
+  1. 压测拓扑：压测客户端和应用在宿主机，中间件在虚拟机（SVG）；
+  2. 一轮压测的阶段：准备、冒烟、预热、主轮、截止后对账（Mermaid flowchart）；
+  3. 并发 50、200、500 时 QPS 和 P99 的变化，CPU 满了以后 QPS 不涨（SVG）；
+  4. 延迟分布上的 P50 和 P99（SVG）；
+  5. 交替跑：ABAB，不是 AABB（SVG）；
+  6. 同一配置的波动：1267、1028、1147、359 QPS，条件写全（SVG）。
+- **状态**：待写。
+
+### 12 登记洪峰与截止对账
+
+- **学习目标**
+  - 确认点：返回「登记成功」之前，登记至少要落到哪里；四种做法的取舍；
+  - `register.lua`：用 Redis 的 `TIME` 判窗口，`SETBIT` 去重，记首次受理，一个原子操作；
+  - publisher confirm、`mandatory`，以及被退回的消息 broker 也回 ack；
+  - 202 是什么意思，前端拿到 202 之后怎么办；
+  - 发送挪出请求线程：有界线程池、从受理那一刻算的截止时刻、连接被阻塞时直接 202；
+  - 消费端：一批一条多行 INSERT、提交之后才 ack、数据类错误和库整体写不进去分开处理、死信；
+  - 截止判定、静置期、开抽前检查；
+  - 切主演练：为什么要先断开复制链路，对照组丢了多少；
+  - 切主丢了去重位之后换款式的问题，核对模式和它的代价；
+  - 异步请求里 `ThreadLocal` 的清理（第 08 章留下的那一段）。
+- **前置知识**：10、11；08。
+- **对应的代码**：已有。`lua/register.lua`、`verify_leave.lua`、`warm_window.lua`；`registration/` 下的 `RegistrationService`、`RegistrationGate`、`RegistrationKeys`、`RegistrationWindowWarmer`、`RegistrationVerifyRecovery`、`RegistrationWriter`、`RegistrationProperties`、`AckMode`、`RegistrationMessage`；`registration/broker/` 全部；`registration/stream/StreamRegistrationConsumer.java`；`registration/readiness/` 全部；配置 `application.yml` 的 `fairdrop.registration`；测试见 README「测试怎么模拟故障」；压测和演练见 `bench/`。
+- **重写时要改的地方**（底稿 `course/03-registration.md`）：
+  - 开头的元信息（「这是这门课真正新写的第一章」「这一章我要讲清楚一件事」）去掉，直接从登记的场景写起；
+  - 代码片段不标行号，只写文件路径；「下文的代码片段都是从仓库里原样摘的」这类话去掉；
+  - 「附：本章的【实测】清单」「附：本章数字的出处」挪到 `course/notes/numbers/12-registration.md`；
+  - 演唱会外壳那条带【实测】的简历挪到第 22 章；
+  - 数字照抄 README 和 `bench/results`，带条件、不带日期；
+  - 标题不用「一、」「2.1」这类编号，正文只有一个 H1；
+  - 章里的「第 2 章」「第 3 章」按新编号改，引用别的章用链接；
+  - 整句加粗的地方改掉，只加粗新词。
+- **和第 13 章的关系**：现在每次登记按主键查 3 次库（发售、款式、用户），这一章照实写。第 13 章的缓存进 main 以后，回来改登记读发售和款式那一段。
+- **和第 07 章的关系**：发布和改发售时间之后要调 `RegistrationGate.warm`，第 07 章没讲，在这一章讲窗口预热时补上。
+- **计划的图**
+  1. 四种确认点的对比（SVG）；
+  2. 一次登记的时序：Lua、发送线程、broker 确认、200 或 202（Mermaid sequence）；
+  3. `register.lua` 的分支（Mermaid flowchart）；
+  4. 对照组为什么会丢：用户看到成功时，登记只在旧主的内存里（SVG）；
+  5. 消费端的批处理和错误分类（Mermaid flowchart）；
+  6. 截止、静置期、排空、开抽的时间线（SVG）；
+  7. 切主演练的拓扑和步骤（SVG）；
+  8. 核对模式的进入和退出（Mermaid stateDiagram）。
+- **状态**：待重写。
+
+### 13 发售页缓存
+
+- **学习目标**
+  - 开售那一刻所有人刷新同一个发售详情，库扛的是什么；
+  - Cache Aside 的读和写；
+  - 穿透（空值、布隆过滤器）、击穿（互斥锁、逻辑过期）、雪崩（过期时间加随机）；
+  - 本地缓存加 Redis 两级，多实例时本地缓存怎么失效；
+  - 未命中时回源重建，不返回 null（原版点评改一次商户详情就显示「店铺不存在」的问题）；
+  - 改发售之后让缓存失效；
+  - 用第 11 章的方法量出前后差别。
+- **前置知识**：07（发售和款式的管理）、11、12。
+- **对应的代码**：没有。现在 `drop/DropQueryService.java` 直接查库，`registration/RegistrationService.java` 每次登记查发售、款式、用户。要实现：用户端的发售详情接口（`GET /api/drops/{id}`，带款式，第 07 章没做）、它的 Redis 缓存和重建策略、本地缓存层和失效通知、登记链路读发售和款式走缓存、管理端发布或取消之后删缓存、前后压测。底稿参考作者以前的多级缓存一章（只学结构）。
+- **计划的图**
+  1. 开售瞬间的请求曲线（SVG）；
+  2. Cache Aside 的读写时序（Mermaid sequence）；
+  3. 穿透、击穿、雪崩各打到哪一层（SVG）；
+  4. 逻辑过期：先返回旧值，异步重建（Mermaid sequence）；
+  5. 两级缓存的查找顺序（Mermaid flowchart）；
+  6. 多实例时本地缓存不一致和失效广播（SVG）；
+  7. 前后压测对比（SVG，测完再画）。
+- **状态**：待写。
+
+### 14 可复算抽签
+
+- **学习目标**
+  - 截止后冻结名单、公布名单的哈希；
+  - 用截止之后才产生的公开随机数做种子，给每条登记算分数，按桶取前 N；
+  - 任何人能用公开数据复算出同一份中签名单；
+  - 它能证明什么（平台事后没改名单、没改种子），不能证明什么（名单里都是真人，这一点靠实名）；
+  - `QuotaBucketing` 第一次用上：潮玩按款式，之后按「款式 × 门店」；
+  - 抽签结果表的设计，抽签任务重复触发也不会重抽；
+  - 名单很大时怎么算。
+- **前置知识**：12（开抽前检查）、04。
+- **对应的代码**：没有。已有的相关部分：`registration/readiness/`（开抽前检查）、`skin/QuotaBucketing.java`（骨架，还没有调用方）、`fd_drop` 的 `draw_at` 和 DRAWN 状态。要实现：中签结果表（中签和候补顺位）、名单冻结和哈希、种子来源（选哪个公开随机数源，实现时定）、打分排序、按桶的名额、复算接口或脚本、改成 DRAWN 的条件更新、测试（同样的输入得到同样的名单）。
+- **计划的图**
+  1. 时间线：截止、冻结名单、公布哈希、种子产生、抽签、公布结果（SVG）；
+  2. 打分、排序、取前 N（SVG）；
+  3. 按桶各自抽（SVG）；
+  4. 复算：用公开数据得到同一份名单（Mermaid flowchart）；
+  5. 平台能动手脚的地方和堵法（SVG）；
+  6. 中签结果表（Mermaid erDiagram）；
+  7. 抽签任务的幂等（Mermaid sequence）。
+- **状态**：待写。
+
+### 15 中签支付与递补
+
+- **学习目标**
+  - 中签名额和订单的状态机；
+  - 付款窗口和超时关单：延迟消息和定时扫描的取舍；
+  - 支付回调的幂等和验签；
+  - 回调和关单同时到达时怎么不出错（条件更新）；
+  - 关单之后钱才到账：自动退款；
+  - 递补给下一位，同一个名额不递补两次；
+  - 订单、支付流水、名额三方对账。
+- **前置知识**：14。
+- **对应的代码**：没有。已有 `fd_drop.payment_window_minutes`。要实现：订单表、中签状态流转、模拟的支付渠道（回调接口加签名）、超时关单、递补、对账任务、并发测试。
+- **计划的图**
+  1. 订单状态机（Mermaid stateDiagram）；
+  2. 付款、超时、递补的时间线（SVG）；
+  3. 回调和关单同时到（Mermaid sequence）；
+  4. 关单后到账，自动退款（Mermaid sequence）；
+  5. 递补顺位和名额总数不变（SVG）；
+  6. 延迟消息和定时扫描对照（SVG）；
+  7. 三方对账（SVG）。
+- **状态**：待写。
+
+### 16 先到先得与写热点
+
+- **学习目标**
+  - 原版秒杀的做法：Redis 加 Lua 预扣库存、一人一单、MQ 异步下单；
+  - 不超卖、不重复下单；
+  - Redis 扣了库存、消息没发出去时的悬挂状态（接第 12 章的确认点）；
+  - 用户抢到了，马上去查订单却查不到；
+  - 爆款库存只有一个 key 时的写热点，库存分桶，某个桶卖完时怎么办；
+  - `QuotaBucketing` 用来扣库存。
+- **前置知识**：12、15。
+- **对应的代码**：没有。可以复用第 12 章的确认点和消费端、第 15 章的订单。要实现：先到先得的发售类型、库存预热、扣减脚本、分桶库存、下单消息和订单落库、「我的订单」的读路径、压测。底稿参考作者以前的秒杀可靠性一章（只学结构）。
+- **计划的图**
+  1. 原版秒杀的链路（Mermaid sequence）；
+  2. 扣了库存、消息没发出去（SVG）；
+  3. 抢到了却查不到订单（Mermaid sequence）；
+  4. 单 key 写热点和分桶库存（SVG）；
+  5. 某个桶卖完时去别的桶扣（Mermaid flowchart）；
+  6. 压测对比（SVG，测完再画）。
+- **状态**：待写。
+
+### 17 提货预约与核销
+
+- **学习目标**
+  - 附近门店：Redis GEO，`fd_store` 的经纬度范围就是照 GEO 定的；
+  - 提货名额按「门店 × 日期 × 时段」管；
+  - 预约和改约原子完成；
+  - 核销码只能用一次，不能被枚举出来；
+  - 到了时段没来提的，名额回收；
+  - `FulfillmentMethod` 第一次用上；店员角色。
+- **前置知识**：06（门店）、15。
+- **对应的代码**：没有。已有 `store/`（门店和经纬度）、`skin/FulfillmentMethod.java`、`skin/trendytoy/TrendyToyFulfillmentMethod.java`（骨架）。要实现：门店写进 GEO、时段名额、预约和改约、核销码的生成和核销接口、店员角色、爽约回收、测试。
+- **计划的图**
+  1. 用 GEO 查附近门店（SVG）；
+  2. 门店 × 日期 × 时段的名额格子（SVG）；
+  3. 改约：先占新时段再放旧时段，一次完成（Mermaid sequence）；
+  4. 核销码的状态：生成、展示、核销、作废（Mermaid stateDiagram）；
+  5. 码空间和枚举（SVG）；
+  6. 爽约回收的时间线（SVG）。
+- **状态**：待写。
+
+### 18 分布式 ID 与分库分表
+
+- **学习目标**
+  - 自增 ID 在分库以后会冲突、会暴露业务量、能被猜；
+  - 雪花算法的位结构、时钟回拨；号段模式；
+  - 分片键选 `user_id`，路由怎么算；
+  - 按发售查（管理端、抽签）这种不带分片键的查询怎么办；
+  - 第 04 章不建外键的原因在这里兑现；
+  - 扩容和数据迁移。
+- **前置知识**：04、12、15。
+- **对应的代码**：没有。`schema.sql` 开头的约定写了「不建外键」「主键这一批用自增，后续章节换成分布式 ID」。要实现：ID 生成器和时钟回拨的处理、登记表和订单表按 `user_id` 分片、按发售查的方案、迁移步骤、压测。底稿参考作者以前的分库分表、分布式 ID 两章（只学结构）。
+- **计划的图**
+  1. 雪花 ID 的位结构（SVG）；
+  2. 时钟回拨（时间线 SVG）；
+  3. 按 `user_id` 路由（Mermaid flowchart）；
+  4. 按发售查：扫所有分片，或者冗余一份按发售分的数据（SVG）；
+  5. 迁移的三个阶段（Mermaid flowchart）；
+  6. 从自增 ID 推出业务量（SVG）。
+- **状态**：待写。
+
+### 19 反黄牛：限流与两段式 token
+
+- **学习目标**
+  - 固定窗口、滑动窗口、令牌桶；
+  - 按用户、IP、设备多个维度限流；
+  - 两段式 token：先申请一个短时有效、只能用一次的资格 token，再带着它登记或下单；
+  - token 过期误伤合法用户的案例（作者以前压测时遇到过 token 15 秒过期的问题，迁过来）；
+  - 开售时段的策略。
+- **前置知识**：12、16。
+- **对应的代码**：没有。要实现：Redis Lua 的限流、资格 token 的签发和一次性消费、接入登记和先到先得、压测。
+- **计划的图**
+  1. 黄牛和正常用户的请求形态（SVG）；
+  2. 三种限流算法对照（SVG）；
+  3. 两段式 token 的时序（Mermaid sequence）；
+  4. token 过期误伤的时间线（SVG）；
+  5. 多维限流的判断顺序（Mermaid flowchart）。
+- **状态**：待写。
+
+### 20 AI：黄牛帖识别
+
+- **学习目标**
+  - 规则粗筛加 LLM 精判；
+  - 异步审核，超时降级；
+  - 人审结果回流到评测集；
+  - 开售时段和主链路隔离，审核慢了不影响登记；
+  - 评测：准确率、召回率；成本：每千条多少钱。
+- **前置知识**：12（MQ 的用法）、19。
+- **对应的代码**：没有。要实现：帖子数据、规则、LLM 调用（超时、重试、降级）、审核队列、人审接口、评测脚本和数据集。API key 只从环境变量读，不进文件和日志。
+- **计划的图**
+  1. 帖子、规则、LLM、结果或人审（Mermaid flowchart）；
+  2. 审核和主链路隔离（SVG）；
+  3. 超时降级的分支（Mermaid flowchart）；
+  4. 人审回流到评测集（SVG）；
+  5. 混淆矩阵（SVG）；
+  6. 成本估算（SVG）。
+- **状态**：待写。
+
+### 21 AI：发售规则一致性检查
+
+- **学习目标**
+  - 用 LLM 从发售文案里抽出规则（时间、限购、资格、名额），得到结构化数据；
+  - 和管理端的配置逐项比对，不一致就不让发布；
+  - 配置的哈希写进抽签的承诺（接第 14 章）；
+  - 结构化输出的校验，输出不合法时怎么办；
+  - 评测：按字段算准确率。
+- **前置知识**：07、14、20。
+- **对应的代码**：没有。要实现：抽取的提示词和 JSON 校验、比对规则、接进第 07 章的发布流程、配置哈希进第 14 章的承诺、评测集。
+- **计划的图**
+  1. 文案和配置不一致的例子（SVG）；
+  2. 抽取、校验、比对、放行或拦截（Mermaid flowchart）；
+  3. 配置哈希进入抽签承诺（SVG）；
+  4. 输出不合法时的处理（Mermaid flowchart）；
+  5. 字段级评测（SVG）。
+- **状态**：待写。
+
+### 22 换外壳：演唱会
+
+- **学习目标**
+  - 新建一个外壳要写哪些东西；
+  - 同行人：一次登记原子地判两个人的证件，同一场次的 key 落在同一个 slot；
+  - 按「场次 × 票档」分桶；按组抽签，同中同不中，以组递补；
+  - 退票回流和递补并发；
+  - 电子票：服务端签名、定时刷新、只能用一次；
+  - 演练按组对账。
+- **前置知识**：09、12、14、15、17。
+- **对应的代码**：没有。已有 `skin/` 的三个接口和 `SkinRegistry`（配一个不存在的外壳，启动时失败并列出可选的外壳）。要实现：`skin/concert/` 的三个实现、登记支持同行人（脚本和消息都要改）、组抽签、退票回流、电子票、演练。底稿：`legacy/00-overview.md` 第四节的外壳对比表；旧稿 03 第五节里演唱会那条简历（数字都是【实测】，潮玩的数不能搬过来）。
+- **计划的图**
+  1. 三个外壳的扩展点实现对照（SVG）；
+  2. 同行人登记的原子判断（Mermaid flowchart）；
+  3. 按组抽签（SVG）；
+  4. 退票回流和递补（Mermaid sequence）；
+  5. 电子票的刷新和核验（Mermaid sequence）；
+  6. 按组对账（SVG）。
+- **状态**：待写。
+
+### 23 换外壳：校园
+
+- **学习目标**
+  - 学号认证；
+  - 按院系配额分桶，有剩余时从全体未中签的人里二次抽取；
+  - 现场签到码；
+  - 签到用 BitMap，爽约的人下次抽签降权（原版点评签到 BitMap 的用法在这里用上）。
+- **前置知识**：09、14、17、22。
+- **对应的代码**：没有。要实现：`skin/campus/` 的三个实现、二次抽取、签到 BitMap、爽约降权进入抽签打分。
+- **计划的图**
+  1. 院系配额和二次抽取（SVG）；
+  2. 签到 BitMap 的位布局（SVG）；
+  3. 爽约降权怎么进入打分（Mermaid flowchart）；
+  4. 签到码的生成和核验（Mermaid sequence）；
+  5. 和潮玩、演唱会的规则对照（SVG）。
+- **状态**：待写。
+
+### 24 简历怎么写
+
+- **学习目标**
+  - 项目描述怎么写；每条职责写成「背景、难点、方案、效果」；
+  - 数字写自己测的，并且答得出条件；
+  - 三个外壳各一份完整的简历；
+  - 两份简历放在一起，撞车到什么程度；
+  - 不写什么：上线、日活、用户数。
+- **前置知识**：第三部分各章。
+- **对应的代码**：不涉及。材料来自各进阶章的「简历怎么写」、`legacy/00-overview.md` 的「关于数字」「能不撞车到什么程度」、作者以前的简历参考（只学结构）。
+- **计划的图**
+  1. 一条简历的结构（SVG）；
+  2. 同一个功能在三个外壳里的写法（SVG）；
+  3. 数字从压测结果到简历的路径（SVG）；
+  4. 两份简历逐条对比（SVG）；
+  5. 面试官从一条简历往下追问的路径（Mermaid flowchart）。
+- **状态**：待写。
+
+### 25 项目话术和自我介绍
+
+- **学习目标**
+  - 30 秒讲清业务：说明是参考真实机制的学习项目、两句业务、三个难点；
+  - 1 分钟和 3 分钟的版本；
+  - 「这是不是你自己想的」怎么答；
+  - 自我介绍里怎么带出项目；换外壳时换掉哪两句。
+- **前置知识**：01、03；第三部分至少读过 12、14、15。
+- **对应的代码**：不涉及。底稿 `legacy/00-overview.md` 第三节「30 秒讲清业务」。
+- **计划的图**
+  1. 开场白的结构（SVG）；
+  2. 开场之后面试官最常走的三条路（Mermaid flowchart）；
+  3. 30 秒、1 分钟、3 分钟各讲什么（SVG）；
+  4. 换外壳时换掉的部分（SVG）；
+  5. 自我介绍的顺序（SVG）。
+- **状态**：待写。
+
+### 26 高频追问
+
+- **学习目标**
+  - 按主题过一遍追问：Redis（缓存、Lua、主从复制、BitMap）、MQ（确认、幂等、死信）、MySQL（索引、事务、唯一约束、分库分表）、并发（超卖、竞态、条件更新）、公平和对账；
+  - 每道题的答案落回项目里的某一段代码、某一个数字；
+  - 没做的、没测的怎么说。
+- **前置知识**：第三部分各章。
+- **对应的代码**：不涉及。材料来自各章的「面试会怎么问」「面试追问」。
+- **计划的图**
+  1. 从一条简历往下五层的追问链（Mermaid flowchart）；
+  2. 知识点和章的对照（SVG）；
+  3. 一道题的回答结构：结论、原因、项目里的证据、没做的部分（SVG）；
+  4. 常被问倒的地方和对应的章（SVG）；
+  5. Redis 主从异步复制丢写入（SVG，可以复用第 12 章的图）。
+- **状态**：待写。
