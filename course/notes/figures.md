@@ -111,6 +111,19 @@ codex exec -m gpt-6.2-sol -s workspace-write -C course/figures/gen "读 prompts/
 
 第 02 章一共调了 10 次 Codex 生图：第一遍 6 次，重画 4 次，最后一版都过了审。另有 2 次 Codex 没有读到输入、卡住被停掉，没有出图，不算在里面。旧版在 `course/notes/review/rejected/`。
 
+第 03 章（3 张图，6 个文件）：
+
+| 图 | Codex 调用 | 重画的原因 |
+|---|---|---|
+| `03-fcfs-vs-lottery` | 1 | |
+| `03-fcfs-vs-lottery-m` | 1 | |
+| `03-roles` | 1 | |
+| `03-roles-m` | 1 | |
+| `03-timeline` | 1 | |
+| `03-timeline-m` | 1 | |
+
+第 03 章一共调了 6 次 Codex 生图，都是第一遍就过了审。`03-timeline` 两段洪峰的短条和开放、截止的刻度之间留了一点空，示意图里不影响读，没有重画；竖版的刻度标签画成了框，和横版不一样，没有重画。
+
 第 06 章（3 张图，6 个文件）：
 
 | 图 | Codex 调用 | 重画的原因 |

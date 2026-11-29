@@ -970,3 +970,5 @@ Toxiproxy 是一个 TCP 代理，平时原样转发，需要时可以通过它�
 **问：docker compose 的 healthcheck 和 --wait 解决什么问题？**
 
 容器「启动了」和「能用了」是两回事，MySQL 第一次启动要先初始化、执行建表脚本，这期间端口可能已经开了，连上去却报错。healthcheck 给每个容器写一条检查命令，比如 MySQL 用 `mysqladmin ping`，Redis 用 `redis-cli ping`，compose 定时执行，成功了才把容器标成 healthy。`up --wait` 等所有容器都 healthy 才返回，后面再启动应用或者跑测试就不会撞上中间件还没就绪。Redis 从节点的容器还用 `depends_on` 等主节点和 Toxiproxy 都 healthy 以后才启动。
+
+下一章：[需求分析](03-requirements.md)
