@@ -11,6 +11,12 @@
 #             不和仓库里已有的结果目录（broker-confirm-c200 这些，README 的数字出自它们）重名，
 #             跑一次不会覆盖它们；local- 开头的目录在 .gitignore 里
 #   COMPOSE   compose 命令：有 docker compose 子命令就用它，没有就用独立的 docker-compose
+#   COMPOSE_DIR  在哪个目录执行 compose，默认是正在跑的 fairdrop 容器起的那个目录（见 bench/lib.sh 的 compose_dir）。
+#             从 git worktree 里执行时不会在 worktree 里起 compose：项目名一样、挂载路径不同，会把容器重建掉
+#   COMPOSE_LOCK compose 锁的目录，默认 $(HOME)/.cache/fairdrop-compose.lock（锁的做法见 bench/lib.sh）。
+#             test、integration-test、test-slow、e2e 先拿锁再起 compose 和跑测试；等锁的间隔和上限是环境变量
+#             FAIRDROP_LOCK_INTERVAL（秒，默认 10）、FAIRDROP_LOCK_TIMEOUT（秒，默认 1800）
+#   FAIRDROP_REAL_NAME_PEPPER  make run 用的实名 HMAC 密钥。默认是 .env.example 里的演示值，只能在本机开发用
 
 MVN ?= mvn
 MVN_ARGS ?=
@@ -19,33 +25,59 @@ MODE ?= BROKER_CONFIRM
 LEVELS ?= 200 500
 BENCH_TAG ?= local-$(shell echo $(MODE) | tr 'A-Z_' 'a-z-')
 COMPOSE ?= $(shell if docker compose version >/dev/null 2>&1; then echo "docker compose"; else echo docker-compose; fi)
+COMPOSE_DIR ?= $(shell bash -c 'source bench/lib.sh && compose_dir')
+COMPOSE_LOCK ?= $(HOME)/.cache/fairdrop-compose.lock
+export FAIRDROP_COMPOSE_LOCK := $(COMPOSE_LOCK)
+# 拿着 compose 锁执行后面的命令；已经在锁里（make lock-shell 打开的 shell、bench 脚本）时不再拿
+LOCKED := bench/with-compose-lock.sh
+# 演示值，和 .env.example 里的一样。dev 以外的环境一定要换成自己的密钥
+FAIRDROP_REAL_NAME_PEPPER ?= dev-only-pepper-do-not-use-outside-local-machine
 
 .DEFAULT_GOAL := help
-.PHONY: help up down full-up test unit-test integration-test run package web-install web-dev web-build web-test bench
+.PHONY: help up down full-up test unit-test integration-test test-slow run package web-install web-dev web-build web-test \
+	e2e bench db-migrate lock-shell _test _integration-test _test-slow _e2e
 
 help: ## 列出所有 target
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z][a-zA-Z_-]*:.*## / {printf "  make %-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-up: ## 起中间件（MySQL、Redis 主从、RabbitMQ、Toxiproxy），等全部健康后返回：docker compose up -d --wait
-	$(COMPOSE) up -d --wait
+up: ## 起中间件（MySQL、Redis 主从、RabbitMQ、Toxiproxy），等全部健康后返回：docker compose up -d --wait（在 COMPOSE_DIR 里执行）
+	cd "$(COMPOSE_DIR)" && $(COMPOSE) up -d --wait
 
 down: ## 停掉 compose 起的所有容器，包括 full profile 的 app 和 web，数据卷保留：docker compose --profile full down
-	$(COMPOSE) --profile full down
+	cd "$(COMPOSE_DIR)" && $(COMPOSE) --profile full down
 
 full-up: ## 中间件加容器里的后端和前端（full profile），前端 http://127.0.0.1:8081，后端 127.0.0.1:8080
-	$(COMPOSE) --profile full up -d --build --wait
+	cd "$(COMPOSE_DIR)" && FAIRDROP_REAL_NAME_PEPPER="$(FAIRDROP_REAL_NAME_PEPPER)" $(COMPOSE) --profile full up -d --build --wait
 
-test: up ## 后端全部测试（单元 + 集成），会先起中间件：mvn test
+test: ## 后端测试（单元 + 集成，不含 slow），先拿 compose 锁、起中间件：mvn test
+	$(LOCKED) $(MAKE) --no-print-directory up _test
+
+_test:
 	$(MVN) $(MVN_ARGS) test
 
-unit-test: ## 后端单元测试，不需要中间件：mvn test -DexcludedGroups=integration
+unit-test: ## 后端单元测试，不需要中间件，也不拿锁：mvn test -DexcludedGroups=integration
 	$(MVN) $(MVN_ARGS) test -DexcludedGroups=integration
 
-integration-test: up ## 后端集成测试，会先起中间件：mvn test -Dgroups=integration
+integration-test: ## 后端集成测试（不含 slow），先拿 compose 锁、起中间件：mvn test -Dgroups=integration
+	$(LOCKED) $(MAKE) --no-print-directory up _integration-test
+
+_integration-test:
 	$(MVN) $(MVN_ARGS) test -Dgroups=integration
 
+test-slow: ## 只跑 @Tag("slow") 的测试（真的重启 Redis 主节点、真的提升从节点），先拿 compose 锁。不要和别的测试一起跑
+	$(LOCKED) $(MAKE) --no-print-directory up _test-slow
+
+_test-slow:
+	$(MVN) $(MVN_ARGS) test -Dgroups=slow -DexcludedGroups=
+
+lock-shell: ## 打开一个拿着 compose 锁的子 shell，exit 后放锁。起 compose、起 dev 应用、手动演练之前用
+	$(LOCKED) $${SHELL:-/bin/sh}
+
+db-migrate: ## 按文件名顺序对 fairdrop、fairdrop_bench 两个库执行 db/migrations/ 下的全部迁移（可重复执行，库不在就跳过）
+	db/migrate.sh
+
 run: up ## 在宿主机上启动后端（dev profile，8080），会先起中间件：mvn spring-boot:run
-	$(MVN) $(MVN_ARGS) spring-boot:run
+	FAIRDROP_REAL_NAME_PEPPER="$(FAIRDROP_REAL_NAME_PEPPER)" $(MVN) $(MVN_ARGS) spring-boot:run
 
 package: ## 打包后端 jar 到 target/，跳过测试：mvn -DskipTests package
 	$(MVN) $(MVN_ARGS) -DskipTests package
@@ -65,6 +97,12 @@ web-build: web/node_modules ## 前端类型检查后打包到 web/dist/：npm ru
 
 web-test: web/node_modules ## 前端 lint、类型检查和 Vitest：npm run lint、typecheck、test
 	cd web && $(NPM) run lint && $(NPM) run typecheck && $(NPM) test
+
+e2e: web/node_modules ## Playwright 走查并截图到 docs/screenshots/，先拿 compose 锁。要先起好 dev 后端（make run），见 docs/frontend.md
+	$(LOCKED) $(MAKE) --no-print-directory _e2e
+
+_e2e:
+	cd web && $(NPM) run e2e
 
 bench: package ## 一种确认模式的整套登记压测（MODE=BROKER_CONFIRM|REDIS_STREAM|SYNC_DB）：bench/run-load-suite.sh。结果写到 bench/results/local-<模式>-*（BENCH_TAG 可改），不覆盖已有结果。会重建 fairdrop_bench 库、清空 Redis db 2，只在本机开发环境跑
 	bench/run-load-suite.sh $(MODE) "$(LEVELS)" $(BENCH_TAG)

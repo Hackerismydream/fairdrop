@@ -25,7 +25,8 @@ management:
 
 fairdrop:
   real-name:
-    pepper: dev-only-pepper-do-not-use-outside-local-machine
+    # HMAC 密钥只从环境变量读，dev 也不例外（application.yml 里的 ${FAIRDROP_REAL_NAME_PEPPER:}）。
+    # make run、bench/app.sh 没设时会带上 .env.example 里的演示值；直接 mvn spring-boot:run 要先 export
   dev:
     # dev 种子数据里的管理员手机号。dev 环境的验证码会直接出现在响应里，用它登录即可
     admin-phone: "13800000000"
