@@ -335,7 +335,7 @@ curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/api/drops/1/registratio
 {"dropId":1,"status":"PROCESSING","skuId":1,"acceptedAt":"2026-11-29T13:12:46.67","message":"已受理，正在写入名单，请稍后再查；登记截止前一直没有变成已登记的话，请按原来的款式重新提交登记","verifying":false}
 ```
 
-刚才明明回了「登记成功」，这里却是 PROCESSING（处理中）。「我的登记」以数据库为准，而参考项目登记时先在 Redis 里判截止和去重，再把登记消息交给 RabbitMQ，RabbitMQ 确认收下就回 200；消息由另一边的消费者凑够一批再写进 MySQL，最多等 1 秒，见[组件里的第 6 步](#widget:02-walkthrough?path=register&step=6)。过一两秒再查：
+刚才明明回了「登记成功」，这里却是 PROCESSING（处理中）。「我的登记」查的是数据库，而参考项目登记时先在 Redis 里判截止和去重，再把登记消息交给 RabbitMQ，RabbitMQ 确认收下就回 200；消息由另一边的消费者凑够一批再写进 MySQL，最多等 1 秒，见[组件里的第 6 步](#widget:02-walkthrough?path=register&step=6)。过一两秒再查：
 
 ```json
 {"dropId":1,"status":"REGISTERED","skuId":1,"acceptedAt":"2026-11-29T13:12:46.67","message":"已登记","verifying":false}
