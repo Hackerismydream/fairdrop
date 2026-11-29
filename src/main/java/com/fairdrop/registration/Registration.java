@@ -8,8 +8,9 @@ import java.time.LocalDateTime;
 /**
  * 一条登记，对应 fd_registration。(drop_id, user_id) 唯一。
  *
- * <p>acceptedAt 是 Redis 受理时的时间（Lua 里 redis.call('TIME') 的结果），createdAt 是落库时间（数据库默认值）。
- * 两者之间隔着消息队列，判断「是不是截止前登记的」只看 acceptedAt。
+ * <p>acceptedAt 是受理时间：BROKER_CONFIRM、REDIS_STREAM 下是 Redis 受理时的时间（Lua 里 redis.call('TIME') 的结果），
+ * SYNC_DB 下是应用的 Clock 判登记阶段时的那个时刻。createdAt 是落库时间（数据库默认值）。
+ * 前两种模式下两者之间隔着消息队列；判断「是不是截止前登记的」只看 acceptedAt。
  */
 @TableName("fd_registration")
 public class Registration {

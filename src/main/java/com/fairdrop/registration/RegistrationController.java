@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import java.time.LocalDateTime;
 import java.util.concurrent.CompletableFuture;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,9 +16,13 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 登记接口，都要登录（没有 @PublicApi）。 */
+/**
+ * 登记接口，都要登录（没有 @PublicApi）。ack-mode 是 BROKER_CONFIRM 或 REDIS_STREAM 时才注册；
+ * SYNC_DB 用同样路由的 {@link com.fairdrop.registration.syncdb.SyncDbRegistrationController}，见 {@link AckModeConditions}。
+ */
 @RestController
 @RequestMapping("/api/drops/{dropId}/registrations")
+@Conditional(AckModeConditions.NotSyncDb.class)
 public class RegistrationController {
 
     private final RegistrationService registrationService;

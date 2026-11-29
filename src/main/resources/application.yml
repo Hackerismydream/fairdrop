@@ -76,6 +76,7 @@ fairdrop:
     pepper: ${FAIRDROP_REAL_NAME_PEPPER:}
   # 登记链路（第 3 章：登记洪峰与截止对账）。各项含义见 RegistrationProperties
   registration:
+    # 确认模式三选一。SYNC_DB：同步写库，请求线程里 INSERT 提交了才算成功，不用 Redis 去重、不走 MQ、不回 202，截止按应用的 Clock 判
     # BROKER_CONFIRM（默认，broker 确认落盘才算成功）/ REDIS_STREAM（对照组，Redis 受理即成功）
     ack-mode: BROKER_CONFIRM
     confirm-timeout: 3s
