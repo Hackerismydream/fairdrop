@@ -1,6 +1,8 @@
 # 门店管理
 
-要先学过：「环境准备」，手上有一个连得上 compose 里那套 MySQL、能启动的工程；「库表设计」，`fd_store` 表已经建好；「架构设计」，知道代码按业务分包，每个包里再分 Controller、Service、Mapper。
+<callout kind="info" title="前置知识">
+「环境准备」，手上有一个连得上 compose 里那套 MySQL、能启动的工程；「库表设计」，`fd_store` 表已经建好；「架构设计」，知道代码按业务分包，每个包里再分 Controller、Service、Mapper。
+</callout>
 
 <callout kind="abstract" title="这一章做什么">
 写门店管理的 7 个接口：管理员新建、修改、按 id 查看、分页查找、停用和启用门店，用户端列出启用的门店。代码按 Controller、Service、Mapper 分三层，从实体类写起，一层一层往上写，每写完一层都用启动日志或者 curl 确认一次。

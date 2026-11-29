@@ -1,6 +1,8 @@
 # 库表设计
 
-要先学过：[需求分析](03-requirements.md)，知道有哪几种角色、用户故事和验收条件；[环境准备](02-setup.md)，compose 起得来，会用 `docker exec` 进 MySQL 容器执行命令。
+<callout kind="info" title="前置知识">
+[需求分析](03-requirements.md)，知道有哪几种角色、用户故事和验收条件；[环境准备](02-setup.md)，compose 起得来，会用 `docker exec` 进 MySQL 容器执行命令。
+</callout>
 
 <callout kind="abstract" title="这一章做什么">
 从第 03 章的用户故事里找出要存的东西，设计出用户、门店、发售、款式、登记五张表：每一列用什么类型，主键怎么定，哪些规则交给唯一索引和 CHECK 约束，为什么不建外键，时间按哪个时区存。

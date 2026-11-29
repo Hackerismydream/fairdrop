@@ -1,6 +1,8 @@
 # 实名和资格
 
-要先学过：[短信验证码登录](08-login.md)，手上的工程能登录，`UserContext.require()` 能拿到当前用户；「架构设计」，知道外壳和三个扩展点是什么。
+<callout kind="info" title="前置知识">
+[短信验证码登录](08-login.md)，手上的工程能登录，`UserContext.require()` 能拿到当前用户；「架构设计」，知道外壳和三个扩展点是什么。
+</callout>
 
 <callout kind="abstract" title="这一章做什么">
 写绑定实名和资格检查两个接口。证件号先查格式和校验位，再用 HMAC 算成哈希存进 `fd_user`，库里没有证件号的明文；`real_name_hash` 上的唯一索引保证一个证件只绑一个账号，带 `real_name_hash IS NULL` 的条件 UPDATE 保证一个账号只实名一次。资格检查第一次用上外壳的扩展点：潮玩外壳的规则是要先实名。

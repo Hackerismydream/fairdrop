@@ -1,6 +1,8 @@
 # 发售和款式的管理
 
-要先学过：[门店管理](06-store-crud.md)，会写 Controller、Service、Mapper 三层和带校验的请求对象，知道 `BizException` 怎么变成 400、404、409；「库表设计」，知道 `fd_drop`、`fd_drop_sku` 两张表；「架构设计」，知道外壳是什么、`fairdrop.skin` 配在哪。
+<callout kind="info" title="前置知识">
+[门店管理](06-store-crud.md)，会写 Controller、Service、Mapper 三层和带校验的请求对象，知道 `BizException` 怎么变成 400、404、409；「库表设计」，知道 `fd_drop`、`fd_drop_sku` 两张表；「架构设计」，知道外壳是什么、`fairdrop.skin` 配在哪。
+</callout>
 
 <callout kind="abstract" title="这一章做什么">
 写发售管理的 7 个接口：管理员新建、修改、发布、取消发售，分页查看和按 id 查看，用户端列出已发布的发售。一场发售带几个款式，新建时发售和款式在一个事务里写进两张表；发售的状态只能从草稿往已发布、已取消走，靠带条件的 UPDATE 挡住两个人同时改。

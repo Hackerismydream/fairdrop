@@ -1,6 +1,8 @@
 # 环境准备
 
-要先学过：[这门课怎么学](01-how-to-learn.md)，知道参考项目和你自己的工程是什么关系；会在终端里敲命令。
+<callout kind="info" title="前置知识">
+[这门课怎么学](01-how-to-learn.md)，知道参考项目和你自己的工程是什么关系；会在终端里敲命令。
+</callout>
 
 <callout kind="abstract" title="这一章做什么">
 这一章分两半。前一半在你的电脑上把参考项目跑起来：用 Docker 起 MySQL、Redis、RabbitMQ 和 Toxiproxy，启动应用，再用 curl 走一遍登录、实名、登记和管理员的开抽前检查，先看看这门课最后要做成什么样。后一半新建你自己的空工程，连上同一套中间件，能启动，健康检查是 UP。
