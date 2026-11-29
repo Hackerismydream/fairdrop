@@ -15,6 +15,11 @@
 #   禁用 rabbitmq-app = 断开 broker；加 latency 毒性 = 确认变慢。管理 API（15674）不经代理。
 #
 # 起停：docker compose up -d / docker compose down（加 -v 连数据卷一起删，表结构改了要这么做）
+#
+# full profile（可选）：再把后端 app 和前端 web 也跑在容器里，只用于本机演示。
+#   docker compose --profile full up -d --build --wait     # 前端 http://127.0.0.1:8081，后端 127.0.0.1:8080
+#   docker compose --profile full down                     # 停掉时也要带 --profile full，app 和 web 才会一起停
+# 不带 --profile 时只起上面这几个中间件，和以前一样；测试也只连中间件。
 
 name: fairdrop
 
@@ -145,6 +150,63 @@ services:
       retries: 12
       start_period: 20s
     mem_limit: 512m
+
+  # ---- 以下两个服务只在 full profile 里启动 ----
+
+  # 后端，镜像由根目录 Dockerfile 构建。用 dev profile（种子数据、验证码回显），连接地址改成容器网络里的服务名，
+  # 和宿主机上跑的应用一样经 Toxiproxy 连 Redis 和 RabbitMQ。宿主机端口也是 8080：宿主机上已经跑着后端时，先停掉它
+  app:
+    profiles: ["full"]
+    build: .
+    image: fairdrop-app:local
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      TZ: Asia/Shanghai
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/fairdrop?characterEncoding=UTF-8
+      SPRING_DATA_REDIS_HOST: toxiproxy
+      SPRING_DATA_REDIS_PORT: "26379"
+      SPRING_RABBITMQ_HOST: toxiproxy
+      SPRING_RABBITMQ_PORT: "26381"
+      # 开抽前检查查队列深度用的管理 API，不经代理
+      FAIRDROP_REGISTRATION_MANAGEMENT_URL: http://rabbitmq:15672
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      toxiproxy:
+        condition: service_healthy
+      redis-master:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+    mem_limit: 768m
+
+  # 前端，镜像由 web/Dockerfile 构建：nginx 提供打包好的静态文件，/api 反代到 app:8080
+  web:
+    profiles: ["full"]
+    build: ./web
+    image: fairdrop-web:local
+    environment:
+      FAIRDROP_API_UPSTREAM: http://app:8080
+    ports:
+      - "127.0.0.1:8081:80"
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 64m
 
 volumes:
   mysql-data:

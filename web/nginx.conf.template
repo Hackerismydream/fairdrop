@@ -1,0 +1,38 @@
+# 前端镜像的 nginx 配置模板（见 web/Dockerfile）。容器启动时 envsubst 只替换已定义的环境变量，
+# $uri、$host 这些 nginx 变量原样保留。
+server {
+    listen 80;
+    server_name _;
+    root /usr/share/nginx/html;
+
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+
+    # 接口转发到后端。proxy_pass 用变量，nginx 按上面的 resolver 在请求时解析，
+    # 后端没起来时 nginx 照样能启动，接口回 502
+    location /api/ {
+        set $fairdrop_api ${FAIRDROP_API_UPSTREAM};
+        proxy_pass $fairdrop_api;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # 后端的异步请求上限是 10 秒（spring.mvc.async.request-timeout）
+        proxy_read_timeout 30s;
+    }
+
+    # 打包出来的文件名带内容哈希，可以长期缓存
+    location /assets/ {
+        try_files $uri =404;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    # 前端路由（/drops/1、/admin/drops 等）都回 index.html，由浏览器里的路由处理
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}

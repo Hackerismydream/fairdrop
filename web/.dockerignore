@@ -1,0 +1,12 @@
+# web/Dockerfile 的构建上下文不带依赖和产物：依赖在镜像里按 package-lock.json 重新装
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+blob-report/
+*.tsbuildinfo
+.env
+.env.*
+Dockerfile
+.dockerignore
