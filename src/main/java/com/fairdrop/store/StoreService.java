@@ -13,7 +13,7 @@ import org.springframework.util.StringUtils;
  * <p>这里没有 @Transactional：每个写操作都只有一条 SQL，一条语句本身就是原子的。
  * 要写多张表的操作才需要事务，例子见发售的新建草稿（AdminDropService）。
  *
- * <p>门店只停用、不删除。后续章节的提货预约、核销记录会按 store_id 引用门店，表之间又没有外键
+ * <p>门店只停用、不删除。提货预约、核销记录按 store_id 引用门店，表之间又没有外键
  * （要分库分表，见 schema.sql），删掉门店之后这些记录就查不到门店名和地址了。停用还能恢复，删除不能。
  * 代价是停用的门店仍然占着名字（门店名唯一）。
  */
@@ -26,7 +26,7 @@ public class StoreService {
         this.storeMapper = storeMapper;
     }
 
-    /** 用户端的门店列表，只列启用的。门店数量少，这一批直接查库；「附近门店」在后续章节用 GEO 做。 */
+    /** 用户端的门店列表，只列启用的。门店数量少，直接查库，不按距离排序（「附近门店」要用 Redis GEO）。 */
     public List<StoreView> listEnabled() {
         return storeMapper.selectEnabled().stream().map(StoreView::of).toList();
     }

@@ -6,7 +6,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 
-/** 提货门店。x / y 是经度 / 纬度，后续章节写进 Redis GEO 做「附近门店」。 */
+/** 提货门店。x / y 是经度 / 纬度，范围和 Redis GEO 一致，可以写进 GEO 做「附近门店」。 */
 @TableName("fd_store")
 public class Store {
 

@@ -18,7 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 管理端的发售管理：草稿的新建和修改、发布、取消、列表和详情。
  *
  * <pre>
- * 新建 ─► DRAFT ──发布──► PUBLISHED ──抽签（后续章节）──► DRAWN
+ * 新建 ─► DRAFT ──发布──► PUBLISHED ──抽签──► DRAWN
  *           │                 │
  *           └──取消──► CANCELLED ◄──取消
  * </pre>

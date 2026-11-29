@@ -38,7 +38,7 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-redis</artifactId>
         </dependency>
-        <!-- 这一批还没有消息收发，先把连接配好，第 3 章登记削峰会用到 -->
+        <!-- 登记的消息队列：BROKER_CONFIRM 模式发消息、批量消费写库 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-amqp</artifactId>

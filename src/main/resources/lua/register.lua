@@ -49,7 +49,7 @@ local verify = 0
 if broker then
     local me = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
     if not window[3] then
-        -- 这一版之前预热的窗口没有记进程身份：认下当前这个
+        -- 窗口里没有 runId（加进程身份之前预热的窗口）：认下当前这个
         redis.call('HSET', KEYS[1], 'runId', me)
     elseif window[3] ~= me then
         redis.call('HSET', KEYS[1], 'runId', me, 'verifySince', nowText)
@@ -76,7 +76,7 @@ if old == 0 then
     return {1, now, tonumber(ARGV[4]), now, 0, 0}
 end
 
--- 去重位本来就在。首次受理记录和去重位在同一个脚本里写，正常一定有；只有这一版之前留下的去重位没有记录，
+-- 去重位本来就在。首次受理记录和去重位在同一个脚本里写，正常一定有；加首次受理记录之前留下的去重位没有记录，
 -- 这时把这一次补记成首次受理，免得取不到
 redis.call('HSETNX', KEYS[3], ARGV[1], ARGV[4] .. ':' .. nowText)
 local first = redis.call('HGET', KEYS[3], ARGV[1])
