@@ -21,7 +21,7 @@
 | 05 | `chapters/05-architecture.md` | 架构设计 | 一 | 入门 | 已有 | 待写 |
 | 06 | `chapters/06-store-crud.md` | 门店管理 | 二 | 入门 | 已有 | 已写 |
 | 07 | `chapters/07-drop-admin.md` | 发售和款式的管理 | 二 | 入门 | 已有 | 已写 |
-| 08 | `chapters/08-login.md` | 短信验证码登录 | 二 | 入门 | 已有 | 待写 |
+| 08 | `chapters/08-login.md` | 短信验证码登录 | 二 | 入门 | 已有 | 已写 |
 | 09 | `chapters/09-real-name.md` | 实名和资格 | 二 | 入门 | 已有 | 待写 |
 | 10 | `chapters/10-first-registration.md` | 第一版登记 | 二 | 入门 | 没有 | 待写 |
 | 11 | `chapters/11-load-testing.md` | 压测 | 三 | 进阶 | 部分 | 待写 |
@@ -334,7 +334,27 @@
   5. `ThreadLocal` 不清理时，下一个请求读到上一个人（image_gen）；
   6. 路由模板和原始 URL 前缀的区别（image_gen）；
   7. token 续期的时间线（image_gen）。
-- **状态**：待写。
+
+  实际用的：3 张 image_gen、1 张 Mermaid erDiagram、1 个交互组件，另有一张表格。
+  1. `fd_user` 的表结构，在 2.3（Mermaid erDiagram，原计划里没有）；
+  2. 两台实例时 Session 找不到，在 2.1（image_gen，`08-session-vs-token.png`）；
+  3. 登录用到的四个 Redis key 和各自的过期时间，在 2.4（image_gen，`08-redis-keys.png`，比原计划多了 token 那一个）；
+  4. 发码、再发码、登录、输错、查看自己、不带 token、管理接口、登出八条路做成一个组件，泳道是 Spring MVC、两层拦截器、Controller 和 Service、Redis、异常处理，右边是 Redis 里的 key 和 `UserContext`，在 2.7（交互组件 `widgets/08-login-flow.html`，原计划的第 2、4 项）；
+  5. `ThreadLocal` 不清理时下一个请求读到上一个人，在 2.9（image_gen，`08-threadlocal-leak.png`）；
+  6. 路由模板和原始 URL 前缀：没画。横版、竖版的 prompt 各交给 Codex 一次，都被拒了（理由是请求路径能直接复现越权），没有调生图工具。按协调方的意见不再换说法重试，2.10 节改成一张三行的表（请求里的 URL、Spring 路由到哪、`getRequestURI()` 拿到的）加文字，组件里管理员那条路演示路由模板怎么判断；
+  7. token 续期的时间线：没画。续期在组件「查看自己」那条路的第一层拦截器里演示，2.9 节贴了实测的三个 `TTL`，再画一张时间轴重复了。
+- **写这一章时记下的事**
+  - 章里的请求和输出是对着参考项目（dev profile）真实跑出来的，命令写成读者工程的样子。有几处输出来自照读者工程搭的小工程（2.9 只注册第一层、2.10 的 predict 和 4.3 故意写错、4.4 不带 profile）。实际跑的命令、手机号和用户 id 记在 `numbers/08-login.md`。
+  - `TokenRefreshInterceptor` 的 ASYNC 分支和 `afterConcurrentHandlingStarted`、`LoginRequiredInterceptor` 开头的 ASYNC 判断都用 `// ...` 略掉了，类注释照原文摘，正文说这部分在「登记洪峰与截止对账」一章讲。第 12 章已经写好，没有改它；它讲 `afterConcurrentHandlingStarted` 时可以对一下第 08 章留下的这句话。
+  - `TokenStore.newToken` 的注释里有 `{@link BenchTokenIssuer}`，照原文摘了，正文说这门课不写这个类、注释里的 `{@link}` 不影响编译（读者工程上编译过）。
+  - `UserService` 的构造方法照原文摘（带 `RealNameHasher`），正文让读者先不加这个参数；绑定实名的方法和 `UserController` 的实名接口用 `// ...` 略掉，第 09 章写。
+  - `BizException` 的 `unauthorized`（2.3）、`serviceUnavailable`（2.6）、`tooManyRequests`（2.7）三个工厂方法由正文让读者加。第 06 章摘 `BizException` 时略掉了全部工厂方法，第 07 章用到的 `badRequest` 也是第 07 章补的。
+  - `@PublicApi` 要补在 `StoreController.list()`、`DropController.list()` 上，`SkinController.java` 这时从参考项目复制，和第 06、07 章「先去掉、第 08 章再加」的说法对上了。
+  - 参考项目的 `application.yml` 里有 `spring.jackson.default-property-inclusion: non_null`，第 02 章摘 `application.yml` 时用 `# ...` 略掉了，第 06、07 章也没让读者加。第 08 章 2.7 节让读者加上。第 06、07 章贴的输出里没有值是 `null` 的字段（门店、发售的字段都是必填），不受影响；第 02 章要不要直接摘进去，由作者定。
+  - 第 02 章的种子数据里有手机号 13800000000 的管理员，读者工程连的是同一个库，可以直接用它登录拿管理员 token。2.11 节照实说了，演示改角色时用的是自己登录过的手机号。
+  - 改角色要重新登录才生效（角色存在 token 的 Hash 里），降权也一样，旧 token 在过期或登出之前还是管理员。参考项目接受这一点，章里写成了常见错误 4.2 和面试题。要不要在改角色时删掉这个用户的 token，由作者定。
+  - 第 06 章摘的代码注释里有一处「后续章节把门店写进 GEO」，不是这一章的，没动。
+- **状态**：已写。
 
 ### 09 实名和资格
 

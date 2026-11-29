@@ -148,6 +148,21 @@ codex exec -m gpt-6.2-sol -s workspace-write -C course/figures/gen "读 prompts/
 
 第 07 章一共调了 9 次 Codex：第一遍 6 次，重画 3 次。重画以后 prompt 里写死了两行的灰字（「发布、取消时改」「拿当前时间和 opensAt、closesAt 比」），竖版另外要求灰字放不下时折成两行、不比刻度的灰字小。`07-phase-timeline-m` 第 3 版过了审，旧版在 `course/notes/review/rejected/`。
 
+第 08 章（3 张图，6 个文件；另有 1 张没画）：
+
+| 图 | Codex 调用 | 重画的原因 |
+|---|---|---|
+| `08-session-vs-token` | 1 | |
+| `08-session-vs-token-m` | 1 | |
+| `08-redis-keys` | 1 | |
+| `08-redis-keys-m` | 1 | |
+| `08-threadlocal-leak` | 1 | |
+| `08-threadlocal-leak-m` | 2 | 第 1 版蓝色标记前多了一个圈号 ①，红色那一段里多写了一次「用户 14」 |
+| `08-route-template` | 1 | Codex 拒绝，没有调生图工具，没画 |
+| `08-route-template-m` | 1 | Codex 拒绝，没有调生图工具，没画 |
+
+第 08 章一共调了 9 次 Codex，其中 7 次调了生图工具：第一遍 8 次，重画 1 次。重画以后 prompt 里写明了标记上没有圈号、红色那一段里面是空的。`08-route-template` 的 prompt 里有能绕过管理接口判断的请求路径，横版、竖版 Codex 都拒了，没有换说法重试，2.10 节改用表格和组件。旧版在 `course/notes/review/rejected/`。
+
 第 12 章（4 张生图、2 张 matplotlib，12 个文件）：
 
 | 图 | Codex 调用 | 重画的原因 |
