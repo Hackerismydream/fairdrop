@@ -1,0 +1,111 @@
+# 接口说明
+
+后端只提供 JSON 接口，路径都在 `/api` 下。本机 dev 环境的地址是 `http://127.0.0.1:8080`；前端开发服务器（5173）和 full profile 的 nginx（8081）都把 `/api` 转发到后端。
+
+- 要登录的接口带请求头 `Authorization: Bearer <token>`。token 从 `POST /api/auth/login` 拿，30 分钟有效，每次带着它访问都会续满。
+- 请求体和响应体都是 JSON。时间是业务时区 Asia/Shanghai 的本地时间，不带时区，比如 `2026-12-20T20:00:00`。
+- 分页接口的参数是 `page`（从 1 开始，默认 1）和 `size`（1–100，默认 20），返回 `{"items":[...],"total":N,"page":1,"size":20}`。
+- 每个接口的 curl 例子和真实输出见 [getting-started.md](getting-started.md)：[走一遍登录流程](getting-started.md#走一遍登录流程)、[用管理接口建一场发售](getting-started.md#用管理接口建一场发售)、[走一遍登记](getting-started.md#走一遍登记)。
+- 健康检查是 `GET /actuator/health`，不在 `/api` 下，dev profile 会列出 db、redis、rabbit 的状态。
+
+## 接口一览
+
+| 方法 | 路径 | 登录 | 说明 |
+|---|---|---|---|
+| POST | `/api/auth/code` | 否 | 发验证码 |
+| POST | `/api/auth/login` | 否 | 验证码登录 |
+| POST | `/api/auth/logout` | 是 | 登出，删除 token |
+| GET | `/api/users/me` | 是 | 当前用户（手机号打码） |
+| POST | `/api/users/me/real-name` | 是 | 绑定实名（演示：只校验证件号格式和校验位） |
+| GET | `/api/drops` | 否 | 当前外壳下的发售列表，带服务端时间 |
+| GET | `/api/drops/{id}/eligibility` | 是 | 按当前外壳的资格规则判断能否登记 |
+| GET | `/api/stores` | 否 | 门店列表，只列启用的 |
+| GET | `/api/skin` | 否 | 当前外壳（配置项 `fairdrop.skin`），`{"skin":"trendy-toy"}`，前端按它选主题和文案 |
+| POST | `/api/drops/{id}/registrations` | 是 | 登记，body `{"skuId": 1}`；200 成功或已登记，202 处理中，409 不在登记期或换了款式（`REGISTRATION_SKU_LOCKED`） |
+| GET | `/api/drops/{id}/registrations/me` | 是 | 我的登记状态（以数据库为准）；`verifying` 为 `true` 表示这场发售在核对模式 |
+| GET | `/api/admin/drops` | ADMIN | 发售分页列表，含草稿和其他外壳，新建的在前。参数 `status`（可选）、`page`（从 1 开始，默认 1）、`size`（1–100，默认 20）。返回 `{"items":[...],"total":N,"page":1,"size":20}`（这一版之前返回的是数组） |
+| POST | `/api/admin/drops` | ADMIN | 新建草稿，发售和款式一起写（一个事务），201。款式可以先传 `[]`；同一场里款式名重复 400 `DROP_SKU_NAME_DUPLICATE` |
+| GET | `/api/admin/drops/{id}` | ADMIN | 发售详情，任何状态、任何外壳 |
+| PUT | `/api/admin/drops/{id}` | ADMIN | 修改草稿：整体覆盖，款式整组替换；不是草稿 409 `DROP_NOT_DRAFT` |
+| POST | `/api/admin/drops/{id}/publish` | ADMIN | 发布 DRAFT → PUBLISHED，提交后预热登记窗口。不是草稿 409 `DROP_NOT_DRAFT`；发布前检查不过 409：`DROP_TIME_INVALID`、`DROP_ALREADY_CLOSED`、`DROP_SKUS_EMPTY`、`DROP_SKU_QUOTA_INVALID` |
+| POST | `/api/admin/drops/{id}/cancel` | ADMIN | 取消，草稿和已发布的都能取消；已抽签、已取消 409 `DROP_NOT_CANCELLABLE` |
+| GET | `/api/admin/drops/{id}/draw-readiness` | ADMIN | 开抽前检查 |
+| GET | `/api/admin/stores` | ADMIN | 门店分页列表，含停用的，按 id 排序。参数 `name`（可选，按名字模糊查，`%` 和 `_` 按普通字符算）、`page`、`size` 同上 |
+| POST | `/api/admin/stores` | ADMIN | 新建门店，201；重名（含已停用的）409 `STORE_NAME_TAKEN` |
+| GET | `/api/admin/stores/{id}` | ADMIN | 门店详情 |
+| PUT | `/api/admin/stores/{id}` | ADMIN | 修改门店：整体覆盖，不改启用状态；重名 409 `STORE_NAME_TAKEN` |
+| POST | `/api/admin/stores/{id}/disable` | ADMIN | 停用，用户端门店列表里不再出现；重复停用结果一样 |
+| POST | `/api/admin/stores/{id}/enable` | ADMIN | 重新启用 |
+
+管理接口里找不到 id 时回 404（`DROP_NOT_FOUND`、`STORE_NOT_FOUND`）。请求体和查询参数校验失败都是 400 `INVALID_REQUEST`，带 `errors`（字段名和提示）。
+
+## 错误响应
+
+错误响应统一用 Problem Details（`application/problem+json`）。业务错误、参数校验失败、401 和 403 另带一个 `code` 字段给前端判断：
+
+```json
+{"type":"about:blank","title":"Unauthorized","status":401,"detail":"请先登录","code":"UNAUTHENTICATED"}
+```
+
+Spring MVC 自己处理的错误没有 `code` 字段，前端按 `status` 判断。这类错误包括路径不存在（404）、请求方法不对（405）、请求体不是合法 JSON（400）等。
+
+## 错误码
+
+带 `code` 的错误，按 HTTP 状态分组。`detail` 是给人看的中文提示，前端按 `code` 判断。
+
+| HTTP | `code` | 什么时候 |
+|---|---|---|
+| 400 | `INVALID_REQUEST` | 请求体、查询参数或路径参数校验失败，带 `errors` |
+| 400 | `CODE_EXPIRED` | 验证码已过期或没发过 |
+| 400 | `CODE_MISMATCH` | 验证码错误 |
+| 400 | `CODE_ATTEMPTS_EXCEEDED` | 验证码试错超过 5 次，这个验证码作废 |
+| 400 | `ID_NUMBER_INVALID` | 证件号格式或校验位不对 |
+| 400 | `SKU_NOT_IN_DROP` | 登记时传的款式不属于这场发售 |
+| 400 | `DROP_SKU_NAME_DUPLICATE` | 新建或修改草稿时，同一场发售里款式名重复 |
+| 401 | `UNAUTHENTICATED` | 没带 token、token 失效或已登出，或者 token 对应的账号不存在 |
+| 403 | `FORBIDDEN` | 不是管理员却访问 `/api/admin` 下的接口 |
+| 403 | `REAL_NAME_REQUIRED` | 潮玩外壳：没完成实名就登记。资格检查接口 `GET /api/drops/{id}/eligibility` 不报错，在响应的 `reasonCode` 里返回同一个值 |
+| 404 | `DROP_NOT_FOUND` | 发售不存在。用户端接口里，草稿、已取消的和别的外壳的发售也按不存在处理 |
+| 404 | `STORE_NOT_FOUND` | 门店不存在 |
+| 409 | `ID_NUMBER_ALREADY_BOUND` | 这个证件号已经绑定了别的账号 |
+| 409 | `REAL_NAME_ALREADY_VERIFIED` | 当前账号已经实名，不能更换 |
+| 409 | `REGISTRATION_NOT_OPEN` | 登记还没开始（按 Redis 时钟） |
+| 409 | `REGISTRATION_CLOSED` | 登记已截止（按 Redis 时钟） |
+| 409 | `REGISTRATION_SKU_LOCKED` | 登记过以后换了款式。款式以第一次提交的为准 |
+| 409 | `DROP_NOT_DRAFT` | 只有草稿能修改、能发布 |
+| 409 | `DROP_TIME_INVALID` | 发布前检查：不满足开放登记 < 登记截止 ≤ 抽签 |
+| 409 | `DROP_ALREADY_CLOSED` | 发布前检查：登记截止时间已经过了 |
+| 409 | `DROP_SKUS_EMPTY` | 发布前检查：一个款式都没有 |
+| 409 | `DROP_SKU_QUOTA_INVALID` | 发布前检查：有款式的名额不大于 0 |
+| 409 | `DROP_NOT_CANCELLABLE` | 已抽签或已取消的发售不能再取消 |
+| 409 | `STORE_NAME_TAKEN` | 门店重名，停用的门店也算 |
+| 429 | `CODE_SEND_TOO_FREQUENT` | 同一手机号 60 秒内再次发码，响应头带 `Retry-After`（秒） |
+| 500 | `INTERNAL_ERROR` | 没有处理到的异常，详情只打在服务端日志里 |
+| 503 | `SMS_NOT_CONFIGURED` | dev 以外的环境没有接短信通道，发不了验证码 |
+
+只在 bench profile 下出现的两个见下文[压测 profile 的接口](#压测-profile-的接口)。
+
+## 登记接口的回答
+
+`POST /api/drops/{id}/registrations` 受理以后，响应体是 `{"status":...,"message":...,"dropId":...,"skuId":...,"acceptedAt":...}`：
+
+| HTTP | `status` | 含义 |
+|---|---|---|
+| 200 | `REGISTERED` | 登记成功。默认的 BROKER_CONFIRM 模式下，表示 RabbitMQ 已经确认收下持久化消息；写进名单还要一小会儿 |
+| 200 | `ALREADY_REGISTERED` | 已经登记过，重复提交不会多占名额。款式和受理时间取库里的 |
+| 202 | `PROCESSING` | 这次没拿到 broker 的确认，不是失败也不是成功，要按 `GET /api/drops/{id}/registrations/me` 查 |
+
+Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。202 分哪几种情况、`/me` 的三种状态（`REGISTERED`、`PROCESSING`、`NOT_REGISTERED`）和 `verifying` 字段，见 [design.md 的「202 是什么意思」](design.md#202-是什么意思)。
+
+## 开抽前检查的响应
+
+`GET /api/admin/drops/{id}/draw-readiness` 返回 `ready` 和不满足的原因 `reasons`，另外带截止和静置期、主队列和死信队列的 ready / unacked、Stream 的积压、库里的登记数 `dbRegistrations` 和 Redis 的 `redisBitcount`。判断规则见 [design.md 的「开抽前检查」](design.md#开抽前检查)。
+
+## 压测 profile 的接口
+
+只在 `--spring.profiles.active=dev,bench` 下存在，只用于压测（见 [benchmark.md](benchmark.md)），要 ADMIN：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/admin/bench/drops` | 建一场压测用的发售：开放时间按 Redis 时钟往前推 1 分钟，2 小时后截止，两个款式。参数 `title`（可选） |
+| POST | `/api/admin/bench/drops/{id}/close` | 提前截止：截止时间改成 Redis 时钟加 `delayMs`（默认 1000，200–60000），同时更新 Redis 里的登记窗口。`delayMs` 不在范围内 400 `BENCH_DELAY_INVALID`；截止时间已经比这次要改的早 409 `BENCH_ALREADY_CLOSING` |

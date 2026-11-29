@@ -1,0 +1,133 @@
+# 测试
+
+后端用 JUnit 5，分单元测试和集成测试；前端用 Vitest 和 Playwright。CI 怎么跑见文末。
+
+## 跑测试
+
+```bash
+docker compose up -d --wait
+mvn test
+```
+
+> `~/.m2/settings.xml` 配了内网镜像、下载很慢或卡住的话，换一份只连 Maven Central 的 settings 跑，写法见 [faq.md](faq.md#maven-下载卡住或者走了内网镜像)。下面的命令都一样，加上 `-s <settings 文件>` 就行。
+
+一共 189 个测试：33 个单元测试，156 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个）。其中管理接口占 73 个：`AdminStoreIntegrationTest` 30 个、`AdminDropIntegrationTest` 36 个、单元测试 `PublishRulesTest` 7 个。还是 90 个测试的时候，在作者机器上删掉 `target/` 之后跑一次 `mvn test` 用了 117 秒，含编译（2026-11-29，Apple M1 Pro，compose 已起好，依赖已下载）；加了管理接口的测试之后没有重新计时。前端加了 26 个集成测试：`SkinApiIntegrationTest` 24 个（外壳接口不用登录，带上路径花招也进不了管理接口；其中 8 个用真实 HTTP 发原样的路径，经过 Tomcat 自己的 URL 处理，MockMvc 测不到这一层），`MyRegistrationVerifyingIntegrationTest` 2 个（`/me` 的 `verifying` 字段）。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
+
+集成测试起真实端口的 Tomcat，用 MockMvc 或 HTTP 调接口；MySQL、Redis、RabbitMQ 都是 compose 起的真实实例：
+
+- MySQL 用 `fairdrop_test` 库。每个测试上下文启动时先删表，再按 `schema.sql` 重建，所以测的就是仓库里这份表结构。
+- Redis 用 db 1。手机号每次随机生成，重复跑不会撞上 60 秒的发码冷却。
+- RabbitMQ 用名字带 `.test` 的交换机和队列。开发应用开着时跑测试，两边不会互相消费；但两边经过的是同一个 Toxiproxy 代理 `rabbitmq-app`，测试注入的断开和延迟，开发应用也会碰上。
+- 每个测试上下文启动时清掉 Redis db 1 的 `reg:*` 和测试队列（`RegistrationStateReset`）。表重建后发售 id 从 1 重新开始，不清的话上一轮的登记窗口会冒充新发售的。
+- 都不碰开发数据。
+
+登记测试会临时改三样共享的东西，都在 `finally` 里改回来；每个测试上下文启动时，`RegistrationStateReset` 也会先把后两样改回去。开发应用开着的话，会和测试一起受影响。测试被强行中断、没来得及恢复时，手动执行：
+
+| 改了什么 | 恢复命令 |
+|---|---|
+| Toxiproxy 的 `rabbitmq-app` 代理（禁用、加延迟、加 timeout 毒性） | `curl -s -X POST localhost:8474/reset`（所有代理重新启用、毒性全部去掉） |
+| MySQL 全局 `read_only`（用 root 改，开发库也会只读） | `docker exec fairdrop-mysql-1 mysql -uroot -pfairdrop-root -e 'SET GLOBAL read_only = OFF'` |
+| RabbitMQ 内存水位（临时调到 1MB，触发内存告警） | `docker exec fairdrop-rabbitmq-1 rabbitmqctl eval 'vm_memory_monitor:set_vm_memory_high_watermark(element(2, application:get_env(rabbit, vm_memory_high_watermark))).'` |
+
+后两条要求容器名是 compose 默认的 `fairdrop-mysql-1`、`fairdrop-rabbitmq-1`，测试里的 `RabbitBroker` 也是按这个名字 `docker exec` 的。
+
+只跑单元测试（不需要起 compose）：
+
+```bash
+mvn test -DexcludedGroups=integration
+```
+
+只跑集成测试：`mvn test -Dgroups=integration`（要先起 compose）。用 make 的话分别是 `make test`、`make unit-test`、`make integration-test`，Maven 参数放进 `MVN_ARGS`，比如 `make test MVN_ARGS="-s ~/central-settings.xml"`。
+
+## 前端测试
+
+在 `web/` 下：
+
+| 命令 | 做什么 |
+|---|---|
+| `npm run lint` | ESLint，警告也算失败 |
+| `npm run typecheck` | `tsc -b --noEmit` |
+| `npm test` | Vitest + Testing Library，单元测试和组件测试，不需要后端 |
+| `npm run e2e` | Playwright 在真浏览器里走一遍用户端和管理端，同时截图。要先起 compose 和后端，见 [frontend.md 的「走查和截图」](frontend.md#走查和截图) |
+
+根目录的 `make web-test` 依次跑前三个。
+
+## 测试怎么模拟故障
+
+集成测试：`RegistrationIntegrationTest`（13 个）、`RegistrationResendIntegrationTest`（4 个）、`PublisherFaultIntegrationTest`（3 个）、`ConsumerDatabaseOutageIntegrationTest`（2 个）、`RedisStreamAckModeIntegrationTest`（4 个）、`RegistrationWriterIntegrationTest`（2 个）、`RegistrationFailoverSkuIntegrationTest`（3 个）、`RegistrationVerifyModeIntegrationTest`（3 个）。都起真实端口的应用，用 HTTP 并发调接口。另有单元测试 `RegistrationWriterTest`（6 个），用假的 Mapper 按顺序抛指定的异常，测写库失败怎么分类。
+
+| 测试 | 做法 | 断言 |
+|---|---|---|
+| 同一用户并发 200 次 | 200 个线程一起放行 | 响应是 200（成功或已登记）或冷却期内的 202，库里正好 1 行，BITCOUNT 是 1 |
+| 1000 个用户并发 | 200 个线程跑 1000 个请求 | 全部 200，库里正好 1000 行；抽一行看，`accepted_at` 就是接口返回的受理时间 |
+| 截止后 | 发售 3 秒后截止，等 Redis 时钟过了截止时间 | 新用户和已登记的人都是 409 |
+| broker 确认失败 | 临时解绑主队列，消息不可路由被退回 | 202 和「处理中，请稍后查看」，`/me` 是 PROCESSING；恢复绑定、等过重发冷却后同一用户重试是 200，随后落库 |
+| broker 断开 | Toxiproxy 禁用 `rabbitmq-app` | 202，库里没有；恢复、消费者重连、等过重发冷却后同一用户重试是 200，随后落库 |
+| 确认超时 | Toxiproxy 给 `rabbitmq-app` 加 3000ms 下行延迟，超过测试里的 1.5 秒确认超时 | 202；延迟去掉后消息照样落库，重试回「已登记」 |
+| 开抽前检查 | 停掉消费者再登记 20 人，等过了截止和静置期 | 没排空时 `ready=false`；启动消费者、排空后 `ready=true`，库里 20 行 |
+| 死信 | 往主队列直接塞格式不对的消息 | 进死信队列，开抽前检查是 false |
+| 对照组 | `ack-mode=REDIS_STREAM` 单独一个上下文 | 50 人并发立刻成功、经 Stream 落库；停掉 Stream 消费者时开抽前检查看到未投递数 |
+| 排队时换款式 | 停掉消费者，先登记 A 款，再提交 B 款 | 409 `REGISTRATION_SKU_LOCKED`；启动消费者后库里是 A 款、首次受理的时间 |
+| 202 之后换款式 | 解绑主队列让 A 款被退回（202），恢复后提交 B 款，再提交 A 款 | B 款 409；A 款 200，落库的受理时间是第一次的 |
+| 丢位后换款式（第一条还在排队） | 停掉消费者登记 A 款（200）；删掉这个人的去重位、首次受理记录、重发冷却，窗口的 `runId` 改成另一个（模拟切主）；提交 B 款，过了冷却再提交一次 B 款，再启动消费者 | 两次 B 都是 202、不带款式（改之前第一次 B 就回了 200「登记成功 B」）；库里是 A；之后 B 款 409、提示里是 A，A 款 200「已登记」 |
+| 丢位后换款式（第一条已落库） | 同上，但等 A 落库之后再换 | 第一次 B 是 202，再提交 409、提示里是 A（改之前回 200「登记成功 B」） |
+| 核对模式下的新用户 | 窗口的 `runId` 改成另一个，新用户登记 | 202「最终款式以「我的登记」为准」、不带款式（改之前 200）；落库后 `/me` 是 REGISTERED，再提交是 200「已登记」 |
+| 退出核对模式 | 停掉消费者，丢位后换款式，过了 7 秒静置期再检查；启动消费者、排空后再检查 | 没排空时不退出，首次受理记录还是 B；排空后退出，记录按库改回 A，窗口认下当前进程；之后 B 款 409、提示里是 A，新用户 200 |
+| 窗口不在、库里有登记 | 登记一人落库后删掉登记窗口，再来一个新用户 | 预热直接进核对模式，新用户 202；落过库的人再提交 200「已登记」 |
+| 退出脚本的核对 | 进核对模式后把窗口的 `runId` 再改成另一个进程 | 拿当前进程退出被拒；下一次登记把 `verifySince` 重记成更晚的时间；拿旧的 `verifySince`、或者换了进程都退不出 |
+| 冷却期内重试 | 停掉消费者登记一次，冷却期内再提交 | 202，主队列只有 1 条（改之前回 200，又发了一条）；冷却过后再提交重发 1 条，200 |
+| 同一用户并发 200 次（队列积压） | 停掉消费者，200 个线程一起提交 | 发出的消息数不超过「这一波用时 ÷ 冷却期 + 1」（改之前 429ms 内发了 200 条，冷却期 1.5 秒） |
+| 握手不回 | 先禁用代理断开连接，加 Toxiproxy `timeout` 毒性（broker 发回的数据全部扣住）再启用；5 人登记，同时调一个不碰 MQ 的接口 | 5 个都是 202，每个都在 `confirm-timeout + 1 秒` 内返回（改之前第一个响应要 10 秒多）；`/me` 1 秒内返回 |
+| 重连太慢 | 断开连接，给下行加 600ms 延迟后启用，建连要好几个来回 | 202 且在 `confirm-timeout + 1 秒` 内返回（改之前 10 秒多之后回 200）；这条消息没发，排空后库里没有，重试 200 |
+| broker 阻塞发消息的连接 | `rabbitmqctl set_vm_memory_high_watermark absolute 1MB` 触发内存告警 | 收到 `connection.blocked` 之后的登记 500ms 内回 202（改之前等到 HTTP 客户端 30 秒超时）；解除告警后这条消息不会冒出来，重试 200 |
+| 库只读（RabbitMQ） | root 执行 `SET GLOBAL read_only = ON`，5 人登记 | 都是 200；3 秒内死信队列一条都没有、库里 0 行（改之前 5 条全进死信）；改回可写后自己落库 |
+| 库只读（对照组） | 同上，走 Stream | 死信 Stream 一条都没有，改回可写后自己落库 |
+| 1290 翻译成什么 | 只读时直接调 Mapper 插入 | 不是 `DataIntegrityViolationException`（实测是 `UncategorizedSQLException`） |
+
+另外还测了：还没开放时拒收；没实名的人被拒且不占去重位；别的发售的款式被拒；登记要登录、开抽前检查要 ADMIN；同一批里有重复行、和库里重复时一条语句就能写进去；整批写不进时，坏行被单独挑出来，其余照样写进去；对照组「已登记」回显首次受理的款式和时间、换款式 409。写库分类的单元测试：连接池满、只读、超时、死锁轮流出现时一直整批重试，不拆开、不判坏行；逐条写时库又写不进了，那一行原地重试；每一行都是数据类错误时不判坏行、接着等；调用方不等了就放弃，什么都不确认。
+
+「改之前」的结果是在修复前的代码上跑同一个测试得到的（2026-11-28，本机 compose）。对照组的只读测试没有在修复前的代码上跑过：旧的写库接口签名不一样，要回退好几个文件才能跑。
+
+## 用 Toxiproxy 干扰 RabbitMQ
+
+下面这些命令都在本机跑通过：
+
+```bash
+# 断开：应用到 broker 的连接全部断掉，新连接建不起来
+curl -s -X POST localhost:8474/proxies/rabbitmq-app -H 'Content-Type: application/json' -d '{"enabled":false}'
+curl -s -X POST localhost:8474/proxies/rabbitmq-app -H 'Content-Type: application/json' -d '{"enabled":true}'
+
+# 确认变慢：broker 发回应用的数据延迟 3000ms（测试里用这个值，测试 profile 的确认超时是 1.5 秒）
+curl -s -X POST localhost:8474/proxies/rabbitmq-app/toxics -H 'Content-Type: application/json' \
+  -d '{"name":"slow_confirm","type":"latency","stream":"downstream","attributes":{"latency":3000}}'
+curl -s -X DELETE localhost:8474/proxies/rabbitmq-app/toxics/slow_confirm
+
+# 握手不回：broker 发回应用的数据全部扣住（timeout 为 0 表示一直不关连接）。
+# 先禁用再启用，断开现有连接，新连接 TCP 能连上，但等不到 AMQP 的 connection.start
+curl -s -X POST localhost:8474/proxies/rabbitmq-app -H 'Content-Type: application/json' -d '{"enabled":false}'
+curl -s -X POST localhost:8474/proxies/rabbitmq-app/toxics -H 'Content-Type: application/json' \
+  -d '{"name":"hang","type":"timeout","stream":"downstream","attributes":{"timeout":0}}'
+curl -s -X POST localhost:8474/proxies/rabbitmq-app -H 'Content-Type: application/json' -d '{"enabled":true}'
+curl -s -X DELETE localhost:8474/proxies/rabbitmq-app/toxics/hang
+
+# 全部恢复：所有代理重新启用，毒性全部去掉
+curl -s -X POST localhost:8474/reset
+```
+
+代理禁用后，宿主机的 26381 端口照样能建 TCP 连接（Docker 的端口转发），随后连接被关掉。应用看到的是 AMQP 握手阶段的 `EOFException`，登记返回 202。
+
+想绕过代理直连 broker，启动应用时设 `SPRING_RABBITMQ_PORT=15673`。
+
+## CI
+
+`.github/workflows/ci.yml`，推到 main 和每个 pull request 时跑三个 job：
+
+| job | 做什么 |
+|---|---|
+| `backend` | JDK 21（Temurin），先跑单元测试 `mvn test -DexcludedGroups=integration`；再 `docker compose up -d --wait` 起中间件，跑集成测试 `mvn test -Dgroups=integration`。失败时上传 surefire 报告和容器日志 |
+| `frontend` | Node 24，`npm ci`、`npm run lint`、`npm run typecheck`、`npm test`、`npm run build` |
+| `docker` | 用根目录 `Dockerfile` 和 `web/Dockerfile` 各构建一次镜像，不推送 |
+
+Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带的缓存，按 `pom.xml` 和 `web/package-lock.json` 的内容做 key。
+
+集成测试里有不少按时间判断的断言（确认超时、重发冷却、静置期），在 GitHub 的 runner 上还没有跑过，机器慢的时候可能要调。
