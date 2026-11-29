@@ -539,6 +539,14 @@ Binding to target com.fairdrop.config.FairdropProperties failed:
 
 款式名重复时，第二条 INSERT 撞上唯一索引 `uk_drop_sku_name`，MySQL 报 1062，Spring 把它翻译成 `DuplicateKeyException`，这里抓住它，换成一个 400 的 `BizException` 再抛出去。门店重名回的是 409，这里回 400，因为两件事不一样：门店重名是和库里已有的另一家门店冲突，款式重名是这一个请求自己写错了。`BizException` 是 `RuntimeException` 的子类，它从 `createDraft` 里抛出去，Spring 看到运行时异常，就把这个事务里已经执行的 INSERT 全部回滚。
 
+`BizException.badRequest` 是「门店管理」里用 `// ...` 省掉的工厂方法之一，这一章第一次用到，在 `common/BizException.java` 里 `notFound` 的上面加上：
+
+```java
+    public static BizException badRequest(String code, String message) {
+        return new BizException(HttpStatus.BAD_REQUEST, code, message);
+    }
+```
+
 `createDraft` 最后调的 `detail`，先按 id 查发售，再查它的款式，用 2.5 节的 `DropView.of` 拼起来：
 
 ```java
@@ -1261,3 +1269,5 @@ Spring 把字符串转成枚举时按名字一个字母一个字母地对，`dra
 **问：「未开始」「登记中」「已截止」为什么不存进库里？**
 
 这三个只取决于现在的时间和开放、截止时间，存进库里就得有一段程序准点去改，晚跑一分钟，这一分钟里库里写的就是错的。项目里库里只存管理员推动的状态（草稿、已发布、已抽签、已取消），阶段每次查询时拿服务端的时钟现算，`Drop.phaseAt(now)` 里一个 `switch` 就算完了；截止时间不含，`now` 等于 `closesAt` 时已经截止。`now` 从外面传进来，测试时可以传固定的时间，把边界上的情况都测到。
+
+下一章：[短信验证码登录](08-login.md)

@@ -1,0 +1,543 @@
+<!doctype html>
+<!--
+  组件：一个请求经过两层拦截器和 Redis（第 08 章「短信验证码登录」）
+
+  目的：选一个请求，一步步看它经过 Spring MVC 的路由、第一层拦截器 TokenRefreshInterceptor、
+  第二层拦截器 LoginRequiredInterceptor、Controller 和 Service、Redis，出错时再交给 GlobalExceptionHandler；
+  右边是 Redis 里和这次请求有关的 key，以及这条线程上 UserContext（ThreadLocal）里放的是谁。
+  八条路：发码、60 秒内再发、输对验证码登录、第 5 次输错、带 token 查看自己、不带 token 查看自己、
+  普通用户访问带分号的管理接口、登出。
+  数据来源：手机号、验证码、token、用户 id 和昵称、响应都是第 08 章里贴的真实输出（2.7、2.8、2.10、2.11 节和第三节）；
+  过期时间是 application.yml 里 fairdrop.auth 的配置；每一步做了什么照参考项目的 TokenRefreshInterceptor、
+  LoginRequiredInterceptor、AuthService、TokenStore 和 lua/verify_login_code.lua 写。
+
+  控件：请求下拉框；播放 / 暂停、上一步、单步、重置、速度，左右方向键也能前后走（player.js 外包一层 PicoNav）；
+  点已经走过的一步回到那一步。
+  先猜：每换一个请求，开始之前可以先猜它最后回什么状态码，猜完自动播放揭晓。
+  正文里的链接可以把组件设成某个状态（PicoNav.onGo）：path=code|resend|login|wrong|me|anon|admin|logout，step=数字|end。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录请求经过的两层拦截器</title>
+<link rel="stylesheet" href="_shared/theme.css">
+<style>
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-bottom: 6px; }
+  .head .name { font-weight: 600; }
+  .head .sub { color: var(--muted); font-size: 12px; }
+  .pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--muted); }
+  .pick select { font: inherit; font-size: 13px; max-width: 100%; padding: 3px 6px; border-radius: var(--radius-node); border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+  .req { margin: 8px 0 0; padding: 6px 10px; border-radius: var(--radius-node); background: var(--surface); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+  .caption { min-height: 2.8em; }
+
+  .guess { margin: 8px 0 2px; padding: 6px 10px; border-radius: var(--radius-node); border: 1px dashed var(--accent); font-size: 13px; }
+  .guess button { font: inherit; font-size: 12px; padding: 1px 10px; margin: 2px 0 2px 4px; border-radius: var(--radius-node); border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; }
+  .guess button:hover { border-color: var(--accent); }
+  .guess.right { border-style: solid; border-color: var(--ok); background: var(--ok-soft); }
+  .guess.wrong { border-style: solid; border-color: var(--warn); background: var(--warn-soft); }
+
+  .body { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; margin-top: 10px; align-items: start; }
+  .lanes { border: 1px solid var(--border); border-radius: var(--radius-node); overflow: hidden; }
+  .lane { display: grid; grid-template-columns: minmax(0, 9em) 1fr; gap: 0 10px; padding: 6px 10px; border-top: 1px solid var(--border); font-size: 12px; }
+  .lane:first-child { border-top: 0; }
+  .lane .nm { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+  .lane .nm small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
+  .lane.cur { background: var(--accent-soft); }
+  .lane.never .nm { opacity: 0.4; }
+  .evs { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .ev { display: flex; gap: 6px; align-items: baseline; padding: 1px 4px; border-radius: 6px; color: var(--muted); }
+  .ev .no { font-family: var(--font-mono); color: var(--muted); flex: none; }
+  .ev .tx { min-width: 0; overflow-wrap: anywhere; }
+  .ev.cur { color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
+  .ev.pn-jump:not(.cur):hover { background: var(--surface); }
+  .ev .wait { color: var(--muted); opacity: 0.6; }
+  .tag { display: inline-block; padding: 0 6px; border-radius: 6px; font-size: 11px; line-height: 18px; white-space: nowrap; flex: none; }
+  .tag.ok { background: var(--ok-soft); color: var(--ok); }
+  .tag.acc { background: var(--accent-soft); color: var(--accent); }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); }
+  .tag.bad { background: var(--bad-soft); color: var(--bad); }
+  .tag.skip { background: var(--surface); color: var(--muted); }
+
+  .side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .box { border: 1px solid var(--border); border-radius: var(--radius-node); padding: 6px 8px; font-size: 12px; }
+  .box .k { color: var(--muted); margin-bottom: 4px; }
+  .kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 3px 6px; margin-top: 3px; border: 1px solid var(--border); border-radius: 6px; font-family: var(--font-mono); font-size: 11px; line-height: 1.45; color: var(--text); }
+  .kv span { min-width: 0; overflow-wrap: anywhere; }
+  .kv .key { grid-column: 1 / -1; font-weight: 600; }
+  .kv .ttl { color: var(--muted); text-align: right; white-space: nowrap; }
+  .kv .note { grid-column: 1 / -1; font-family: var(--font); font-size: 11px; color: var(--muted); }
+  .kv.u { border-style: dashed; border-color: var(--accent); background: var(--accent-soft); }
+  .kv.u .note { color: var(--accent); }
+  .kv.x { border-style: dashed; color: var(--muted); }
+  .kv.x .key, .kv.x .val { text-decoration: line-through; }
+  .kv.x .note { color: var(--bad); }
+  .empty { color: var(--muted); font-size: 11px; padding: 2px 6px; }
+  .ctx { margin-top: 3px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; font-family: var(--font-mono); font-size: 11.5px; }
+  .ctx.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .ctx.off { color: var(--muted); }
+  .legend2 { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; color: var(--muted); font-size: 11px; }
+  .legend2 i { display: inline-block; width: 14px; height: 10px; margin-right: 4px; vertical-align: -1px; border: 1px solid var(--border); border-radius: 3px; }
+  .legend2 i.u { border-style: dashed; border-color: var(--accent); background: var(--accent-soft); }
+  .legend2 i.x { border-style: dashed; }
+
+  .resp { margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius-node); padding: 6px 10px; }
+  .resp .k { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .resp pre { margin: 0; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+  .resp .waiting { color: var(--muted); font-size: 12px; }
+  .resp.ok { border-color: var(--ok); }
+  .resp.bad { border-color: var(--bad); }
+  @media (max-width: 640px) {
+    .body { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 520px) {
+    .lane { grid-template-columns: 1fr; gap: 2px; }
+  }
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="head">
+    <div class="name">登录请求经过的两层拦截器</div>
+    <div class="sub">手机号、验证码、token 和响应都是这一章贴的真实输出</div>
+  </div>
+  <div class="pick">
+    <label for="path">请求</label>
+    <select id="path"></select>
+  </div>
+  <div class="req" id="req"></div>
+  <div class="controls" id="controls"></div>
+  <div class="caption" id="caption" aria-live="polite"></div>
+  <div class="guess" id="guess" hidden></div>
+  <div class="body">
+    <div class="lanes" id="lanes"></div>
+    <div class="side">
+      <div class="box" id="redis"></div>
+      <div class="box" id="ctx"></div>
+    </div>
+  </div>
+  <div class="resp" id="resp"></div>
+</div>
+<script src="_shared/player.js"></script>
+<!-- piconav:start（这一段由 course/widgets/_shared/piconav.html 统一替换（inline_nav.py），不要在单个组件里手改） -->
+<script>
+/*
+  PicoNav：在 _shared/player.js 外面包一层，课程的组件共用（每个组件各内联一份，
+  因为课程媒体只复制正文里引用到的文件）。
+  多出来的：上一步按钮、「第 n / N 步」计数、键盘（← → 单步，空格播放 / 暂停）、goto(n) 跳到任意一步、
+  bindJumps() 让一组元素可以点击或回车跳转，以及三个样式：.pn-enter（新出现的内容淡入）、
+  .pn-flash（数值变化时闪一下）、.pn-grow（条形从 0 长出来）。动画只在系统没有开启「减少动画」时生效。
+  可选参数：opts.keyActive() 返回 false 时键盘不起作用（比如播放器所在的页签没显示）；
+  opts.label(i, total) 自定义计数文字。
+  PicoNav.onGo(fn)：正文里的链接可以让组件跳到某个状态（site.js 调 window.PicoWidget.go(参数)），
+  组件用 onGo 注册怎么处理，参数是 URLSearchParams。打开组件页时地址栏的 ?xx=yy 也走同一个入口。
+*/
+(function () {
+  "use strict";
+  const css =
+    ".pn-count { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }" +
+    ".pn-jump { cursor: pointer; }" +
+    ".pn-jump:hover { border-color: var(--accent); }" +
+    ".pn-jump:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }" +
+    "@media (prefers-reduced-motion: no-preference) {" +
+    "  @keyframes pn-enter { from { opacity: 0; transform: translateY(-4px); } }" +
+    "  @keyframes pn-flash { from { box-shadow: inset 0 0 0 999px var(--accent-soft); } }" +
+    "  @keyframes pn-grow { from { width: 0; } }" +
+    "  .pn-enter { animation: pn-enter 0.32s ease-out; }" +
+    "  .pn-flash { animation: pn-flash 0.9s ease-out; }" +
+    "  .pn-grow { animation: pn-grow 0.5s ease-out; }" +
+    "}";
+  const style = document.createElement("style");
+  style.textContent = css;
+  document.head.appendChild(style);
+
+  function create(opts) {
+    let total = opts.total;
+    let ready = false;
+    let jumping = false;
+    const back = document.createElement("button");
+    back.type = "button";
+    back.textContent = "上一步";
+    const counter = document.createElement("span");
+    counter.className = "pn-count";
+    counter.setAttribute("aria-live", "off");
+    const label = opts.label || function (i, n) { return i === 0 ? "共 " + n + " 步" : "第 " + i + " / " + n + " 步"; };
+
+    function sync(i) {
+      if (!ready) return;
+      counter.textContent = label(i, total);
+      back.disabled = i <= 0;
+    }
+    const player = HBPlayer.create(Object.assign({}, opts, {
+      render: function (i) {
+        // goto 时中间各步只算不画动画：最后一步才是用户看到的
+        opts.render(i, { jumping: jumping });
+        sync(i);
+      },
+    }));
+    const buttons = opts.mount.querySelectorAll("button");
+    const playBtn = buttons[0];
+    opts.mount.insertBefore(back, buttons[1] || null);
+    opts.mount.appendChild(counter);
+    ready = true;
+
+    function goto(n) {
+      n = Math.max(0, Math.min(total, n));
+      jumping = true;
+      player.reset();
+      for (let k = 0; k < n; k++) {
+        if (k === n - 1) jumping = false;
+        player.step();
+      }
+      jumping = false;
+      if (n === 0) player.redraw();
+    }
+    back.addEventListener("click", function () { goto(player.current() - 1); });
+    document.addEventListener("keydown", function (e) {
+      const t = e.target;
+      if (t && t.closest && t.closest("input, select, textarea")) return;
+      if (opts.keyActive && !opts.keyActive()) return;
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        if (player.current() < total) player.step();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goto(player.current() - 1);
+      } else if (e.key === " " && !(t && t.closest && t.closest("button, [role=button], a"))) {
+        e.preventDefault();
+        if (playBtn && !playBtn.disabled) playBtn.click();
+      }
+    });
+    sync(player.current());
+    return {
+      step: player.step,
+      reset: player.reset,
+      redraw: player.redraw,
+      current: player.current,
+      goto: goto,
+      setTotal: function (n) { total = n; player.setTotal(n); },
+    };
+  }
+
+  // 一组可点击跳转的元素：点击、回车、空格都触发 fn(元素)。元素上要有 selector 能选中的属性。
+  function bindJumps(container, selector, fn) {
+    const hit = function (e) {
+      const el = e.target.closest(selector);
+      if (el && container.contains(el)) { fn(el); return true; }
+      return false;
+    };
+    container.addEventListener("click", hit);
+    container.addEventListener("keydown", function (e) {
+      if ((e.key === "Enter" || e.key === " ") && hit(e)) e.preventDefault();
+    });
+  }
+
+  let goHandler = null;
+  function onGo(fn) {
+    goHandler = fn;
+    const q = new URLSearchParams(location.search);
+    if ([...q.keys()].length) fn(q);
+  }
+  window.PicoWidget = {
+    go: function (spec) {
+      if (!goHandler) return false;
+      goHandler(new URLSearchParams(spec));
+      return true;
+    },
+  };
+  window.PicoNav = { create: create, bindJumps: bindJumps, onGo: onGo };
+})();
+</script>
+<!-- piconav:end -->
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const NUM = "①②③④⑤⑥⑦⑧⑨⑩";
+
+  const LAYERS = [
+    { nm: "Spring MVC", sub: "路由、@Valid 校验" },
+    { nm: "TokenRefreshInterceptor", sub: "第一层：认人、续期、清 UserContext" },
+    { nm: "LoginRequiredInterceptor", sub: "第二层：要不要登录、要不要 ADMIN" },
+    { nm: "Controller 和 Service", sub: "AuthController、AuthService、UserController" },
+    { nm: "Redis", sub: "冷却、验证码、试错计数、token" },
+    { nm: "GlobalExceptionHandler", sub: "BizException 变成 Problem Details" },
+  ];
+
+  const A = "13908080001", B = "13908080002";
+  const TOKEN = "ovuHSIg9lQhaxceGtrpqCHL3MtZYlIn7rJmyItXwC3A";
+  const TK = "login:token:ovuHSIg9…";
+  const U9 = "9 号 · 用户_c4ii77 · USER";
+  const BASE = "localhost:8080";
+  const J = "-H 'Content-Type: application/json'";
+  const AUTH = "-H 'Authorization: Bearer " + TOKEN + "'";
+  const P401 = "{\"type\":\"about:blank\",\"title\":\"Unauthorized\",\"status\":401,\"detail\":\"请先登录\",\"code\":\"UNAUTHENTICATED\"}";
+  const ME9 = "{\"id\":9,\"nickname\":\"用户_c4ii77\",\"role\":\"USER\",\"phone\":\"139****0001\",\"realNameVerified\":false}";
+
+  // Redis 里的一行：[key, 值, 过期时间, 样子, 备注]；样子：c 已有，u 这一步写的或改的（虚线框），x 这一步删掉的（划掉）
+  const r = (key, val, ttl, st, note) => [key, val, ttl, st || "c", note || ""];
+  const cool = (st, note) => r("login:code-cooldown:{" + A + "}", "1", "60 秒", st, note);
+  const codeA = (st, note) => r("login:code:{" + A + "}", "394341", "5 分钟", st, note);
+  const attA = (v, st, note) => r("login:code-attempts:{" + A + "}", v, "5 分钟", st, note);
+  const tok = (st, note) => r(TK, "Hash：id 9、nickname 用户_c4ii77、role USER", "30 分钟", st, note);
+  const CLEAR = [1, "ok", "清理", "afterCompletion：UserContext.clear()，这条线程干干净净地回到线程池"];
+  const pub = (m) => [2, "ok", "放行", "不是管理接口；" + m + " 标了 @PublicApi，不用登录"];
+  const anon = [1, "ok", "放行", "没带 Authorization 请求头，什么都不查，UserContext 是空的；这一层从不拦人"];
+
+  // 每一步：[第几层, 标签样式, 标签, 做了什么, 这一步之后的 Redis（不写就和上一步一样）, 这一步之后的 UserContext（undefined 不变）]
+  const PATHS = {
+    code: {
+      label: "发码：" + A,
+      req: "curl -s -X POST " + J + " -d '{\"phone\":\"" + A + "\"}' " + BASE + "/api/auth/code",
+      status: 200,
+      redis0: [],
+      resp: "{\"cooldownSeconds\":60,\"expiresInSeconds\":300,\"devCode\":\"394341\",\"devNotice\":\"仅限 dev 环境：验证码直接放在响应里方便本地调试，其他环境不会返回该字段\"}",
+      steps: [
+        [0, "acc", "路由", "匹配到 AuthController.sendCode，路由模板是 /api/auth/code"],
+        anon,
+        pub("sendCode"),
+        [0, "ok", "通过", "@Valid 检查手机号：11 位，1 开头，第二位是 3 到 9"],
+        [4, "acc", "SET NX EX", "SET login:code-cooldown:{" + A + "} 1 NX EX 60：key 不存在，写进去，返回 true", [cool("u", "刚写进去，60 秒内不能再发")]],
+        [4, "acc", "SET EX", "生成 6 位验证码 394341，SET 进去，5 分钟过期；再 DEL 试错计数（本来就没有）", [cool(), codeA("u", "刚写进去")]],
+        [3, "ok", "发送", "dev 的短信通道什么都不发，也不打日志；验证码放进返回值的 devCode"],
+        CLEAR,
+      ],
+      end: "冷却 key 和验证码都在 Redis 里，一个 60 秒、一个 5 分钟。验证码只出现在 dev 的响应里，不进日志。",
+    },
+    resend: {
+      label: "60 秒内再发一次：" + A,
+      req: "curl -s -i -X POST " + J + " -d '{\"phone\":\"" + A + "\"}' " + BASE + "/api/auth/code",
+      status: 429,
+      redis0: [cool(), codeA()],
+      resp: "HTTP/1.1 429 \nRetry-After: 59\nContent-Type: application/problem+json\n\n{\"type\":\"about:blank\",\"title\":\"Too Many Requests\",\"status\":429,\"detail\":\"验证码发送太频繁，请 59 秒后再试\",\"instance\":\"/api/auth/code\",\"code\":\"CODE_SEND_TOO_FREQUENT\"}",
+      steps: [
+        [0, "acc", "路由", "匹配到 AuthController.sendCode"],
+        anon,
+        pub("sendCode"),
+        [0, "ok", "通过", "@Valid 检查手机号，格式没问题"],
+        [4, "warn", "SET NX EX", "冷却 key 已经在了，NX 的意思是不存在才写，所以什么都没写，返回 false", [cool("u", "还在，挡住了这次发码"), codeA()]],
+        [4, "acc", "TTL", "TTL login:code-cooldown:{" + A + "}：还剩 59 秒", [cool(), codeA()]],
+        [3, "bad", "抛异常", "BizException.tooManyRequests(\"CODE_SEND_TOO_FREQUENT\", ..., 59)，没生成新验证码"],
+        [5, "bad", "429", "retryAfterSeconds 不是 null，加上响应头 Retry-After: 59"],
+        CLEAR,
+      ],
+      end: "判断「60 秒内发过没有」和「记下这次发送」是同一条 SET NX EX，两个发码请求同时到也只有一个能过。",
+    },
+    login: {
+      label: "输对验证码登录：" + A,
+      req: "curl -s -X POST " + J + " -d '{\"phone\":\"" + A + "\",\"code\":\"394341\"}' " + BASE + "/api/auth/login",
+      status: 200,
+      redis0: [cool(), codeA(), attA("1", "c", "之前输错过一次")],
+      resp: "{\"token\":\"" + TOKEN + "\",\"expiresInSeconds\":1800,\"user\":" + ME9 + "}",
+      steps: [
+        [0, "acc", "路由", "匹配到 AuthController.login"],
+        anon,
+        pub("login"),
+        [0, "ok", "通过", "@Valid 检查手机号和验证码：验证码是 6 位数字"],
+        [4, "acc", "Lua", "执行 verify_login_code.lua：GET 验证码是 394341，和提交的一样"],
+        [4, "ok", "DEL", "还在同一个脚本里：DEL 验证码和试错计数，返回 1。这中间不会插进别的命令", [cool(), codeA("x", "用过了，删掉"), attA("1", "x", "一起删掉")]],
+        [3, "acc", "查库", "findOrCreateByPhone：库里没有这个手机号，插入一个普通用户，是 9 号，昵称 用户_c4ii77", [cool()]],
+        [4, "acc", "MULTI", "MULTI；HSET 三个字段；EXPIRE 30 分钟；EXEC。两条命令一起执行，不会留下不过期的 token", [cool(), tok("u", "刚签发")]],
+        CLEAR,
+      ],
+      end: "验证码删掉了，同一个验证码再登录回 CODE_EXPIRED。token 是 32 字节随机数的 Base64，43 个字符。",
+    },
+    wrong: {
+      label: "第 5 次输错：" + B,
+      req: "curl -s -X POST " + J + " -d '{\"phone\":\"" + B + "\",\"code\":\"000000\"}' " + BASE + "/api/auth/login",
+      status: 400,
+      redis0: [r("login:code:{" + B + "}", "188509", "5 分钟"), r("login:code-attempts:{" + B + "}", "4", "5 分钟", "c", "前面已经错了 4 次")],
+      resp: "{\"type\":\"about:blank\",\"title\":\"Bad Request\",\"status\":400,\"detail\":\"验证码错误次数过多，请重新获取\",\"instance\":\"/api/auth/login\",\"code\":\"CODE_ATTEMPTS_EXCEEDED\"}",
+      steps: [
+        [0, "acc", "路由", "匹配到 AuthController.login"],
+        anon,
+        pub("login"),
+        [0, "ok", "通过", "格式没问题：000000 也是 6 位数字"],
+        [4, "acc", "Lua", "GET 验证码是 188509，提交的是 000000，不一样"],
+        [4, "warn", "INCR", "INCR 试错计数：4 变成 5", [r("login:code:{" + B + "}", "188509", "5 分钟"), r("login:code-attempts:{" + B + "}", "5", "5 分钟", "u", "到上限了")]],
+        [4, "bad", "DEL", "5 次到了上限：DEL 验证码和试错计数，返回 -2", [r("login:code:{" + B + "}", "188509", "5 分钟", "x", "作废，只能重新发码"), r("login:code-attempts:{" + B + "}", "5", "5 分钟", "x")]],
+        [3, "bad", "抛异常", "codeRejected(-2)：BizException.badRequest(\"CODE_ATTEMPTS_EXCEEDED\", ...)", []],
+        [5, "bad", "400", "转成 Problem Details，带上 code"],
+        CLEAR,
+      ],
+      end: "这时再输对 188509 也回 CODE_EXPIRED：验证码已经删了。每发一次码最多猜 5 次。",
+    },
+    me: {
+      label: "带 token 查看自己",
+      req: "curl -s " + AUTH + " " + BASE + "/api/users/me",
+      status: 200,
+      redis0: [tok()],
+      resp: ME9,
+      steps: [
+        [0, "acc", "路由", "匹配到 UserController.me，路由模板是 /api/users/me"],
+        [1, "acc", "取 token", "preHandle 先 clear 一次；请求头是 Bearer 加 43 个 base64url 字符，格式对"],
+        [4, "acc", "HGETALL", "HGETALL " + TK + "：id 9、nickname、role USER"],
+        [4, "ok", "EXPIRE", "查到了，EXPIRE 把过期时间续满 30 分钟", [tok("u", "刚续满 30 分钟")]],
+        [1, "ok", "放进", "UserContext.set(...)：这条线程上现在是 9 号", [tok()], U9],
+        [2, "ok", "放行", "不是管理接口；me 没标 @PublicApi，可是 UserContext 里有人"],
+        [3, "acc", "查库", "UserContext.require() 拿到 9 号，selectById 查出最新的用户，转成 MeView，手机号打码"],
+        [1, "ok", "清理", "afterCompletion：UserContext.clear()，这条线程干干净净地回到线程池", undefined, null],
+      ],
+      end: "带 token 的请求，不管是不是公开接口，第一层都会续期：一直在用就一直不过期。",
+    },
+    anon: {
+      label: "不带 token 查看自己",
+      req: "curl -s " + BASE + "/api/users/me",
+      status: 401,
+      redis0: [],
+      resp: P401,
+      steps: [
+        [0, "acc", "路由", "匹配到 UserController.me"],
+        anon,
+        [2, "bad", "拦下", "不是管理接口；me 没标 @PublicApi；UserContext 里没人"],
+        [2, "bad", "401", "reject 直接写响应，Controller 不会执行，所以这个 401 没有 instance 字段"],
+        CLEAR,
+      ],
+      end: "默认拒绝：没标 @PublicApi 的接口都要登录。忘了标，最坏是一个公开接口要登录，不会把该保护的接口放开。",
+    },
+    admin: {
+      label: "普通用户访问 /api;x=1/admin/drops",
+      guessQ: "先猜：普通用户带 token 访问这个路径，最后回什么状态码？",
+      req: "curl -s " + AUTH + " '" + BASE + "/api;x=1/admin/drops'",
+      status: 403,
+      redis0: [tok()],
+      resp: "{\"type\":\"about:blank\",\"title\":\"Forbidden\",\"status\":403,\"detail\":\"需要管理员权限\",\"code\":\"FORBIDDEN\"}",
+      steps: [
+        [0, "acc", "规整路径", "分号后面的 ;x=1 是路径参数，匹配路由前去掉，剩下 /api/admin/drops"],
+        [0, "acc", "路由", "匹配到 AdminDropController.list，把路由模板 /api/admin/drops 记在请求属性 BEST_MATCHING_PATTERN 里"],
+        [1, "acc", "取 token", "Bearer 加 43 个字符，格式对"],
+        [4, "ok", "HGETALL", "查到 9 号，role 是 USER；EXPIRE 续满", [tok("u", "刚续满 30 分钟")]],
+        [1, "ok", "放进", "UserContext.set(...)：9 号，USER", [tok()], U9],
+        [2, "acc", "看模板", "isAdminRoute 读 BEST_MATCHING_PATTERN：/api/admin/drops，以 /api/admin/ 开头，是管理接口。getRequestURI() 还是 /api;x=1/admin/drops，这里不看它"],
+        [2, "bad", "403", "UserContext 里有人，可是 role 是 USER，不是 ADMIN，reject 回 403"],
+        [1, "ok", "清理", "afterCompletion：UserContext.clear()", undefined, null],
+      ],
+      end: "判断用的是 Spring 规整过路径、实际匹配上的模板。要是拿 getRequestURI() 判断前缀，这个请求会被当成普通接口，已经登录就放行，回 200。",
+    },
+    logout: {
+      label: "登出",
+      req: "curl -s -i -X POST " + AUTH + " " + BASE + "/api/auth/logout",
+      status: 200,
+      redis0: [tok()],
+      resp: "HTTP/1.1 200 \n（响应体是空的）\n\n再用这个 token 查看自己：\n" + P401,
+      steps: [
+        [0, "acc", "路由", "匹配到 AuthController.logout"],
+        [1, "acc", "取 token", "Bearer 加 43 个字符，格式对"],
+        [4, "ok", "HGETALL", "查到 9 号；EXPIRE 续满", [tok("u", "刚续满 30 分钟")]],
+        [1, "ok", "放进", "UserContext.set(...)：9 号", [tok()], U9],
+        [2, "ok", "放行", "logout 没标 @PublicApi，要登录；UserContext 里有人"],
+        [3, "acc", "登出", "BearerToken.from 再取一次 token，交给 authService.logout，再到 tokenStore.revoke"],
+        [4, "bad", "DEL", "DEL " + TK, [tok("x", "删掉了，这个 token 马上不能用")]],
+        [1, "ok", "清理", "afterCompletion：UserContext.clear()", undefined, null],
+      ],
+      end: "key 删掉了，同一个 token 再来，第一层 HGETALL 查不到，UserContext 是空的，第二层回 401。",
+    },
+  };
+
+  const ORDER = ["code", "resend", "login", "wrong", "me", "anon", "admin", "logout"];
+  const CHOICES = [200, 400, 401, 403, 429];
+
+  let pid = "code", P = PATHS[pid];
+  let guess = null; // null 还没猜；数字是猜的状态码
+
+  function stateAt(i) {
+    let redis = P.redis0, ctx = null;
+    for (let s = 0; s < Math.min(i, P.steps.length); s++) {
+      const st = P.steps[s];
+      if (st[4]) redis = st[4];
+      if (st.length > 5 && st[5] !== undefined) ctx = st[5];
+    }
+    return { redis: redis, ctx: ctx };
+  }
+
+  function renderSide(i) {
+    const s = stateAt(i);
+    const rows = s.redis.map((x) => '<div class="kv ' + x[3] + '"><span class="key">' + esc(x[0]) + '</span><span class="val">' + esc(x[1]) +
+      '</span><span class="ttl">' + esc(x[2]) + "</span>" + (x[4] ? '<span class="note">' + esc(x[4]) + "</span>" : "") + "</div>").join("");
+    $("redis").innerHTML = '<div class="k">Redis 里和这次请求有关的 key</div>' + (rows || '<div class="empty">没有相关的 key</div>') +
+      '<div class="legend2"><span><i></i>已有</span><span><i class="u"></i>这一步写的或改的</span><span><i class="x"></i>这一步删掉的</span></div>';
+    $("ctx").innerHTML = '<div class="k">这条线程上的 UserContext（ThreadLocal）</div>' +
+      (s.ctx ? '<div class="ctx on">' + esc(s.ctx) + "</div>" : '<div class="ctx off">空的</div>');
+  }
+
+  function render(i) {
+    const n = P.steps.length;
+    const done = i > n;
+    const curStep = i >= 1 && i <= n ? i - 1 : -1;
+    const curLane = curStep >= 0 ? P.steps[curStep][0] : -1;
+    $("lanes").innerHTML = LAYERS.map((lane, li) => {
+      const evs = [];
+      P.steps.forEach((s, j) => {
+        if (s[0] !== li || j >= Math.min(i, n)) return;
+        const cls = "ev pn-jump" + (j === curStep ? " cur pn-enter" : "");
+        evs.push('<div class="' + cls + '" role="button" tabindex="0" data-s="' + (j + 1) + '" title="回到这一步"><span class="no">' + NUM[j] +
+          '</span><span class="tag ' + s[1] + '">' + esc(s[2]) + '</span><span class="tx">' + esc(s[3]) + "</span></div>");
+      });
+      const visited = P.steps.some((s) => s[0] === li);
+      let cls = "lane";
+      if (li === curLane) cls += " cur";
+      if (done && !visited) { cls += " never"; evs.push('<div class="ev"><span class="tag skip">没走到</span></div>'); }
+      if (!evs.length) evs.push('<div class="ev"><span class="wait">…</span></div>');
+      return '<div class="' + cls + '"><div class="nm">' + esc(lane.nm) + "<small>" + esc(lane.sub) + '</small></div><div class="evs">' + evs.join("") + "</div></div>";
+    }).join("");
+
+    renderSide(i);
+
+    const rp = $("resp");
+    rp.className = "resp" + (done ? (P.status < 300 ? " ok" : " bad") : "");
+    rp.innerHTML = '<div class="k">响应</div>' + (done ? '<pre class="pn-enter">' + esc(P.resp) + "</pre>" : '<div class="waiting">走完以后显示</div>');
+
+    let cap;
+    if (i === 0) cap = "按播放或单步，从第一步开始。右边是 Redis 里有关的 key，和这条线程上 UserContext 里放的是谁。";
+    else if (!done) cap = NUM[i - 1] + " " + LAYERS[curLane].nm + "：" + P.steps[i - 1][3] + "。";
+    else cap = "回 " + P.status + "。" + P.end;
+    $("caption").textContent = cap;
+
+    const gl = $("guess");
+    gl.className = "guess";
+    const guessing = i === 0 && guess === null;
+    if (guessing) {
+      gl.innerHTML = esc(P.guessQ || "先猜：这个请求最后回什么状态码？") + CHOICES.map((c) => '<button type="button" data-guess="' + c + '">' + c + "</button>").join("");
+    } else if (guess !== null) {
+      if (!done) gl.textContent = "你猜回 " + guess + "。接着往下看。";
+      else {
+        gl.className = "guess pn-enter " + (guess === P.status ? "right" : "wrong");
+        gl.textContent = guess === P.status ? "猜对了：回 " + P.status + "。" : "没猜对：你猜 " + guess + "，实际回 " + P.status + "。";
+      }
+    }
+    gl.hidden = !(guessing || guess !== null);
+  }
+
+  const sel = $("path");
+  sel.innerHTML = ORDER.map((key) => '<option value="' + key + '">' + esc(PATHS[key].label) + "</option>").join("");
+  const player = PicoNav.create({ mount: $("controls"), total: P.steps.length + 1, render: render, interval: 1300 });
+  const playBtn = $("controls").querySelector("button");
+  function takeGuess(g) {
+    guess = g;
+    player.redraw();
+    if (playBtn) playBtn.click();
+  }
+  PicoNav.bindJumps($("lanes"), "[data-s]", function (el) { player.goto(Number(el.dataset.s)); });
+  PicoNav.bindJumps($("guess"), "[data-guess]", function (el) { takeGuess(Number(el.dataset.guess)); });
+
+  function update() {
+    pid = sel.value;
+    P = PATHS[pid];
+    guess = null;
+    $("req").textContent = P.req;
+    player.setTotal(P.steps.length + 1);
+  }
+  sel.addEventListener("change", update);
+  update();
+
+  // 正文里的链接：#widget:08-login-flow?path=admin&step=end
+  PicoNav.onGo(function (q) {
+    if (q.get("path") && PATHS[q.get("path")]) sel.value = q.get("path");
+    update();
+    if (q.has("step")) player.goto(q.get("step") === "end" ? P.steps.length + 1 : Number(q.get("step")));
+  });
+})();
+</script>
+</body>
+</html>

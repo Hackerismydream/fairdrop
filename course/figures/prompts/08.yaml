@@ -1,0 +1,125 @@
+# 第 08 章「短信验证码登录」的生图 prompt。写法见 course/notes/figures.md。
+# 发出去的完整 prompt 由 course/figures/src/build_prompts.py 拼成 prompts/sent/<id>.txt 和 <id>-m.txt。
+
+- id: 08-session-vs-token
+  goal: 登录状态存在实例自己的内存里，下一次请求分到另一台实例就找不到；存进 Redis，每台实例拿 token 去 Redis 查，分到哪台都一样
+  alt: 左右两半。左边 Session 存在实例 A 的内存里，下一次请求被分到实例 B，B 的内存里没有，红色箭头标着找不到；右边两台实例都连着同一个 Redis，A 登录时把 token 写进去，B 收到带 token 的请求时去 Redis 查，查得到。
+  layout: |
+    Two panels side by side with a thin vertical gray divider between them, each panel with its title at the top in bold.
+    Both panels have the same skeleton: one box "客户端" at the top center of the panel; below it, two boxes side by side,
+    "实例 A" on the left and "实例 B" on the right.
+    Left panel: arrow ① from "客户端" down to "实例 A"; arrow ② (red) from "客户端" down to "实例 B".
+    There is no box below the two instances in the left panel.
+    Right panel: one more box "Redis" at the bottom center, below both instances.
+    Arrow ① from "客户端" down to "实例 A"; arrow ② from "客户端" down to "实例 B";
+    one arrow from "实例 A" down to "Redis"; one arrow from "实例 B" down to "Redis".
+    There is no arrow between "实例 A" and "实例 B" in either panel.
+  layout_m: |
+    Single column. First the left panel's content: its title, "客户端", then "实例 A" and "实例 B" stacked one above the other
+    (A above B), with arrow ① from "客户端" to "实例 A" and arrow ② (red) from "客户端" to "实例 B" running down the left side.
+    Then a thin horizontal gray divider.
+    Then the right panel's content: its title, "客户端", "实例 A" and "实例 B" side by side, "Redis" below them;
+    arrows exactly as in the landscape layout.
+  accent: [右边一半的 "Redis" 框的边框和名字]
+  red: [左边一半箭头 ② 的线、箭头和标签，以及 "实例 B" 的灰色副标题 "内存里没有"]
+  content: |
+    Left panel title: "登录状态存在实例的内存里".
+    Left boxes: "客户端" (no subtitle); "实例 A", gray subtitle "内存里有 Session"; "实例 B", gray subtitle "内存里没有".
+    Left arrows: ① from "客户端" to "实例 A", label "① 登录"; ② from "客户端" to "实例 B", label "② 下一次请求，找不到".
+    Right panel title: "登录状态存在 Redis 里".
+    Right boxes: "客户端", gray subtitle "带着 token"; "实例 A" (no subtitle); "实例 B" (no subtitle);
+    "Redis", gray subtitle "login:token:<token>".
+    Right arrows: ① from "客户端" to "实例 A", label "① 登录"; ② from "客户端" to "实例 B", label "② 下一次请求";
+    from "实例 A" to "Redis", label "写 token"; from "实例 B" to "Redis", label "查 token". These two arrows carry no circled number.
+    No other text.
+
+- id: 08-redis-keys
+  goal: 登录用到四个 Redis key：发码冷却 60 秒、验证码 5 分钟、试错计数 5 分钟、token 30 分钟；前三个用同一个手机号做 hash tag
+  alt: 四张横着的卡片从上往下排，每张写着 key、类型和值、过期时间、什么时候删。前三张是发码冷却、验证码、试错计数，左边一个蓝色的括号把它们括在一起，标着同一个手机号的 hash tag；最下面一张是 token，类型是 Hash，存 id、nickname、role。
+  layout: |
+    Four wide cards stacked from top to bottom with equal gaps, all the same width, left-aligned.
+    Each card has four columns from left to right: the key name (bold, monospace), the type and value,
+    the expiry, and when it is deleted. Column headers appear once above the first card, in gray.
+    A blue square bracket on the left side spans the first three cards, with its label written to the left of the bracket.
+    The fourth card sits a little further down, below a thin gray horizontal line, and the bracket does not reach it.
+    There are no arrows anywhere.
+  layout_m: |
+    Four cards stacked from top to bottom, full width. Inside each card the four items go on separate lines, top to bottom:
+    the key name (bold, monospace) first, then the other three, each preceded by its gray column header.
+    A blue vertical bracket runs along the left edge of the first three cards; its label is a separate line ABOVE the first card,
+    in blue, at least 32px tall. A thin gray horizontal line separates the third card from the fourth.
+    There are no arrows anywhere.
+  accent: [左边的括号和它的标签 "同一个手机号的 hash tag，在同一个 slot"]
+  red: []
+  content: |
+    Column headers (gray): "key", "类型和值", "过期时间", "什么时候删".
+    Card 1: "login:code-cooldown:{手机号}"; "String，值是 1"; "60 秒"; "到期自己消失，期间不能再发".
+    Card 2: "login:code:{手机号}"; "String，6 位验证码"; "5 分钟"; "登录成功、试错满 5 次时删".
+    Card 3: "login:code-attempts:{手机号}"; "String，试错次数"; "5 分钟"; "和验证码一起删".
+    Card 4: "login:token:<token>"; "Hash：id、nickname、role"; "30 分钟，每次访问续满"; "登出时删".
+    Bracket label: "同一个手机号的 hash tag，在同一个 slot".
+    No other text.
+
+- id: 08-threadlocal-leak
+  goal: Tomcat 的线程是复用的；前一个请求放进 ThreadLocal 的用户没有清掉，同一条线程接的下一个请求没带 token，读到的还是上一个人
+  alt: 一条从左到右的时间轴，上面一行是同一条 Tomcat 线程先后处理的两个请求，请求 1 带着用户 14 的 token，请求 2 没带 token；下面一行是 ThreadLocal 里的值，用户 14 从请求 1 开始一直留到请求 2，请求 2 那一段是红色的，标着读到的是用户 14。两个请求之间有一处蓝色的标记，写着本该在这里清掉。
+  layout: |
+    Two horizontal lanes, one above the other, sharing one time axis that runs left to right along the bottom (arrow pointing right).
+    Each lane has its name at the far left, outside the lane.
+    Top lane: two boxes in a row with a gap between them: the request 1 box on the left, the request 2 box on the right.
+    Bottom lane: one long flat bar starting under the left edge of request 1 and ending under the right edge of request 2.
+    The part of the bar under request 1 is black outline with the value text; the part under the gap and under request 2 is red.
+    In the gap between the two request boxes, a small blue vertical tick crossing both lanes, with its blue label above the top lane.
+    Under the bottom lane, below the red part, one red result line.
+    There are no arrows other than the time axis.
+  layout_m: |
+    The time axis runs from top to bottom along the left edge (arrow pointing DOWN).
+    Two vertical lanes side by side to the right of the axis: the left lane is the thread lane, the right lane is the ThreadLocal lane;
+    each lane has its name at its top.
+    Thread lane: the request 1 box at the top, a gap, the request 2 box below it.
+    ThreadLocal lane: one tall bar from the top of request 1 down to the bottom of request 2; the part beside request 1 is black outline
+    with the value text; the part beside the gap and request 2 is red.
+    In the gap, a short blue horizontal tick across both lanes, with its blue label on its own line, at least 32px tall.
+    The tick carries no circled number and no symbol, only its label.
+    The red part of the ThreadLocal bar is empty inside: the words "用户 14" appear only once, in the black part beside request 1.
+    Below both lanes, one red result line.
+    There are no arrows other than the time axis.
+  accent: [两个请求之间的那处标记和它的标签 "afterCompletion 里本该 clear()"]
+  red: [ThreadLocal 那一行在请求 2 底下的那一段，以及最下面那行结果 "请求 2 读到的还是用户 14"]
+  content: |
+    Lane names (bold): "Tomcat 线程 exec-1", "ThreadLocal 里的用户".
+    Request 1 box: "请求 1", gray subtitle "带着用户 14 的 token".
+    Request 2 box: "请求 2", gray subtitle "没带 token".
+    Value text on the bar under request 1: "用户 14".
+    Tick label in the gap: "afterCompletion 里本该 clear()".
+    Result line: "请求 2 读到的还是用户 14".
+    Time axis label at its end: "时间".
+    No other text.
+
+- id: 08-route-template
+  goal: 同一个请求 /api;x=1/admin/drops，Spring 去掉分号后面的参数，照样路由到管理接口；按原始 URL 的前缀判断会以为它不是管理接口，按 Spring 匹配上的路由模板判断就不会漏
+  alt: 最上面一个请求 GET /api;x=1/admin/drops，往下进 Spring 路由，路由去掉分号参数，匹配到 /api/admin/drops。再往下分成左右两条判断：左边看原始 URL，不以 /api/admin 开头，红色的结论是当成普通接口放行；右边看路由模板，以 /api/admin 开头，蓝色的结论是要求 ADMIN、普通用户回 403。
+  layout: |
+    Top center: one box with the request line. Below it, centered: one box for Spring's routing.
+    Arrow ① from the request box down to the routing box.
+    Below the routing box the diagram splits into two columns, left and right, each a vertical chain of two boxes:
+    a check box on top and a result box under it, with one arrow from the check box down to the result box.
+    Arrow ② goes from the routing box down-left to the left check box; arrow ③ from the routing box down-right to the right check box.
+    There is no arrow between the left and right columns.
+  layout_m: |
+    Single column, top to bottom: the request box; arrow ①; the routing box.
+    Then the left chain (check box, arrow, result box) with arrow ② coming into it from the routing box;
+    then a thin horizontal gray divider; then the right chain (check box, arrow, result box) with arrow ③ drawn as a line
+    down the right edge from the routing box into the right check box, never crossing the left chain's boxes.
+  accent: [右边那条结论框 "要求 ADMIN，普通用户回 403" 的边框和字]
+  red: [左边那条结论框 "当成普通接口，放行" 的边框和字]
+  content: |
+    Request box: "GET /api;x=1/admin/drops", gray subtitle "普通用户的 token".
+    Routing box: "Spring 路由", gray subtitle "去掉 ;x=1，匹配到 /api/admin/drops".
+    Left check box: "看原始 URL", gray subtitle "getRequestURI() 是 /api;x=1/admin/drops".
+    Left result box: "当成普通接口，放行", gray subtitle "不以 /api/admin 开头".
+    Right check box: "看路由模板", gray subtitle "BEST_MATCHING_PATTERN 是 /api/admin/drops".
+    Right result box: "要求 ADMIN，普通用户回 403", gray subtitle "以 /api/admin 开头".
+    Arrows: ① from the request box to the routing box, label "① 进来"; ② to the left check box, label "② 字符串前缀";
+    ③ to the right check box, label "③ 路由模板". The two arrows inside the columns carry no number and no label.
+    No other text.
