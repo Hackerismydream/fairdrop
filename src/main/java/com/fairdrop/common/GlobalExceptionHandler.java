@@ -13,6 +13,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
@@ -41,10 +42,31 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleMethodArgumentNotValid(
             MethodArgumentNotValidException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         List<Map<String, String>> errors = ex.getBindingResult().getFieldErrors().stream()
-                .map(fe -> Map.of(
-                        "field", fe.getField(),
-                        "message", fe.getDefaultMessage() == null ? "不合法" : fe.getDefaultMessage()))
+                .map(fe -> fieldError(fe.getField(), fe.getDefaultMessage()))
                 .toList();
+        return invalidRequest(errors);
+    }
+
+    /**
+     * 查询参数、路径参数上的校验失败（比如分页的 page=0、size=1000）。Spring 默认也回 400，但没有 code 和 errors，
+     * 这里改成和请求体校验失败一样的格式，前端只用认一种。
+     */
+    @Override
+    protected ResponseEntity<Object> handleHandlerMethodValidationException(
+            HandlerMethodValidationException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        List<Map<String, String>> errors = ex.getParameterValidationResults().stream()
+                .flatMap(result -> result.getResolvableErrors().stream()
+                        .map(error -> fieldError(result.getMethodParameter().getParameterName(),
+                                error.getDefaultMessage())))
+                .toList();
+        return invalidRequest(errors);
+    }
+
+    private static Map<String, String> fieldError(String field, String message) {
+        return Map.of("field", String.valueOf(field), "message", message == null ? "不合法" : message);
+    }
+
+    private static ResponseEntity<Object> invalidRequest(List<Map<String, String>> errors) {
         ProblemDetail body = problem(HttpStatus.BAD_REQUEST, ErrorCodes.INVALID_REQUEST, "请求参数不合法");
         body.setProperty("errors", errors);
         return ResponseEntity.badRequest().body(body);

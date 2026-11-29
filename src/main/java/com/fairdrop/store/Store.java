@@ -18,6 +18,8 @@ public class Store {
     private String address;
     private LocalTime openTime;
     private LocalTime closeTime;
+    /** 停用的门店不出现在用户端列表。插入时不设就用表上的默认值 TRUE。 */
+    private Boolean enabled;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
@@ -86,6 +88,14 @@ public class Store {
 
     public void setCloseTime(LocalTime closeTime) {
         this.closeTime = closeTime;
+    }
+
+    public Boolean getEnabled() {
+        return enabled;
+    }
+
+    public void setEnabled(Boolean enabled) {
+        this.enabled = enabled;
     }
 
     public LocalDateTime getCreatedAt() {
