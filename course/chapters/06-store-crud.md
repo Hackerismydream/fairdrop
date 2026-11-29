@@ -2,6 +2,12 @@
 
 要先学过：「环境准备」，手上有一个连得上 compose 里那套 MySQL、能启动的工程；「库表设计」，`fd_store` 表已经建好；「架构设计」，知道代码按业务分包，每个包里再分 Controller、Service、Mapper。
 
+<callout kind="abstract" title="这一章做什么">
+写门店管理的 7 个接口：管理员新建、修改、按 id 查看、分页查找、停用和启用门店，用户端列出启用的门店。代码按 Controller、Service、Mapper 分三层，从实体类写起，一层一层往上写，每写完一层都用启动日志或者 curl 确认一次。
+
+读完你应该能：照着这个顺序写出一组完整的增删改查接口；说清一个请求在各层之间怎么走、出错时在哪一层被拦下；让缺字段、重名、找不到这几种错误按统一的格式回 400、409、404。
+</callout>
+
 ## 一、这一章要做出什么
 
 用户中签、付完款以后，要选一家门店去提货，所以平台先得有一份门店名单，由管理员在后台维护。这一章写的就是维护这份名单的接口：管理员能新建门店、修改、按 id 查看、按名字分页查找，还能停用和重新启用门店；用户端能拿到所有启用的门店。写完一共 7 个接口：
@@ -38,7 +44,7 @@ curl -s -X POST -H 'Content-Type: application/json' \
 
 现在还没有做登录，`/api/admin` 下的接口谁都能调。「短信验证码登录」一章加上拦截器以后，这些接口才只让管理员调。
 
-## 二、门店表和代码分层
+## 二、一步步写
 
 ### 2.1 门店表
 
@@ -83,24 +89,11 @@ erDiagram
 
 ### 2.2 一个请求经过哪几层
 
-管理员在后台点「保存」，浏览器发出一个 HTTP 请求，应用收到以后，最后变成一条 INSERT 写进 MySQL。中间的代码分三层，每层是一个类，从上往下看：
+管理员在后台点「保存」，浏览器发出一个 HTTP 请求，应用收到以后，最后变成一条 INSERT 写进 MySQL。中间的代码分三层，每层是一个类。看图里箭头的方向：一层只调下一层，出错时 `StoreService` 抛出的异常交给 common 包里的类处理：
 
-```mermaid
-flowchart TB
-    client["curl 或者后台页面"]
-    subgraph app["应用"]
-        ctrl["AdminStoreController<br/>路径、参数、状态码"]
-        svc["StoreService<br/>名字不能重复、找不到要报错"]
-        mapper["StoreMapper<br/>SQL"]
-    end
-    db[("MySQL 的 fd_store 表")]
-    client -->|"HTTP 请求，JSON 请求体"| ctrl
-    ctrl -->|"StoreForm"| svc
-    svc -->|"Store"| mapper
-    mapper -->|"INSERT、SELECT、UPDATE"| db
-```
+![两个包。store 包里从上到下是两个 Controller、StoreService、StoreMapper，旁边是 Store、StoreForm、StoreView 三个数据类；common 包里是 BizException 和 GlobalExceptionHandler；最下面是 MySQL 的 fd_store 表。](../figures/06-layers.png)
 
-*请求一层一层往下交，每一层的返回值再原路交回去，最后由 Controller 变成 HTTP 响应。*
+*门店的代码都在 `com.fairdrop.store` 包里，分 Controller、Service、Mapper 三层，一层只调下一层；`BizException` 和 `GlobalExceptionHandler` 放在各业务包共用的 common 包。*
 
 - **Controller**（`AdminStoreController`）只管 HTTP：哪个路径、哪个请求方法对应哪个 Java 方法，请求体怎么变成 Java 对象，回什么状态码。
 - **Service**（`StoreService`）放业务规则：名字不能重复，找不到门店要报错，修改门店时不碰启用状态。
@@ -110,9 +103,7 @@ flowchart TB
 
 上一层要调用下一层的类，下一层没写好，上一层就编译不过，所以代码从最底下的实体类写起。
 
-## 三、一步步写
-
-### 3.1 建实体类
+### 2.3 建实体类
 
 实体类和表一一对应：表里的一行是一个 `Store` 对象，表里的一列是对象的一个字段。这一章的代码块都省掉了文件开头的 `package` 和 `import`，IDE 会提示你导入。新建 `src/main/java/com/fairdrop/store/Store.java`：
 
@@ -174,7 +165,7 @@ mvn -q compile
 
 `-q` 让 Maven 只打印错误，什么都没打印就是编译通过了。
 
-### 3.2 写 Mapper
+### 2.4 写 Mapper
 
 Mapper 是放 SQL 的地方。按主键插入、查询、更新这几条 SQL，每张表的写法都差不多，MyBatis-Plus 已经替你写好了，所以 `StoreMapper` 一开始只要两行。新建 `src/main/java/com/fairdrop/store/StoreMapper.java`：
 
@@ -215,21 +206,15 @@ SQL 里的 `?` 是占位符。MyBatis-Plus 执行 SQL 时，把 `Store` 各个�
 
 Mapper 写得对不对，现在还看不出来，要等 Service 用上它、应用启动时才知道。现在先用 `mvn -q compile` 确认能编译。
 
-### 3.3 请求对象和返回对象
+### 2.5 请求对象和返回对象
 
 新建门店时，调用方要传的是名字、经度、纬度、地址、营业开始和结束时间，一共 6 个字段。`Store` 有 10 个字段，多出来的 `id`、`enabled`、`createdAt`、`updatedAt` 都不该由调用方决定：id 由数据库生成，新门店一定是启用的，两个时间由 MySQL 填。要是直接用 `Store` 接收请求体，调用方在 JSON 里多写一个 `"id":3` 或者 `"enabled":false`，这个值就进了代码，一不小心就会写进库里。所以请求体单独用一个类 `StoreForm`，只放允许调用方传的 6 个字段。
 
-返回值也单独用一个类 `StoreView`。直接把 `Store` 返回出去的话，表里每加一列，接口就跟着多返回一个字段，哪怕这一列只给内部用；列改了名，前端拿到的字段名也跟着变。`StoreView` 里只放接口答应返回的字段，表结构再怎么改，接口长什么样由它决定。三个类之间是这样转换的，看每个框里的字段有什么不同：
+返回值也单独用一个类 `StoreView`。直接把 `Store` 返回出去的话，表里每加一列，接口就跟着多返回一个字段，哪怕这一列只给内部用；列改了名，前端拿到的字段名也跟着变。`StoreView` 里只放接口答应返回的字段，表结构再怎么改，接口长什么样由它决定。新建一家门店时，三个类之间是这样转换的，看每个框下面的字段个数，和强调色的那根箭头：
 
-```mermaid
-flowchart LR
-    json1["请求体 JSON"] -->|"Jackson"| form["StoreForm<br/>name、x、y、address、<br/>openTime、closeTime"]
-    form -->|"copyForm"| entity["Store<br/>多了 id、enabled、<br/>createdAt、updatedAt"]
-    entity -->|"StoreView.of"| view["StoreView<br/>去掉 createdAt、updatedAt"]
-    view -->|"Jackson"| json2["响应体 JSON"]
-```
+![六个框排成一圈：请求体 JSON、StoreForm、Store、MySQL，再从 Store 往下到 StoreView、响应体 JSON；MySQL 把自增 id 填回 Store 那根箭头是强调色。](../figures/06-request-path.png)
 
-*请求体只能带 6 个字段；进了服务端，`Store` 多出 4 个由服务端决定的字段；返回时去掉两个时间，剩 8 个。*
+*新建门店时，请求体 JSON 先变成 `StoreForm`，再抄进 `Store` 写库，MySQL 生成的 id 填回 `Store`，最后转成 `StoreView` 和响应 JSON。请求体只能带 6 个字段，`Store` 多出 4 个由服务端决定的字段，返回时去掉两个时间，剩 8 个。*
 
 `StoreView` 在 `src/main/java/com/fairdrop/store/StoreView.java`：
 
@@ -315,7 +300,7 @@ Bean Validation 把 `isXxx()` 这种返回 boolean 的方法当成一个属性�
 
 这些注解只是写在类上的规则，自己不会去检查。谁来检查、什么时候检查，要在 Controller 的参数上用 `@Valid` 指定。写完再用 `mvn -q compile` 编译一次。
 
-### 3.4 写 Service
+### 2.6 写 Service
 
 #### 业务异常
 
@@ -473,30 +458,25 @@ public class StoreService {
 
 #### 为什么不先查有没有同名的
 
-防止重名，最先想到的写法是先 SELECT 一下有没有叫这个名字的，没有再 INSERT。一个人点「保存」时它没有问题，问题出在两个请求几乎同时到达的时候，看两个请求的 SELECT 和 INSERT 是怎么交错的：
+防止重名，最先想到的写法是先 SELECT 一下有没有叫这个名字的，没有再 INSERT。一个人点「保存」时它没有问题，问题出在两个请求几乎同时到达的时候。下面按时间顺序排，看两个请求的 SELECT 和 INSERT 是怎么交错的。
 
-```mermaid
-sequenceDiagram
-    participant A as 请求 A
-    participant B as 请求 B
-    participant D as MySQL
-    Note over A,D: 没有唯一索引，只靠先查后插
-    A->>D: SELECT 有没有叫「五角场店」的
-    B->>D: SELECT 有没有叫「五角场店」的
-    D-->>A: 没有
-    D-->>B: 没有
-    A->>D: INSERT 五角场店
-    B->>D: INSERT 五角场店
-    Note over D: 表里有了两家五角场店
-    Note over A,D: 有唯一索引 uk_store_name，直接 INSERT
-    A->>D: INSERT 五角场店
-    B->>D: INSERT 五角场店
-    D-->>A: 成功
-    D-->>B: 1062 号错误 Duplicate entry
-    Note over B: StoreService 转成 409
-```
+没有唯一索引，只靠先查后插：
 
-*上半段两个请求都在对方 INSERT 之前做完了 SELECT，都以为名字没被占；下半段有唯一索引，第二条 INSERT 由 MySQL 直接拒绝。*
+| 顺序 | 请求 A | 请求 B |
+|---|---|---|
+| 1 | SELECT 有没有叫「五角场店」的，没有 | |
+| 2 | | SELECT 有没有叫「五角场店」的，没有 |
+| 3 | INSERT 五角场店，成功 | |
+| 4 | | INSERT 五角场店，成功，表里有了两家五角场店 |
+
+有唯一索引 `uk_store_name`，直接 INSERT：
+
+| 顺序 | 请求 A | 请求 B |
+|---|---|---|
+| 1 | INSERT 五角场店，成功 | |
+| 2 | | INSERT 五角场店，MySQL 报 1062 号错误 Duplicate entry，`StoreService` 转成 409 |
+
+第一张表里，两个请求都在对方 INSERT 之前做完了 SELECT，都以为名字没被占；第二张表里，后执行的那条 INSERT 由 MySQL 直接拒绝。
 
 先查后插的判断和插入是两条 SQL，两条之间别的请求可以插进来。唯一索引的检查发生在 INSERT 这一条语句内部，不管两个请求挨得多近，后执行的那条 INSERT 都会失败。MySQL 报的是 1062 号错误 `Duplicate entry '...' for key 'fd_store.uk_store_name'`。Spring 会把各种数据库的错误翻译成自己的一组异常类，1062 翻译成 `DuplicateKeyException`，`create` 抓住它转成 409。表上已经有唯一索引，再先查一遍只是多了一次查询，`catch` 照样要写。
 
@@ -518,9 +498,9 @@ mvn spring-boot:run
 Started FairdropApplication in ... seconds (process running for ...)
 ```
 
-看到 `APPLICATION FAILED TO START`、说找不到 `StoreMapper` 的，见 5.1。确认完按 Ctrl+C 停掉应用。
+看到 `APPLICATION FAILED TO START`、说找不到 `StoreMapper` 的，见 4.1。确认完按 Ctrl+C 停掉应用。
 
-### 3.5 写 Controller
+### 2.7 写 Controller
 
 Controller 是最上面一层，把 HTTP 请求接进来。新建 `src/main/java/com/fairdrop/store/AdminStoreController.java`，先写新建和按 id 查：
 
@@ -564,6 +544,14 @@ public class AdminStoreController {
 
 `create` 的参数上有两个注解。`@RequestBody` 说这个参数来自请求体：请求体是 JSON，由 Jackson 按字段名转成一个 `StoreForm`，JSON 里的 `"openTime":"10:00"` 转成 `LocalTime` 的 10 点整。`@Valid` 说转完之后、调用 `create` 之前，先按 `StoreForm` 上的注解检查一遍；有字段不合格，`create` 不会被调用，Spring 抛出 `MethodArgumentNotValidException`，回 400。
 
+<callout kind="predict" title="create 的参数漏写了 @RequestBody，请求体里 6 个字段都写对了，会回什么">
+- [ ] 201，照常建出门店
+- [ ] 415，Spring 不收这种请求体
+- [x] 400，每个字段都报不能为空
+
+漏了 `@RequestBody`，Spring 会到 URL 的查询参数和表单参数里找同名的值来填 `StoreForm`，请求体里的 JSON 它不读，所以每个字段都是 `null`，`@Valid` 检查时全部不合格，`errors` 里 `name` 那一项的提示是「门店名称不能为空」。4.5 节讲了这个错误怎么改。
+</callout>
+
 启动应用（`mvn spring-boot:run`），另开一个终端新建一家门店：
 
 ```bash
@@ -588,31 +576,11 @@ Content-Type: application/json
 curl -s localhost:8080/api/admin/stores/1
 ```
 
-返回的 JSON 和上面那行一样。刚才那条 POST 在应用里走过的路是这样的，注意 id 是在哪一步出现的：
+返回的 JSON 和上面那行一样。刚才那条 POST 在应用里走过的路，可以在下面的组件里一步步看。组件默认是这条正常新建的路，注意 id 是在哪一步出现的；另外三条路（校验失败、同名、找不到）要等 2.8 写完 `GlobalExceptionHandler` 以后，才会和组件里的一样，写到那里再回来看。
 
-```mermaid
-sequenceDiagram
-    participant U as curl
-    participant M as Spring MVC
-    participant C as AdminStoreController
-    participant S as StoreService
-    participant P as StoreMapper
-    participant D as MySQL
-    U->>M: POST /api/admin/stores，JSON 请求体
-    M->>M: Jackson 转成 StoreForm，再按注解校验
-    M->>C: create(form)
-    C->>S: create(form)
-    S->>S: copyForm，去掉名字和地址的首尾空格
-    S->>P: insert(store)
-    P->>D: INSERT INTO fd_store ...
-    D-->>P: 插入 1 行，生成的 id 是 1
-    P-->>S: 把 id 填回 store
-    S-->>C: StoreView
-    C-->>M: StoreView
-    M-->>U: 201，Jackson 把 StoreView 转成 JSON
-```
+:::widget widgets/06-request-path.html height=760
 
-*Controller 和 Service 都没有碰 SQL，id 是 MySQL 生成、MyBatis-Plus 填回 `store` 的。*
+[组件里看正常新建这条路走完](#widget:06-request-path?path=ok&step=end)：Controller 和 Service 都没有碰 SQL，id 是 MySQL 生成、MyBatis-Plus 填回 `store` 的。
 
 想看 MyBatis-Plus 实际发给 MySQL 的 SQL，可以把 `com.fairdrop.store` 包的日志级别调到 debug 再启动：
 
@@ -628,13 +596,21 @@ mvn spring-boot:run -Dspring-boot.run.arguments=--logging.level.com.fairdrop.sto
 curl -s localhost:8080/api/admin/stores/99
 ```
 
+<callout kind="predict" title="现在还没写异常处理，查 99 号门店会回什么">
+- [ ] 404，StoreService 抛了门店不存在
+- [ ] 200，响应体是空的
+- [x] 500
+
+`StoreService` 抛出的 `BizException` 没有代码接住，一直抛出了 Spring MVC，Spring Boot 按服务器出错处理，回 500。下面是真实的输出。
+</callout>
+
 ```text
 {"timestamp":"...","status":500,"error":"Internal Server Error","path":"/api/admin/stores/99"}
 ```
 
 控制台里能看到 `com.fairdrop.common.BizException: 门店不存在` 和一长串调用栈。`StoreService` 确实抛了 `BizException`，可是还没有代码把它变成 404，它一直往外抛，抛出了 Spring MVC，Spring Boot 只好按「服务器出错」回 500。现在再建一次同名的门店，回的也是 500。
 
-### 3.6 出错时返回什么
+### 2.8 出错时返回什么
 
 门店不存在和服务端真的出了 bug 都回 500，前端分不清，管理员也只能看到「出错了」。想要的是：找不到回 404，名字重复回 409，参数不合法回 400，只有服务端自己的问题才回 500；响应体里还要写明是哪种错误，让前端程序能判断，也让人能看懂。
 
@@ -723,6 +699,8 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Conflict","status":409,"detail":"已经有叫「FairDrop 五角场店（示例）」的门店了（含已停用的）","instance":"/api/admin/stores","code":"STORE_NAME_TAKEN"}
 ```
 
+现在回到 2.7 的组件，这两条路都对得上了：[查 99 号门店](#widget:06-request-path?path=notfound&step=end)是 `StoreService` 拿到 `null` 以后抛出异常；[同名的第二次新建](#widget:06-request-path?path=dup&step=end)一直走到 MySQL，才被唯一索引拒绝。
+
 #### 参数校验失败
 
 现在发一个名字只有空格、纬度是 86 的请求：
@@ -777,24 +755,7 @@ curl -s -X POST -H 'Content-Type: application/json' \
 {"type":"about:blank","title":"Bad Request","status":400,"detail":"请求参数不合法","instance":"/api/admin/stores","code":"INVALID_REQUEST","errors":[{"field":"name","message":"门店名称不能为空"},{"field":"y","message":"纬度要在 -85.05112878 到 85.05112878 之间"}]}
 ```
 
-`errors` 里几项的先后每次可能不一样，前端不要按顺序取。这个请求从进来到返回经过的地方如下，留意 `AdminStoreController` 那一列：
-
-```mermaid
-sequenceDiagram
-    participant U as curl
-    participant M as Spring MVC
-    participant C as AdminStoreController
-    participant H as GlobalExceptionHandler
-    U->>M: POST /api/admin/stores，name 是空格，y 是 86
-    M->>M: Jackson 转成 StoreForm
-    M->>M: @Valid，按 StoreForm 上的注解检查
-    Note over M: name 和 y 不合格，抛 MethodArgumentNotValidException
-    M->>H: handleMethodArgumentNotValid
-    H-->>U: 400，code 是 INVALID_REQUEST，errors 里是 name 和 y
-    Note over C: create 没有被调用，StoreService 和 MySQL 都没碰到
-```
-
-*校验在调用 Controller 方法之前就做完了，不合格的请求不会走到 Service 和数据库。*
+`errors` 里几项的先后每次可能不一样，前端不要按顺序取。[组件里看这个请求停在哪一层](#widget:06-request-path?path=invalid&step=end)：校验在调用 Controller 方法之前就做完了，`create` 没有执行，不合格的请求走不到 Service 和数据库。
 
 #### 没想到的异常
 
@@ -811,20 +772,13 @@ sequenceDiagram
 
 `Exception.class` 能接住所有没被更具体的方法接住的异常。它把完整的调用栈打进日志，给调用方只回一句「服务器内部错误」：SQL 和调用栈里有表名、代码路径，不该让外面的人看到，排查问题看日志。
 
-一个异常最后变成什么样的响应，看它是哪一种：
+一个异常最后变成什么样的响应，看它是哪一种，左边一行对着右边同一行看：
 
-```mermaid
-flowchart TD
-    start["处理请求时抛出异常"] --> which{"哪一种异常"}
-    which -->|"BizException"| biz["handleBiz<br/>状态码和 code 来自异常本身<br/>比如 404 STORE_NOT_FOUND"]
-    which -->|"校验失败"| inv["MethodArgumentNotValidException<br/>HandlerMethodValidationException<br/>400 INVALID_REQUEST，带 errors"]
-    which -->|"Spring MVC 自己的异常"| parent["比如 JSON 解析失败、415<br/>父类 ResponseEntityExceptionHandler 处理<br/>Problem Details，没有 code"]
-    which -->|"别的异常"| unexpected["比如空指针、SQL 出错<br/>handleUnexpected 打日志<br/>500 INTERNAL_ERROR"]
-```
+![左边四种异常，中间一个 GlobalExceptionHandler，右边四种响应：业务异常变成 404 或 409，校验失败变成带 errors 的 400，Spring MVC 自己的异常由父类处理、没有 code，其他异常变成 500。](../figures/06-error-response.png)
 
-*Problem Details 的格式只有一种，`code` 告诉前端具体是哪种错误；没有 `code` 的，前端按 `status` 判断。*
+*处理请求时抛出的异常都交给 `GlobalExceptionHandler`，按种类变成 404、409、400 或 500，格式都是 Problem Details；`code` 告诉前端具体是哪种错误，没有 `code` 的，前端按 `status` 判断。*
 
-图里的 `HandlerMethodValidationException` 是查询参数（URL 问号后面的那些参数）校验失败时抛的，分页接口的 `page`、`size` 不合格时就是它。几个状态码这样分：
+校验失败有两种异常：请求体校验失败抛 `MethodArgumentNotValidException`；查询参数（URL 问号后面的那些参数）校验失败抛 `HandlerMethodValidationException`，分页接口的 `page`、`size` 不合格时就是它。两种都变成 400 `INVALID_REQUEST`，带 `errors`。几个状态码这样分：
 
 | 状态码 | 什么意思 | 门店里的例子 |
 |---|---|---|
@@ -833,7 +787,7 @@ flowchart TD
 | 409 | 请求没问题，但和数据现在的状态冲突 | 名字被别的门店占了 |
 | 500 | 服务端自己的问题，调用方改请求也没用 | 空指针、SQL 出错 |
 
-### 3.7 修改门店
+### 2.9 修改门店
 
 修改门店是整体覆盖：请求体还是 `StoreForm`，6 个字段都要传，传上来的值整个替换掉原来的。HTTP 里 PUT 的意思就是用请求体替换这个资源。只改一部分字段的接口一般用 PATCH，门店的字段少，这里没有做。在 `src/main/java/com/fairdrop/store/StoreService.java` 里加上 `update`：
 
@@ -859,7 +813,11 @@ flowchart TD
 
 常见的写法是先把门店查出来，改好字段再保存。`update` 省掉了查的那一步，新建一个只设了 id 和 6 个字段的 `Store`，直接交给 `updateById`。`updateById` 按 `id` 找到那一行，只 SET 不为 `null` 的字段，生成的 SQL 相当于 `UPDATE fd_store SET name = ?, x = ?, y = ?, address = ?, open_time = ?, close_time = ? WHERE id = ?`。`enabled` 是 `null`，不在 SET 里，停用的门店改完还是停用的。
 
-`updateById` 返回这条 UPDATE 匹配上了几行。没有这个 id 的门店，`WHERE id = ?` 一行都匹配不上，返回 0，这时抛 `notFound()`。改名改成了别的门店已经在用的名字，同样撞上唯一索引，和新建一样转成 409。最后 `get(storeId)` 再查一次，把改完的整行返回去，因为 `store` 对象里没有 `enabled`，直接转成 `StoreView` 会少这一项。
+`updateById` 返回这条 UPDATE 匹配上了几行。没有这个 id 的门店，`WHERE id = ?` 一行都匹配不上，返回 0，这时抛 `notFound()`。改名改成了别的门店已经在用的名字，同样撞上唯一索引，和新建一样转成 409。最后 `get(storeId)` 再查一次，把改完的整行返回去。
+
+<callout kind="question" title="update 已经知道改成了什么，为什么最后还要再查一次库？">
+`store` 对象只设了 id 和请求里的 6 个字段，`enabled`、`createdAt`、`updatedAt` 都是 `null`，直接转成 `StoreView` 返回，响应里就少了 `enabled` 这一项。所以 `get(storeId)` 把改完的整行读出来再返回。这次查询要是失败了，前面的修改也不需要撤回，2.6 的「为什么不加事务」讲过。
+</callout>
 
 Controller 里加上 PUT，`src/main/java/com/fairdrop/store/AdminStoreController.java`：
 
@@ -884,32 +842,21 @@ curl -s -X PUT -H 'Content-Type: application/json' \
 
 把最后的 `/1` 换成 `/99` 再发一次，回的是 404 `STORE_NOT_FOUND`。
 
-### 3.8 分页查询
+### 2.10 分页查询
 
 管理端要列出所有门店，门店多了以后一次全部返回，页面放不下，也没必要，所以按页返回：一页 20 家，前端显示「第 1 页，共 N 页」。要算出一共几页，前端还得知道满足条件的一共有多少家。所以一页数据要两条 SQL：一条 `SELECT COUNT(*)` 算总数，一条带 `LIMIT` 和 `OFFSET` 的查询取出这一页。`LIMIT 20 OFFSET 40` 的意思是跳过前 40 行，取 20 行，也就是第 3 页。
 
 以「每页 2 家、查第 2 页、名字里带 FairDrop」为例，表里一共 3 家门店时，两条 SQL 是这样配合的，看 `total` 和 `items` 各是从哪条 SQL 来的：
 
-```mermaid
-sequenceDiagram
-    participant U as curl
-    participant C as AdminStoreController
-    participant S as StoreService
-    participant P as StoreMapper
-    participant D as MySQL
-    U->>C: GET /api/admin/stores，name=FairDrop，page=2，size=2
-    C->>S: page，关键字 FairDrop，第 2 页，每页 2 家
-    S->>P: countByName
-    P->>D: SELECT COUNT(*) ... WHERE name LIKE ?
-    D-->>S: 3
-    S->>S: offsetOf 算出跳过 2 行
-    S->>P: selectPageByName
-    P->>D: SELECT ... ORDER BY id LIMIT 2 OFFSET 2
-    D-->>S: 第 3 家
-    S-->>U: items 里 1 家，total 3，page 2，size 2
-```
+| 顺序 | 谁 | 做什么 | 得到 |
+|---|---|---|---|
+| 1 | `AdminStoreController` | 收到 `GET /api/admin/stores`，`name=FairDrop`、`page=2`、`size=2`，交给 `StoreService` | |
+| 2 | `StoreMapper.countByName` | `SELECT COUNT(*) ... WHERE name LIKE ?` | 3 |
+| 3 | `StoreService` | `offsetOf` 算出要跳过几行 | 2 |
+| 4 | `StoreMapper.selectPageByName` | `SELECT ... ORDER BY id LIMIT 2 OFFSET 2` | 第 3 家 |
+| 5 | `StoreService` | 拼成 `PageResult` 返回 | `items` 里 1 家，`total` 3，`page` 2，`size` 2 |
 
-*`total` 来自 COUNT，`items` 来自 LIMIT 和 OFFSET；前端用 `total` 和 `size` 算出一共 2 页。*
+`total` 来自 COUNT，`items` 来自 LIMIT 和 OFFSET；前端用 `total` 和 `size` 算出一共 2 页。
 
 分页的返回值是 `src/main/java/com/fairdrop/common/PageResult.java`，发售的分页列表也用它：
 
@@ -1057,7 +1004,7 @@ curl -s 'localhost:8080/api/admin/stores?page=0'
 2. OFFSET 翻得很深会慢，`OFFSET 100000` 要 MySQL 先数过前面十万行再扔掉；
 3. `LIKE '%关键字%'` 前面带 `%`，用不上 `name` 上的索引，两条 SQL 都要把整张表扫一遍；门店只有几家到几百家，扫一遍很快。
 
-### 3.9 停用和启用
+### 2.11 停用和启用
 
 门店只停用、不删除，是因为以后的提货预约、核销记录都会按 `store_id` 记下是哪家门店，表和表之间又没有外键（「库表设计」一章讲过，以后要分库分表），数据库不会阻止你删掉一家还被引用的门店，删掉以后这些记录就查不到门店名和地址了。停用的门店那一行还在，这些记录照样查得到它；停错了，再启用一次就恢复。代价是停用的门店仍然占着名字。
 
@@ -1168,7 +1115,7 @@ curl -s localhost:8080/api/stores
 
 第一行是停用接口的返回，`enabled` 变成了 false；第二行是用户端列表，表里只有这一家的话，停用以后列表就是空的。再 `POST /api/admin/stores/1/enable`，它又回到列表里。
 
-## 四、跑起来验证
+## 三、跑起来验证
 
 下面从头把 7 个接口都走一遍，成功的和失败的都有。输出是按一张空的门店表写的，第一家门店的 id 是 1。想和这里的输出对上，可以先清空门店表，清空以后自增 id 从 1 重新开始：
 
@@ -1276,9 +1223,9 @@ mvn spring-boot:run
 
 想拿参考项目对照，要注意参考项目的 `/api/admin` 已经要求管理员登录。先按「环境准备」一章用 dev 种子数据里的管理员手机号登录，拿到 token 存进变量 `ADMIN`，上面每条管理端的命令加上 `-H "Authorization: Bearer $ADMIN"`。参考项目的库里有 4 家示例门店，新建的门店 id 从 5 开始。两个项目都用 8080 端口，同一时间只能起一个。参考项目的 `src/test/java/com/fairdrop/store/AdminStoreIntegrationTest.java` 把上面这些情况都写成了测试，自己的代码和它对不上时可以对照着看。
 
-## 五、常见错误
+## 四、常见错误
 
-### 5.1 启动报找不到 StoreMapper
+### 4.1 启动报找不到 StoreMapper
 
 启动时看到：
 
@@ -1288,7 +1235,7 @@ Parameter 0 of constructor in com.fairdrop.store.StoreService required a bean of
 
 `StoreMapper` 上忘了写 `@Mapper`。MyBatis-Plus 只给带 `@Mapper` 的接口生成实现，Spring 里没有这个 bean，创建 `StoreService` 时就没有东西可以传给它的构造方法，在接口上补上 `@Mapper` 就好。有的教程在启动类上写 `@MapperScan("包名")`，一次扫描整个包，两种写法选一种，这个项目用的是 `@Mapper`。
 
-### 5.2 报 Table 'fairdrop.store' doesn't exist
+### 4.2 报 Table 'fairdrop.store' doesn't exist
 
 调接口回 500，控制台里有：
 
@@ -1298,7 +1245,7 @@ java.sql.SQLSyntaxErrorException: Table 'fairdrop.store' doesn't exist
 
 `Store` 上没写 `@TableName("fd_store")`，MyBatis-Plus 按类名猜出了表名 `store`，在类上补上这个注解就好。
 
-### 5.3 报 Unknown column
+### 4.3 报 Unknown column
 
 调接口回 500，控制台里有：
 
@@ -1312,13 +1259,13 @@ java.sql.SQLSyntaxErrorException: Unknown column 'enabled' in 'field list'
 docker exec fairdrop-mysql-1 mysql -ufairdrop -pfairdrop fairdrop -e "ALTER TABLE fd_store ADD COLUMN enabled BOOLEAN NOT NULL DEFAULT TRUE AFTER close_time"
 ```
 
-### 5.4 回 415 或者 400 里没有 code
+### 4.4 回 415 或者 400 里没有 code
 
 有两种现象。一种是 `"status":415`，`title` 是 `Unsupported Media Type`：curl 用 `-d` 发请求体、又没写 `-H 'Content-Type: application/json'` 时，按表单格式（`application/x-www-form-urlencoded`）发送，`@RequestBody` 只收 JSON，Spring 就回 415，补上这个请求头就行。
 
 另一种是 400，`detail` 是 `Failed to read request`，没有 `code` 和 `errors`：请求体不是合法的 JSON，或者某个值转不成字段的类型。门店最容易碰上的是营业时间，`LocalTime` 要求小时是两位数，`"9:30"` 要写成 `"09:30"`；`"24:00"` 也不合法，一天最晚是 `"23:59:59"`。这两种错误发生在 Jackson 转换请求体的时候，还没到 `@Valid`，由 `GlobalExceptionHandler` 的父类处理，所以有 Problem Details 的格式，没有 `code`。
 
-### 5.5 JSON 里有 name 却报门店名称不能为空
+### 4.5 JSON 里有 name 却报门店名称不能为空
 
 请求体里 6 个字段都写了，却回 400，`errors` 里每个字段都说不能为空，其中一项是：
 
@@ -1328,25 +1275,25 @@ docker exec fairdrop-mysql-1 mysql -ufairdrop -pfairdrop fairdrop -e "ALTER TABL
 
 `create` 的参数漏了 `@RequestBody`，写成了 `create(@Valid StoreForm form)`。不写它，Spring 会到 URL 的查询参数和表单参数里找同名的值来填 `StoreForm`，请求体里的 JSON 它不读，所以每个字段都是 `null`，`@Valid` 检查时全部不合格。改法是在参数上补回 `@RequestBody`。
 
-### 5.6 名字只有空格的门店也建成功了
+### 4.6 名字只有空格的门店也建成功了
 
 `"name":"  "` 回了 201，建出来一家名字是空字符串的门店；不传 `name` 回 500；`"y":86` 也回 500，控制台里有 `Check constraint 'chk_store_y' is violated.`。
 
 `create` 的参数漏了 `@Valid`，`StoreForm` 上的注解没有人去检查。名字只有空格时，`copyForm` 去掉空格后是空字符串，`NOT NULL` 不拦空字符串，就插进去了；不传 `name` 时 `form.name()` 是 `null`，调 `trim()` 抛空指针；纬度 86 一路走到 MySQL，被 `chk_store_y` 拒绝，变成数据库异常，落进兜底的 500。改法是在参数上补回 `@Valid`。
 
-### 5.7 加了 @Validated 以后 page=0 回 500
+### 4.7 加了 @Validated 以后 page=0 回 500
 
 分页接口传 `page=0`，原来回 400，在 `AdminStoreController` 类上加了 `@Validated` 以后，回 500，`code` 是 `INTERNAL_ERROR`，控制台里是 `ConstraintViolationException`。
 
 Spring Framework 6.1 以前，方法参数上的 `@Min`、`@Max` 要在类上加 `@Validated` 才生效，网上很多教程是这么写的。从 6.1 起，Spring MVC 自己检查这些注解，失败时抛 `HandlerMethodValidationException`，`GlobalExceptionHandler` 把它转成 400。类上加了 `@Validated`，Spring MVC 就不再自己检查，改由 Spring 套在这个类外面的一层代理来检查，失败时抛 `ConstraintViolationException`，`GlobalExceptionHandler` 没有专门处理它，落进了兜底的 500。改法是去掉类上的 `@Validated`。
 
-### 5.8 第 1 页少了前几家或者 page=0 回 400
+### 4.8 第 1 页少了前几家或者 page=0 回 400
 
 一种现象是第 1 页从第 21 家开始，前 20 家门店怎么也翻不到；另一种是前端传 `page=0` 拿到 400「页码从 1 开始」。
 
 页码从 0 还是从 1 开始，不同的框架不一样：Spring Data 的分页从 0 开始，MyBatis-Plus 的分页插件从 1 开始。这个接口规定从 1 开始，`PageResult.offsetOf` 算的是 `(page - 1) * size`。自己写的时候把公式写成了 `page * size`，第 1 页就跳过了前 20 行；前端按从 0 开始传，就会被 `@Min(1)` 挡下。前后端约定好页码从 1 开始，公式用 `(page - 1) * size`。
 
-### 5.9 按中文名字查回 400
+### 4.9 按中文名字查回 400
 
 ```bash
 curl -s 'localhost:8080/api/admin/stores?name=五角场'
@@ -1354,7 +1301,7 @@ curl -s 'localhost:8080/api/admin/stores?name=五角场'
 
 回的是 400，响应体是 Tomcat 自己的一段 HTML 错误页，请求根本没到 Spring。URL 里只能有 ASCII 字符，中文要先编码成 `%E4%BA%94` 这样的形式，Tomcat 收到没编码的中文直接拒绝。浏览器会自动编码，curl 不会。用 `-G --data-urlencode 'name=五角场'`，让 curl 编好码再拼进 URL。
 
-### 5.10 库里的 created_at 比现在早 8 小时
+### 4.10 库里的 created_at 比现在早 8 小时
 
 到 MySQL 里查门店表，`created_at` 比你电脑上的时间早 8 个小时。
 
@@ -1368,7 +1315,7 @@ docker exec fairdrop-mysql-1 mysql -ufairdrop -pfairdrop -e "SELECT @@global.tim
 
 把 `--default-time-zone=+08:00` 加进 compose 文件里 MySQL 的 `command`，再执行 `docker compose up -d --wait`，compose 发现配置变了，会重建 MySQL 容器，数据卷保留。已经写进去的行不会自己改过来，`DATETIME` 存的就是写入时的那串时间，要么删了重建，要么用 UPDATE 加 8 小时。门店表只有这两列用 MySQL 的时间，看起来影响不大；到了发售，开放、截止时间是应用按 +08:00 写进去的，`created_at` 却是 UTC 的，同一行里的时间差 8 小时，排查问题时就对不上了。
 
-## 六、面试会怎么问
+## 五、面试会怎么问
 
 **问：你们的接口为什么不包一层 Result，统一返回 200？**
 

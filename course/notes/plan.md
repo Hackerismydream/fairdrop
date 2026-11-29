@@ -263,15 +263,13 @@
   5. 异常从 Service 抛出，到 `GlobalExceptionHandler` 变成响应（Mermaid flowchart）；
   6. 分页的两条 SQL 和 `total`（SVG）；
   7. 名称重复时的分支（Mermaid flowchart）。
-- **实际画的图**：8 张，全是 Mermaid。试写这一章的要求是图用 Mermaid，所以上面 2、3、4、6 原定的 SVG 都改成了 Mermaid；8 张都用 mermaid-cli 12.2.0 渲染过，没有语法错误。
-  1. `fd_store` 的 erDiagram（计划外加的）；
-  2. 三层各管什么（flowchart），对应计划 2；
-  3. 请求对象、实体、响应对象之间的转换（flowchart），对应计划 3；
-  4. 两个请求同时建同名门店（sequence），对应计划 7：没有画成分支图，画的是「先查后插」为什么挡不住，唯一索引怎么挡住；
-  5. 「新建门店」从 Controller 到 MySQL（sequence），对应计划 1；
-  6. 校验失败的请求走到哪一步停下（sequence），对应计划 4：`code` 和 `errors` 放在图前面的响应示例里讲，没有画带标注的响应图；
-  7. 异常到响应（flowchart），对应计划 5；
-  8. 分页的两条 SQL 和 `total`（sequence），对应计划 6。
+- **实际画的图**：改成网站格式以后是 3 张生图、1 张 Mermaid 和 1 个组件（做法见 [figures.md](figures.md)）。
+  1. `fd_store` 的 erDiagram（Mermaid，计划外加的）；
+  2. 三层和两个包（`06-layers.png`），对应计划 2；
+  3. 请求对象、实体、响应对象之间的转换（`06-request-path.png`），对应计划 3；
+  4. 异常到响应（`06-error-response.png`），对应计划 5；
+  5. 组件 `widgets/06-request-path.html`：一个请求在各层之间怎么走，正常、校验失败、同名 409、找不到 404 四条路，对应计划 1 和 4；
+  6. 「先查后插」挡不住重名、分页的两条 SQL 原来是两张 sequence 图，改成了按顺序排的表格，对应计划 7 和 6。
 - **写这一章时记下的事**
   - 标题按这张表用「门店管理」；派试写任务时用的名字是「第一个 CRUD：门店管理」，没有采用。
   - 正文（不算代码块、表格和标题）大约 1.3 万字，比较长。作者看过试写以后，如果觉得读者一次跟不完，可以从「修改门店」处拆成两章，同时改这张表和 README。

@@ -61,8 +61,8 @@ grep -HnE '不是[^。]{0,30}[，,][^。]{0,6}是|而是|才是|与其' "${files
 section 'F2 F 抓不到的同类句式：「不是……也不……」、倒过来的「是 A，不是 B」、「不只」「光是」「宁可」（逐条看）'
 grep -HnE '不是|并非|不只|光是|宁可|不在于' "${files[@]}"
 
-section 'G 提示框和组件：提示框开头的格式、predict 的选项、组件文件和组件链接'
-perl -ne 'if (/^<callout /) { print "$ARGV:$.: 提示框开头的格式不对：$_" unless /^<callout kind="(abstract|question|predict|info|warning|danger|note)" title="[^"]*">\s*$/; if (/kind="predict"/) { ($p, $o, $x, $st) = (1, 0, 0, $.) } } elsif ($p && /^- \[[ x]\] /) { $o++; $x++ if /^- \[x\]/ } elsif ($p && /^<\/callout>/) { print "$ARGV:$st: predict 有 $o 个选项、$x 个 [x]\n" unless $o >= 2 && $x == 1; $p = 0 } close ARGV if eof' "${files[@]}"
+section 'G 提示框和组件：提示框开头的格式、提示框里的英文双引号、predict 的选项、组件文件和组件链接'
+perl -ne 'if (/^<callout /) { $in = 1; print "$ARGV:$.: 提示框开头的格式不对：$_" unless /^<callout kind="(abstract|question|predict|info|warning|danger|note)" title="[^"]*">\s*$/; if (/kind="predict"/) { ($p, $o, $x, $st) = (1, 0, 0, $.) } } elsif (/^<\/callout>/) { print "$ARGV:$st: predict 有 $o 个选项、$x 个 [x]\n" if $p && !($o >= 2 && $x == 1); ($in, $p) = (0, 0) } elsif ($in) { print "$ARGV:$.: 提示框里有英文双引号：$_" if /"/; if ($p && /^- \[[ x]\] /) { $o++; $x++ if /^- \[x\]/ } } close ARGV if eof' "${files[@]}"
 for f in "${files[@]}"; do
   grep -oE '^:::widget [^ ]+' "$f" | awk '{print $2}' | while IFS= read -r w; do [ -e "course/$w" ] || echo "$f: 组件文件不存在：$w"; done
   grep -oE '#widget:[A-Za-z0-9_-]+' "$f" | sed 's/#widget://' | sort -u | while IFS= read -r w; do [ -e "course/widgets/$w.html" ] || echo "$f: 链接的组件不存在：$w"; done

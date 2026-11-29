@@ -1,0 +1,117 @@
+# 第 06 章「门店管理」的生图 prompt。写法见 course/notes/figures.md。
+# 发出去的完整 prompt 由 course/figures/src/build_prompts.py 拼成 prompts/sent/<id>.txt 和 <id>-m.txt。
+
+- id: 06-layers
+  goal: 门店的代码都在 com.fairdrop.store 包里，分 Controller、Service、Mapper 三层，一层只调下一层；BizException 和 GlobalExceptionHandler 放在各业务包共用的 common 包
+  alt: 两个包。store 包里从上到下是两个 Controller、StoreService、StoreMapper，旁边是 Store、StoreForm、StoreView 三个数据类；common 包里是 BizException 和 GlobalExceptionHandler；最下面是 MySQL 的 fd_store 表。
+  layout: |
+    Left two thirds: one large rounded container. Inside it, three horizontal rows stacked top to bottom:
+    row 1 holds two boxes side by side ("AdminStoreController" left, "StoreController" right);
+    row 2 holds one box "StoreService" centered; row 3 holds one box "StoreMapper" centered.
+    To the right of rows 2 and 3, still inside the large container, one narrow box "Store / StoreForm / StoreView".
+    Right third: a second, smaller rounded container, vertically centered, holding two boxes stacked
+    ("BizException" on top, "GlobalExceptionHandler" below).
+    Bottom center, below the large container: one box "MySQL".
+  layout_m: |
+    Single column, top to bottom, in this order:
+    first the smaller container "com.fairdrop.common" with "GlobalExceptionHandler" on top and "BizException" below it;
+    then the large container "com.fairdrop.store" with these boxes, one per row, in this order:
+    "Store / StoreForm / StoreView", "AdminStoreController", "StoreController", "StoreService", "StoreMapper";
+    then the box "MySQL" at the bottom.
+    Inside the large container, leave an empty vertical lane along its left edge, about one quarter of the container width:
+    every box inside starts to the right of that lane. The label "④ 出错时抛出" sits inside this lane, written in two short
+    lines if needed, at the same text size as the box subtitles (at least 32px tall); it is never smaller than the other labels.
+    Arrow ① merges from the two controller boxes down into "StoreService". Arrow ② points down from "StoreService" to "StoreMapper".
+    Arrow ③ points down from "StoreMapper" to "MySQL".
+    Arrow ④ leaves the left side of "StoreService", runs straight UP inside the empty lane, leaves the large container
+    through its top edge and ends at the bottom of "BizException".
+    No line passes through or touches any box other than the boxes it connects; "Store / StoreForm / StoreView" has no line at all.
+  accent: [大容器左上角的名字 "com.fairdrop.store", "箭头 ① ② ③ 的线、箭头和标签（箭头 ④ 的线和标签保持近黑色）"]
+  red: []
+  content: |
+    Large container, name at its top-left corner in bold: "com.fairdrop.store"; gray subtitle under the name: "门店的代码".
+    Box "AdminStoreController", gray subtitle "管理端 /api/admin/stores".
+    Box "StoreController", gray subtitle "用户端 /api/stores".
+    Box "StoreService", gray subtitle "业务规则：重名、找不到".
+    Box "StoreMapper", gray subtitle "只放 SQL".
+    Box "Store / StoreForm / StoreView", gray subtitle "实体、请求体、返回值".
+    Smaller container, name at its top-left corner in bold: "com.fairdrop.common"; gray subtitle: "各业务包共用".
+    Box "BizException", gray subtitle "业务错误".
+    Box "GlobalExceptionHandler", gray subtitle "异常转成 HTTP 响应".
+    Box "MySQL", gray subtitle "fd_store 表".
+    Arrows (all solid, pointing in the direction given):
+    ① from "AdminStoreController" and from "StoreController" (two short lines merging into one arrow) down to "StoreService", label "① 调用".
+    ② from "StoreService" down to "StoreMapper", label "② 调用".
+    ③ from "StoreMapper" down to "MySQL", label "③ 执行 SQL".
+    ④ from "StoreService" to "BizException", label "④ 出错时抛出".
+    No arrow touches the box "Store / StoreForm / StoreView". No arrow touches "GlobalExceptionHandler".
+
+- id: 06-request-path
+  goal: 新建门店时，请求体 JSON 先变成 StoreForm，再抄进 Store 写库，MySQL 生成的 id 填回 Store，最后转成 StoreView 和响应 JSON
+  alt: 六个框排成一圈：请求体 JSON、StoreForm、Store、MySQL，再从 Store 往下到 StoreView、响应体 JSON；MySQL 把自增 id 填回 Store 那根箭头是强调色。
+  layout: |
+    Top row, left to right, four boxes evenly spaced: "请求体 JSON", "StoreForm", "Store", "MySQL".
+    Bottom row, under the top row: "StoreView" directly under "Store", "响应体 JSON" directly under "StoreForm".
+    Arrows ①②③ go left to right along the top row. Arrow ④ goes from "MySQL" back to "Store" as a second,
+    lower line between the two boxes (so ③ and ④ are two parallel horizontal arrows pointing opposite ways).
+    Arrow ⑤ goes straight down from "Store" to "StoreView". Arrow ⑥ goes left from "StoreView" to "响应体 JSON".
+  layout_m: |
+    Single column, top to bottom: "请求体 JSON", "StoreForm", "Store", "MySQL", "StoreView", "响应体 JSON".
+    Arrows ① ② ③ point down between consecutive boxes. Arrow ④ goes from "MySQL" back UP to "Store",
+    drawn along the right side of the column. Arrow ⑤ goes from "Store" down to "StoreView", drawn along the
+    left side of the column, passing beside "MySQL" without touching it. Arrow ⑥ points down from "StoreView" to "响应体 JSON".
+  accent: [箭头 ④ 和它的标签, 框 "Store" 的边框]
+  red: []
+  content: |
+    Box "请求体 JSON", gray subtitle "curl 发来的 6 个字段".
+    Box "StoreForm", gray subtitle "只收这 6 个字段".
+    Box "Store", gray subtitle "多出 id、enabled 等 4 个".
+    Box "MySQL", gray subtitle "fd_store 表".
+    Box "StoreView", gray subtitle "去掉两个时间，剩 8 个".
+    Box "响应体 JSON", gray subtitle "201，带上 id".
+    Arrows, each with a circled number and a short label next to the line:
+    ① "请求体 JSON" → "StoreForm", label "① Jackson 转换、校验".
+    ② "StoreForm" → "Store", label "② copyForm 抄字段".
+    ③ "Store" → "MySQL", label "③ insert".
+    ④ "MySQL" → "Store", label "④ 填回自增 id".
+    ⑤ "Store" → "StoreView", label "⑤ StoreView.of".
+    ⑥ "StoreView" → "响应体 JSON", label "⑥ Jackson 转换".
+
+- id: 06-error-response
+  goal: 处理请求时抛出的异常都交给 GlobalExceptionHandler，按种类变成 404、409、400 或 500，格式都是 Problem Details
+  alt: 左边四种异常，中间一个 GlobalExceptionHandler，右边四种响应：业务异常变成 404 或 409，校验失败变成带 errors 的 400，Spring MVC 自己的异常由父类处理、没有 code，其他异常变成 500。
+  layout: |
+    Three columns. Left column: four boxes stacked top to bottom. Middle column: one tall box, vertically centered.
+    Right column: four boxes stacked top to bottom, each one at the same height as the left box of the same row.
+    Each left box has one arrow into the middle box; the middle box has one arrow out to each right box,
+    so row k on the left connects through the middle box to row k on the right.
+  layout_m: |
+    Single column, top to bottom: the four exception boxes stacked; then one wide box "GlobalExceptionHandler";
+    then the four response boxes stacked in the same order as in Content.
+    The four exception boxes are indented to the right, leaving an empty lane on the left. From the left edge of each
+    exception box a short line runs left into one vertical trunk line in that lane; the trunk runs down and ends as
+    ONE arrow into the top of "GlobalExceptionHandler".
+    The four response boxes are also indented to the right. From the bottom of "GlobalExceptionHandler" a second vertical
+    trunk line runs down the left lane; four short arrows branch off it to the right, one into the left edge of each
+    response box, each branch carrying its own circled number and label.
+    There are NO arrows between two response boxes and NO arrows between two exception boxes.
+  accent: [框 "GlobalExceptionHandler" 的边框和名字]
+  red: [框 "500 INTERNAL_ERROR" 的边框]
+  content: |
+    Left column, top to bottom:
+    Box "BizException", gray subtitle "Service 抛的业务错误".
+    Box "校验失败", gray subtitle "请求体或查询参数".
+    Box "Spring MVC 的异常", gray subtitle "JSON 解析失败、415".
+    Box "其他异常", gray subtitle "空指针、SQL 出错".
+    Middle: box "GlobalExceptionHandler", gray subtitle "@RestControllerAdvice".
+    Right column, top to bottom:
+    Box "404 或 409", gray subtitle "code 来自异常".
+    Box "400 INVALID_REQUEST", gray subtitle "errors 列出字段".
+    Box "400 或 415", gray subtitle "父类处理，没有 code".
+    Box "500 INTERNAL_ERROR", gray subtitle "栈只进日志".
+    Arrows from the middle box to the right column, each with a circled number and label:
+    ① to "404 或 409", label "① handleBiz".
+    ② to "400 INVALID_REQUEST", label "② 覆盖父类方法".
+    ③ to "400 或 415", label "③ 父类默认处理".
+    ④ to "500 INTERNAL_ERROR", label "④ handleUnexpected".
+    The four arrows from the left boxes into the middle box carry no label.

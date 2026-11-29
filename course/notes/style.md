@@ -286,7 +286,7 @@
 
 ### 6.1 提示框
 
-写法是 `<callout kind="种类" title="标题">内容</callout>`，种类有 `abstract`、`question`、`predict`、`info`、`warning`、`danger`、`note`。标题里不用英文双引号，网站渲染时会出错；中文引号照第 4 节用「」。
+写法是 `<callout kind="种类" title="标题">内容</callout>`，种类有 `abstract`、`question`、`predict`、`info`、`warning`、`danger`、`note`。提示框里（标题和内容）都不用英文双引号，网站渲染时会出错；要引用 JSON 里的值，改成用话说，比如「`name` 那一项的提示是『门店名称不能为空』」。中文引号照第 4 节用「」。
 
 | 种类 | 放在哪 | 每章几个 |
 |---|---|---|
@@ -574,8 +574,8 @@ grep -HnE '不是[^。]{0,30}[，,][^。]{0,6}是|而是|才是|与其' $files
 # F2 F 抓不到的同类句式：「不是……也不……」、倒过来的「是 A，不是 B」、「不只」「光是」「宁可」
 grep -HnE '不是|并非|不只|光是|宁可|不在于' $files
 
-# G 提示框和组件：提示框开头的格式、predict 的选项、组件文件和组件链接
-perl -ne 'if (/^<callout /) { print "$ARGV:$.: 提示框开头的格式不对：$_" unless /^<callout kind="(abstract|question|predict|info|warning|danger|note)" title="[^"]*">\s*$/; if (/kind="predict"/) { ($p, $o, $x, $st) = (1, 0, 0, $.) } } elsif ($p && /^- \[[ x]\] /) { $o++; $x++ if /^- \[x\]/ } elsif ($p && /^<\/callout>/) { print "$ARGV:$st: predict 有 $o 个选项、$x 个 [x]\n" unless $o >= 2 && $x == 1; $p = 0 } close ARGV if eof' $files
+# G 提示框和组件：提示框开头的格式、提示框里的英文双引号、predict 的选项、组件文件和组件链接
+perl -ne 'if (/^<callout /) { $in = 1; print "$ARGV:$.: 提示框开头的格式不对：$_" unless /^<callout kind="(abstract|question|predict|info|warning|danger|note)" title="[^"]*">\s*$/; if (/kind="predict"/) { ($p, $o, $x, $st) = (1, 0, 0, $.) } } elsif (/^<\/callout>/) { print "$ARGV:$st: predict 有 $o 个选项、$x 个 [x]\n" if $p && !($o >= 2 && $x == 1); ($in, $p) = (0, 0) } elsif ($in) { print "$ARGV:$.: 提示框里有英文双引号：$_" if /"/; if ($p && /^- \[[ x]\] /) { $o++; $x++ if /^- \[x\]/ } } close ARGV if eof' $files
 for f in $files; do
   grep -oE '^:::widget [^ ]+' "$f" | awk '{print $2}' | while IFS= read -r w; do [ -e "course/$w" ] || echo "$f: 组件文件不存在：$w"; done
   grep -oE '#widget:[A-Za-z0-9_-]+' "$f" | sed 's/#widget://' | sort -u | while IFS= read -r w; do [ -e "course/widgets/$w.html" ] || echo "$f: 链接的组件不存在：$w"; done
