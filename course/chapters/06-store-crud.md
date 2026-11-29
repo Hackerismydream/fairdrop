@@ -1221,7 +1221,7 @@ mvn spring-boot:run
 
    `BOOLEAN` 在 MySQL 里其实是 `TINYINT(1)`，true 显示成 1。
 
-想拿参考项目对照，要注意参考项目的 `/api/admin` 已经要求管理员登录。先按「环境准备」一章用 dev 种子数据里的管理员手机号登录，拿到 token 存进变量 `ADMIN`，上面每条管理端的命令加上 `-H "Authorization: Bearer $ADMIN"`。参考项目的库里有 4 家示例门店，新建的门店 id 从 5 开始。两个项目都用 8080 端口，同一时间只能起一个。参考项目的 `src/test/java/com/fairdrop/store/AdminStoreIntegrationTest.java` 把上面这些情况都写成了测试，自己的代码和它对不上时可以对照着看。
+想拿参考项目对照，要注意参考项目的 `/api/admin` 已经要求管理员登录。先按「环境准备」一章用 dev 种子数据里的管理员手机号登录，拿到 token 存进变量 `ADMIN`，上面每条管理端的命令加上 `-H "Authorization: Bearer $ADMIN"`。参考项目连的也是你这个库：它用 dev profile 启动时，门店表是空的才插 4 家示例门店；你已经建了门店，它就不插，新建的门店 id 接着库里已有的往后排。两个项目都用 8080 端口，同一时间只能起一个。参考项目的 `src/test/java/com/fairdrop/store/AdminStoreIntegrationTest.java` 把上面这些情况都写成了测试，自己的代码和它对不上时可以对照着看。
 
 ## 四、常见错误
 

@@ -10,7 +10,7 @@
 |---|---|---|
 | 一、三 | 200 次并发登记：1 个 REGISTERED、155 个 ALREADY_REGISTERED、44 个 PROCESSING | 2026-11-29 13:54，手机号 13900030002，user id 19，证件号 310115200003030029（按 GB 11643 算的校验位），1 号种子发售、款式 1。命令和章里一字不差，只有端口不同 |
 | 三 | 「作者另跑了一次是 1、173、26」 | 13:51，手机号 13900030001，user id 18。那一次的命令多记了 HTTP 状态码（`curl -w " HTTP%{http_code}"`，经 `sh -c`），状态码是 174 个 200、26 个 202；响应体里的 status 是 1 个 REGISTERED、173 个 ALREADY_REGISTERED、26 个 PROCESSING。两次库里都是 1 行 |
-| 三 | `SELECT COUNT(*)` 是 1，带 MySQL 的密码警告 | 13:55，在参考项目目录跑的；本机只有 `docker-compose`，章里写成 `docker compose` |
+| 三 | `SELECT COUNT(*)` 是 1，带 MySQL 的密码警告 | 14:03 用 `docker exec fairdrop-mysql-1 ...` 跑的（第 02 章说后面各章都用这个容器名）。`docker exec` 不带 `-t` 没有 TTY，mysql 客户端打的是制表符分隔的格式，和读者在终端里看到的一样；换成 `docker compose exec` 会分配 TTY，打出来是带边框的表格 |
 | 三 | 「我的登记」REGISTERED、换款式 409 | 13:55 前后，同一个用户 |
 | 三 | 开抽前检查 ready=false，「还差 163 小时 2 分」 | 13:57，管理员 13800000000。中间几段用 `...` 省掉了，章里写明了 |
 | 三 | 再发布一次 1 号发售回 409 DROP_NOT_DRAFT | 13:57，发布是带状态条件的更新，失败不改库 |

@@ -1,0 +1,88 @@
+# 第 04 章「库表设计」的生图 prompt。写法见 course/notes/figures.md。
+# 发出去的完整 prompt 由 course/figures/src/build_prompts.py 拼成 prompts/sent/<id>.txt 和 <id>-m.txt。
+
+- id: 04-status-phase
+  goal: 库里的 status 只记生命周期；一场已发布的发售在什么阶段（未开始、登记中、已截止），按现在的时间和开放、截止时间现算，不存进库
+  alt: 上面一个框是存在库里的 status，写着 PUBLISHED；下面一根时间轴，被开放时间和截止时间两个刻度分成三段：未开始、登记中、已截止，登记中那一段用强调色；时间轴下面写着按现在的时间现算、不存。
+  layout: |
+    Top center: one box, about a third of the canvas wide.
+    Below it, with a gap, one long horizontal timeline arrow pointing right, spanning most of the canvas width.
+    Two tick marks on the timeline, at about one third and two thirds of its length, each with its label below the line.
+    The timeline is divided by the two ticks into three segments; each segment has its label above the line, centered in the segment.
+    The middle segment is drawn as a thick accent-colored bar on the line.
+    One thin gray vertical line goes from the bottom of the top box down to the timeline, with no arrowhead and no label.
+    Under the whole timeline, one gray note line, centered.
+    No other boxes, arrows or numbers.
+  layout_m: |
+    Top: the box, full width.
+    Below it, one long vertical timeline arrow pointing down, in the left third of the canvas.
+    Two tick marks on it at about one third and two thirds of its length, each with its label to the right of the line, on its own line.
+    The three segments of the line each have their label to the right, centered on the segment; the middle segment is a thick accent-colored bar.
+    One thin gray line from the bottom of the box to the top of the timeline, no arrowhead, no label.
+    At the bottom, the gray note on its own line.
+    Put every label on its own line, at least 32px tall.
+  accent: [中间那段粗线, 标签 "登记中 OPEN"]
+  red: []
+  content: |
+    Top box: bold name "status = PUBLISHED", gray subtitle "存在库里，只记生命周期".
+    Tick labels: first "opens_at", second "closes_at".
+    Segment labels, in order along the timeline: "未开始 UPCOMING", "登记中 OPEN", "已截止 CLOSED".
+    Gray note under the timeline: "阶段按现在的时间现算，不存进库".
+    No circled numbers anywhere.
+
+- id: 04-two-times
+  goal: 一条登记有两个时间；accepted_at 是受理时间，created_at 是写进库的时间；受理在截止前、写库在截止后的登记，也算截止前登记的，判断只看 accepted_at
+  alt: 一根时间轴，从左到右依次是受理、截止、写进库三个刻度；受理的刻度下面写 accepted_at，用强调色；写进库的刻度下面写 created_at；受理和写进库之间写着中间可能要排队、凑一批。
+  layout: |
+    One long horizontal timeline arrow across the middle of the canvas, pointing right.
+    Three tick marks on it, left to right, in the order given in Content; each tick has a bold label above the line and a monospace label below the line.
+    The middle tick "截止" is drawn as a taller dark vertical line crossing the timeline.
+    Above the segment from the first tick to the third tick, a thin gray bracket with its gray label above it.
+    Under the whole timeline, one gray note line, centered.
+    No boxes, no arrows other than the timeline itself, no numbers.
+  layout_m: |
+    One long vertical timeline arrow down the left third of the canvas, pointing down.
+    Three tick marks on it, top to bottom, in the order given in Content; each tick has its bold label to the right of the line on one line, and its monospace label on the next line.
+    The middle tick "截止" is a longer dark horizontal line crossing the timeline.
+    To the right of the segment from the first tick to the third tick, a thin gray vertical bracket with its gray label next to it.
+    At the bottom, the gray note on its own line.
+    Put every label on its own line, at least 32px tall.
+  accent: [第一个刻度和它下面的标签 "accepted_at"]
+  red: []
+  content: |
+    Ticks, in order:
+    first: bold label "受理", monospace label "accepted_at";
+    second: bold label "截止", no monospace label;
+    third: bold label "写进库", monospace label "created_at".
+    Bracket label from "受理" to "写进库": "中间可能要排队、凑一批".
+    Gray note under the timeline: "算不算截止前登记的，只看 accepted_at".
+    No circled numbers anywhere.
+
+- id: 04-no-fk
+  goal: 登记表以后按 user_id 拆到两个库里，发售表在另一个库；外键只能指向同一个库里的表，登记表的 drop_id 没法用外键指向别的库里的发售表
+  alt: 左边两个库，各放着一部分用户的登记表；右边一个库放着发售表；从两张登记表各有一根红色虚线箭头指向发售表，箭头上写着外键跨不了库。
+  layout: |
+    Three containers, each labeled at its top-left.
+    Left half: two containers stacked vertically, each holding one box.
+    Right half: one container, vertically centered, holding one box.
+    Two red dashed arrows, one from the box in each left container to the box in the right container.
+    Both arrows share one red label, placed once, between the two arrows near the middle of the canvas.
+    No other arrows and no numbers.
+  layout_m: |
+    Single column, top to bottom: the first left container, then the second left container, then the right container, each about 75% of the canvas width and left-aligned, with gaps between them.
+    The right quarter of the canvas, to the right of all three containers, is an empty margin used only by the two arrows.
+    Two red dashed arrows in the margin, in two separate vertical lanes that never touch each other:
+    the arrow from the first box uses the outer lane (far right); the arrow from the second box uses the inner lane.
+    The inner lane starts only at the height of the second box; above the second box there is only the outer lane.
+    Each arrow leaves its box through the right edge, goes right to its lane, down the lane, then left, and ends with an arrowhead at the right edge of the box in the last container.
+    The arrows only cross the border of their own container and of the last container; they never cross or touch any other container or box.
+    The shared red label sits once, on its own line, in the gap above the last container.
+    Put every label on its own line, at least 32px tall.
+  accent: []
+  red: [两根虚线箭头, 标签 "外键跨不了库"]
+  content: |
+    First left container label "库 1". Its box: monospace name "fd_registration", gray subtitle "一部分用户的登记".
+    Second left container label "库 2". Its box: monospace name "fd_registration", gray subtitle "另一部分用户的登记".
+    Right container label "库 3". Its box: monospace name "fd_drop", gray subtitle "全部发售".
+    The single red label shared by both arrows: "外键跨不了库".
+    No circled numbers anywhere.

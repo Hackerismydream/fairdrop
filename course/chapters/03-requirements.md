@@ -320,10 +320,10 @@ grep -m1 PROCESSING burst.txt
 
 `acceptedAt` 是受理时间，三条都一样：后面 199 次都认出了你已经登记过，回的是第一次的受理时间。REGISTERED 和 ALREADY_REGISTERED 的 HTTP 状态码是 200，PROCESSING 是 202。告诉你「处理中」的，是那些到达时第一次登记还没写进库的请求：参考项目先收下登记，过一会儿才写库（第 02 章 2.6 节见过），这段时间里重复提交的人拿到的是「处理中」。三种各有几个每次都不一样，作者另跑了一次是 1、173、26，库里都是 1 行。
 
-到 MySQL 里数一下。在参考项目的目录下（第 02 章起 compose 的那个目录），把 `19` 换成你的用户 id：
+到 MySQL 里数一下，把 `19` 换成你的用户 id：
 
 ```bash
-docker compose exec mysql mysql -ufairdrop -pfairdrop fairdrop -e "SELECT COUNT(*) FROM fd_registration WHERE drop_id = 1 AND user_id = 19;"
+docker exec fairdrop-mysql-1 mysql -ufairdrop -pfairdrop fairdrop -e "SELECT COUNT(*) FROM fd_registration WHERE drop_id = 1 AND user_id = 19;"
 ```
 
 ```text
@@ -332,7 +332,7 @@ COUNT(*)
 1
 ```
 
-`docker compose exec mysql` 在 compose 起的 `mysql` 容器里执行后面的命令；`mysql -ufairdrop -pfairdrop fairdrop` 用 dev 的账号密码连上 `fairdrop` 库，`-e` 后面是要执行的 SQL。第一行的 Warning 是 MySQL 提醒你密码写在命令行上不安全，本地开发库可以不管。`fd_registration` 是登记表，第 04 章设计。
+`docker exec fairdrop-mysql-1` 在 MySQL 的容器里执行后面的命令，容器名第 02 章 2.2 节见过；`mysql -ufairdrop -pfairdrop fairdrop` 用 dev 的账号密码连上 `fairdrop` 库，`-e` 后面是要执行的 SQL。第一行的 Warning 是 MySQL 提醒你密码写在命令行上不安全，本地开发库可以不管。`fd_registration` 是登记表，第 04 章设计。
 
 再查「我的登记」（故事 2 的第一条），然后换款式提交（故事 1 的最后一条）：
 
@@ -416,3 +416,5 @@ curl -s -X POST -H "Authorization: Bearer $ADMIN" localhost:8080/api/admin/drops
 **问：这个项目有哪些东西是故意不做的？**
 
 答：不做盲盒抽赏，内核是抽奖，合规风险高；不接真实支付和真实短信，只做模拟渠道，用来演示重复通知、晚到的通知这些情况；不接第三方实名核验，只校验证件号格式；不做快递，只做到店提货；不做高可用集群部署。这些写在需求的「不做什么」里，每一条都写了原因。
+
+下一章：[库表设计](04-schema.md)

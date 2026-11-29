@@ -17,7 +17,7 @@
 | 01 | `chapters/01-how-to-learn.md` | 这门课怎么学 | 一 | 导读 | 不涉及 | 已写 |
 | 02 | `chapters/02-setup.md` | 环境准备 | 一 | 入门 | 已有 | 已写 |
 | 03 | `chapters/03-requirements.md` | 需求分析 | 一 | 入门 | 不涉及 | 已写 |
-| 04 | `chapters/04-schema.md` | 库表设计 | 一 | 入门 | 已有 | 待写 |
+| 04 | `chapters/04-schema.md` | 库表设计 | 一 | 入门 | 已有 | 已写 |
 | 05 | `chapters/05-architecture.md` | 架构设计 | 一 | 入门 | 已有 | 待写 |
 | 06 | `chapters/06-store-crud.md` | 门店管理 | 二 | 入门 | 已有 | 已写 |
 | 07 | `chapters/07-drop-admin.md` | 发售和款式的管理 | 二 | 入门 | 已有 | 已写 |
@@ -208,14 +208,15 @@
 - **前置知识**：03；SQL 的 `CREATE TABLE`、`INSERT`、`SELECT`（章里给最小背景）。
 - **对应的代码**：已有。`src/main/resources/db/schema.sql`（`fd_user`、`fd_store`、`fd_drop`、`fd_drop_sku`、`fd_registration`）；`docker-compose.yml` 里 MySQL 的时区设置；`config/ClockConfig.java`；`drop/DropStatus.java`、`drop/DropPhase.java`。后面各章要加的表（中签结果、订单、提货时段、核销记录）在各自的章里设计，这一章只从需求里列出实体名。材料：`docs/database.md` 的约定和第 2 节。第 06 章的代码给 `fd_store` 加了 `enabled` 列（门店只停用、不删除），这一章按加了这一列的表结构写，停用的理由可以在这里先讲，也可以留给第 06 章。
 - **计划的图**
-  1. 五张表的 ER 图（Mermaid erDiagram）；
-  2. 从用户故事到实体的推导（image_gen）；
-  3. 发售状态：DRAFT、PUBLISHED、DRAWN、CANCELLED（表格）；
-  4. 状态和阶段：阶段由开放、截止时间现算（时间轴，image_gen）；
-  5. 唯一索引挡住第二次登记（交互组件）；
-  6. 分库以后外键为什么跨不了（image_gen）；
-  7. `accepted_at` 和 `created_at` 的差别（时间线，image_gen）。
-- **状态**：待写。
+  1. 五张表的 ER 图：第一节的 Mermaid erDiagram；
+  2. 从用户故事到实体的推导：没画，写成了 2.1 节的表格，多一列章号；
+  3. 发售状态：DRAFT、PUBLISHED、DRAWN、CANCELLED：2.5 节的表格；
+  4. 状态和阶段（image_gen）：`04-status-phase`；
+  5. 唯一索引挡住第二次登记：组件 `widgets/04-unique.html`，两个连接交替执行先查后插，没有唯一索引和有唯一索引两条路；
+  6. 分库以后外键为什么跨不了（image_gen）：`04-no-fk`；
+  7. `accepted_at` 和 `created_at` 的差别（image_gen）：`04-two-times`。
+- **和计划不一样的地方**：`ClockConfig` 这一章只讲为什么要一个固定时区的时钟，代码留给第 05 章写（第 07 章说它来自架构设计）；`DropStatus`、`DropPhase` 这一章只讲表里的 status 和现算的阶段，枚举和 `Drop.phaseAt` 留给第 07 章。从这一章起读者在自己的工程里起 compose：复制 `docker-compose.yml` 和 `docker/`，`down -v` 再 `up`，MySQL 按读者的 `schema.sql` 建表；参考项目连的也是这个库。
+- **状态**：已写。
 
 ### 05 架构设计
 
