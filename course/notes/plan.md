@@ -107,7 +107,8 @@
 
 仓库里还写着旧编号、不归这一批课程文件管的地方（改这些文件的人顺手改）：
 
-- 根目录 `README.md`：「项目基线（第 0 章）」、「登记链路 v1（第 3 章…）」和同名的小节标题及锚点、目录结构里 `course/` 那一行（还写着 `00-overview.md`、`03-registration.md`）、指向 `course/03-registration.md` 的链接（文件已经挪走，这些链接现在打不开，应改指 `course/chapters/12-registration.md`）、「第 3 章 3.3 节」；
+- 根目录 `README.md`：「项目基线（第 0 章）」、「登记链路 v1（第 3 章…）」和同名的小节标题及锚点、目录结构里 `course/` 那一行（还写着 `00-overview.md`、`03-registration.md`）、指向 `course/03-registration.md` 的链接（文件已经挪走，这些链接现在打不开，应改指 `course/chapters/12-registration.md`）、「第 3 章 3.3 节」；其中「切主之后：核对模式」那一条指的「2.5 节」放弃的做法完整表，现在在 `numbers/12-registration.md`；
+- `docs/README.md` 里「登记洪峰与截止对账的课程文档」那一行，链接还指着 `../course/03-registration.md`，现在打不开；
 - `bench/REPORT.md` 第一行「第 3 章压测和 Redis 切主演练报告」；
 - `pom.xml` 里 amqp 依赖的注释「第 3 章登记削峰会用到」；
 - `src/main/resources/application.yml` 里「登记链路（第 3 章：登记洪峰与截止对账）」。
