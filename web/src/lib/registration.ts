@@ -255,6 +255,14 @@ export function describeMine(mine: MyRegistration): MineView {
   }
 }
 
+/**
+ * 「我的登记」状态标签的颜色。Ant Design Tag 的状态色只有 success / processing / warning / error / default，
+ * 没有 info：传 info 会被当成自定义颜色名，渲染成灰的。处理中用 processing（主题的 colorInfo）。
+ */
+export function tagColorOf(tone: MineView['tone']): 'success' | 'processing' | 'warning' | 'error' | 'default' {
+  return tone === 'info' ? 'processing' : tone;
+}
+
 /** 拿到 202 之后自动查「我的登记」：先每秒一次，10 秒后每 2 秒，30 秒后每 5 秒，一直查到不是处理中为止。 */
 export function pollDelay(elapsedMs: number): number {
   if (elapsedMs < 10_000) return 1000;

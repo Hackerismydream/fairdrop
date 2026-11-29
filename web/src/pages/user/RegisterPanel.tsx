@@ -12,6 +12,7 @@ import {
   outcomeFromError,
   outcomeFromResponse,
   pollDelay,
+  tagColorOf,
   type RegisterOutcome,
 } from '../../lib/registration';
 import { formatBusinessTime } from '../../lib/time';
@@ -374,7 +375,7 @@ function MineCard({
       ) : mine && view ? (
         <div className="fd-mine-body">
           <div className="fd-mine-status">
-            <Tag color={view.tone === 'default' ? 'default' : view.tone} variant="filled">
+            <Tag color={tagColorOf(view.tone)} variant="filled">
               {view.label}
             </Tag>
             {view.verifying ? (

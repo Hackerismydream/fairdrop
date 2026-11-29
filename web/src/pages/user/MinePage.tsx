@@ -7,7 +7,7 @@ import type { Drop, MyRegistration } from '../../api/types';
 import { useSession } from '../../auth/useSession';
 import { EmptyState, ErrorState, LoadingCards } from '../../components/PageStates';
 import { PhaseBadge } from '../../components/PhaseBadge';
-import { describeMine } from '../../lib/registration';
+import { describeMine, tagColorOf } from '../../lib/registration';
 import { useServerNow } from '../../lib/serverClock';
 import { formatBusinessTime, phaseAt } from '../../lib/time';
 import { useSkin } from '../../theme/SkinContext';
@@ -128,7 +128,7 @@ function MineRow({
           <span className="fd-small">没查到：{error instanceof Error ? error.message : '稍后再试'}</span>
         ) : view && mine ? (
           <div className="fd-mine-row-status">
-            <Tag color={view.tone === 'default' ? 'default' : view.tone} variant="filled">
+            <Tag color={tagColorOf(view.tone)} variant="filled">
               {view.label}
             </Tag>
             {view.verifying ? (

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../api/client';
-import { describeMine, outcomeFromError, outcomeFromResponse, pollDelay } from './registration';
+import { describeMine, outcomeFromError, outcomeFromResponse, pollDelay, tagColorOf } from './registration';
 
 const err = (status: number, code: string | undefined, message: string) => new ApiError({ status, code, message });
 
@@ -103,6 +103,15 @@ describe('我的登记', () => {
   it('旧版后端没有 verifying：PROCESSING 不带款式就当核对模式', () => {
     expect(describeMine({ dropId: 1, status: 'PROCESSING', message: 'x' }).verifying).toBe(true);
     expect(describeMine({ dropId: 1, status: 'PROCESSING', skuId: 2, message: 'x' }).verifying).toBe(false);
+  });
+
+  it('标签颜色只用 Tag 认得的状态色：处理中是 processing，不是 info', () => {
+    const processing = describeMine({ dropId: 1, status: 'PROCESSING', skuId: 1, message: 'x', verifying: false });
+    expect(tagColorOf(processing.tone)).toBe('processing');
+    const verifying = describeMine({ dropId: 1, status: 'PROCESSING', message: 'x', verifying: true });
+    expect(tagColorOf(verifying.tone)).toBe('processing');
+    expect(tagColorOf(describeMine({ dropId: 1, status: 'REGISTERED', skuId: 1, message: 'x' }).tone)).toBe('success');
+    expect(tagColorOf(describeMine({ dropId: 1, status: 'NOT_REGISTERED', message: 'x' }).tone)).toBe('default');
   });
 });
 

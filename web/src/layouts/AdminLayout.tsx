@@ -1,13 +1,15 @@
-import { Link, NavLink, Outlet, useNavigate } from 'react-router';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { Button, Tag } from 'antd';
 import { ArrowLeftOutlined, LogoutOutlined } from '@ant-design/icons';
 import { BrandMark } from '../components/BrandMark';
 import { useSession } from '../auth/useSession';
+import { ADMIN_NAV, activeAdminNav } from '../lib/adminNav';
 
 /** 管理端外框。权限由后端判，这里的入口只对管理员显示。 */
 export function AdminLayout() {
   const session = useSession();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   return (
     <div className="fd-shell fd-admin">
       <a className="fd-skip" href="#main">
@@ -19,15 +21,19 @@ export function AdminLayout() {
             <BrandMark admin />
           </Link>
           <nav className="fd-nav fd-nav-admin" aria-label="管理导航">
-            <NavLink to="/admin/drops" className="fd-nav-link">
-              发售
-            </NavLink>
-            <NavLink to="/admin/stores" className="fd-nav-link">
-              门店
-            </NavLink>
-            <NavLink to="/admin/readiness" className="fd-nav-link">
-              开抽检查
-            </NavLink>
+            {ADMIN_NAV.map((item) => {
+              const active = activeAdminNav(pathname) === item.to;
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className={`fd-nav-link${active ? ' active' : ''}`}
+                  aria-current={active ? 'page' : undefined}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
           </nav>
           <div className="fd-header-actions">
             <Tag className="fd-hide-xs" color="purple" variant="filled">
