@@ -31,8 +31,9 @@ public class RealNameHasher {
         String pepper = properties.realName().pepper();
         if (pepper == null || pepper.length() < MIN_PEPPER_LENGTH) {
             throw new IllegalStateException(
-                    "fairdrop.real-name.pepper 未配置或太短（至少 " + MIN_PEPPER_LENGTH + " 个字符），"
-                            + "请设置环境变量 FAIRDROP_REAL_NAME_PEPPER");
+                    "fairdrop.real-name.pepper 未配置或太短（至少 " + MIN_PEPPER_LENGTH + " 个字符）。"
+                            + "请设置环境变量 FAIRDROP_REAL_NAME_PEPPER：本机开发用 make run（会带上 .env.example 里的演示值），"
+                            + "或者先 export FAIRDROP_REAL_NAME_PEPPER=<至少 32 个字符>；dev 以外的环境用自己的随机字符串");
         }
         this.key = new SecretKeySpec(pepper.getBytes(StandardCharsets.UTF_8), ALGORITHM);
     }

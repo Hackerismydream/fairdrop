@@ -3,6 +3,9 @@
 #   bench/app.sh start BROKER_CONFIRM|REDIS_STREAM|SYNC_DB [压测用户数，默认 100000]
 #   bench/app.sh stop
 # 启动后等压测初始化写完 token 文件才返回。JVM 参数和应用配置都用默认值，只固定了堆大小。
+# 启动前拿 compose 锁，锁的持有进程记成后台的 JVM：应用一直开着，锁就一直在；stop 时放锁，JVM 自己退出了锁也算残留，
+# 下一个拿锁的会清掉。上层脚本（drill.sh、run-load-suite.sh）已经拿着锁时不再拿。
+# 实名 HMAC 密钥没设时用 .env.example 里的演示值（dev profile 里没有写死的默认值）。
 source "$(dirname "$0")/lib.sh"
 
 PID_FILE="$OUT_DIR/app.pid"
@@ -18,6 +21,11 @@ stop_app() {
       kill -9 "$pid" 2>/dev/null || true
     fi
     rm -f "$PID_FILE"
+    # 锁是 start 时记在这个 JVM 名下的才放（上层脚本拿的锁不动）
+    if [[ "$(cat "$COMPOSE_LOCK/pid" 2>/dev/null || true)" == "$pid" ]]; then
+      rm -rf "$COMPOSE_LOCK"
+      log "放开 compose 锁"
+    fi
   fi
 }
 
@@ -26,7 +34,12 @@ case "${1:-}" in
     mode="${2:?要指定 BROKER_CONFIRM、REDIS_STREAM 或 SYNC_DB}"
     users="${3:-100000}"
     stop_app
+    compose_lock_acquire "bench/app.sh start $mode $users"
     [[ -f "$JAR" ]] || (cd "$REPO_DIR" && mvn -q -DskipTests package)
+    if [[ -z "${FAIRDROP_REAL_NAME_PEPPER:-}" ]]; then
+      FAIRDROP_REAL_NAME_PEPPER="$(sed -n 's/^FAIRDROP_REAL_NAME_PEPPER=//p' "$REPO_DIR/.env.example")"
+      export FAIRDROP_REAL_NAME_PEPPER
+    fi
     rm -f "$OUT_DIR/tokens.csv" "$OUT_DIR/admin.token"
     log_file="$OUT_DIR/app-$mode-$(date +%H%M%S).log"
     log "启动应用：模式 ${mode}，准备 $users 个压测用户，日志 $log_file"
@@ -38,6 +51,8 @@ case "${1:-}" in
         --fairdrop.bench.seed-users="$users" \
         >"$log_file" 2>&1 &
     echo $! >"$PID_FILE"
+    # 自己拿的锁改记在 JVM 名下：这个脚本马上就返回了
+    if [[ -n "$COMPOSE_LOCK_MINE" ]]; then _lock_set_owner "$(cat "$PID_FILE")"; fi
     for _ in $(seq 1 240); do
       if [[ -f "$OUT_DIR/tokens.csv" && -f "$OUT_DIR/admin.token" ]]; then
         log "应用就绪，pid=$(cat "$PID_FILE")：$(grep -m1 '压测初始化完成' "$log_file" | sed 's/.*压测初始化完成/压测初始化完成/')"
@@ -45,11 +60,11 @@ case "${1:-}" in
         exit 0
       fi
       if ! kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-        log "应用退出了，看日志 $log_file"; tail -40 "$log_file" >&2; exit 1
+        log "应用退出了，看日志 $log_file"; tail -40 "$log_file" >&2; stop_app; exit 1
       fi
       sleep 0.5
     done
-    log "等了 120 秒还没准备好，看日志 $log_file"; exit 1
+    log "等了 120 秒还没准备好，看日志 $log_file"; stop_app; exit 1
     ;;
   stop)
     stop_app

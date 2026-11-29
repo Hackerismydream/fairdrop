@@ -169,6 +169,8 @@ services:
       SPRING_RABBITMQ_PORT: "26381"
       # 开抽前检查查队列深度用的管理 API，不经代理
       FAIRDROP_REGISTRATION_MANAGEMENT_URL: http://rabbitmq:15672
+      # 实名 HMAC 密钥只从环境变量读。make full-up 会传 Makefile 里的演示值；直接 docker compose 起要先 export，没设时应用启动失败
+      FAIRDROP_REAL_NAME_PEPPER: ${FAIRDROP_REAL_NAME_PEPPER:-}
       JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
     ports:
       - "127.0.0.1:8080:8080"
