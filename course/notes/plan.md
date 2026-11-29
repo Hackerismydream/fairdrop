@@ -20,7 +20,7 @@
 | 04 | `chapters/04-schema.md` | 库表设计 | 一 | 入门 | 已有 | 待写 |
 | 05 | `chapters/05-architecture.md` | 架构设计 | 一 | 入门 | 已有 | 待写 |
 | 06 | `chapters/06-store-crud.md` | 门店管理 | 二 | 入门 | 已有 | 已写 |
-| 07 | `chapters/07-drop-admin.md` | 发售和款式的管理 | 二 | 入门 | 已有 | 待写 |
+| 07 | `chapters/07-drop-admin.md` | 发售和款式的管理 | 二 | 入门 | 已有 | 已写 |
 | 08 | `chapters/08-login.md` | 短信验证码登录 | 二 | 入门 | 已有 | 待写 |
 | 09 | `chapters/09-real-name.md` | 实名和资格 | 二 | 入门 | 已有 | 待写 |
 | 10 | `chapters/10-first-registration.md` | 第一版登记 | 二 | 入门 | 没有 | 待写 |
@@ -291,7 +291,22 @@
   4. 两个管理员同时发布和取消，条件 UPDATE 怎么挡（交互组件，和第 2 项做成同一个）；
   5. 同一场发售在不同时刻的阶段（时间轴，image_gen）；
   6. N+1 查询和一次查出全部款式（image_gen）。
-- **状态**：待写。
+
+  实际用的：3 张 image_gen、1 张 Mermaid erDiagram、1 个交互组件，另有两张表格。
+  1. `fd_drop`、`fd_drop_sku` 的一对多，在 2.1（Mermaid erDiagram）；
+  2. status 和 phase 的时间轴，在 2.2（image_gen，`07-phase-timeline.png`）；
+  3. 状态和每个状态允许的操作，在第一节（表格）；
+  4. `@Transactional` 的代理和类内部调用，在 2.8（image_gen，`07-tx-proxy.png`，原计划里没有）；
+  5. 新建、款式重名回滚、发布没有款式的草稿、补上款式后发布、两个发布请求同时到、取消两次，六条路做成一个组件，右边两张表跟着每一步变，在 2.7（交互组件 `widgets/07-drop-lifecycle.html`，原计划的第 2、4 项）；
+  6. N+1 和一次查出全部款式，在 2.12（image_gen，`07-n-plus-one.png`）。
+- **写这一章时记下的事**
+  - 章里的请求和输出是对着参考项目（dev profile，库里已有两场示例发售）真实跑出来的，命令写成读者工程的样子：8080 端口、不带 token。实际跑的命令和原始输出记在 `numbers/07-drop-admin.md`。
+  - 发布时的预热登记窗口（`warmRegistrationWindow`）在 `publish` 里用 `// ...` 略掉了，构造方法照原文摘、正文说明 `RegistrationGate` 先不加；为什么用 `TransactionTemplate`，正文按「提交之后还要预热」讲，读者现在的工程里没有这一步，写 `@Transactional` 结果一样。第 12 章补这一行时可以接着讲。
+  - `AdminDropService` 依赖 `SkinRegistry`（`skin` 列不能为空，`setSkin(skins.activeSkin())` 省不掉）。章里说 `SkinRegistry` 在 `com.fairdrop.skin` 包里、扩展点在第 09 章第一次用上，读者工程里还没有的话先从参考项目复制整个包。第 05 章写的时候要对一下：如果第 05 章已经让读者写 `SkinRegistry`，第 07 章这句可以删。
+  - 代码里的过程用语，摘代码时略掉的：`DropStatus` 里 `DRAWN` 的注释「已抽签（后续章节）」（用 `// ...` 代替）；`DropController` 资格检查接口注释里的「登记接口本身在后续「登记洪峰」一章实现」（整个方法略掉）。没摘到、但同一批文件里有的：`AdminDropService` 类注释的状态图里「抽签（后续章节）」，`ClockConfig` 类注释「后续章节讲「服务端时间权威」时……」，`schema.sql` 里 `fd_registration` 上面的「后续章节」。
+  - 跑的时候发现：请求体里的时间带 `Z`（`2026-12-20T12:00:00Z`）时 Jackson 不报错，按 UTC 读出 12 点存进 `LocalDateTime`，和北京时间差 8 小时；带 `+08:00` 反而回 400。章里写成了常见错误 4.1。要不要在代码里拒掉带时区的时间，由作者定。
+  - 第 06 章「跑起来验证」最后一步的 `docker exec ... mysql ...` 没带 `--default-character-set=utf8mb4`，这台机器上中文会显示成问号；第 07 章的命令带上了。第 06 章要不要补，由作者定。
+- **状态**：已写。
 
 ### 08 短信验证码登录
 

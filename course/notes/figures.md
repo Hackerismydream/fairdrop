@@ -109,6 +109,19 @@ codex exec -m gpt-6.2-sol -s workspace-write -C course/figures/gen "读 prompts/
 | `06-error-response` | 1 | |
 | `06-error-response-m` | 2 | 第 1 版四个异常从一个框里出来，四种响应串成了一条链 |
 
+第 07 章（3 张图，6 个文件）：
+
+| 图 | Codex 调用 | 重画的原因 |
+|---|---|---|
+| `07-tx-proxy` | 1 | |
+| `07-tx-proxy-m` | 1 | |
+| `07-phase-timeline` | 2 | 第 1 版行名下面多了 prompt 里没有的灰字「记录活动的持久化状态」，「活动」不是课程用语 |
+| `07-phase-timeline-m` | 3 | 第 1 版行名下面也多了自己编的灰字；第 2 版 phase 下面的灰字在 343px 宽时只有 7px 左右 |
+| `07-n-plus-one` | 1 | |
+| `07-n-plus-one-m` | 1 | |
+
+第 07 章一共调了 9 次 Codex：第一遍 6 次，重画 3 次。重画以后 prompt 里写死了两行的灰字（「发布、取消时改」「拿当前时间和 opensAt、closesAt 比」），竖版另外要求灰字放不下时折成两行、不比刻度的灰字小。`07-phase-timeline-m` 第 3 版过了审，旧版在 `course/notes/review/rejected/`。
+
 第 12 章（4 张生图、2 张 matplotlib，12 个文件）：
 
 | 图 | Codex 调用 | 重画的原因 |
