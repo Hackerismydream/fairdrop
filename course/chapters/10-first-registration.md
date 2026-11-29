@@ -493,7 +493,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 所以多查的这一次只发生在重复登记的时候。第一次登记直接 INSERT 成功，不用查。
 </callout>
 
-为什么不在 INSERT 之前先查一下「登记过没有」？[库表设计](04-schema.md)的组件演示过：同一个人的两个请求同时到，两边都查到「没有」，然后都去插，没有唯一索引的话表里就有了两行。这一版连先查这一步都省了，直接 INSERT，靠唯一索引判断。
+为什么不在 INSERT 之前先查一下「登记过没有」？[库表设计](04-schema.md)的组件演示过：同一个人的两个请求同时到，两边都查到「没有」，然后都去插，没有唯一索引的话表里就有了两行。所以这一版不先查，直接 INSERT，靠唯一索引判断。
 
 <callout kind="predict" title="同一个账号，同时发 10 个一样的登记请求，结果是什么">
 - [x] 1 个 REGISTERED，9 个 ALREADY_REGISTERED，库里 1 行
