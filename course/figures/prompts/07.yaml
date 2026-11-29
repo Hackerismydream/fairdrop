@@ -1,0 +1,107 @@
+# 第 07 章「发售和款式的管理」的生图 prompt。写法见 course/notes/figures.md。
+# 发出去的完整 prompt 由 course/figures/src/build_prompts.py 拼成 prompts/sent/<id>.txt 和 <id>-m.txt。
+
+- id: 07-phase-timeline
+  goal: 库里只存 status，发布以后一直是 PUBLISHED；未开始、登记中、已截止是拿服务端的当前时间和 opensAt、closesAt 比出来的 phase，不落库
+  alt: 一条从左到右的时间轴，刻度是新建草稿、发布、开放登记、登记截止、抽签。上面一行是存在库里的 status，只分 DRAFT 和 PUBLISHED 两段；下面一行是现算的 phase，分 UNAVAILABLE、UPCOMING、OPEN、CLOSED 四段，OPEN 那一段是强调色。
+  layout: |
+    One horizontal time axis across the middle of the canvas, an arrow pointing right, with five tick marks evenly spaced.
+    Under each tick, its label (two short lines: the bold first line, the gray second line).
+    Above the axis, two horizontal bars stacked, each spanning the axis from the first tick to the right end:
+    the upper bar is the "status" row, the lower bar is the "phase" row. Each row has its row name at the far left, outside the bars.
+    Status row: segment "DRAFT" from tick 1 to tick 2; segment "PUBLISHED" from tick 2 to the right end.
+    Phase row: segment "UNAVAILABLE" from tick 1 to tick 2; "UPCOMING" from tick 2 to tick 3; "OPEN" from tick 3 to tick 4;
+    "CLOSED" from tick 4 to the right end (it continues past tick 5).
+    Segments are flat rounded rectangles with the segment name centered inside. Thin vertical dashed gray lines rise
+    from each tick through both rows so the boundaries line up.
+  layout_m: |
+    The time axis runs vertically from top to bottom down the left third of the canvas, an arrow pointing DOWN, with five tick marks.
+    Each tick label sits right next to its tick, to the right of the axis, in a narrow column of its own.
+    To the right of the tick labels, two vertical bars side by side, running from tick 1 down to the bottom end:
+    the left bar is the "status" row, the right bar is the "phase" row; each bar has its name at its top.
+    The gray line under each bar name wraps onto two lines when it does not fit; its letters are as large as
+    the gray second lines of the tick labels, never smaller.
+    Status bar: segment "DRAFT" from tick 1 to tick 2; segment "PUBLISHED" from tick 2 to the bottom.
+    Phase bar: "UNAVAILABLE" from tick 1 to tick 2; "UPCOMING" from tick 2 to tick 3; "OPEN" from tick 3 to tick 4;
+    "CLOSED" from tick 4 to the bottom (past tick 5).
+    Thin horizontal dashed gray lines run from each tick across both bars so the boundaries line up.
+  accent: [phase 一行里的 "OPEN" 那一段（填充用浅蓝，字用蓝色）]
+  red: []
+  content: |
+    Row names (bold), each with exactly one gray line under it and nothing else:
+    "status（存在库里）" with gray line "发布、取消时改";
+    "phase（现算，不落库）" with gray line "拿当前时间和 opensAt、closesAt 比".
+    Status segments: "DRAFT", "PUBLISHED".
+    Phase segments: "UNAVAILABLE", "UPCOMING", "OPEN", "CLOSED".
+    Tick labels, in order along the axis (bold line, then gray line):
+    tick 1: "新建草稿" / "createDraft";
+    tick 2: "发布" / "publish";
+    tick 3: "开放登记" / "opensAt";
+    tick 4: "登记截止" / "closesAt";
+    tick 5: "抽签" / "drawAt".
+    There are no arrows other than the time axis itself. No other text.
+
+- id: 07-n-plus-one
+  goal: 每场发售各查一次款式，一页 20 场就是 21 条 SQL；用 IN 一次查出这一页全部的款式，再在 Java 里按 dropId 分组，只要 2 条
+  alt: 左右两半。左边每场发售查一次款式：一条查发售的 SQL 下面挂着 20 条按 drop_id 查款式的 SQL，合计 21 条；右边一条查发售的 SQL 加一条 drop_id IN 的 SQL，再在 Java 里分组，合计 2 条，右边的合计是强调色。
+  layout: |
+    Two panels side by side with a thin vertical gray divider between them, each panel with its title at the top in bold.
+    Left panel: one box at the top; under it a short vertical stack of three identical boxes drawn slightly overlapping
+    like a deck of cards, with the gray label "× 20" to the right of the deck; at the bottom of the panel the total line.
+    Arrows: one arrow from the top box down to the deck.
+    Right panel: one box at the top, one box in the middle, one box at the bottom (the Java box, dashed gray border
+    because it is not SQL), then the total line at the very bottom.
+    Arrows: top box → middle box → Java box, pointing down.
+    Both panels use the same vertical rhythm so the two top boxes are at the same height.
+  layout_m: |
+    Single column. First the left panel's content (its title, the top box, the deck with "× 20", its total line),
+    then a thin horizontal gray divider, then the right panel's content (its title, three boxes, its total line).
+    Arrows point down exactly as in the landscape layout.
+  accent: [右边一半的合计 "合计 2 条 SQL"]
+  red: []
+  content: |
+    Left panel title: "每场发售查一次款式".
+    Left top box: "SELECT ... FROM fd_drop", gray subtitle "这一页的 20 场发售".
+    Left deck box (drawn as a deck of three): "SELECT ... FROM fd_drop_sku", gray subtitle "WHERE drop_id = ?".
+    Gray label next to the deck: "× 20".
+    Left total line: "合计 21 条 SQL".
+    Right panel title: "一次查出这一页的款式".
+    Right top box: "SELECT ... FROM fd_drop", gray subtitle "这一页的 20 场发售".
+    Right middle box: "SELECT ... FROM fd_drop_sku", gray subtitle "WHERE drop_id IN (...)".
+    Right bottom box (dashed gray border): "Java 里按 dropId 分组", gray subtitle "groupingBy".
+    Right total line: "合计 2 条 SQL".
+    Arrows carry no circled numbers and no labels.
+
+- id: 07-tx-proxy
+  goal: 别的类注入的是 Spring 生成的代理，调用先经过代理开事务，方法正常返回就提交、抛出运行时异常就回滚；同一个类里用 this 调另一个方法，不经过代理，那个方法上的 @Transactional 不起作用
+  alt: 左边 AdminDropController 调用中间的 Spring 代理，代理开事务以后再调右边 AdminDropService 的 createDraft，返回时提交或回滚；AdminDropService 里面一根红色的箭头从 publish 直接指向同一个类里的另一个方法，绕开了代理。
+  layout: |
+    Three boxes in a row from left to right: "AdminDropController" (small), then the proxy box (medium, its border in blue),
+    then a large container "AdminDropService" on the right.
+    Inside the container, two boxes stacked: "createDraft" on top, "另一个 @Transactional 方法" below it, with some space between.
+    A third box "publish" sits inside the container to the LEFT of "另一个 @Transactional 方法", same height as it.
+    Arrow ① from "AdminDropController" to the proxy box. Arrow ② from the proxy box to "createDraft".
+    Arrow ③ is a red arrow from "publish" straight to "另一个 @Transactional 方法", entirely inside the container,
+    never touching the proxy box.
+    Under the proxy box, a small gray note box listing what the proxy does (two short lines).
+  layout_m: |
+    Single column, top to bottom: "AdminDropController"; the proxy box (border in blue) with its gray note directly under it;
+    then the large container "AdminDropService".
+    Inside the container, rows top to bottom: "createDraft"; then "publish"; then "另一个 @Transactional 方法".
+    Arrow ① points down from "AdminDropController" to the proxy box. Arrow ② points down from the proxy box into "createDraft".
+    Arrow ③ (red) points down from "publish" to "另一个 @Transactional 方法", inside the container, along its right side,
+    and never touches the proxy box. Arrow ③'s label sits beside it inside the container, at least 32px tall.
+  accent: [代理框的边框和名字 "Spring 生成的代理"]
+  red: [箭头 ③ 的线、箭头和标签]
+  content: |
+    Box "AdminDropController", gray subtitle "注入的是代理".
+    Box "Spring 生成的代理", gray subtitle "@Transactional 在这里生效".
+    Gray note box under the proxy, two lines: "调用前：开事务" and "返回后：提交；抛出运行时异常：回滚".
+    Large container, name at its top-left corner in bold: "AdminDropService"; gray subtitle "你写的类".
+    Box "createDraft", gray subtitle "@Transactional".
+    Box "publish", gray subtitle "同一个类里的方法".
+    Box "另一个 @Transactional 方法", gray subtitle "注解没有用".
+    Arrows:
+    ① from "AdminDropController" to "Spring 生成的代理", label "① 调用".
+    ② from "Spring 生成的代理" to "createDraft", label "② 开事务后再调".
+    ③ from "publish" to "另一个 @Transactional 方法", label "③ this 调用，不经过代理".

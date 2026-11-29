@@ -1,0 +1,506 @@
+<!doctype html>
+<!--
+  组件：发售的事务和状态流转（第 07 章「发售和款式的管理」）
+
+  目的：选一个请求，一步步看它经过 Spring MVC、事务（@Transactional 的代理或 TransactionTemplate）、
+  AdminDropService、MySQL，出错时再交给 GlobalExceptionHandler；右边的两张表跟着每一步变，
+  没提交的行是虚线框，回滚掉的行划掉。六条路：正常新建、款式重名回滚、发布没有款式的草稿、
+  补上款式后发布、两个发布请求同时到、取消两次。
+  数据来源：请求、响应和 id 都是第 07 章里贴的真实输出（2.7、2.9、2.10 和第三节），
+  并发发布的统计是章里 2.10 节那条命令的真实输出；每一步做了什么照参考项目的 AdminDropService、
+  DropMapper、DropSkuMapper 写，事务开始、提交、回滚的先后照 JdbcTransactionManager 的 DEBUG 日志。
+
+  控件：请求下拉框；播放 / 暂停、上一步、单步、重置、速度，左右方向键也能前后走（player.js 外包一层 PicoNav）；
+  点已经走过的一步回到那一步。
+  先猜：每换一个请求，开始之前可以先猜它最后回什么状态码，猜完自动播放揭晓。
+  正文里的链接可以把组件设成某个状态（PicoNav.onGo）：path=create|rollback|empty|publish|race|cancel，step=数字|end。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>发售的事务和状态流转</title>
+<link rel="stylesheet" href="_shared/theme.css">
+<style>
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-bottom: 6px; }
+  .head .name { font-weight: 600; }
+  .head .sub { color: var(--muted); font-size: 12px; }
+  .pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--muted); }
+  .pick select { font: inherit; font-size: 13px; max-width: 100%; padding: 3px 6px; border-radius: var(--radius-node); border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+  .req { margin: 8px 0 0; padding: 6px 10px; border-radius: var(--radius-node); background: var(--surface); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+  .caption { min-height: 2.8em; }
+
+  .guess { margin: 8px 0 2px; padding: 6px 10px; border-radius: var(--radius-node); border: 1px dashed var(--accent); font-size: 13px; }
+  .guess button { font: inherit; font-size: 12px; padding: 1px 10px; margin: 2px 0 2px 4px; border-radius: var(--radius-node); border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; }
+  .guess button:hover { border-color: var(--accent); }
+  .guess.right { border-style: solid; border-color: var(--ok); background: var(--ok-soft); }
+  .guess.wrong { border-style: solid; border-color: var(--warn); background: var(--warn-soft); }
+
+  .body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 10px; margin-top: 10px; align-items: start; }
+  .lanes { border: 1px solid var(--border); border-radius: var(--radius-node); overflow: hidden; }
+  .lane { display: grid; grid-template-columns: minmax(0, 8.5em) 1fr; gap: 0 10px; padding: 6px 10px; border-top: 1px solid var(--border); font-size: 12px; }
+  .lane:first-child { border-top: 0; }
+  .lane .nm { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+  .lane .nm small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
+  .lane.cur { background: var(--accent-soft); }
+  .lane.never .nm { opacity: 0.4; }
+  .evs { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .ev { display: flex; gap: 6px; align-items: baseline; padding: 1px 4px; border-radius: 6px; color: var(--muted); }
+  .ev .no { font-family: var(--font-mono); color: var(--muted); flex: none; }
+  .ev .tx { min-width: 0; overflow-wrap: anywhere; }
+  .ev.cur { color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
+  .ev.pn-jump:not(.cur):hover { background: var(--surface); }
+  .ev .wait { color: var(--muted); opacity: 0.6; }
+  .tag { display: inline-block; padding: 0 6px; border-radius: 6px; font-size: 11px; line-height: 18px; white-space: nowrap; flex: none; }
+  .tag.ok { background: var(--ok-soft); color: var(--ok); }
+  .tag.acc { background: var(--accent-soft); color: var(--accent); }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); }
+  .tag.bad { background: var(--bad-soft); color: var(--bad); }
+  .tag.skip { background: var(--surface); color: var(--muted); }
+
+  .db { border: 1px solid var(--border); border-radius: var(--radius-node); padding: 6px 8px; font-size: 12px; }
+  .db .k { color: var(--muted); margin-bottom: 4px; }
+  .tbl { margin-bottom: 8px; }
+  .tbl:last-child { margin-bottom: 0; }
+  .tbl .tn { font-family: var(--font-mono); font-weight: 600; font-size: 11.5px; margin-bottom: 2px; color: var(--text); }
+  .row { display: grid; gap: 0 6px; align-items: baseline; padding: 3px 6px; margin-top: 3px; border: 1px solid var(--border); border-radius: 6px; font-family: var(--font-mono); font-size: 11px; line-height: 1.45; color: var(--text); }
+  .row.drop { grid-template-columns: 2em minmax(0, 1fr) auto; }
+  .row.sku { grid-template-columns: 2em 2.6em minmax(0, 1fr) 2.6em; }
+  .row.hd { border: 0; padding-top: 0; padding-bottom: 0; color: var(--muted); }
+  .row span { min-width: 0; overflow-wrap: anywhere; }
+  .row .num { text-align: right; }
+  .row .st { font-weight: 600; }
+  .row.u { border-style: dashed; border-color: var(--accent); background: var(--accent-soft); }
+  .row.x { border-style: dashed; color: var(--muted); }
+  .row.x span { text-decoration: line-through; }
+  .row .note { grid-column: 1 / -1; font-family: var(--font); font-size: 11px; }
+  .row.u .note { color: var(--accent); }
+  .row.x .note { color: var(--bad); text-decoration: none; }
+  .row .note.lock { color: var(--warn); }
+  .empty { color: var(--muted); font-size: 11px; padding: 2px 6px; }
+  .legend2 { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; color: var(--muted); font-size: 11px; }
+  .legend2 i { display: inline-block; width: 14px; height: 10px; margin-right: 4px; vertical-align: -1px; border: 1px solid var(--border); border-radius: 3px; }
+  .legend2 i.u { border-style: dashed; border-color: var(--accent); background: var(--accent-soft); }
+  .legend2 i.x { border-style: dashed; }
+
+  .resp { margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius-node); padding: 6px 10px; }
+  .resp .k { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .resp pre { margin: 0; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+  .resp .waiting { color: var(--muted); font-size: 12px; }
+  .resp.ok { border-color: var(--ok); }
+  .resp.bad { border-color: var(--bad); }
+  @media (max-width: 640px) {
+    .body { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 520px) {
+    .lane { grid-template-columns: 1fr; gap: 2px; }
+  }
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="head">
+    <div class="name">发售的事务和状态流转</div>
+    <div class="sub">请求、响应和 id 都是这一章贴的真实输出</div>
+  </div>
+  <div class="pick">
+    <label for="path">请求</label>
+    <select id="path"></select>
+  </div>
+  <div class="req" id="req"></div>
+  <div class="controls" id="controls"></div>
+  <div class="caption" id="caption" aria-live="polite"></div>
+  <div class="guess" id="guess" hidden></div>
+  <div class="body">
+    <div class="lanes" id="lanes"></div>
+    <div class="db" id="db"></div>
+  </div>
+  <div class="resp" id="resp"></div>
+</div>
+<script src="_shared/player.js"></script>
+<!-- piconav:start（这一段由 course/widgets/_shared/piconav.html 统一替换（inline_nav.py），不要在单个组件里手改） -->
+<script>
+/*
+  PicoNav：在 _shared/player.js 外面包一层，课程的组件共用（每个组件各内联一份，
+  因为课程媒体只复制正文里引用到的文件）。
+  多出来的：上一步按钮、「第 n / N 步」计数、键盘（← → 单步，空格播放 / 暂停）、goto(n) 跳到任意一步、
+  bindJumps() 让一组元素可以点击或回车跳转，以及三个样式：.pn-enter（新出现的内容淡入）、
+  .pn-flash（数值变化时闪一下）、.pn-grow（条形从 0 长出来）。动画只在系统没有开启「减少动画」时生效。
+  可选参数：opts.keyActive() 返回 false 时键盘不起作用（比如播放器所在的页签没显示）；
+  opts.label(i, total) 自定义计数文字。
+  PicoNav.onGo(fn)：正文里的链接可以让组件跳到某个状态（site.js 调 window.PicoWidget.go(参数)），
+  组件用 onGo 注册怎么处理，参数是 URLSearchParams。打开组件页时地址栏的 ?xx=yy 也走同一个入口。
+*/
+(function () {
+  "use strict";
+  const css =
+    ".pn-count { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }" +
+    ".pn-jump { cursor: pointer; }" +
+    ".pn-jump:hover { border-color: var(--accent); }" +
+    ".pn-jump:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }" +
+    "@media (prefers-reduced-motion: no-preference) {" +
+    "  @keyframes pn-enter { from { opacity: 0; transform: translateY(-4px); } }" +
+    "  @keyframes pn-flash { from { box-shadow: inset 0 0 0 999px var(--accent-soft); } }" +
+    "  @keyframes pn-grow { from { width: 0; } }" +
+    "  .pn-enter { animation: pn-enter 0.32s ease-out; }" +
+    "  .pn-flash { animation: pn-flash 0.9s ease-out; }" +
+    "  .pn-grow { animation: pn-grow 0.5s ease-out; }" +
+    "}";
+  const style = document.createElement("style");
+  style.textContent = css;
+  document.head.appendChild(style);
+
+  function create(opts) {
+    let total = opts.total;
+    let ready = false;
+    let jumping = false;
+    const back = document.createElement("button");
+    back.type = "button";
+    back.textContent = "上一步";
+    const counter = document.createElement("span");
+    counter.className = "pn-count";
+    counter.setAttribute("aria-live", "off");
+    const label = opts.label || function (i, n) { return i === 0 ? "共 " + n + " 步" : "第 " + i + " / " + n + " 步"; };
+
+    function sync(i) {
+      if (!ready) return;
+      counter.textContent = label(i, total);
+      back.disabled = i <= 0;
+    }
+    const player = HBPlayer.create(Object.assign({}, opts, {
+      render: function (i) {
+        // goto 时中间各步只算不画动画：最后一步才是用户看到的
+        opts.render(i, { jumping: jumping });
+        sync(i);
+      },
+    }));
+    const buttons = opts.mount.querySelectorAll("button");
+    const playBtn = buttons[0];
+    opts.mount.insertBefore(back, buttons[1] || null);
+    opts.mount.appendChild(counter);
+    ready = true;
+
+    function goto(n) {
+      n = Math.max(0, Math.min(total, n));
+      jumping = true;
+      player.reset();
+      for (let k = 0; k < n; k++) {
+        if (k === n - 1) jumping = false;
+        player.step();
+      }
+      jumping = false;
+      if (n === 0) player.redraw();
+    }
+    back.addEventListener("click", function () { goto(player.current() - 1); });
+    document.addEventListener("keydown", function (e) {
+      const t = e.target;
+      if (t && t.closest && t.closest("input, select, textarea")) return;
+      if (opts.keyActive && !opts.keyActive()) return;
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        if (player.current() < total) player.step();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goto(player.current() - 1);
+      } else if (e.key === " " && !(t && t.closest && t.closest("button, [role=button], a"))) {
+        e.preventDefault();
+        if (playBtn && !playBtn.disabled) playBtn.click();
+      }
+    });
+    sync(player.current());
+    return {
+      step: player.step,
+      reset: player.reset,
+      redraw: player.redraw,
+      current: player.current,
+      goto: goto,
+      setTotal: function (n) { total = n; player.setTotal(n); },
+    };
+  }
+
+  // 一组可点击跳转的元素：点击、回车、空格都触发 fn(元素)。元素上要有 selector 能选中的属性。
+  function bindJumps(container, selector, fn) {
+    const hit = function (e) {
+      const el = e.target.closest(selector);
+      if (el && container.contains(el)) { fn(el); return true; }
+      return false;
+    };
+    container.addEventListener("click", hit);
+    container.addEventListener("keydown", function (e) {
+      if ((e.key === "Enter" || e.key === " ") && hit(e)) e.preventDefault();
+    });
+  }
+
+  let goHandler = null;
+  function onGo(fn) {
+    goHandler = fn;
+    const q = new URLSearchParams(location.search);
+    if ([...q.keys()].length) fn(q);
+  }
+  window.PicoWidget = {
+    go: function (spec) {
+      if (!goHandler) return false;
+      goHandler(new URLSearchParams(spec));
+      return true;
+    },
+  };
+  window.PicoNav = { create: create, bindJumps: bindJumps, onGo: onGo };
+})();
+</script>
+<!-- piconav:end -->
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const NUM = "①②③④⑤⑥⑦⑧⑨⑩";
+
+  const LAYERS = [
+    { nm: "Spring MVC", sub: "Jackson 转换、@Valid 校验" },
+    { nm: "事务", sub: "@Transactional 的代理，或 TransactionTemplate" },
+    { nm: "AdminDropService", sub: "状态规则、发布前检查" },
+    { nm: "MySQL", sub: "fd_drop、fd_drop_sku" },
+    { nm: "GlobalExceptionHandler", sub: "异常变成 Problem Details" },
+  ];
+  const RACE = [
+    { nm: "请求 A", sub: "先执行到 UPDATE 的那个" },
+    { nm: "请求 B", sub: "晚一点点到的那个" },
+    { nm: "MySQL", sub: "fd_drop 里 6 号那一行" },
+  ];
+
+  const T3 = "【07】云朵熊「海盐」系列（示例）";
+  const T4 = "【07】云朵熊「海盐」重名演示（示例）";
+  const T5 = "【07】云朵熊「海盐」补货（示例）";
+  const T6 = "【07】云朵熊「海盐」并发发布（示例）";
+  const URL = "localhost:8080/api/admin/drops";
+  const PROXY_NOTE = "注入的是代理：它看到方法上有 @Transactional，先开事务，再调你写的方法";
+
+  // 行：drop 是 [id, 标题, 状态, 行的样子, 备注]；sku 是 [id, drop_id, 款式名, 名额, 行的样子, 备注]
+  // 行的样子：c 已提交，u 没提交（虚线框），x 已回滚（划掉）
+  const d = (id, t, s, st, note) => [id, t, s, st || "c", note || ""];
+  const k = (id, dropId, name, q, st, note) => [id, dropId, name, q, st || "c", note || ""];
+
+  // 每一步：[第几层, 标签样式, 标签, 做了什么, 这一步之后两张表的样子（不写就和上一步一样）]
+  const PATHS = {
+    create: {
+      label: "正常：新建 3 号（两个款式）",
+      lanes: LAYERS,
+      req: "curl -s -X POST -H 'Content-Type: application/json' \\\n  -d '{\"title\":\"" + T3 + "\",...,\"skus\":[{\"name\":\"海盐·常规款\",\"totalQuota\":200},{\"name\":\"海盐·隐藏款\",\"totalQuota\":12}]}' \\\n  " + URL,
+      status: 201,
+      db0: { drop: [], sku: [] },
+      resp: "{\"id\":3,\"title\":\"" + T3 + "\",\"skin\":\"trendy-toy\",\"status\":\"DRAFT\",\"phase\":\"UNAVAILABLE\",\"opensAt\":\"2026-12-20T20:00:00\",\"closesAt\":\"2026-12-20T22:00:00\",\"drawAt\":\"2026-12-21T12:00:00\",\"paymentWindowMinutes\":30,\"skus\":[{\"id\":5,\"name\":\"海盐·常规款\",\"totalQuota\":200},{\"id\":6,\"name\":\"海盐·隐藏款\",\"totalQuota\":12}]}",
+      steps: [
+        [0, "ok", "通过", "Jackson 把请求体转成 DropForm，@Valid 检查标题、三个时间、付款窗口和两个款式，都合格"],
+        [1, "acc", "开事务", PROXY_NOTE + " createDraft"],
+        [3, "acc", "INSERT", "INSERT INTO fd_drop，插入 1 行，MySQL 生成的 id 是 3，填回 drop", { drop: [d(3, T3, "DRAFT", "u", "没提交：别的连接还看不到这一行")], sku: [] }],
+        [3, "acc", "INSERT", "insertSkus 逐个插款式：两行的 drop_id 都是 3，id 是 5 和 6", { drop: [d(3, T3, "DRAFT", "u")], sku: [k(5, 3, "海盐·常规款", 200, "u"), k(6, 3, "海盐·隐藏款", 12, "u")] }],
+        [2, "acc", "查询", "detail(3) 在同一个事务里查出发售和款式，拼成 DropView，createDraft 正常返回"],
+        [1, "ok", "提交", "方法正常返回，代理提交事务，三行一起生效", { drop: [d(3, T3, "DRAFT")], sku: [k(5, 3, "海盐·常规款", 200), k(6, 3, "海盐·隐藏款", 12)] }],
+        [0, "ok", "201", "@ResponseStatus 定的是 201，Jackson 把 DropView 转成 JSON"],
+      ],
+      end: "三条 INSERT 在一个事务里：提交之前别的连接看不到这三行，提交以后一起生效。",
+    },
+    rollback: {
+      label: "款式重名：新建 4 号时回滚",
+      lanes: LAYERS,
+      req: "curl -s -X POST -H 'Content-Type: application/json' \\\n  -d '{\"title\":\"" + T4 + "\",...,\"skus\":[{\"name\":\"海盐·常规款\",\"totalQuota\":200},{\"name\":\"海盐·常规款\",\"totalQuota\":50}]}' \\\n  " + URL,
+      status: 400,
+      db0: { drop: [], sku: [] },
+      resp: "{\"type\":\"about:blank\",\"title\":\"Bad Request\",\"status\":400,\"detail\":\"同一场发售里款式名不能重复\",\"instance\":\"/api/admin/drops\",\"code\":\"DROP_SKU_NAME_DUPLICATE\"}",
+      steps: [
+        [0, "ok", "通过", "两个款式都叫「海盐·常规款」。@Valid 只看每个字段自己合不合格，查不出重名"],
+        [1, "acc", "开事务", PROXY_NOTE + " createDraft"],
+        [3, "acc", "INSERT", "INSERT INTO fd_drop，插入 1 行，id 是 4", { drop: [d(4, T4, "DRAFT", "u", "没提交")], sku: [] }],
+        [3, "acc", "INSERT", "第一个款式插进去了，drop_id 是 4", { drop: [d(4, T4, "DRAFT", "u")], sku: [k("…", 4, "海盐·常规款", 200, "u", "没提交")] }],
+        [3, "bad", "1062", "第二个款式撞上唯一索引 uk_drop_sku_name：drop_id 是 4 的款式里已经有这个名字，MySQL 报 1062"],
+        [2, "warn", "转换", "Spring 把 1062 翻译成 DuplicateKeyException，insertSkus 抓住它，换成 400 的 BizException 抛出去"],
+        [1, "bad", "回滚", "BizException 是运行时异常，从 createDraft 抛到代理，代理回滚事务：4 号发售和第一个款式一起作废", { drop: [d(4, T4, "DRAFT", "x", "已回滚：库里没有这一行了")], sku: [k("…", 4, "海盐·常规款", 200, "x", "已回滚")] }],
+        [4, "bad", "400", "handleBiz 用异常里的状态码和 code 拼出 Problem Details"],
+      ],
+      end: "回滚以后查 4 号回 404。4 这个自增 id 已经分出去了，不会收回，下一场新建的发售拿到的是 5。",
+    },
+    empty: {
+      label: "发布 5 号：还没有款式",
+      lanes: LAYERS,
+      req: "curl -s -X POST localhost:8080/api/admin/drops/5/publish",
+      status: 409,
+      db0: { drop: [d(5, T5, "DRAFT")], sku: [] },
+      resp: "{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"detail\":\"至少要有一个款式才能发布\",\"instance\":\"/api/admin/drops/5/publish\",\"code\":\"DROP_SKUS_EMPTY\"}",
+      steps: [
+        [1, "acc", "开事务", "publish(5) 调 tx.execute：TransactionTemplate 开事务，执行传进去的那段代码"],
+        [3, "acc", "UPDATE", "UPDATE fd_drop SET status = 'PUBLISHED' WHERE id = 5 AND status = 'DRAFT'：5 号是草稿，改到 1 行，这一行被锁住", { drop: [d(5, T5, "PUBLISHED", "u", "没提交，行锁在这个事务手里")], sku: [] }],
+        [3, "acc", "SELECT", "selectById(5) 和 selectByDropId(5)：查出发售，款式是 0 个"],
+        [2, "bad", "检查", "checkPublishable：时间先后没问题，截止时间还没过，款式是空的，抛 409 的 BizException"],
+        [1, "bad", "回滚", "异常抛出 execute，TransactionTemplate 回滚事务，status 退回 DRAFT", { drop: [d(5, T5, "DRAFT", "c", "回滚以后还是草稿")], sku: [] }],
+        [4, "bad", "409", "handleBiz 拼出 Problem Details，code 是 DROP_SKUS_EMPTY"],
+      ],
+      end: "UPDATE 执行过、也改到了 1 行，可它和检查在同一个事务里，检查不过整个回滚，再查 5 号还是草稿。",
+    },
+    publish: {
+      label: "发布 5 号：补上款式以后",
+      lanes: LAYERS,
+      req: "curl -s -X POST localhost:8080/api/admin/drops/5/publish",
+      status: 200,
+      db0: { drop: [d(5, T5, "DRAFT")], sku: [k(9, 5, "海盐·常规款", 100)] },
+      resp: "{\"id\":5,...,\"status\":\"PUBLISHED\",\"phase\":\"UPCOMING\",...,\"skus\":[{\"id\":9,\"name\":\"海盐·常规款\",\"totalQuota\":100}]}",
+      steps: [
+        [1, "acc", "开事务", "publish(5) 调 tx.execute：TransactionTemplate 开事务"],
+        [3, "acc", "UPDATE", "UPDATE fd_drop SET status = 'PUBLISHED' WHERE id = 5 AND status = 'DRAFT'：改到 1 行", { drop: [d(5, T5, "PUBLISHED", "u", "没提交，行锁在这个事务手里")], sku: [k(9, 5, "海盐·常规款", 100)] }],
+        [3, "acc", "SELECT", "查出发售和它的 1 个款式"],
+        [2, "ok", "检查", "checkPublishable：开放早于截止、截止不晚于抽签，截止时间还没过，有 1 个款式，名额 100 大于 0，都通过"],
+        [1, "ok", "提交", "那段代码正常返回，TransactionTemplate 提交事务，行锁放开", { drop: [d(5, T5, "PUBLISHED")], sku: [k(9, 5, "海盐·常规款", 100)] }],
+        [2, "skip", "先不写", "参考项目在这里预热登记窗口（写 Redis），放在提交之后；「登记洪峰与截止对账」一章补上"],
+        [0, "ok", "200", "detail(5) 查出来返回：status 是 PUBLISHED，开放时间还没到，phase 是 UPCOMING"],
+      ],
+      end: "status 在库里只改了这一次；之后到了开放时间、截止时间，phase 自己从 UPCOMING 变成 OPEN、CLOSED，库里不用再改。",
+    },
+    race: {
+      label: "两个发布请求同时到 6 号",
+      lanes: RACE,
+      req: "seq 1 10 | xargs -P 10 -I{} curl -s -o /dev/null -w '%{http_code}\\n' -X POST localhost:8080/api/admin/drops/6/publish | sort | uniq -c",
+      status: 409,
+      guessQ: "先猜：请求 B 最后回什么状态码？",
+      db0: { drop: [d(6, T6, "DRAFT")], sku: [k(10, 6, "海盐·常规款", 200)] },
+      resp: "   1 200\n   9 409\n\n10 个请求同时发：1 个 200，9 个 409，code 都是 DROP_NOT_DRAFT。同样的命令跑了两次，结果一样。",
+      steps: [
+        [0, "acc", "UPDATE", "A 开事务，执行 UPDATE fd_drop SET status = 'PUBLISHED' WHERE id = 6 AND status = 'DRAFT'"],
+        [2, "acc", "加锁", "6 号是草稿，A 改到 1 行，这一行被 A 的事务锁住", { drop: [d(6, T6, "PUBLISHED", "u", "A 改的，没提交；行锁在 A 手里")], sku: [k(10, 6, "海盐·常规款", 200)] }],
+        [1, "warn", "等锁", "B 也开事务，执行同一条 UPDATE。6 号被 A 锁着，B 的 UPDATE 停在这里等"],
+        [0, "ok", "提交", "A 查出款式、检查通过，提交事务，锁放开", { drop: [d(6, T6, "PUBLISHED", "c", "A 已提交")], sku: [k(10, 6, "海盐·常规款", 200)] }],
+        [2, "acc", "再判断", "B 拿到锁，按 A 提交以后的数据判断 WHERE：status 已经是 PUBLISHED，不满足 status = 'DRAFT'"],
+        [1, "bad", "0 行", "B 的 UPDATE 影响 0 行，notDraft 再查一次 6 号，抛 409（DROP_NOT_DRAFT），B 的事务回滚，什么也没改"],
+        [0, "ok", "200", "A 回 200，status 是 PUBLISHED"],
+      ],
+      end: "判断和修改在同一条 UPDATE 里，后到的请求等锁、再按改完的状态判断，所以不管同时来几个，只有一个改得到。",
+    },
+    cancel: {
+      label: "取消 5 号两次",
+      lanes: LAYERS,
+      req: "curl -s -X POST localhost:8080/api/admin/drops/5/cancel\ncurl -s -X POST localhost:8080/api/admin/drops/5/cancel",
+      status: 409,
+      guessQ: "先猜：第二次取消回什么状态码？",
+      db0: { drop: [d(5, T5, "PUBLISHED")], sku: [k(9, 5, "海盐·常规款", 100)] },
+      resp: "{\"id\":5,...,\"status\":\"CANCELLED\",\"phase\":\"UNAVAILABLE\",...}\n{\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"detail\":\"只有草稿和已发布的发售能取消，这场发售现在是 CANCELLED\",\"instance\":\"/api/admin/drops/5/cancel\",\"code\":\"DROP_NOT_CANCELLABLE\"}",
+      steps: [
+        [2, "acc", "调用", "第一次：cancel(5) 只有一条 UPDATE，一条语句本身是原子的，不开事务"],
+        [3, "ok", "UPDATE", "UPDATE fd_drop SET status = 'CANCELLED' WHERE id = 5 AND status IN ('DRAFT', 'PUBLISHED')：改到 1 行", { drop: [d(5, T5, "CANCELLED")], sku: [k(9, 5, "海盐·常规款", 100)] }],
+        [0, "ok", "200", "第一次回 200，status 是 CANCELLED，用户端列表里不再有 5 号"],
+        [3, "skip", "0 行", "第二次：同一条 UPDATE，status 已经是 CANCELLED，不在 IN 里，影响 0 行"],
+        [2, "warn", "再查", "requireExists(5) 查到这场发售，状态是 CANCELLED，抛 409 的 BizException"],
+        [4, "bad", "409", "handleBiz 拼出 Problem Details，code 是 DROP_NOT_CANCELLABLE"],
+      ],
+      end: "取消也是条件更新：已抽签、已取消的发售改不到，影响 0 行时再查一次，只是为了把现在的状态写进提示。",
+    },
+  };
+  const ORDER = ["create", "rollback", "empty", "publish", "race", "cancel"];
+  const CHOICES = [200, 201, 400, 404, 409];
+
+  let pid = "create", P = PATHS[pid];
+  let guess = null; // null 还没猜；数字是猜的状态码
+
+  function dbAt(i) {
+    let db = P.db0;
+    for (let s = 0; s < Math.min(i, P.steps.length); s++) if (P.steps[s][4]) db = P.steps[s][4];
+    return db;
+  }
+
+  function rowNote(st, note) {
+    if (!note) return "";
+    const cls = note.indexOf("锁") >= 0 && st === "u" ? "note lock" : "note";
+    return '<span class="' + cls + '">' + esc(note) + "</span>";
+  }
+
+  function renderDb(i) {
+    const db = dbAt(i);
+    const drops = db.drop.map((r) => '<div class="row drop ' + r[3] + '"><span>' + esc(r[0]) + "</span><span>" + esc(r[1]) +
+      '</span><span class="st">' + esc(r[2]) + "</span>" + rowNote(r[3], r[4]) + "</div>").join("");
+    const skus = db.sku.map((r) => '<div class="row sku ' + r[4] + '"><span>' + esc(r[0]) + '</span><span class="num">' + esc(r[1]) +
+      "</span><span>" + esc(r[2]) + '</span><span class="num">' + esc(r[3]) + "</span>" + rowNote(r[4], r[5]) + "</div>").join("");
+    $("db").innerHTML = '<div class="k">两张表里和这次请求有关的行</div>' +
+      '<div class="tbl"><div class="tn">fd_drop</div><div class="row drop hd"><span>id</span><span>title</span><span>status</span></div>' +
+      (drops || '<div class="empty">还没有这一场的行</div>') + "</div>" +
+      '<div class="tbl"><div class="tn">fd_drop_sku</div><div class="row sku hd"><span>id</span><span class="num">drop</span><span>name</span><span class="num">名额</span></div>' +
+      (skus || '<div class="empty">没有款式</div>') + "</div>" +
+      '<div class="legend2"><span><i></i>已提交</span><span><i class="u"></i>没提交</span><span><i class="x"></i>已回滚</span></div>';
+  }
+
+  function render(i) {
+    const n = P.steps.length;
+    const done = i > n;
+    const curStep = i >= 1 && i <= n ? i - 1 : -1;
+    const curLane = curStep >= 0 ? P.steps[curStep][0] : -1;
+    $("lanes").innerHTML = P.lanes.map((lane, li) => {
+      const evs = [];
+      P.steps.forEach((s, j) => {
+        if (s[0] !== li || j >= Math.min(i, n)) return;
+        const cls = "ev pn-jump" + (j === curStep ? " cur pn-enter" : "");
+        evs.push('<div class="' + cls + '" role="button" tabindex="0" data-s="' + (j + 1) + '" title="回到这一步"><span class="no">' + NUM[j] +
+          '</span><span class="tag ' + s[1] + '">' + esc(s[2]) + '</span><span class="tx">' + esc(s[3]) + "</span></div>");
+      });
+      const visited = P.steps.some((s) => s[0] === li);
+      let cls = "lane";
+      if (li === curLane) cls += " cur";
+      if (done && !visited) { cls += " never"; evs.push('<div class="ev"><span class="tag skip">没走到</span></div>'); }
+      if (!evs.length) evs.push('<div class="ev"><span class="wait">…</span></div>');
+      return '<div class="' + cls + '"><div class="nm">' + esc(lane.nm) + "<small>" + esc(lane.sub) + '</small></div><div class="evs">' + evs.join("") + "</div></div>";
+    }).join("");
+
+    renderDb(i);
+
+    const r = $("resp");
+    r.className = "resp" + (done ? (P.status < 300 ? " ok" : " bad") : "");
+    r.innerHTML = '<div class="k">响应</div>' + (done ? '<pre class="pn-enter">' + esc(P.resp) + "</pre>" : '<div class="waiting">走完以后显示</div>');
+
+    let cap;
+    if (i === 0) cap = "按播放或单步，从第一步开始。右边是两张表里和这次请求有关的行。";
+    else if (!done) cap = NUM[i - 1] + " " + P.lanes[curLane].nm + "：" + P.steps[i - 1][3] + "。";
+    else cap = "回 " + P.status + "。" + P.end;
+    $("caption").textContent = cap;
+
+    const gl = $("guess");
+    gl.className = "guess";
+    const guessing = i === 0 && guess === null;
+    if (guessing) {
+      gl.innerHTML = esc(P.guessQ || "先猜：这个请求最后回什么状态码？") + CHOICES.map((c) => '<button type="button" data-guess="' + c + '">' + c + "</button>").join("");
+    } else if (guess !== null) {
+      if (!done) gl.textContent = "你猜回 " + guess + "。接着往下看。";
+      else {
+        gl.className = "guess pn-enter " + (guess === P.status ? "right" : "wrong");
+        gl.textContent = guess === P.status ? "猜对了：回 " + P.status + "。" : "没猜对：你猜 " + guess + "，实际回 " + P.status + "。";
+      }
+    }
+    gl.hidden = !(guessing || guess !== null);
+  }
+
+  const sel = $("path");
+  sel.innerHTML = ORDER.map((key) => '<option value="' + key + '">' + esc(PATHS[key].label) + "</option>").join("");
+  const player = PicoNav.create({ mount: $("controls"), total: P.steps.length + 1, render: render, interval: 1300 });
+  const playBtn = $("controls").querySelector("button");
+  function takeGuess(g) {
+    guess = g;
+    player.redraw();
+    if (playBtn) playBtn.click();
+  }
+  PicoNav.bindJumps($("lanes"), "[data-s]", function (el) { player.goto(Number(el.dataset.s)); });
+  PicoNav.bindJumps($("guess"), "[data-guess]", function (el) { takeGuess(Number(el.dataset.guess)); });
+
+  function update() {
+    pid = sel.value;
+    P = PATHS[pid];
+    guess = null;
+    $("req").textContent = P.req;
+    player.setTotal(P.steps.length + 1);
+  }
+  sel.addEventListener("change", update);
+  update();
+
+  // 正文里的链接：#widget:07-drop-lifecycle?path=rollback&step=end
+  PicoNav.onGo(function (q) {
+    if (q.get("path") && PATHS[q.get("path")]) sel.value = q.get("path");
+    update();
+    if (q.has("step")) player.goto(q.get("step") === "end" ? P.steps.length + 1 : Number(q.get("step")));
+  });
+})();
+</script>
+</body>
+</html>
