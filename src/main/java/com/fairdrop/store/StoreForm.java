@@ -19,7 +19,7 @@ public record StoreForm(
         @Size(max = 64, message = "门店名称最多 64 个字")
         String name,
 
-        // 范围和 Redis GEO 一致，后续章节把门店写进 GEO 时不会被拒
+        // 范围和 Redis GEO 一致，门店写进 GEO 时不会被拒
         @NotNull(message = "经度不能为空")
         @DecimalMin(value = "-180", message = "经度要在 -180 到 180 之间")
         @DecimalMax(value = "180", message = "经度要在 -180 到 180 之间")

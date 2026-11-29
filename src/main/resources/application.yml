@@ -62,7 +62,7 @@ management:
         include: health
 
 fairdrop:
-  # 外壳：决定资格规则、分桶维度、履约方式用哪套实现。这一批只有 trendy-toy
+  # 外壳：决定资格规则、分桶维度、履约方式用哪套实现。现在只实现了 trendy-toy
   skin: trendy-toy
   # 业务时区。服务端判断「是否在登记期」统一用这个时区的 Clock
   zone: Asia/Shanghai

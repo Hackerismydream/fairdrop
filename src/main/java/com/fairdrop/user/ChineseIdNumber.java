@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 
 /**
  * 18 位居民身份证号的格式和校验位检查（GB 11643-1999）。只能挡住手误，挡不住编造：
- * 真实系统要把姓名和证件号一起送第三方实名核验，这一批没有接。
+ * 真实系统要把姓名和证件号一起送第三方实名核验，这里没有接。
  */
 public final class ChineseIdNumber {
 

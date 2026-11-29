@@ -35,7 +35,7 @@ public class UserController {
     }
 
     /**
-     * @param realName 真实系统会和证件号一起送去核验；这一批只检查非空和长度，不落库
+     * @param realName 真实系统会和证件号一起送去核验；这里只检查非空和长度，不落库
      * @param idNumber 18 位居民身份证号，只用于计算 HMAC
      */
     public record RealNameRequest(

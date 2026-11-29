@@ -37,7 +37,7 @@ public class DropController {
 
     /**
      * 我能不能登记这场发售（要登录）。只问当前外壳的资格规则，不看是否在登记期、是否已登记。
-     * 登记接口本身在后续「登记洪峰」一章实现。
+     * 登记接口见 RegistrationController。
      */
     @GetMapping("/{dropId}/eligibility")
     public EligibilityView eligibility(@PathVariable long dropId) {

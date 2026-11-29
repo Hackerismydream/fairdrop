@@ -59,7 +59,7 @@ public class UserService {
     }
 
     /**
-     * 绑定实名。证件号只用来算 HMAC，明文不落库、不进日志；姓名这一批只做格式检查，不落库。
+     * 绑定实名。证件号只用来算 HMAC，明文不落库、不进日志；姓名只做格式检查，不落库。
      * 一个账号只能实名一次，一个证件只能绑一个账号。
      */
     public void bindRealName(long userId, String idNumber) {
