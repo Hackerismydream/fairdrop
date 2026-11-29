@@ -175,7 +175,7 @@ flowchart LR
 | MySQL | 8.4.13 | 5 张表；登记名单的事实来源；开发库 `fairdrop`、测试库 `fairdrop_test`、压测库 `fairdrop_bench` | 抽签结果、订单、支付、递补、提货、帖子、公告、AI 调用记录（[database.md](database.md) 第 4 节）；本地消息表；分库分表 | 单实例；业务时区 `+08:00` |
 | Redis 主 | 7.4.12 | 验证码、发码冷却、登录 token；登记窗口、去重 BitMap、首次受理记录、重发冷却；对照组的 Stream | 发售页的二级缓存；先到先得的库存桶；附近门店（GEO）；限流和资格 token；提货时段计数（看实现方式） | 开了 AOF；`maxmemory 256mb`、`noeviction`：内存满了写入报错，不会悄悄淘汰去重位 |
 | Redis 从 | 7.4.12 | **只给切主演练用**，应用不读它。经 Toxiproxy 的 `redis-replication` 复制主节点，演练时在这条链路上加延迟 | 生产形态里换成 Sentinel 或 Cluster（6.2 节） | **没有 Sentinel**。切主由 `bench/LoadGen.java` 手动做：从节点 `REPLICAOF NO ONE`，再把 Toxiproxy 的 `redis-app` 指到从节点 |
-| RabbitMQ | 4.3.6 | 登记消息：交换机 `fairdrop.registration`、队列 `fairdrop.registration`，死信交换机和死信队列；带 `mandatory` 的 publisher confirm；发消息单独一条连接，挂了 `BlockedListener`；开抽前检查经管理 API 查队列深度 | 到期关单的延迟消息；递补事件；帖子审核队列；先到先得的下单（如果走异步） | **单节点、classic 持久化队列**。broker 确认只说明这一个节点写了盘；它挂了期间登记全回 202 |
+| RabbitMQ | 4.3.6 | 登记消息：交换机 `fairdrop.registration`、队列 `fairdrop.registration`，死信交换机和死信队列；带 `mandatory` 的 publisher confirm；发消息单独一条连接，挂了 `BlockedListener`；开抽前检查经管理 API 查队列深度 | 到期关单的延迟消息（TTL + 死信队列还是延迟插件，待定）；递补事件；帖子审核队列；先到先得的下单（如果走异步） | **单节点、classic 持久化队列**。broker 确认只说明这一个节点写了盘；它挂了期间登记全回 202 |
 | Toxiproxy | 2.13.0 | **只在开发和测试环境**：应用到 Redis（`redis-app`）、从节点到主节点（`redis-replication`）、应用到 RabbitMQ（`rabbitmq-app`）三个代理；集成测试和演练用它断连、加延迟、扣住数据 | | RabbitMQ 管理 API 不经代理；生产环境没有它 |
 
 还没有引入、计划中会用到的外部依赖：
@@ -440,7 +440,7 @@ sequenceDiagram
     end
 
     Note over OB,MQ: 到期关单的消息在下单时已写进 fd_outbox
-    OB->>MQ: 到 expire_at 投递关单消息
+    OB->>MQ: 发成延迟消息，到 expire_at 才投给关单消费者，做法待定
     MQ->>OS: 关单
     OS->>DB: UPDATE fd_order 为 CLOSED，条件是 status = PENDING_PAYMENT 且已到期
     alt 影响 1 行
@@ -528,4 +528,4 @@ sequenceDiagram
 
 - **每样数据只有一个事实来源**：登记名单、订单、支付、预约都以 MySQL 为准；Redis 里的东西是副本或加速，可以丢、可以重建；
 - **每个判断只看一个钟**：登记窗口只看 Redis 的 `TIME`，所有实例一致。发售列表里的阶段和 `serverTime` 用的是应用的 `Clock`，在截止前后可能和 Redis 的判断差几毫秒到几秒，以 Redis 为准（**已实现**）。先到先得的开售时刻也用 Redis 的 `TIME`（**计划中**）；
-- **宁可说处理中，不说错的成功**：拿不准的时候回 202 或拒绝，代价是用户要再查一次或再提交一次。
+- **拿不准时不回成功**：确认点没到，或者核对模式里分不清一条登记是不是新的，就回 202，不回 200。代价是用户要再查一次或再提交一次。
