@@ -1,0 +1,125 @@
+import { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
+import { Spin } from 'antd';
+import { type QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { setUnauthorizedHandler } from './api/client';
+import { queryKeys } from './api/endpoints';
+import { RequireAdmin, RequireLogin } from './auth/guards';
+import { LinkButton } from './components/LinkButton';
+import { EmptyState } from './components/PageStates';
+import { UserLayout } from './layouts/UserLayout';
+import { DropDetailPage } from './pages/user/DropDetailPage';
+import { DropListPage } from './pages/user/DropListPage';
+import { LoginPage } from './pages/user/LoginPage';
+import { MinePage } from './pages/user/MinePage';
+import { RealNamePage } from './pages/user/RealNamePage';
+import { AppTheme } from './theme/AppTheme';
+
+// 管理端单独打包，用户端首屏不用下载
+const AdminLayout = lazy(() => import('./layouts/AdminLayout').then((m) => ({ default: m.AdminLayout })));
+const AdminDropsPage = lazy(() => import('./pages/admin/AdminDropsPage').then((m) => ({ default: m.AdminDropsPage })));
+const DropEditPage = lazy(() => import('./pages/admin/DropEditPage').then((m) => ({ default: m.DropEditPage })));
+const ReadinessPage = lazy(() => import('./pages/admin/ReadinessPage').then((m) => ({ default: m.ReadinessPage })));
+const StoresPage = lazy(() => import('./pages/admin/StoresPage').then((m) => ({ default: m.StoresPage })));
+
+/** 接口回 401：token 已经清掉，带着当前地址跳登录页，登录后回来。 */
+function UnauthorizedBridge() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      queryClient.removeQueries({ queryKey: queryKeys.me });
+      if (location.pathname === '/login') return;
+      const from = location.pathname + location.search;
+      void navigate(`/login?expired=1&redirect=${encodeURIComponent(from)}`, { replace: true });
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [navigate, location, queryClient]);
+  return null;
+}
+
+function NotFound() {
+  return (
+    <div className="fd-page">
+      <EmptyState
+        title="页面不存在"
+        description="地址可能输错了。"
+        extra={
+          <LinkButton to="/" type="primary">
+            回到首页
+          </LinkButton>
+        }
+      />
+    </div>
+  );
+}
+
+const fallback = (
+  <div className="fd-center">
+    <Spin size="large" />
+  </div>
+);
+
+export function AppRoutes() {
+  return (
+    <>
+      <UnauthorizedBridge />
+      <Suspense fallback={fallback}>
+        <Routes>
+          <Route element={<UserLayout />}>
+            <Route index element={<DropListPage />} />
+            <Route path="drops/:dropId" element={<DropDetailPage />} />
+            <Route path="login" element={<LoginPage />} />
+            <Route
+              path="me"
+              element={
+                <RequireLogin>
+                  <MinePage />
+                </RequireLogin>
+              }
+            />
+            <Route
+              path="me/real-name"
+              element={
+                <RequireLogin>
+                  <RealNamePage />
+                </RequireLogin>
+              }
+            />
+            <Route path="*" element={<NotFound />} />
+          </Route>
+          <Route
+            path="admin"
+            element={
+              <RequireAdmin>
+                <AdminLayout />
+              </RequireAdmin>
+            }
+          >
+            <Route index element={<Navigate to="drops" replace />} />
+            <Route path="drops" element={<AdminDropsPage />} />
+            <Route path="drops/new" element={<DropEditPage />} />
+            <Route path="drops/:dropId/edit" element={<DropEditPage />} />
+            <Route path="drops/:dropId/readiness" element={<ReadinessPage />} />
+            <Route path="readiness" element={<ReadinessPage />} />
+            <Route path="stores" element={<StoresPage />} />
+            <Route path="*" element={<NotFound />} />
+          </Route>
+        </Routes>
+      </Suspense>
+    </>
+  );
+}
+
+export function App({ queryClient }: { queryClient: QueryClient }) {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AppTheme>
+        <BrowserRouter>
+          <AppRoutes />
+        </BrowserRouter>
+      </AppTheme>
+    </QueryClientProvider>
+  );
+}

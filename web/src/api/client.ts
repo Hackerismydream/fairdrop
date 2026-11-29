@@ -1,0 +1,174 @@
+import type { FieldError } from './types';
+import { clearToken, getToken } from './session';
+
+/**
+ * 接口错误。后端的错误响应是 Problem Details，业务错误带 code（比如 REGISTRATION_SKU_LOCKED），
+ * 参数校验失败带 errors。Spring 自己处理的错误（404 路径不存在、405 等）没有 code，只能看 status。
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string | undefined;
+  readonly fieldErrors: FieldError[];
+  readonly retryAfterSeconds: number | undefined;
+
+  constructor(init: {
+    status: number;
+    code?: string;
+    message: string;
+    fieldErrors?: FieldError[];
+    retryAfterSeconds?: number;
+  }) {
+    super(init.message);
+    this.name = 'ApiError';
+    this.status = init.status;
+    this.code = init.code;
+    this.fieldErrors = init.fieldErrors ?? [];
+    this.retryAfterSeconds = init.retryAfterSeconds;
+  }
+}
+
+export interface ApiResult<T> {
+  status: number;
+  data: T;
+}
+
+type UnauthorizedHandler = () => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+/** 收到 401 时调用（token 已经清掉了）。路由层注册一个跳登录页的处理函数。 */
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
+
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  body?: unknown;
+  signal?: AbortSignal;
+}
+
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<ApiResult<T>> {
+  const headers: Record<string, string> = { Accept: 'application/json, application/problem+json' };
+  const token = getToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: options.signal,
+    });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      throw e;
+    }
+    throw new ApiError({
+      status: 0,
+      code: 'NETWORK_ERROR',
+      message: '连不上服务端。请确认后端已经启动（默认 8080 端口）。',
+    });
+  }
+
+  const body = await readBody(response);
+  if (response.ok) {
+    return { status: response.status, data: body as T };
+  }
+
+  const problem = asProblem(body);
+  const error = new ApiError({
+    status: response.status,
+    code: problem?.code,
+    message: problem?.detail ?? defaultMessage(response.status),
+    fieldErrors: problem?.errors,
+    retryAfterSeconds: parseRetryAfter(response.headers.get('Retry-After')),
+  });
+  if (response.status === 401) {
+    clearToken();
+    unauthorizedHandler?.();
+  }
+  throw error;
+}
+
+export const api = {
+  async get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return (await apiRequest<T>(path, { signal })).data;
+  },
+  async post<T>(path: string, body?: unknown): Promise<T> {
+    return (await apiRequest<T>(path, { method: 'POST', body })).data;
+  },
+  async put<T>(path: string, body: unknown): Promise<T> {
+    return (await apiRequest<T>(path, { method: 'PUT', body })).data;
+  },
+};
+
+async function readBody(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text) {
+    return undefined;
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+}
+
+interface Problem {
+  code?: string;
+  detail?: string;
+  errors?: FieldError[];
+}
+
+function asProblem(body: unknown): Problem | undefined {
+  if (typeof body !== 'object' || body === null) {
+    return undefined;
+  }
+  const b = body as Record<string, unknown>;
+  return {
+    code: typeof b.code === 'string' ? b.code : undefined,
+    detail: typeof b.detail === 'string' ? b.detail : undefined,
+    errors: Array.isArray(b.errors) ? (b.errors as FieldError[]) : undefined,
+  };
+}
+
+function parseRetryAfter(value: string | null): number | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
+}
+
+function defaultMessage(status: number): string {
+  if (status === 401) return '请先登录';
+  if (status === 403) return '没有权限';
+  if (status === 404) return '找不到这个内容';
+  if (status === 405) return '请求方式不对';
+  if (status === 429) return '操作太频繁，请稍后再试';
+  if (status >= 500) return '服务暂时不可用，请稍后再试';
+  return `请求失败（HTTP ${status}）`;
+}
+
+/** 把 400 的 errors 里某个字段的提示找出来。 */
+export function fieldMessage(error: unknown, field: string): string | undefined {
+  if (!(error instanceof ApiError)) {
+    return undefined;
+  }
+  return error.fieldErrors.find((e) => e.field === field)?.message;
+}
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    return error.message;
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return '出错了，请稍后再试';
+}

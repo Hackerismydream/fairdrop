@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+# Playwright 的运行产物；截图另存到 docs/screenshots/
+test-results/
+playwright-report/
+blob-report/
+*.tsbuildinfo

@@ -1,0 +1,72 @@
+import type { ThemeConfig } from 'antd';
+
+/**
+ * 一个外壳在前端要提供的全部东西：品牌、文案、主题、装饰图形。
+ * 加外壳只要在 src/skins/ 下加一个文件，默认导出一个 Skin，id 和后端的 fairdrop.skin 一样；
+ * index.ts 会自动收进来，不用改别处。
+ */
+export interface Skin {
+  /** 和后端 fairdrop.skin 一致，比如 trendy-toy */
+  id: string;
+  /** 外壳的中文名，比如「潮玩」 */
+  label: string;
+  brand: {
+    name: string;
+    /** 首页大标题下的一句话 */
+    tagline: string;
+    adminName: string;
+  };
+  copy: SkinCopy;
+  theme: {
+    /** Ant Design 的 seed / map token。浅色和深色各一份，深色会叠加 darkAlgorithm */
+    light: NonNullable<ThemeConfig['token']>;
+    dark: NonNullable<ThemeConfig['token']>;
+  };
+  art: {
+    light: SkinArt;
+    dark: SkinArt;
+    /** 发售封面上的装饰图形，用基本形状描述，颜色取 surface / primary / accent */
+    mark: SkinMark;
+  };
+}
+
+export interface SkinCopy {
+  dropNoun: string;
+  skuNoun: string;
+  quotaNoun: string;
+  listTitle: string;
+  listIntro: string;
+  emptyTitle: string;
+  emptyDescription: string;
+  detailRulesTitle: string;
+  detailRules: string[];
+  registerCta: string;
+  registerHint: string;
+  realNameTitle: string;
+  realNameIntro: string;
+  mineTitle: string;
+  mineEmpty: string;
+}
+
+export interface SkinArt {
+  heroGradient: string;
+  heroText: string;
+  /** 发售封面按 id 轮流取 */
+  coverGradients: string[];
+  /** 装饰图形三种颜色 */
+  markSurface: string;
+  markPrimary: string;
+  markAccent: string;
+}
+
+export type SkinMarkShape =
+  | { kind: 'circle'; cx: number; cy: number; r: number; fill: SkinMarkFill }
+  | { kind: 'ellipse'; cx: number; cy: number; rx: number; ry: number; fill: SkinMarkFill }
+  | { kind: 'rect'; x: number; y: number; width: number; height: number; rx?: number; fill: SkinMarkFill };
+
+export type SkinMarkFill = 'surface' | 'primary' | 'accent';
+
+export interface SkinMark {
+  viewBox: string;
+  shapes: SkinMarkShape[];
+}
