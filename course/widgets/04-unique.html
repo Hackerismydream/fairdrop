@@ -217,7 +217,7 @@
       steps: steps("reg_uk", { who: "B", sql: "INSERT INTO reg_uk (drop_id, user_id, sku_id, accepted_at) VALUES (1, 7, 1, '2026-11-29 14:05:00.002');", out: "ERROR 1062 (23000) at line 1: Duplicate entry '1-7' for key 'reg_uk.uk_registration_drop_user'", err: true, say: "B 也插入，MySQL 发现 (1, 7) 这对值已经有了，报 1062，这一行没写进去" }),
       result: "id\tdrop_id\tuser_id\tsku_id\taccepted_at\n1\t1\t7\t1\t2026-11-29 14:05:00.001",
       resultSay: "表里只有一行",
-      end: "查的结果和刚才一样，两边都以为没有；挡住第二行的是唯一索引。前面的查询可以留着，用来给用户一个友好的提示，但不能靠它保证一人一签。",
+      end: "查的结果和刚才一样，两边都以为没有；挡住第二行的是唯一索引。所以登记时不先查，直接插入；撞上唯一索引，再查一次库里这一行，用查到的结果给用户提示。",
     },
   };
   const ORDER = ["nouk", "uk"];
