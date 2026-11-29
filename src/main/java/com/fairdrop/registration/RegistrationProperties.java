@@ -95,10 +95,12 @@ public record RegistrationProperties(
     /**
      * 核对模式（BROKER_CONFIRM）：Redis 换了进程（切主、重启）之后，登记只按库里的行回答成功。
      *
-     * @param recoveryInterval 多久检查一次能不能退出：进入核对模式超过 settle-after-close、主队列和死信队列都排空了，
-     *                         就按库重建去重位和首次受理记录，然后退出。0 表示不自动检查（测试里手动调）
+     * @param recoveryInterval  多久检查一次能不能退出：进入核对模式超过 settle-after-close、主队列和死信队列都排空了，
+     *                          就按库重建去重位和首次受理记录，然后退出。0 表示不自动检查（测试里手动调）
+     * @param restartExemption  Redis 进程换了，但当前进程是重启出来的、没当过从节点，而且发售在它启动之后才开放：
+     *                          不进核对模式，只认下当前进程（见 register.lua）。false 时只要换了进程、窗口开着就进
      */
-    public record Verify(@NotNull Duration recoveryInterval) {
+    public record Verify(@NotNull Duration recoveryInterval, boolean restartExemption) {
     }
 
     /** RabbitMQ 管理 API，开抽前检查用它查队列的 ready / unacked 数。 */

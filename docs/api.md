@@ -23,6 +23,7 @@
 | GET | `/api/skin` | 否 | 当前外壳（配置项 `fairdrop.skin`），`{"skin":"trendy-toy"}`，前端按它选主题和文案 |
 | POST | `/api/drops/{id}/registrations` | 是 | 登记，body `{"skuId": 1}`；200 成功或已登记，202 处理中，409 不在登记期或换了款式（`REGISTRATION_SKU_LOCKED`） |
 | GET | `/api/drops/{id}/registrations/me` | 是 | 我的登记状态（以数据库为准）；`verifying` 为 `true` 表示这场发售在核对模式 |
+| GET | `/api/users/me/registrations` | 是 | 我的登记列表（只有库里的行），落库时间新的在前。参数 `page`（从 1 开始，默认 1）、`size`（1–50，默认 20）。返回 `{"items":[...],"page":1,"size":20,"hasMore":false}`，没有总数，见下文[我的登记列表](#我的登记列表) |
 | GET | `/api/admin/drops` | ADMIN | 发售分页列表，含草稿和其他外壳，新建的在前。参数 `status`（可选）、`page`（从 1 开始，默认 1）、`size`（1–100，默认 20）。返回 `{"items":[...],"total":N,"page":1,"size":20}`（0.4.0 之前返回的是数组） |
 | POST | `/api/admin/drops` | ADMIN | 新建草稿，发售和款式一起写（一个事务），201。款式可以先传 `[]`；同一场里款式名重复 400 `DROP_SKU_NAME_DUPLICATE` |
 | GET | `/api/admin/drops/{id}` | ADMIN | 发售详情，任何状态、任何外壳 |
@@ -47,7 +48,7 @@
 {"type":"about:blank","title":"Unauthorized","status":401,"detail":"请先登录","code":"UNAUTHENTICATED"}
 ```
 
-Spring MVC 自己处理的错误没有 `code` 字段，前端按 `status` 判断。这类错误包括路径不存在（404）、请求方法不对（405）、请求体不是合法 JSON（400）等。
+Spring MVC 自己处理的错误没有 `code` 字段，前端按 `status` 判断。这类错误包括路径不存在（404）、请求方法不对（405）、查询参数类型不对（比如 `page=abc`，400）等。请求体读不出来的 400 带 `code`：`INVALID_REQUEST_BODY`。
 
 ## 错误码
 
@@ -56,6 +57,7 @@ Spring MVC 自己处理的错误没有 `code` 字段，前端按 `status` 判断
 | HTTP | `code` | 什么时候 |
 |---|---|---|
 | 400 | `INVALID_REQUEST` | 请求体、查询参数或路径参数校验失败，带 `errors` |
+| 400 | `INVALID_REQUEST_BODY` | 请求体读不出来：不是合法的 JSON，字段类型不对（`"skuId":"abc"`），或者整数字段传了小数（`"skuId":1.5`，不会截成 1）。不带 `errors`，`detail` 不回显传进来的值 |
 | 400 | `CODE_EXPIRED` | 验证码已过期或没发过 |
 | 400 | `CODE_MISMATCH` | 验证码错误 |
 | 400 | `CODE_ATTEMPTS_EXCEEDED` | 验证码试错超过 5 次，这个验证码作废 |
@@ -71,7 +73,7 @@ Spring MVC 自己处理的错误没有 `code` 字段，前端按 `status` 判断
 | 409 | `REAL_NAME_ALREADY_VERIFIED` | 当前账号已经实名，不能更换 |
 | 409 | `REGISTRATION_NOT_OPEN` | 登记还没开始（按 Redis 时钟；`SYNC_DB` 模式下按应用的时钟） |
 | 409 | `REGISTRATION_CLOSED` | 登记已截止（按 Redis 时钟；`SYNC_DB` 模式下按应用的时钟） |
-| 409 | `REGISTRATION_SKU_LOCKED` | 登记过以后换了款式。款式以第一次提交的为准 |
+| 409 | `REGISTRATION_SKU_LOCKED` | 登记过以后换了款式。款式以第一次提交的为准。另带扩展字段 `skuId`、`skuName`（他登记的款式），见下文[换款式的 409](#换款式的-409) |
 | 409 | `DROP_NOT_DRAFT` | 只有草稿能修改、能发布 |
 | 409 | `DROP_TIME_INVALID` | 发布前检查：不满足开放登记 < 登记截止 ≤ 抽签 |
 | 409 | `DROP_ALREADY_CLOSED` | 发布前检查：登记截止时间已经过了 |
@@ -97,7 +99,39 @@ Spring MVC 自己处理的错误没有 `code` 字段，前端按 `status` 判断
 
 Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。202 分哪几种情况、`/me` 的三种状态（`REGISTERED`、`PROCESSING`、`NOT_REGISTERED`）和 `verifying` 字段，见 [design.md 的「202 是什么意思」](design.md#202-是什么意思)。
 
-`SYNC_DB` 模式（见 [design.md 的「三种确认模式」](design.md#三种确认模式)）的响应字段和上面一样，只是少了几种情况：登记接口只回 200 和 4xx，200 的 `skuId`、`acceptedAt` 总是有；`/me` 只有 `REGISTERED` 和 `NOT_REGISTERED`，`verifying` 总是 `false`。登记过以后换款式同样是 409 `REGISTRATION_SKU_LOCKED`，提示里是库里的款式。
+`SYNC_DB` 模式（见 [design.md 的「三种确认模式」](design.md#三种确认模式)）的响应字段和上面一样，只是少了几种情况：登记接口只回 200 和 4xx，200 的 `skuId`、`acceptedAt` 总是有；`/me` 只有 `REGISTERED` 和 `NOT_REGISTERED`，`verifying` 总是 `false`。登记过以后换款式同样是 409 `REGISTRATION_SKU_LOCKED`，提示和扩展字段里是库里的款式。
+
+### 换款式的 409
+
+```json
+{"type":"about:blank","title":"Conflict","status":409,
+ "detail":"你在这场发售已经选了「晴空·常规款」，登记后不能更换；登记状态请查看「我的登记」",
+ "code":"REGISTRATION_SKU_LOCKED","skuId":1,"skuName":"晴空·常规款"}
+```
+
+- `skuId`、`skuName` 是这个人登记的款式：平时是首次受理的款式，库里有行时是库里的。前端直接显示，不用再查 `/me`。
+- 款式名取不到时（款式被删了，正常不会），`detail` 写「款式 {id}」，只带 `skuId`。
+- 核对模式下库里还没有这个人的行：`detail` 是「你在这场发售已经提交过登记，登记后不能更换款式；最终款式以「我的登记」为准」，不带 `skuId`、`skuName`。Redis 记的首次款式可能是切主之后才记的，不一定是最终落库的那个。
+- 0.4.0 及更早的版本里 `detail` 写的是「款式 {id}」，没有这两个扩展字段。
+
+## 我的登记列表
+
+`GET /api/users/me/registrations?page=1&size=20`，要登录：
+
+```json
+{"items":[
+   {"dropId":2,"dropTitle":"【示例】云朵熊「星夜」系列 首发登记","dropStatus":"PUBLISHED","phase":"OPEN",
+    "skuId":3,"skuName":"星夜·常规款","acceptedAt":"2026-11-29T16:20:01.532"},
+   {"dropId":1,"dropTitle":"【示例】云朵熊「晴空」系列 首发登记","dropStatus":"CANCELLED","phase":"UNAVAILABLE",
+    "skuId":1,"skuName":"晴空·常规款","acceptedAt":"2026-11-29T09:00:00.123"}],
+ "page":1,"size":20,"hasMore":false}
+```
+
+- 只有库里的行，按落库时间（`created_at`）倒序，同一毫秒的按 id 倒序。去重位在、库里还没有行的（处理中、核对中）不在这里，要看 `GET /api/drops/{id}/registrations/me`。三种确认模式都一样，不查 Redis。
+- 只列当前外壳的发售。`dropStatus` 是 `PUBLISHED`、`DRAWN` 或 `CANCELLED`，取消了的也列出来；`phase` 按服务端时钟现算，取消的是 `UNAVAILABLE`。
+- 没有总数，`hasMore` 说明还有没有下一页（服务端多取一条判断）。`page` 小于 1、`size` 不在 1–50 之间：400 `INVALID_REQUEST`。
+- `skuName` 在款式被删掉时没有。以后加的字段（抽签结果、订单状态）都是可选的，没有就不出现。
+- 固定三条 SQL，不发 COUNT：查当前外壳的发售、按 `idx_registration_user` 查这一页的登记、查这一页涉及的发售的款式，见 [database.md 的 `fd_registration`](database.md#25-fd_registration-登记)。
 
 ## 开抽前检查的响应
 

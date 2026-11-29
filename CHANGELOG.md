@@ -4,6 +4,40 @@
 
 ## [未发布]
 
+### walkfix：走查问题修复和公共基础
+
+开工时在 main 上实跑的测试数（基线）：后端 `make test` 215 个，前端 `make web-test` 56 个。做完以后：后端 226 个（单元 53、集成 173），另有 2 个 slow 测试默认不跑；前端 60 个。
+
+新增：
+
+- **数据库迁移**：`db/migrations/NNNN-<模块 id>.sql` 和 `make db-migrate`，对 `fairdrop`、`fairdrop_bench` 按文件名顺序执行全部迁移，每个文件都能重复执行（`0000-helpers.sql` 里是查 `information_schema` 再改的几个存储过程）。`schema.sql` 仍然是最终形态。`bench/prepare.sh` 开头先跑迁移。`bench/check-migrations.sh` 按 git 里旧版的 `schema.sql` 建临时库、跑两遍迁移，和按当前 `schema.sql` 新建的库逐表比 `SHOW CREATE TABLE`。第一个迁移 `0001-walkfix.sql` 给 `fd_registration` 加索引 `idx_registration_user (user_id, created_at)`。约定见 `docs/database.md` 第 1 节。
+- **compose 锁**：`$HOME/.cache/fairdrop-compose.lock`（`mkdir` 建目录，里面记 pid、启动时刻、命令、拿锁时间），每 10 秒再试、最多等 30 分钟，持有进程不在了自动清掉。`make test`、`make integration-test`、`make test-slow`、`make e2e`、`bench/app.sh start` 和 bench 下动 compose 的脚本都先拿锁。`make lock-shell` 打开一个拿着锁的子 shell；`bench/with-compose-lock.sh <命令>` 拿着锁跑一条命令。见 `docs/testing.md` 的「compose 锁」。
+- **compose 在起容器的那个目录里执行**：`make up`、`down`、`full-up` 和 bench 脚本先找到正在跑的容器是从哪个目录起的（容器的 compose 标签），在那里执行 compose。从 git worktree 里调也不会换掉挂载路径、重建容器。
+- **`GET /api/users/me/registrations`**：「我的登记」列表，只有库里的行，落库时间新的在前，`{items, page, size, hasMore}`，没有总数；固定三条 SQL、不发 COUNT。见 `docs/api.md` 的「我的登记列表」。
+- **重启豁免**：开关 `fairdrop.registration.verify.restart-exemption`（代码里默认 `false`，`application.yml` 里是 `true`）。打开时，执行脚本的 Redis 进程换了，但它是重启出来的、没当过从节点，而且发售在它启动之后才开放，就不进核对模式。依据是 `bench/redis-identity.sh` 的实测（`bench/results/redis-identity/result.txt`），写在 `docs/design.md`「切主之后：核对模式」。
+- **slow 测试**：`@Tag("slow")`，surefire 默认排除，`make test-slow` 单独跑。现在两个：真的重启 Redis 主节点、真的把从节点提升成主。
+- `TestStateReset`（原来的 `RegistrationStateReset`）按前缀列表清 Redis db 1，另把 Toxiproxy 的 `redis-app` 恢复成启用、指向 `redis-master`；单元测试 `TestDropTablesTest` 检查 `test-drop-tables.sql` 和 `schema.sql` 的表对得上、删表顺序和建表顺序相反。
+- 演练冒烟：`bench/drill.sh BROKER_CONFIRM 1000 5 200 30000 local-smoke --sku-switch`，结果在 `bench/results/local-*`，不进 git；脚本最后检查切主落在主轮当中、没有丢人、没有款式对不上、进过核对模式，写进 `checks.txt`，没过退出码非 0。
+
+行为变化：
+
+- **Redis 重启以后，重启后才开放的发售不进核对模式**（前提是开关打开，默认打开）。重启前窗口已经开着的发售照旧进；已截止、未开放的本来就不受影响；从节点被提升成主时照旧全部进。
+- **换款式的 409 点名款式**：`detail` 从「你在这场发售已经选了款式 1，……」改成「你在这场发售已经选了「晴空·常规款」，登记后不能更换；登记状态请查看「我的登记」」，Problem Details 多了扩展字段 `skuId`、`skuName`（加法，旧字段不变）。三种确认模式都一样；核对模式下库里还没有行的分支照旧不点名、不带这两个字段。前端登记面板直接用 `skuName` 显示，不再为这个去查 `/me`。
+- **请求体读不出来时回 400 `INVALID_REQUEST_BODY`**：以前不是合法 JSON、字段类型不对（`"skuId":"abc"`）时 400 没有 `code`；现在带 `code`，`detail` 是「请求体格式不对：不是合法的 JSON，或者字段的类型不对」。
+- **`"skuId":1.5` 回 400 `INVALID_REQUEST_BODY`**：以前 Jackson 把它截成 1，照常登记。关掉了 `spring.jackson.deserialization.accept-float-as-int`，所有接口的整数字段都一样。
+- **实名 HMAC 密钥只从环境变量读**：`application-dev.yml` 里不再写死 `fairdrop.real-name.pepper`。`make run`、`make full-up`、`bench/app.sh` 没设 `FAIRDROP_REAL_NAME_PEPPER` 时带上 `.env.example` 里的演示值（和以前写死的值一样）；直接 `mvn spring-boot:run` 要先 `export`，没设就启动失败并说明怎么设。
+- 前端「我的登记」页的主体改成上面的列表，「加载更多」翻页，已取消的标出来；上方是登记中的发售里还在处理、在核对的。账号卡片的「已登记」是已加载的条数，后面还有时写成「20+」。
+- 每次登记查款式改成一次查出这场发售的全部款式（判款式属于这场发售，也给 409 取名字），原来是按主键查一个款式。
+- 代码注释里的开发进度用语（「后续章节」「这一批」「这一版」、章号）改成直接描述代码在做什么。
+
+给课程会话：
+
+- **起 compose、起 dev 应用、跑测试、重启 Redis、切主之前先拿 compose 锁**：`make lock-shell` 打开一个拿着锁的子 shell，在里面做，`exit` 放锁。`make test` 这类入口自己会拿；锁被占着时会打印谁拿着、每 10 秒再试。
+- **已有的开发库要跑一次 `make db-migrate`**，`fd_registration` 才有新索引。第 04 章讲 `fd_registration` 的索引时，要知道多了 `idx_registration_user (user_id, created_at)`。
+- **第 12 章**里「Redis 正常重启时 run_id 也会变，也会进核对模式，这时其实没有丢数据，只是白白多付一次代价」（3.7 节末尾）要改：开关打开时，重启后才开放的发售不进，重启前已经开着的照旧进（实测分不清正常关机和崩溃）。3.7 节摘的 `register.lua` 那一段（`-- 对照组保持原版做法…` 开头）变了：`run_id` 不同时多了重启豁免的分支，`window[3]` 为空那一行的注释改成「窗口里没有 runId（加进程身份之前预热的窗口）：认下当前这个」（提交 `9701194`）。
+- 第 02、03 章贴的 409 响应体，`detail` 现在写款式名，多了 `skuId`、`skuName`。第 02 章摘的 `application-dev.yml` 里没有 `fairdrop.real-name.pepper` 了；第 09 章讲「HMAC 密钥只从环境变量读」时，参考项目现在也做到了。第 06 章写到的「类型不对的 400 没有 code」「`1.5` 被截成 1」已经改了。
+- 文档没有改已有的标题，只加了新标题：`docs/api.md` 的「换款式的 409」「我的登记列表」，`docs/frontend.md` 的「我的登记」，`docs/testing.md` 的「slow 测试」「compose 锁」。grep 过 `course/` 里指向 `docs/` 的链接，没有受影响的。
+
 ### 新增
 
 - 开源用的文件：根目录 `LICENSE`（MIT，`Copyright (c) 2026 Hackerismydream`）、`CONTRIBUTING.md`（怎么跑起来、怎么跑测试、提交信息的格式）、`SECURITY.md`（在 GitHub 上用 Security Advisory 私下报告），`.github/ISSUE_TEMPLATE/` 加了功能建议模板和 `config.yml`。README 末尾「版权所有，保留所有权利」改成 MIT。

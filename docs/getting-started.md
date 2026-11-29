@@ -40,11 +40,15 @@ compose 的项目名固定为 `fairdrop`。MySQL 首次启动时会自动执行�
 1. `docker/mysql/init/00-databases.sql`：建测试库。
 2. `src/main/resources/db/schema.sql`：在 `fairdrop` 库上建表。
 
-这两个脚本**只在数据卷为空时执行**。改了表结构之后要连数据卷一起重建：
+这两个脚本**只在数据卷为空时执行**。拉了新代码、表结构变了（加了索引、加了列）时，跑一遍迁移，不用删数据卷：
 
 ```bash
-docker compose down -v && docker compose up -d --wait
+make db-migrate      # 按顺序执行 db/migrations/ 下的全部迁移，fairdrop 和 fairdrop_bench 两个库；重复执行没有影响
 ```
+
+迁移的约定见 [database.md 的「约定」](database.md#1-约定)。想从头来过，也可以连数据卷一起重建：`docker compose down -v && docker compose up -d --wait`。
+
+整台机器只有一套 compose。跑测试、起应用、跑压测、手动重启 Redis 之前先拿 compose 锁：`make test` 这类入口自己会拿，手动操作先 `make lock-shell`，见 [testing.md 的「compose 锁」](testing.md#compose-锁)。
 
 停掉环境：`docker compose down`。数据卷保留，加 `-v` 才会删。
 
@@ -82,12 +86,16 @@ mvn test -DexcludedGroups=integration     # 只跑单元测试，不需要中间
 ## 启动应用
 
 ```bash
-docker compose up -d --wait
-mvn spring-boot:run                    # 默认带 dev profile；或者 make run
+make run                               # 起中间件，带上演示用的实名密钥，mvn spring-boot:run（默认 dev profile）
+# 或者自己设密钥
+export FAIRDROP_REAL_NAME_PEPPER=dev-only-pepper-do-not-use-outside-local-machine
+mvn spring-boot:run
 # 或者
 mvn -DskipTests package
 java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev
 ```
+
+实名 HMAC 的密钥（`fairdrop.real-name.pepper`）只从环境变量 `FAIRDROP_REAL_NAME_PEPPER` 读，dev profile 里也不写死。没设就启动失败，日志里说明怎么设。`make run`、`make full-up`、`bench/app.sh` 没设时用 `.env.example` 里的演示值 `dev-only-pepper-do-not-use-outside-local-machine`，只能在本机开发用；测试 profile 在 `application-test.yml` 里有自己的测试值。这个演示值和以前写在 `application-dev.yml` 里的值一样，已有开发库里的实名哈希照样对得上。
 
 启动日志里有这两行：
 

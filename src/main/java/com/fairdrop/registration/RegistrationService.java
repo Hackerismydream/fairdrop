@@ -1,6 +1,5 @@
 package com.fairdrop.registration;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fairdrop.common.BizException;
 import com.fairdrop.drop.Drop;
 import com.fairdrop.drop.DropQueryService;
@@ -13,6 +12,7 @@ import com.fairdrop.skin.SkinRegistry;
 import com.fairdrop.user.User;
 import com.fairdrop.user.UserService;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,7 +22,8 @@ import org.springframework.stereotype.Service;
  * 登记链路 v1。
  *
  * <pre>
- * 请求线程：发售可见？ → 款式属于这场发售？ → 外壳资格规则 → register.lua（Redis 时钟判窗口 + BitMap 去重 + 记首次受理）
+ * 请求线程：发售可见？ → 款式属于这场发售？（一次查出全部款式，409 点名款式时用） → 外壳资格规则
+ *          → register.lua（Redis 时钟判窗口 + BitMap 去重 + 记首次受理）
  *   ├─ 不在窗口内          → 409
  *   ├─ 新登记              → BROKER_CONFIRM：发消息，异步等确认；REDIS_STREAM：脚本里已经 XADD，直接成功
  *   ├─ 去重位已存在、换了款式 → 409（款式在首次受理时就定了）
@@ -108,7 +109,7 @@ public class RegistrationService {
      */
     public CompletableFuture<Outcome> register(long userId, long dropId, long skuId) {
         Drop drop = dropQueryService.requireVisible(dropId);
-        requireSkuOf(drop, skuId);
+        List<DropSku> skus = requireSkuOf(drop, skuId);
         User user = userService.require(userId);
         EligibilityResult eligibility = skins.eligibility()
                 .check(new Registrant(user.getId(), user.realNameVerified()), drop);
@@ -118,24 +119,18 @@ public class RegistrationService {
 
         RegistrationGate.Result accepted = gate.tryAccept(drop, userId, skuId, ackMode);
         if (accepted.verify()) {
-            return whileVerifying(userId, dropId, skuId, accepted);
+            return whileVerifying(userId, dropId, skuId, skus, accepted);
         }
         return switch (accepted.verdict()) {
             case NOT_OPEN -> throw BizException.conflict("REGISTRATION_NOT_OPEN", "登记还没开始");
             case CLOSED -> throw BizException.conflict("REGISTRATION_CLOSED", "登记已截止");
-            case SKU_LOCKED -> throw skuLocked(accepted.firstSkuId());
+            case SKU_LOCKED -> throw SkuLocked.of(accepted.firstSkuId(), skus);
             case NEW -> ackMode == AckMode.REDIS_STREAM
                     ? done(RegistrationStatus.REGISTERED, dropId, accepted)
                     : publishAndAwait(userId, dropId, accepted, false);
             case EXISTS -> onAlreadyMarked(userId, dropId, accepted);
             case WINDOW_MISSING -> throw new IllegalStateException("tryAccept 不会返回 WINDOW_MISSING");
         };
-    }
-
-    /** 款式在首次受理时就定了。库里有没有行都是这个规则：换款式一律 409，不说成功。 */
-    private static BizException skuLocked(long firstSkuId) {
-        return BizException.conflict("REGISTRATION_SKU_LOCKED",
-                "你在这场发售已经选了款式 " + firstSkuId + "，登记后不能更换；登记状态请查看「我的登记」");
     }
 
     /**
@@ -146,7 +141,7 @@ public class RegistrationService {
      * 第一次回答从 202 换成 409 或「已登记」，却要让核对期间每个新来的人多查一次库（演练里切主后的洪峰全是新登记）。
      * 他们再提交一次就走到下面查库的分支，拿到按库的回答。
      */
-    private CompletableFuture<Outcome> whileVerifying(long userId, long dropId, long skuId,
+    private CompletableFuture<Outcome> whileVerifying(long userId, long dropId, long skuId, List<DropSku> skus,
                                                       RegistrationGate.Result accepted) {
         if (accepted.verdict() == RegistrationGate.Verdict.NEW) {
             return publishAndAwait(userId, dropId, accepted, false);
@@ -154,15 +149,14 @@ public class RegistrationService {
         Registration existing = registrationMapper.findOne(dropId, userId);
         if (existing != null) {
             if (existing.getSkuId() != skuId) {
-                throw skuLocked(existing.getSkuId());
+                throw SkuLocked.of(existing.getSkuId(), skus);
             }
             return CompletableFuture.completedFuture(new Outcome(RegistrationStatus.ALREADY_REGISTERED, dropId,
                     existing.getSkuId(), existing.getAcceptedAt()));
         }
         return switch (accepted.verdict()) {
             // Redis 记的首次款式可能是切主之后才记的，排在队列前面的那条才是最终的，不点名
-            case SKU_LOCKED -> throw BizException.conflict("REGISTRATION_SKU_LOCKED",
-                    "你在这场发售已经提交过登记，登记后不能更换款式；最终款式以「我的登记」为准");
+            case SKU_LOCKED -> throw SkuLocked.unnamed();
             case EXISTS -> accepted.publishPermit()
                     ? publishAndAwait(userId, dropId, accepted, true)
                     : unconfirmed(dropId);
@@ -224,13 +218,16 @@ public class RegistrationService {
                 gate.toBusinessTime(accepted.firstAcceptedAtMs())));
     }
 
-    private void requireSkuOf(Drop drop, long skuId) {
-        boolean belongs = skuMapper.exists(new LambdaQueryWrapper<DropSku>()
-                .eq(DropSku::getId, skuId)
-                .eq(DropSku::getDropId, drop.getId()));
-        if (!belongs) {
+    /**
+     * 一次查出这场发售的全部款式（最多 20 个，见 DropForm），判断这次的款式在不在里面。
+     * 返回的列表留给 409 换款式时取款式名，不再单独查。
+     */
+    private List<DropSku> requireSkuOf(Drop drop, long skuId) {
+        List<DropSku> skus = skuMapper.selectByDropId(drop.getId());
+        if (skus.stream().noneMatch(s -> s.getId() == skuId)) {
             throw BizException.badRequest("SKU_NOT_IN_DROP", "款式不属于这场发售");
         }
+        return skus;
     }
 
     /**

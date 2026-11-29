@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 import com.fairdrop.common.BizException;
 import com.fairdrop.drop.Drop;
 import com.fairdrop.drop.DropQueryService;
+import com.fairdrop.drop.DropSku;
 import com.fairdrop.drop.DropSkuMapper;
 import com.fairdrop.drop.DropStatus;
 import com.fairdrop.registration.Registration;
@@ -65,7 +66,7 @@ class SyncDbRegistrationServiceTest {
         drop.setClosesAt(CLOSES);
         drop.setStatus(DropStatus.PUBLISHED);
         when(dropQueryService.requireVisible(DROP_ID)).thenReturn(drop);
-        when(skuMapper.exists(any())).thenReturn(true);
+        when(skuMapper.selectByDropId(DROP_ID)).thenReturn(List.of(sku(SKU_A, "常规款"), sku(SKU_B, "隐藏款")));
         when(userService.require(USER_ID)).thenReturn(user(true));
     }
 
@@ -147,8 +148,6 @@ class SyncDbRegistrationServiceTest {
 
     @Test
     void skuOfAnotherDrop_is400() {
-        when(skuMapper.exists(any())).thenReturn(false);
-
         assertThatThrownBy(() -> at(OPENS.plusMinutes(1)).register(USER_ID, DROP_ID, 999))
                 .isInstanceOfSatisfying(BizException.class, e -> {
                     assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
@@ -182,7 +181,21 @@ class SyncDbRegistrationServiceTest {
                 .isInstanceOfSatisfying(BizException.class, e -> {
                     assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
                     assertThat(e.code()).isEqualTo("REGISTRATION_SKU_LOCKED");
-                    assertThat(e.getMessage()).contains("款式 " + SKU_A);
+                    assertThat(e.getMessage()).contains("已经选了「常规款」");
+                    assertThat(e.properties()).containsEntry("skuId", SKU_A).containsEntry("skuName", "常规款");
+                });
+    }
+
+    @Test
+    void duplicateKey_otherSku_whoseNameIsUnknown_fallsBackToTheId() {
+        when(registrationMapper.insert(any(Registration.class))).thenThrow(new DuplicateKeyException("uk"));
+        // 库里那一行的款式不在这场发售现在的款式里（只有手工改库才会这样）：提示退回写 id，不带 skuName
+        when(registrationMapper.findOne(DROP_ID, USER_ID)).thenReturn(row(69, OPENS.plusMinutes(5)));
+
+        assertThatThrownBy(() -> at(OPENS.plusMinutes(30)).register(USER_ID, DROP_ID, SKU_B))
+                .isInstanceOfSatisfying(BizException.class, e -> {
+                    assertThat(e.getMessage()).contains("已经选了款式 69");
+                    assertThat(e.properties()).containsEntry("skuId", 69L).doesNotContainKey("skuName");
                 });
     }
 
@@ -206,6 +219,12 @@ class SyncDbRegistrationServiceTest {
     }
 
     // ---------- 工具 ----------
+
+    private static DropSku sku(long id, String name) {
+        DropSku sku = DropSku.of(DROP_ID, name, 100);
+        sku.setId(id);
+        return sku;
+    }
 
     /** 时钟停在 now 的服务。 */
     private SyncDbRegistrationService at(LocalDateTime now) {

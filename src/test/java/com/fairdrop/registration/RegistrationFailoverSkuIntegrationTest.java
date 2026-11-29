@@ -14,7 +14,8 @@ import org.junit.jupiter.api.Test;
  *
  * <p>测试里不真的切主：直接把新主上会少掉的东西删掉（去重位、首次受理记录、重发冷却），再把登记窗口里记的
  * Redis 进程身份改成另一个（见 {@link RegistrationTestBase#loseOnFailover}）。真实切主时，窗口早在开放前就
- * 复制到了从节点，记的是旧主的 run_id，而执行脚本的是新主。
+ * 复制到了从节点，记的是旧主的 run_id，而执行脚本的是新主。发售的开放时间早于测试连着的 Redis 进程启动
+ * （{@link RegistrationTestBase#openedBeforeRedisStart}）：不管重启豁免开没开，换了进程都进核对模式。
  *
  * <p>这个类只用修复前就有的接口和 Redis key，换回修复前的 src/main 也能编译、能跑（3 个都失败）。
  * 核对模式的退出、预热等见 {@link RegistrationVerifyModeIntegrationTest}。
@@ -23,7 +24,7 @@ class RegistrationFailoverSkuIntegrationTest extends RegistrationTestBase {
 
     @Test
     void lostOnFailover_switchingSkuWhileTheFirstIsStillQueued_neverTells200WithTheOtherSku() {
-        TestDrop drop = openDrop();
+        TestDrop drop = openedBeforeRedisStart();
         long otherSku = addSku(drop);
         TestUser user = verifiedUser();
         List<Response> told = new ArrayList<>();
@@ -57,9 +58,7 @@ class RegistrationFailoverSkuIntegrationTest extends RegistrationTestBase {
         assertThat(mine.text("status")).isEqualTo("REGISTERED");
         assertThat(mine.body().get("skuId").asLong()).isEqualTo(drop.skuId());
         Response switchedAgain = register(user, drop, otherSku);
-        assertThat(switchedAgain.status()).as("%s", switchedAgain).isEqualTo(409);
-        assertThat(switchedAgain.text("code")).isEqualTo("REGISTRATION_SKU_LOCKED");
-        assertThat(switchedAgain.text("detail")).contains("款式 " + drop.skuId());
+        assertLockedTo(switchedAgain, drop.skuId(), "测试款");
         Response sameAsDb = register(user, drop);
         assertThat(sameAsDb.status()).as("%s", sameAsDb).isEqualTo(200);
         assertThat(sameAsDb.text("status")).isEqualTo("ALREADY_REGISTERED");
@@ -68,7 +67,7 @@ class RegistrationFailoverSkuIntegrationTest extends RegistrationTestBase {
 
     @Test
     void lostOnFailover_switchingSkuAfterTheFirstLanded_isNotSuccess_andTheResubmitIs409WithTheLandedSku() {
-        TestDrop drop = openDrop();
+        TestDrop drop = openedBeforeRedisStart();
         long otherSku = addSku(drop);
         TestUser user = verifiedUser();
 
@@ -85,9 +84,7 @@ class RegistrationFailoverSkuIntegrationTest extends RegistrationTestBase {
         assertNoSuccessWithAnotherSku(List.of(first, switched, again), drop, user);
         assertThat(switched.status()).as("%s", switched).isEqualTo(202);
         assertThat(switched.body().has("skuId")).isFalse();
-        assertThat(again.status()).as("%s", again).isEqualTo(409);
-        assertThat(again.text("code")).isEqualTo("REGISTRATION_SKU_LOCKED");
-        assertThat(again.text("detail")).contains("款式 " + drop.skuId());
+        assertLockedTo(again, drop.skuId(), "测试款");
         Response mine = myRegistration(user, drop);
         assertThat(mine.text("status")).isEqualTo("REGISTERED");
         assertThat(mine.body().get("skuId").asLong()).isEqualTo(drop.skuId());
@@ -95,7 +92,7 @@ class RegistrationFailoverSkuIntegrationTest extends RegistrationTestBase {
 
     @Test
     void verifyMode_aNewUserIsToldProcessing_notSuccess_andTheRowDecides() {
-        TestDrop drop = openDrop();
+        TestDrop drop = openedBeforeRedisStart();
         assertThat(register(verifiedUser(), drop).status()).isEqualTo(200);
         markWindowFromAnotherRedis(drop);
         TestUser user = verifiedUser();

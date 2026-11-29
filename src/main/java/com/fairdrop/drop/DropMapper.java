@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 /**
@@ -34,6 +35,17 @@ public interface DropMapper extends BaseMapper<Drop> {
     /** 草稿或已发布 → 已取消。已抽签、已取消的不能再取消。 */
     @Update("UPDATE fd_drop SET status = 'CANCELLED' WHERE id = #{id} AND status IN ('DRAFT', 'PUBLISHED')")
     int cancel(@Param("id") long id);
+
+    /**
+     * 「我的登记」列表要用的发售：这个外壳下、已发布、已抽签和已取消的（草稿用户看不到，不会有登记）。
+     * 只取列表要显示的几列。一个外壳的发售是几十场的量级，不分页。
+     */
+    @Select("""
+            SELECT id, title, status, opens_at, closes_at, draw_at
+            FROM fd_drop
+            WHERE skin = #{skin} AND status IN ('PUBLISHED', 'DRAWN', 'CANCELLED')
+            """)
+    List<Drop> selectListedForUser(@Param("skin") String skin);
 
     /** 管理端的一页发售，status 为 null 时不按状态过滤。新建的在前。 */
     default List<Drop> selectPage(DropStatus status, long offset, int limit) {

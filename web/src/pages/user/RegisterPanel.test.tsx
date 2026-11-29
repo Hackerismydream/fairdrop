@@ -74,15 +74,17 @@ describe('登记面板', () => {
     expect(screen.getByRole('button', { name: /提交登记$/ })).toBeEnabled();
   });
 
-  it('409 REGISTRATION_SKU_LOCKED：以第一次的款式为准，款式名取自「我的登记」', async () => {
+  it('409 REGISTRATION_SKU_LOCKED：以第一次的款式为准，款式名用响应里的 skuName', async () => {
     mockFetch({
       ...base,
       'POST /api/drops/1/registrations': problem(
         409,
         'REGISTRATION_SKU_LOCKED',
-        '你在这场发售已经选了款式 1，登记后不能更换；登记状态请查看「我的登记」',
+        '你在这场发售已经选了「晴空·常规款」，登记后不能更换；登记状态请查看「我的登记」',
+        { skuId: 1, skuName: '晴空·常规款' },
       ),
-      'GET /api/drops/1/registrations/me': mine('REGISTERED', { skuId: 1, acceptedAt: '2026-11-29T09:00:00.123' }),
+      // 「我的登记」故意不给款式：显示的款式名只能来自 409
+      'GET /api/drops/1/registrations/me': mine('NOT_REGISTERED'),
     });
     const user = userEvent.setup();
     renderPanel();
@@ -91,8 +93,29 @@ describe('登记面板', () => {
 
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText('登记后不能更换款式')).toBeInTheDocument();
-    await waitFor(() => expect(within(alert).getByText('晴空·常规款')).toBeInTheDocument());
+    expect(within(alert).getByText('晴空·常规款', { selector: 'strong' })).toBeInTheDocument();
     expect(within(alert).getByText(/REGISTRATION_SKU_LOCKED/)).toBeInTheDocument();
+  });
+
+  it('核对模式下不点名款式的 409：款式看「我的登记」，名单里还没有就说以名单为准', async () => {
+    mockFetch({
+      ...base,
+      'POST /api/drops/1/registrations': problem(
+        409,
+        'REGISTRATION_SKU_LOCKED',
+        '你在这场发售已经提交过登记，登记后不能更换款式；最终款式以「我的登记」为准',
+      ),
+      'GET /api/drops/1/registrations/me': {
+        body: { dropId: 1, status: 'PROCESSING', message: '已受理，正在核对', verifying: true },
+      },
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(await screen.findByRole('radio', { name: /限定金色款/ }));
+    await user.click(screen.getByRole('button', { name: '提交登记' }));
+
+    const alert = await screen.findByRole('alert');
+    await waitFor(() => expect(within(alert).getByText(/最终款式以「我的登记」为准。/)).toBeInTheDocument());
   });
 
   it('403 REAL_NAME_REQUIRED：引导去实名', async () => {

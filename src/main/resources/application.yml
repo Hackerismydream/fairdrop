@@ -45,6 +45,9 @@ spring:
       add-mappings: false
   jackson:
     default-property-inclusion: non_null
+    deserialization:
+      # 整数字段传小数（"skuId":1.5）时报错回 400 INVALID_REQUEST_BODY，不悄悄截成 1
+      accept-float-as-int: false
 
 server:
   port: 8080
@@ -74,7 +77,7 @@ fairdrop:
   real-name:
     # HMAC 密钥，至少 32 个字符；为空时应用启动失败
     pepper: ${FAIRDROP_REAL_NAME_PEPPER:}
-  # 登记链路（第 3 章：登记洪峰与截止对账）。各项含义见 RegistrationProperties
+  # 登记链路：Redis 判窗口和去重、确认模式、批量落库、开抽前检查、核对模式。各项含义见 RegistrationProperties
   registration:
     # 确认模式三选一。SYNC_DB：同步写库，请求线程里 INSERT 提交了才算成功，不用 Redis 去重、不走 MQ、不回 202，截止按应用的 Clock 判
     # BROKER_CONFIRM（默认，broker 确认落盘才算成功）/ REDIS_STREAM（对照组，Redis 受理即成功）
@@ -114,6 +117,11 @@ fairdrop:
     #（进入超过 settle-after-close、主队列和死信队列都排空 → 按库重建去重位和首次受理记录 → 退出）
     verify:
       recovery-interval: 5s
+      # 重启豁免：Redis 换了进程，但能确定当前进程是重启出来的（正常关机、崩溃都算）、没当过从节点，
+      # 而且这场发售在它启动之后才开放，就不进核对模式。依据是 bench/redis-identity.sh 的实测（docs/design.md
+      # 「切主之后：核对模式」）：重启出来的主节点 master_replid2 全 0、second_repl_offset -1、
+      # total_net_repl_input_bytes 0，REPLICAOF NO ONE 提升的从节点这三项都不是。重启前窗口已经开着的照旧进核对模式
+      restart-exemption: true
     management:
       url: ${FAIRDROP_RABBITMQ_MANAGEMENT_URL}
       vhost: ${spring.rabbitmq.virtual-host:/}

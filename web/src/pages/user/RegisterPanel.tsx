@@ -88,6 +88,7 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
     setSlow(false);
     setPollingSince(next.poll ? Date.now() : null);
     void queryClient.invalidateQueries({ queryKey: queryKeys.myRegistration(drop.id) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.myRegistrationList });
     if (next.kind === 'REAL_NAME_REQUIRED') {
       void queryClient.invalidateQueries({ queryKey: queryKeys.eligibility(drop.id) });
     }
@@ -243,7 +244,7 @@ function OutcomeCard({
 
   const facts =
     outcome.kind === 'SKU_LOCKED' ? (
-      <LockedSku mine={mine} skuName={skuName} />
+      <LockedSku outcome={outcome} mine={mine} skuName={skuName} />
     ) : outcome.skuId !== undefined ? (
       <Facts sku={skuName(outcome.skuId)} acceptedAt={outcome.acceptedAt} />
     ) : null;
@@ -285,7 +286,26 @@ function OutcomeCard({
   );
 }
 
-function LockedSku({ mine, skuName }: { mine: MyRegistration | undefined; skuName: (id: number | undefined) => string | undefined }) {
+/**
+ * 换款式被拒时显示他登记的款式。409 里带着款式（skuName，没有名字时只有 skuId）就直接用；
+ * 核对模式下库里还没有行时 409 不点名，才去看「我的登记」。
+ */
+function LockedSku({
+  outcome,
+  mine,
+  skuName,
+}: {
+  outcome: RegisterOutcome;
+  mine: MyRegistration | undefined;
+  skuName: (id: number | undefined) => string | undefined;
+}) {
+  if (outcome.skuId !== undefined) {
+    return (
+      <p>
+        你登记的款式：<strong>{outcome.skuName ?? skuName(outcome.skuId) ?? `#${outcome.skuId}`}</strong>
+      </p>
+    );
+  }
   if (!mine) {
     return (
       <div className="fd-polling">

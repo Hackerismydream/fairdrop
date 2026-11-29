@@ -19,7 +19,7 @@ class RegistrationVerifyModeIntegrationTest extends RegistrationTestBase {
 
     @Test
     void verifyMode_leavesOnlyAfterSettleAndDrain_thenAnswersFromTheRebuiltRecords() {
-        TestDrop drop = openDrop();
+        TestDrop drop = openedBeforeRedisStart();
         long otherSku = addSku(drop);
         TestUser user = verifiedUser();
 
@@ -58,12 +58,37 @@ class RegistrationVerifyModeIntegrationTest extends RegistrationTestBase {
                 .isEqualTo(gate.currentRunId());
         // 退出之后又按 Redis 回答：换款式是 409、点名 A；新来的人确认后就是 200 和他的款式
         Response switched = register(user, drop, otherSku);
-        assertThat(switched.status()).as("%s", switched).isEqualTo(409);
-        assertThat(switched.text("detail")).contains("款式 " + drop.skuId());
+        assertLockedTo(switched, drop.skuId(), "测试款");
         Response newcomer = register(verifiedUser(), drop);
         assertThat(newcomer.status()).as("%s", newcomer).isEqualTo(200);
         assertThat(newcomer.text("status")).isEqualTo("REGISTERED");
         assertThat(newcomer.body().get("skuId").asLong()).isEqualTo(drop.skuId());
+    }
+
+    @Test
+    void verifyMode_switchingSkuBeforeTheRowLands_is409WithoutNamingASku() {
+        TestDrop drop = openedBeforeRedisStart();
+        long otherSku = addSku(drop);
+        TestUser user = verifiedUser();
+        markWindowFromAnotherRedis(drop);
+
+        stopConsumer();
+        try {
+            assertThat(register(user, drop).status()).isEqualTo(202);
+            assertThat(gate.isVerifying(drop.id())).isTrue();
+            // 库里还没有行：Redis 记的首次款式可能不是最终落库的那个，409 不点名款式
+            Response switched = register(user, drop, otherSku);
+            assertThat(switched.status()).as("%s", switched).isEqualTo(409);
+            assertThat(switched.text("code")).isEqualTo("REGISTRATION_SKU_LOCKED");
+            assertThat(switched.text("detail")).contains("最终款式以「我的登记」为准").doesNotContain("测试款");
+            assertThat(switched.body().has("skuId")).as("%s", switched).isFalse();
+            assertThat(switched.body().has("skuName")).isFalse();
+        } finally {
+            startConsumer();
+        }
+        // 落库以后：按库里的行点名
+        awaitRow(drop, user);
+        assertLockedTo(register(user, drop, otherSku), drop.skuId(), "测试款");
     }
 
     @Test
@@ -86,7 +111,7 @@ class RegistrationVerifyModeIntegrationTest extends RegistrationTestBase {
 
     @Test
     void leave_refusedUnlessTheCurrentProcessStampedTheSameVerifySince() {
-        TestDrop drop = openDrop();
+        TestDrop drop = openedBeforeRedisStart();
         markWindowFromAnotherRedis(drop);
         assertThat(register(verifiedUser(), drop).status()).isEqualTo(202);
         String me = gate.currentRunId();

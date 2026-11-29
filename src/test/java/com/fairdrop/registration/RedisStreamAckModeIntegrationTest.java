@@ -66,8 +66,7 @@ class RedisStreamAckModeIntegrationTest extends RegistrationTestBase {
         assertThat(again.text("acceptedAt")).isEqualTo(first.text("acceptedAt"));
 
         Response changed = register(user, drop, otherSku);
-        assertThat(changed.status()).as("%s", changed).isEqualTo(409);
-        assertThat(changed.text("code")).isEqualTo("REGISTRATION_SKU_LOCKED");
+        assertLockedTo(changed, drop.skuId(), "测试款");
 
         awaitDbCount(drop, 1);
         assertThat(registrationMapper.findOne(drop.id(), user.id()).getSkuId()).isEqualTo(drop.skuId());

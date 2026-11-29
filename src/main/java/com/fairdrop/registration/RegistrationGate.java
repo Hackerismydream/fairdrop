@@ -145,7 +145,8 @@ public class RegistrationGate {
         // 重发冷却和确认超时一样长：上一条发出去的消息到这时一定已经有结果（确认了，或者已经回了 202）
         List<Object> reply = redis.execute(REGISTER_SCRIPT, keys,
                 Long.toString(userId), stream ? "stream" : "broker",
-                Long.toString(dropId), Long.toString(skuId), Long.toString(config.confirmTimeout().toMillis()));
+                Long.toString(dropId), Long.toString(skuId), Long.toString(config.confirmTimeout().toMillis()),
+                config.verify().restartExemption() ? "1" : "0");
         long answeredAt = System.nanoTime();
         if (reply == null || reply.size() < 2) {
             throw new IllegalStateException("register.lua 返回值不对: " + reply);

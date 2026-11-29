@@ -4,12 +4,15 @@ import { clearToken, getToken } from './session';
 /**
  * 接口错误。后端的错误响应是 Problem Details，业务错误带 code（比如 REGISTRATION_SKU_LOCKED），
  * 参数校验失败带 errors。Spring 自己处理的错误（404 路径不存在、405 等）没有 code，只能看 status。
+ * 409 换款式另带扩展字段 skuId、skuName（他登记的款式），原样放在这里；核对模式下库里还没有行时不带。
  */
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
   readonly fieldErrors: FieldError[];
   readonly retryAfterSeconds: number | undefined;
+  readonly skuId: number | undefined;
+  readonly skuName: string | undefined;
 
   constructor(init: {
     status: number;
@@ -17,6 +20,8 @@ export class ApiError extends Error {
     message: string;
     fieldErrors?: FieldError[];
     retryAfterSeconds?: number;
+    skuId?: number;
+    skuName?: string;
   }) {
     super(init.message);
     this.name = 'ApiError';
@@ -24,6 +29,8 @@ export class ApiError extends Error {
     this.code = init.code;
     this.fieldErrors = init.fieldErrors ?? [];
     this.retryAfterSeconds = init.retryAfterSeconds;
+    this.skuId = init.skuId;
+    this.skuName = init.skuName;
   }
 }
 
@@ -87,6 +94,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     message: problem?.detail ?? defaultMessage(response.status),
     fieldErrors: problem?.errors,
     retryAfterSeconds: parseRetryAfter(response.headers.get('Retry-After')),
+    skuId: problem?.skuId,
+    skuName: problem?.skuName,
   });
   if (response.status === 401) {
     clearToken();
@@ -123,6 +132,8 @@ interface Problem {
   code?: string;
   detail?: string;
   errors?: FieldError[];
+  skuId?: number;
+  skuName?: string;
 }
 
 function asProblem(body: unknown): Problem | undefined {
@@ -134,6 +145,8 @@ function asProblem(body: unknown): Problem | undefined {
     code: typeof b.code === 'string' ? b.code : undefined,
     detail: typeof b.detail === 'string' ? b.detail : undefined,
     errors: Array.isArray(b.errors) ? (b.errors as FieldError[]) : undefined,
+    skuId: typeof b.skuId === 'number' ? b.skuId : undefined,
+    skuName: typeof b.skuName === 'string' ? b.skuName : undefined,
   };
 }
 

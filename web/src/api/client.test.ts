@@ -37,6 +37,19 @@ describe('接口客户端', () => {
     expect((e2 as ApiError).fieldErrors).toEqual([{ field: 'name', message: '门店名称不能为空' }]);
   });
 
+  it('409 换款式的扩展字段 skuId、skuName 放进 ApiError；没有就是 undefined', async () => {
+    mockFetch({
+      'POST /api/drops/1/registrations': [
+        problem(409, 'REGISTRATION_SKU_LOCKED', '你在这场发售已经选了「晴空·常规款」', { skuId: 1, skuName: '晴空·常规款' }),
+        problem(409, 'REGISTRATION_SKU_LOCKED', '你在这场发售已经提交过登记'),
+      ],
+    });
+    const named = await apiRequest('/api/drops/1/registrations', { method: 'POST', body: { skuId: 2 } }).catch((e: unknown) => e);
+    expect(named).toMatchObject({ status: 409, skuId: 1, skuName: '晴空·常规款' });
+    const unnamed = await apiRequest('/api/drops/1/registrations', { method: 'POST', body: { skuId: 2 } }).catch((e: unknown) => e);
+    expect(unnamed).toMatchObject({ status: 409, skuId: undefined, skuName: undefined });
+  });
+
   it('401：清掉 token，通知路由层跳登录页', async () => {
     setToken('expired');
     const handler = vi.fn();

@@ -1,6 +1,5 @@
 package com.fairdrop.registration.syncdb;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fairdrop.common.BizException;
 import com.fairdrop.drop.Drop;
 import com.fairdrop.drop.DropPhase;
@@ -10,6 +9,7 @@ import com.fairdrop.drop.DropSkuMapper;
 import com.fairdrop.registration.Registration;
 import com.fairdrop.registration.RegistrationMapper;
 import com.fairdrop.registration.RegistrationStatus;
+import com.fairdrop.registration.SkuLocked;
 import com.fairdrop.skin.EligibilityResult;
 import com.fairdrop.skin.Registrant;
 import com.fairdrop.skin.SkinRegistry;
@@ -18,6 +18,7 @@ import com.fairdrop.user.UserService;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -26,14 +27,14 @@ import org.springframework.stereotype.Service;
  *
  * <pre>
  * 1. 发售对当前外壳可见？                     否 → 404 DROP_NOT_FOUND
- * 2. 款式属于这场发售？                       否 → 400 SKU_NOT_IN_DROP
+ * 2. 款式属于这场发售？（一次查出全部款式）   否 → 400 SKU_NOT_IN_DROP
  * 3. 用户存在？                               否 → 401
  * 4. 外壳的资格规则（潮玩：完成实名）         否 → 403 REAL_NAME_REQUIRED
  * 5. 按应用的 Clock 取「现在」，判登记阶段    还没开始 → 409 REGISTRATION_NOT_OPEN，已截止 → 409 REGISTRATION_CLOSED
  * 6. INSERT 一行，受理时间就是第 5 步的「现在」 → 200 REGISTERED
  *    撞上 (drop_id, user_id) 唯一索引：这个人已经登记过，查出库里那一行
  *      款式一样   → 200 ALREADY_REGISTERED，款式和受理时间都是库里的
- *      款式不一样 → 409 REGISTRATION_SKU_LOCKED，第一次选的款式不能换
+ *      款式不一样 → 409 REGISTRATION_SKU_LOCKED，第一次选的款式不能换（提示里是库里那一行的款式名）
  * </pre>
  *
  * 一人一签只靠唯一索引：不先查「登记过没有」再插。先查再插的话，同一个人同时提交两次，两边都查到「没有」，
@@ -81,7 +82,7 @@ public class SyncDbRegistrationService {
     /** 登记一场发售。不满足条件时抛 {@link BizException}，由全局异常处理转成 4xx。 */
     public Result register(long userId, long dropId, long skuId) {
         Drop drop = dropQueryService.requireVisible(dropId);
-        requireSkuOf(drop, skuId);
+        List<DropSku> skus = requireSkuOf(drop, skuId);
         User user = userService.require(userId);
         EligibilityResult eligibility = skins.eligibility()
                 .check(new Registrant(user.getId(), user.realNameVerified()), drop);
@@ -109,31 +110,30 @@ public class SyncDbRegistrationService {
             registrationMapper.insert(row);
             return new Result(RegistrationStatus.REGISTERED, row);
         } catch (DuplicateKeyException e) {
-            return alreadyRegistered(dropId, userId, skuId);
+            return alreadyRegistered(dropId, userId, skuId, skus);
         }
     }
 
     /** INSERT 撞上了 (drop_id, user_id) 唯一索引：按库里那一行回答。 */
-    private Result alreadyRegistered(long dropId, long userId, long skuId) {
+    private Result alreadyRegistered(long dropId, long userId, long skuId, List<DropSku> skus) {
         Registration existing = registrationMapper.findOne(dropId, userId);
         if (existing == null) {
             // 撞唯一索引说明库里有这一行，登记又不会被删，查不到只能是哪里出了错
             throw new IllegalStateException("登记撞了唯一索引，却查不到已有的一行：dropId=" + dropId + " userId=" + userId);
         }
         if (existing.getSkuId() != skuId) {
-            throw BizException.conflict("REGISTRATION_SKU_LOCKED", "你在这场发售已经选了款式 " + existing.getSkuId()
-                    + "，登记后不能更换；登记状态请查看「我的登记」");
+            throw SkuLocked.of(existing.getSkuId(), skus);
         }
         return new Result(RegistrationStatus.ALREADY_REGISTERED, existing);
     }
 
-    private void requireSkuOf(Drop drop, long skuId) {
-        boolean belongs = skuMapper.exists(new LambdaQueryWrapper<DropSku>()
-                .eq(DropSku::getId, skuId)
-                .eq(DropSku::getDropId, drop.getId()));
-        if (!belongs) {
+    /** 一次查出这场发售的全部款式（最多 20 个），判断这次的款式在不在里面；列表留给 409 取款式名。 */
+    private List<DropSku> requireSkuOf(Drop drop, long skuId) {
+        List<DropSku> skus = skuMapper.selectByDropId(drop.getId());
+        if (skus.stream().noneMatch(s -> s.getId() == skuId)) {
             throw BizException.badRequest("SKU_NOT_IN_DROP", "款式不属于这场发售");
         }
+        return skus;
     }
 
     /** 我在这场发售里的登记，只看库里有没有这一行。 */

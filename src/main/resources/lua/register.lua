@@ -7,7 +7,8 @@
 -- KEYS[4] 这个用户的重发冷却（String，带过期时间；只有 BROKER_CONFIRM 读写）
 -- KEYS[5] 对照组的 Stream（只有 ARGV[2] == 'stream' 时才传、才写）
 -- 前四个 key 都用 {dropId} 作 hash tag，在 Redis Cluster 下落在同一个 slot。
--- ARGV[1] 用户 id，ARGV[2] 模式 'broker' | 'stream'，ARGV[3] 发售 id，ARGV[4] 款式 id，ARGV[5] 重发冷却毫秒
+-- ARGV[1] 用户 id，ARGV[2] 模式 'broker' | 'stream'，ARGV[3] 发售 id，ARGV[4] 款式 id，ARGV[5] 重发冷却毫秒，
+-- ARGV[6] '1' 表示打开「重启后才开放的发售不进核对模式」（fairdrop.registration.verify.restart-exemption）
 --
 -- 返回 {结果码, Redis 当前时间毫秒, 首次受理的款式 id, 首次受理时间毫秒, 这次能不能发消息 1/0, 核对模式 0/1/2}：
 --    1 新登记（去重位刚从 0 变成 1）
@@ -24,6 +25,16 @@
 -- verifySince 记成现在，这场发售进入核对模式：去重位和首次受理记录照常读写（挡重复、限流），但应用不再拿它们
 -- 回答「成功」，只认库里的行。核对模式里又切了一次主，也一样重记：退出前的静置期从最近一次换进程算起。
 -- verifySince 只有退出流程按库重建完之后才删（见 verify_leave.lua），预热不碰它，也不碰 runId（见 warm_window.lua）。
+--
+-- 重启豁免（ARGV[6] == '1'）：进程换了，但能确定当前进程是重启出来的、没当过从节点，而且这场发售在当前进程启动之后
+-- 才开放，就只把 runId 改成当前进程，不进核对模式。旧进程活着的时候这场发售还没开放，脚本对它只会返回 -1，
+-- 没有受理过任何登记，也就没有东西可丢。判断依据见 docs/design.md「切主之后：核对模式」里的实测：
+--   重启（正常关机、崩溃都一样）出来的主节点：role:master，master_replid2 全是 0，second_repl_offset:-1，
+--   total_net_repl_input_bytes:0；从节点 REPLICAOF NO ONE 之后 master_replid2 是旧主的复制 ID，
+--   second_repl_offset 不是 -1，total_net_repl_input_bytes 大于 0。四项都对得上才豁免。
+-- 当前进程的启动时刻取上界：INFO 的 uptime_in_seconds 是两个整秒相减，真正的启动时刻在
+-- [TIME 的秒 - uptime, TIME 的秒 - uptime + 1) 里，取 + 1 那一头，开放时间只会被判得更「早」，不会误豁免。
+-- 重启前窗口已经开着的发售照旧进核对模式：AOF 是 everysec，崩溃可能丢最后一秒的写入，脚本分不清正常关机和崩溃。
 
 -- 所有实例都以 Redis 的时钟为准，不用应用本机时钟。Redis 7 按效果复制脚本，先调 TIME 再写是允许的。
 local t = redis.call('TIME')
@@ -44,16 +55,39 @@ end
 
 local broker = ARGV[2] == 'broker'
 
+-- 当前进程是重启出来的、没当过从节点，并且在 opensAtMs 之前（含）就已经启动了。只在 runId 对不上时调，
+-- 平时的路径不多调 INFO
+local function restartedBeforeOpening(serverInfo, opensAtMs)
+    local uptime = tonumber(string.match(serverInfo, 'uptime_in_seconds:(%d+)'))
+    if not uptime then
+        return false
+    end
+    local startedAtMs = (tonumber(t[1]) - uptime + 1) * 1000
+    if tonumber(opensAtMs) < startedAtMs then
+        return false
+    end
+    local info = redis.call('INFO', 'replication', 'stats')
+    return string.match(info, 'role:(%a+)') == 'master'
+        and string.match(info, 'master_replid2:(%x+)') == string.rep('0', 40)
+        and string.match(info, 'second_repl_offset:(%-?%d+)') == '-1'
+        and string.match(info, 'total_net_repl_input_bytes:(%d+)') == '0'
+end
+
 -- 对照组保持原版做法，不判核对模式，也不多调一次 INFO
 local verify = 0
 if broker then
-    local me = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
+    local server = redis.call('INFO', 'server')
+    local me = string.match(server, 'run_id:(%x+)')
     if not window[3] then
         -- 窗口里没有 runId（加进程身份之前预热的窗口）：认下当前这个
         redis.call('HSET', KEYS[1], 'runId', me)
     elseif window[3] ~= me then
-        redis.call('HSET', KEYS[1], 'runId', me, 'verifySince', nowText)
-        verify = 2
+        if ARGV[6] == '1' and restartedBeforeOpening(server, window[1]) then
+            redis.call('HSET', KEYS[1], 'runId', me)
+        else
+            redis.call('HSET', KEYS[1], 'runId', me, 'verifySince', nowText)
+            verify = 2
+        end
     end
     if verify == 0 and window[4] then
         verify = 1

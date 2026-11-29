@@ -22,7 +22,15 @@
 | 枚举 | `VARCHAR` + `CHECK` | 加取值只改 CHECK，不用改列类型；不合法的值写不进去 |
 | 兜底约束 | 能用 `CHECK` 表达的不变式都写 `CHECK` | 应用有 bug 时，库会拒绝写入，脏数据进不了库 |
 | 字符集 | `utf8mb4`，排序规则 `utf8mb4_0900_ai_ci` | 见 `docker-compose.yml` |
-| 表结构怎么生效 | 开发库：MySQL 容器只在空数据卷上执行一次；测试库：每个测试上下文启动时先删表再按 `schema.sql` 重建；压测库：`bench` profile 每次启动执行一遍（全是 `CREATE TABLE IF NOT EXISTS`） | 测的就是仓库里这一份表结构 |
+| 表结构怎么生效 | 开发库：MySQL 容器只在空数据卷上执行一次；测试库：每个测试上下文启动时先删表再按 `schema.sql` 重建；压测库：`bench` profile 每次启动执行一遍（全是 `CREATE TABLE IF NOT EXISTS`）。已有的开发库、压测库靠迁移跟上，见下文 | 测的就是仓库里这一份表结构 |
+
+**迁移**（已实现）。`schema.sql` 始终是最终形态，但它只在空库上起作用：开发库的数据卷不是空的，MySQL 容器不会再执行它；压测库每次启动执行，可是 `CREATE TABLE IF NOT EXISTS` 不会给已有的表加列、加索引。所以对已有表的改动另写成迁移：
+
+- 文件是 `db/migrations/NNNN-<模块 id>.sql`，四位编号，`make db-migrate`（`db/migrate.sh`）对 `fairdrop`、`fairdrop_bench` 两个库按文件名顺序全部执行一遍，库不存在就跳过。测试库 `fairdrop_test` 每次按 `schema.sql` 重建，不用迁移。`bench/prepare.sh` 开头先跑 `make db-migrate`。
+- 每个文件都要能重复执行。MySQL 8.4 没有 `ADD COLUMN IF NOT EXISTS`、`ADD INDEX IF NOT EXISTS`，所以 `0000-helpers.sql` 建了几个存储过程，先查 `information_schema` 再改：`fd_mig_add_column`、`fd_mig_add_index`（普通索引或唯一索引）、`fd_mig_drop_index`、`fd_mig_add_check`、`fd_mig_drop_check`，表不存在时什么都不做。建表照旧用 `CREATE TABLE IF NOT EXISTS`。
+- 同一个改动在 `schema.sql` 里也要写：新卷上容器初始化已经建好最终形态，迁移全部是空操作。用 `ALTER TABLE` 加的索引、列排在表的最后，`schema.sql` 里也写在最后，`SHOW CREATE TABLE` 才对得上。
+- `bench/check-migrations.sh` 检查这一点：在同一个 MySQL 里建三个临时库（`fd_migcheck_` 开头），一个按当前 `schema.sql` 新建，一个按当前 `schema.sql` 新建再跑两遍迁移（模拟新卷），每个旧版本一个：按 git 里加迁移文件之前那一版的 `schema.sql` 建表，跑两遍迁移（模拟旧卷）。逐表比 `SHOW CREATE TABLE`（去掉 `AUTO_INCREMENT=` 计数），全部一致才退出 0，最后删掉临时库。也可以把要比的旧版本当参数传进去。
+- 现有的迁移：`0001-walkfix.sql`，给 `fd_registration` 加 `idx_registration_user (user_id, created_at)`。
 
 计划中的表沿用同样的约定，另外两条：
 
@@ -138,7 +146,7 @@
 | `accepted_at` | `DATETIME(3)` | NOT NULL | 受理时间：`register.lua` 里 Redis `TIME` 的结果，随消息带过来 |
 | `created_at` | `DATETIME(3)` | NOT NULL，默认当前时间 | 落库时间 |
 
-索引：`uk_registration_drop_user (drop_id, user_id)`、`idx_registration_drop_sku (drop_id, sku_id)`。
+索引：`uk_registration_drop_user (drop_id, user_id)`、`idx_registration_drop_sku (drop_id, sku_id)`、`idx_registration_user (user_id, created_at)`（迁移 `0001-walkfix.sql` 加的）。
 
 为什么这样设计：
 
@@ -157,6 +165,40 @@
 - **为什么不用 MyBatis-Plus 的 `saveBatch`**：它是逐条 INSERT，一条重复整批失败。
 - **唯一索引的最左前缀 `drop_id`** 同时服务三个按发售的查询：`existsByDrop`（预热时判断库里有没有这场的登记）、`countByDrop`（开抽前检查的库里行数）、`findAllByDrop`（退出核对模式时按库重建，不分页，10 万行没有问题，更大的规模没测）。
 - **`(drop_id, sku_id)`**：给按款式统计和以后的按桶抽签用。
+- **`(user_id, created_at)`**：给「我的登记」列表 `GET /api/users/me/registrations` 用。这个接口固定三条 SQL：先查当前外壳下 `PUBLISHED`、`DRAWN`、`CANCELLED` 的发售（几十行），再查这一页的登记，最后按这一页的 `drop_id` 查款式。第二条是
+
+  ```sql
+  SELECT drop_id, sku_id, accepted_at, created_at FROM fd_registration
+  WHERE user_id = ? AND drop_id IN (...当前外壳的发售...)
+  ORDER BY created_at DESC, id DESC LIMIT <每页条数 + 1> OFFSET ?
+  ```
+
+  多取一条判断还有没有下一页，不发 `COUNT`（MyBatis-Plus 的分页插件会先发一条 `COUNT`，这里没用它）。`drop_id` 不在索引里，按索引倒着扫这个人的行、边扫边过滤，数够就停，不用排序；`id` 排在 `created_at` 后面是为了同一毫秒落库的几行顺序固定，二级索引的叶子里本来就带着主键，排序照样走索引。
+
+  实测（2026-11-29，MySQL 8.4.13）：临时库按 `schema.sql` 建表，插 8 万行（40 场发售 × 2000 个用户，每个用户每场一行），`ANALYZE TABLE` 以后对用户 77、IN 列表 30 个 id、每页 20 条执行：
+
+  ```
+  EXPLAIN
+             id: 1
+    select_type: SIMPLE
+          table: fd_registration
+     partitions: NULL
+           type: ref
+  possible_keys: uk_registration_drop_user,idx_registration_drop_sku,idx_registration_user
+            key: idx_registration_user
+        key_len: 8
+            ref: const
+           rows: 40
+       filtered: 75.09
+          Extra: Using where; Backward index scan
+
+  EXPLAIN ANALYZE
+  -> Limit: 21 row(s)  (cost=13 rows=21) (actual time=0.293..0.346 rows=21 loops=1)
+      -> Filter: (fd_registration.drop_id in (1,2,3,...,30))  (cost=13 rows=30) (actual time=0.113..0.165 rows=21 loops=1)
+          -> Index lookup on fd_registration using idx_registration_user (user_id=77) (reverse)  (cost=13 rows=40) (actual time=0.0448..0.095 rows=21 loops=1)
+  ```
+
+  用上了 `idx_registration_user`，倒着扫（`Backward index scan`），没有 `Using filesort`，扫到 21 行就停了。IN 列表里的 30 个 id 原样列在 Filter 里，这里缩写成 `1,2,3,...,30`。翻到很后面的页时 `OFFSET` 要先扫过前面的行；一个人的登记是几十行的量级，没有改成按游标翻页。
 
 ### 2.6 不在 MySQL 里的登记数据
 

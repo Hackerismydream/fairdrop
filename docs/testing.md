@@ -5,27 +5,31 @@
 ## 跑测试
 
 ```bash
-docker compose up -d --wait
-mvn test
+make test                       # 先拿 compose 锁，起中间件，再 mvn test
+make test MVN_ARGS="-s <settings 文件>"
 ```
+
+`make test`、`make integration-test`、`make test-slow`、`make e2e` 都先拿 compose 锁（见下文[compose 锁](#compose-锁)），已经在 `make lock-shell` 打开的 shell 里时不再拿。直接 `mvn test` 也能跑，但不拿锁，别的会话这时重启 Redis、切主或者跑压测，测试会互相干扰。
 
 > `~/.m2/settings.xml` 配了内网镜像、下载很慢或卡住的话，换一份只连 Maven Central 的 settings 跑，写法见 [faq.md](faq.md#maven-下载卡住或者走了内网镜像)。下面的命令都一样，加上 `-s <settings 文件>` 就行。
 
-一共 215 个测试：51 个单元测试，164 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个）。其中管理接口占 73 个：`AdminStoreIntegrationTest` 30 个、`AdminDropIntegrationTest` 36 个、单元测试 `PublishRulesTest` 7 个。还是 90 个测试的时候，在作者机器上删掉 `target/` 之后跑一次 `mvn test` 用了 117 秒，含编译（2026-11-29，Apple M1 Pro，compose 已起好，依赖已下载）；加了管理接口的测试之后没有重新计时。前端加了 26 个集成测试：`SkinApiIntegrationTest` 24 个（外壳接口不用登录，带上路径花招也进不了管理接口；其中 8 个用真实 HTTP 发原样的路径，经过 Tomcat 自己的 URL 处理，MockMvc 测不到这一层），`MyRegistrationVerifyingIntegrationTest` 2 个（`/me` 的 `verifying` 字段）。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
+一共 226 个测试：53 个单元测试，173 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个），另有 2 个 slow 测试默认不跑（见下文[slow 测试](#slow-测试)）。其中管理接口占 73 个：`AdminStoreIntegrationTest` 30 个、`AdminDropIntegrationTest` 36 个、单元测试 `PublishRulesTest` 7 个。还是 90 个测试的时候，在作者机器上删掉 `target/` 之后跑一次 `mvn test` 用了 117 秒，含编译（2026-11-29，Apple M1 Pro，compose 已起好，依赖已下载）；加了管理接口的测试之后没有重新计时。前端加了 26 个集成测试：`SkinApiIntegrationTest` 24 个（外壳接口不用登录，带上路径花招也进不了管理接口；其中 8 个用真实 HTTP 发原样的路径，经过 Tomcat 自己的 URL 处理，MockMvc 测不到这一层），`MyRegistrationVerifyingIntegrationTest` 2 个（`/me` 的 `verifying` 字段）。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
 
 集成测试起真实端口的 Tomcat，用 MockMvc 或 HTTP 调接口；MySQL、Redis、RabbitMQ 都是 compose 起的真实实例：
 
 - MySQL 用 `fairdrop_test` 库。每个测试上下文启动时先删表，再按 `schema.sql` 重建，所以测的就是仓库里这份表结构。
 - Redis 用 db 1。手机号每次随机生成，重复跑不会撞上 60 秒的发码冷却。
 - RabbitMQ 用名字带 `.test` 的交换机和队列。开发应用开着时跑测试，两边不会互相消费；但两边经过的是同一个 Toxiproxy 代理 `rabbitmq-app`，测试注入的断开和延迟，开发应用也会碰上。
-- 每个测试上下文启动时清掉 Redis db 1 的 `reg:*` 和测试队列（`RegistrationStateReset`）。表重建后发售 id 从 1 重新开始，不清的话上一轮的登记窗口会冒充新发售的。
+- 每个测试上下文启动时，`TestStateReset` 按前缀列表 `REDIS_PREFIXES`（现在只有 `reg:`）SCAN 删掉 Redis db 1 的 key，并清空测试队列。表重建后发售 id 从 1 重新开始，不清的话上一轮的登记窗口会冒充新发售的。新模块在 Redis 里存了按 id 编号的数据，就把自己的前缀加进这个列表。
+- 单元测试 `TestDropTablesTest` 检查 `schema.sql` 里的每一张表都在 `test-drop-tables.sql` 里，删表顺序是建表顺序倒过来。加表时忘了加进删表脚本，这个测试会失败。
 - 都不碰开发数据。
 
-登记测试会临时改三样共享的东西，都在 `finally` 里改回来；每个测试上下文启动时，`RegistrationStateReset` 也会先把后两样改回去。开发应用开着的话，会和测试一起受影响。测试被强行中断、没来得及恢复时，手动执行：
+登记测试会临时改几样共享的东西，都在 `finally` 里改回来；每个测试上下文启动时，`TestStateReset` 也会先把它们改回去：所有 Toxiproxy 代理重新启用、去掉毒性，`redis-app` 指回 `redis-master`（slow 测试会把它指到从节点），MySQL 关掉 `read_only`，RabbitMQ 内存水位恢复。开发应用开着的话，会和测试一起受影响。测试被强行中断、没来得及恢复时，手动执行：
 
 | 改了什么 | 恢复命令 |
 |---|---|
 | Toxiproxy 的 `rabbitmq-app` 代理（禁用、加延迟、加 timeout 毒性） | `curl -s -X POST localhost:8474/reset`（所有代理重新启用、毒性全部去掉） |
+| Toxiproxy 的 `redis-app` 指到了从节点，从节点被提升成主（slow 测试） | `bench/restore-redis.sh`（主从、Toxiproxy 恢复原状） |
 | MySQL 全局 `read_only`（用 root 改，开发库也会只读） | `docker exec fairdrop-mysql-1 mysql -uroot -pfairdrop-root -e 'SET GLOBAL read_only = OFF'` |
 | RabbitMQ 内存水位（临时调到 1MB，触发内存告警） | `docker exec fairdrop-rabbitmq-1 rabbitmqctl eval 'vm_memory_monitor:set_vm_memory_high_watermark(element(2, application:get_env(rabbit, vm_memory_high_watermark))).'` |
 
@@ -38,6 +42,36 @@ mvn test -DexcludedGroups=integration
 ```
 
 只跑集成测试：`mvn test -Dgroups=integration`（要先起 compose）。用 make 的话分别是 `make test`、`make unit-test`、`make integration-test`，Maven 参数放进 `MVN_ARGS`，比如 `make test MVN_ARGS="-s ~/central-settings.xml"`。
+
+### slow 测试
+
+带 `@Tag("slow")` 的测试会真的动整套 compose 共用的 Redis：`pom.xml` 里 surefire 默认排除 `slow`（属性 `excludedGroups`），`mvn test`、`make test`、`make integration-test`、`make unit-test` 都不跑它们。单独跑：
+
+```bash
+make test-slow MVN_ARGS="-s <settings 文件>"   # 拿锁，mvn test -Dgroups=slow -DexcludedGroups=
+```
+
+现在有 `RestartExemptionRealRedisSlowTest` 的 2 个：
+
+| 测试 | 做法 | 断言 |
+|---|---|---|
+| 真的重启主节点 | 三场发售：已截止、开放时间早于 Redis 启动、30 秒后才开放，重启前都预热；`docker restart fairdrop-redis-master-1`，等应用重连、AOF 读完 | 窗口还记着旧进程；已截止的 409 截止、不进核对模式；早于启动的 202、进核对模式；重启后才开放的（开关打开）200、不进核对模式、窗口认下新进程；最后等从节点重新连上 |
+| 真的提升从节点 | 3 秒后开放的发售预热，等窗口复制到从节点、到了开放时间；从节点 `REPLICAOF NO ONE`，Toxiproxy 把 `redis-app` 指到它 | 新用户 202、进核对模式（开放时间晚于两个进程的启动，靠复制信息认出来）；最后 `bench/restore-redis.sh` 恢复，`redis-app` 指回主节点 |
+
+slow 测试会改变 Redis 的 uptime，重启以后开发库里开着的发售下一次有人登记时会进核对模式，所以不和普通测试一起跑。跑完以后 Redis 主从和 Toxiproxy 是原样，主节点仍然是「重启出来、没当过从节点」的，普通测试里的 `assertRedisIsAFreshMaster` 照样能过。
+
+### compose 锁
+
+整台机器只有一套 compose（项目名、端口固定）。跑测试、起应用、跑压测、重启 Redis、切主之前先拿锁：
+
+- 锁是目录 `$HOME/.cache/fairdrop-compose.lock`（`mkdir` 是原子的，macOS 没有 `flock`），里面写持有进程的 pid、它的启动时刻、命令和拿锁时间。路径可以用环境变量 `FAIRDROP_COMPOSE_LOCK` 改。
+- 拿不到就每 10 秒再试一次，最多等 30 分钟，用 `FAIRDROP_LOCK_INTERVAL`、`FAIRDROP_LOCK_TIMEOUT`（秒）改。等的时候会打印谁拿着锁。
+- 持有进程已经不在（或者 pid 被别的进程复用了，启动时刻对不上），下一个拿锁的会把它当残留清掉。
+- 拿到锁的进程导出 `FAIRDROP_COMPOSE_LOCK_HELD`，它的子进程不再重复拿。
+- 入口：`make test`、`make integration-test`、`make test-slow`、`make e2e`，`bench/app.sh start`（锁记在后台的 JVM 名下，`bench/app.sh stop` 放锁），`bench/drill.sh`、`bench/run-load-suite.sh`、`bench/prepare.sh`、`bench/restore-redis.sh`、`bench/leak-check.sh`、`bench/redis-identity.sh`。
+- 手动操作（起 compose、起 dev 应用、手动演练）先 `make lock-shell`：打开一个拿着锁的子 shell，`exit` 以后放锁。任意命令也可以用 `bench/with-compose-lock.sh <命令>` 包一层。
+
+实测（2026-11-29）：同时起两个 `make test`（`MVN` 换成一条 `sleep` 命令，`FAIRDROP_LOCK_INTERVAL=2`），第二个每 2 秒打印一次「compose 锁被占着（pid …，开始时间，命令）」，第一个放锁的同一秒拿到锁、开始执行。
 
 ## 前端测试
 
@@ -54,7 +88,7 @@ mvn test -DexcludedGroups=integration
 
 ## 测试怎么模拟故障
 
-集成测试：`RegistrationIntegrationTest`（13 个）、`RegistrationResendIntegrationTest`（4 个）、`PublisherFaultIntegrationTest`（3 个）、`ConsumerDatabaseOutageIntegrationTest`（2 个）、`RedisStreamAckModeIntegrationTest`（4 个）、`SyncDbAckModeIntegrationTest`（8 个）、`RegistrationWriterIntegrationTest`（2 个）、`RegistrationFailoverSkuIntegrationTest`（3 个）、`RegistrationVerifyModeIntegrationTest`（3 个）。都起真实端口的应用，用 HTTP 并发调接口。另有单元测试 `RegistrationWriterTest`（6 个），用假的 Mapper 按顺序抛指定的异常，测写库失败怎么分类；`SyncDbRegistrationServiceTest`（12 个），用假的 Mapper 和固定的时钟测同步写库的判阶段、判资格和重复登记；`SyncDbReadinessRulesTest`（4 个）、`AckModeConditionsTest`（2 个）。
+集成测试：`RegistrationIntegrationTest`（15 个）、`RegistrationResendIntegrationTest`（4 个）、`PublisherFaultIntegrationTest`（3 个）、`ConsumerDatabaseOutageIntegrationTest`（2 个）、`RedisStreamAckModeIntegrationTest`（4 个）、`SyncDbAckModeIntegrationTest`（8 个）、`RegistrationWriterIntegrationTest`（2 个）、`RegistrationFailoverSkuIntegrationTest`（3 个）、`RegistrationVerifyModeIntegrationTest`（4 个）、`RestartExemptionIntegrationTest`（1 个）、`RestartExemptionOffIntegrationTest`（1 个）、`MyRegistrationListIntegrationTest`（4 个）。都起真实端口的应用，用 HTTP 并发调接口。另有单元测试 `RegistrationWriterTest`（6 个），用假的 Mapper 按顺序抛指定的异常，测写库失败怎么分类；`SyncDbRegistrationServiceTest`（13 个），用假的 Mapper 和固定的时钟测同步写库的判阶段、判资格和重复登记；`SyncDbReadinessRulesTest`（4 个）、`AckModeConditionsTest`（2 个）。
 
 | 测试 | 做法 | 断言 |
 |---|---|---|
@@ -74,6 +108,9 @@ mvn test -DexcludedGroups=integration
 | 丢位后换款式（第一条已落库） | 同上，但等 A 落库之后再换 | 第一次 B 是 202，再提交 409、提示里是 A（改之前回 200「登记成功 B」） |
 | 核对模式下的新用户 | 窗口的 `runId` 改成另一个，新用户登记 | 202「最终款式以「我的登记」为准」、不带款式（改之前 200）；落库后 `/me` 是 REGISTERED，再提交是 200「已登记」 |
 | 退出核对模式 | 停掉消费者，丢位后换款式，过了 7 秒静置期再检查；启动消费者、排空后再检查 | 没排空时不退出，首次受理记录还是 B；排空后退出，记录按库改回 A，窗口认下当前进程；之后 B 款 409、提示里是 A，新用户 200 |
+| 核对模式下没落库就换款式 | 窗口的 `runId` 改成另一个，停掉消费者登记 A 款（202），再提交 B 款 | 409、不点名款式、不带 `skuId` 和 `skuName`；落库以后再提交 B 款，409 点名 A |
+| 重启豁免（开关开、关） | 三场发售：已截止、开放时间早于当前 Redis 进程启动（`openedBeforeRedisStart()`）、晚于启动（`openedAfterRedisStart()`），预热后把窗口的 `runId` 改成另一个 | 已截止的 409 截止、不进核对模式；早于启动的 202、进核对模式；晚于启动的开关打开时 200、不进，关掉时 202、进 |
+| 我的登记列表 | 直接往库里插几行，`created_at` 依次错开；一场取消、一场改成别的外壳；用 MyBatis 拦截器（`SqlRecorder`）记下请求线程发出的 SQL | 新的在前；别的外壳不列、取消的列出来（`phase` 是 `UNAVAILABLE`）；`hasMore` 和翻页对得上；同一毫秒落库的按 id 倒序、翻页不重叠；固定 3 条 SQL、没有 COUNT，空页 2 条；`size=51`、`size=0`、`page=0` 是 400，不登录 401 |
 | 窗口不在、库里有登记 | 登记一人落库后删掉登记窗口，再来一个新用户 | 预热直接进核对模式，新用户 202；落过库的人再提交 200「已登记」 |
 | 退出脚本的核对 | 进核对模式后把窗口的 `runId` 再改成另一个进程 | 拿当前进程退出被拒；下一次登记把 `verifySince` 重记成更晚的时间；拿旧的 `verifySince`、或者换了进程都退不出 |
 | 冷却期内重试 | 停掉消费者登记一次，冷却期内再提交 | 202，主队列只有 1 条（改之前回 200，又发了一条）；冷却过后再提交重发 1 条，200 |
@@ -85,7 +122,9 @@ mvn test -DexcludedGroups=integration
 | 库只读（对照组） | 同上，走 Stream | 死信 Stream 一条都没有，改回可写后自己落库 |
 | 1290 翻译成什么 | 只读时直接调 Mapper 插入 | 不是 `DataIntegrityViolationException`（实测是 `UncategorizedSQLException`） |
 
-另外还测了：还没开放时拒收；没实名的人被拒且不占去重位；别的发售的款式被拒；登记要登录、开抽前检查要 ADMIN；同一批里有重复行、和库里重复时一条语句就能写进去；整批写不进时，坏行被单独挑出来，其余照样写进去；对照组「已登记」回显首次受理的款式和时间、换款式 409。写库分类的单元测试：连接池满、只读、超时、死锁轮流出现时一直整批重试，不拆开、不判坏行；逐条写时库又写不进了，那一行原地重试；每一行都是数据类错误时不判坏行、接着等；调用方不等了就放弃，什么都不确认。
+另外还测了：还没开放时拒收；没实名的人被拒且不占去重位；别的发售的款式被拒；换款式的 409 写款式名、带 `skuId` 和 `skuName`（三种确认模式；`SYNC_DB` 的单元测试里还测了款式名取不到时退回写 id）；请求体是 `"skuId":1.5`、`"skuId":"abc"` 或者不完整的 JSON 时 400 `INVALID_REQUEST_BODY`，不占去重位；登记要登录、开抽前检查要 ADMIN；同一批里有重复行、和库里重复时一条语句就能写进去；整批写不进时，坏行被单独挑出来，其余照样写进去；对照组「已登记」回显首次受理的款式和时间、换款式 409。写库分类的单元测试：连接池满、只读、超时、死锁轮流出现时一直整批重试，不拆开、不判坏行；逐条写时库又写不进了，那一行原地重试；每一行都是数据类错误时不判坏行、接着等；调用方不等了就放弃，什么都不确认。
+
+「把窗口的 `runId` 改成另一个」模拟的是换了 Redis 进程。重启豁免打开以后，开放时间晚于当前进程启动的发售换了进程也不进核对模式，所以这类测试的发售都用 `openedBeforeRedisStart()` 造：`opens_at` = Redis 的时间 − `uptime_in_seconds` − 1 分钟，每次现算，不写死偏移，这样不管开关开没开都会进核对模式。
 
 「改之前」的结果是在修复前的代码上跑同一个测试得到的（2026-11-28，本机 compose）。对照组的只读测试没有在修复前的代码上跑过：旧的写库接口签名不一样，要回退好几个文件才能跑。
 
