@@ -9,8 +9,8 @@
 --   1. 表名统一加 fd_ 前缀。user 是 MySQL 关键字、drop 是保留字，加前缀免得每条 SQL 都写反引号。
 --   2. 时间列都是业务时区（Asia/Shanghai，+08:00）的 DATETIME(3)。应用侧用 LocalDateTime + 统一的 Clock，
 --      MySQL 容器的 default-time-zone 也是 +08:00，所以 CURRENT_TIMESTAMP 和应用写入的时间是同一口径。
---   3. 不建外键：后续章节要按 user_id 分库分表，外键跨不了分片；关联完整性由应用保证。
---   4. 主键这一批用自增，后续章节换成分布式 ID。
+--   3. 不建外键：表要能按 user_id 分库分表，外键跨不了分片；关联完整性由应用保证。
+--   4. 主键用自增。分库分表时要换成分布式 ID，用户 id 还要另有一个稠密编号给登记去重的 BitMap 用。
 
 SET NAMES utf8mb4;
 
@@ -38,13 +38,13 @@ CREATE TABLE IF NOT EXISTS fd_store (
     address    VARCHAR(255)    NOT NULL,
     open_time  TIME            NOT NULL COMMENT '每日营业开始',
     close_time TIME            NOT NULL COMMENT '每日营业结束（不支持跨零点营业）',
-    -- 门店只停用、不删除：后续章节的提货预约和核销记录按 store_id 引用门店，又没有外键，删掉之后这些记录就查不到门店了
+    -- 门店只停用、不删除：提货预约和核销记录按 store_id 引用门店，又没有外键，删掉之后这些记录就查不到门店了
     enabled    BOOLEAN         NOT NULL DEFAULT TRUE COMMENT '是否启用；停用的门店不出现在用户端门店列表',
     created_at DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),
     UNIQUE KEY uk_store_name (name),
-    -- 范围与 Redis GEO 一致，后续章节把门店写进 GEO 时不会被拒
+    -- 范围与 Redis GEO 一致，门店写进 GEO 时不会被拒
     CONSTRAINT chk_store_x CHECK (x BETWEEN -180 AND 180),
     CONSTRAINT chk_store_y CHECK (y BETWEEN -85.05112878 AND 85.05112878),
     CONSTRAINT chk_store_hours CHECK (open_time < close_time)
@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS fd_drop_sku (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '发售款式';
 
 -- 登记。accepted_at 是服务端受理时间，created_at 是落库时间：
--- 后续章节改成「受理 → MQ → 批量落库」后两者会不同，判断「是否截止前登记」只看 accepted_at。
+-- 登记经「受理 → MQ → 批量落库」写进来，两者之间隔着队列；判断「是否截止前登记」只看 accepted_at。
 CREATE TABLE IF NOT EXISTS fd_registration (
     id          BIGINT          NOT NULL AUTO_INCREMENT,
     drop_id     BIGINT          NOT NULL,

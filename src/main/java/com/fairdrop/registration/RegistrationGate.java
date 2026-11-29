@@ -260,7 +260,7 @@ public class RegistrationGate {
         return Boolean.TRUE.equals(redis.opsForValue().getBit(RegistrationKeys.bitmap(dropId), userId));
     }
 
-    /** 首次受理记录；没有（没登记过，或者是这一版之前留下的去重位）就返回 null。 */
+    /** 首次受理记录；没有（没登记过，或者是加首次受理记录之前留下的去重位）就返回 null。 */
     public FirstAccept firstAccept(long dropId, long userId) {
         Object value = redis.opsForHash().get(RegistrationKeys.firstAccept(dropId), Long.toString(userId));
         if (value == null) {

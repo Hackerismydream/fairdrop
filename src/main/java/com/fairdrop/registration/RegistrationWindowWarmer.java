@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
  *   <li>把已发布、还没截止的发售的登记窗口预热进 Redis（覆盖旧值，数据库是窗口的事实来源）。</li>
  * </ol>
  * 启动之后新建或改了时间的发售，第一次有人登记时由 {@link RegistrationGate#tryAccept} 从数据库补上。
- * 已经预热过的窗口不会自动跟着数据库变：改发售时间的管理接口（后续章节）要在改完之后调 {@link RegistrationGate#warm}。
+ * 已经预热过的窗口不会自动跟着数据库变：以后加改发售时间的管理接口，要在改完之后调 {@link RegistrationGate#warm}。
  */
 @Component
 public class RegistrationWindowWarmer implements ApplicationRunner {
