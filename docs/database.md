@@ -561,7 +561,7 @@ UPDATE fd_order SET status = 'CLOSED', closed_at = NOW(3), close_reason = 'TIMEO
 
 索引：`uk_stock_transfer_no (transfer_no)`、`idx_stock_transfer_drop (drop_id, created_at)`。
 
-#### `fd_reconcile_run` 对账记录（FCFS-6，也给提货时段、支付用）
+#### `fd_reconcile_run` 对账记录（FCFS-6、提货时段和支付共用）
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
