@@ -255,14 +255,18 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
     await user.getByRole('button', { name: '提交登记' }).click();
     await expect(user.getByText('登记后不能更换款式')).toBeVisible();
     await expect(user.getByText(/HTTP 409 · REGISTRATION_SKU_LOCKED/)).toBeVisible();
-    await expect(user.locator('.fd-register-result').getByText(skuA?.name ?? '')).toBeVisible();
+    // 409 自己带着登记的款式名（skuName），不用再查「我的登记」
+    await expect(user.locator('.fd-register-result strong', { hasText: skuA?.name ?? '' })).toBeVisible();
     await shot(user, '09-register-sku-locked');
   });
 
   await test.step('我的登记', async () => {
     await user.goto('/me');
     await expect(user.getByRole('heading', { name: '我的登记' })).toBeVisible();
-    await expect(user.locator('.fd-mine-row', { hasText: seed.title }).getByText('已登记')).toBeVisible();
+    // 主体是 GET /api/users/me/registrations 的列表：库里的行，带款式名
+    const row = user.getByRole('list', { name: '已写进名单的登记' }).locator('.fd-mine-row', { hasText: seed.title });
+    await expect(row.getByText('已登记')).toBeVisible();
+    await expect(row.getByText(`款式 ${skuA?.name ?? ''}`)).toBeVisible();
     await shot(user, '10-mine');
   });
 
@@ -419,8 +423,10 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
       await q.goto('/login?redirect=%2Fme');
       secrets.push(await loginWithKeyboard(q, demoPhone()));
       await q.waitForURL('**/me');
-      await expect(q.locator('.fd-mine-row', { hasText: seed.title }).getByText('名单里暂时没有')).toBeVisible();
-      await expect(q.locator('.fd-mine-row', { hasText: seed.title }).getByText('系统核对中')).toBeVisible();
+      // 库里没有他的行，列表是空的；登记中的发售逐场查 /me，核对中的放在列表上方
+      const inFlight = q.getByRole('list', { name: '处理中、核对中的登记' }).locator('.fd-mine-row', { hasText: seed.title });
+      await expect(inFlight.getByText('名单里暂时没有')).toBeVisible();
+      await expect(inFlight.getByText('系统核对中')).toBeVisible();
       await shot(q, '19-mine-verifying');
       await lock.released;
       await expect(p.getByText('处理完成：已登记')).toBeVisible({ timeout: 60_000 });

@@ -1,0 +1,149 @@
+测试时间：2026-11-29 15:49:28，Redis server v=7.4.12 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=41e69bfad3e13021
+主节点参数：redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
+appendfsync：everysec，aof-use-rdb-preamble：yes
+
+--- 事件之前：主节点
+$ docker exec fairdrop-redis-master-1 redis-cli TIME
+1795938569 316921 
+$ docker exec fairdrop-redis-master-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+run_id:64990c3883ddaff93f5ec7781cf58a21fdc16e42
+uptime_in_seconds:10991
+$ docker exec fairdrop-redis-master-1 redis-cli INFO replication
+role:master
+connected_slaves:1
+master_replid:09da717979d79aa186a00ada1d1eea9f217c2cc3
+master_replid2:0000000000000000000000000000000000000000
+master_repl_offset:6252656
+second_repl_offset:-1
+$ docker exec fairdrop-redis-master-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+total_net_repl_input_bytes:0
+--- 事件之前：从节点
+$ docker exec fairdrop-redis-replica-1 redis-cli TIME
+1795938569 638007 
+$ docker exec fairdrop-redis-replica-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+run_id:53d2e6ab91fdd7e4e0f70b7432747d56418c7252
+uptime_in_seconds:8
+$ docker exec fairdrop-redis-replica-1 redis-cli INFO replication
+role:slave
+master_link_status:up
+connected_slaves:0
+master_replid:09da717979d79aa186a00ada1d1eea9f217c2cc3
+master_replid2:0000000000000000000000000000000000000000
+master_repl_offset:6252656
+second_repl_offset:-1
+$ docker exec fairdrop-redis-replica-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+total_net_repl_input_bytes:1327970
+
+=== A. 正常重启：$ docker restart fairdrop-redis-master-1
+--- A 刚重启完：主节点
+$ docker exec fairdrop-redis-master-1 redis-cli TIME
+1795938571 157207 
+$ docker exec fairdrop-redis-master-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+run_id:4974b126de8273ecc33444253310f66e49cff6be
+uptime_in_seconds:1
+$ docker exec fairdrop-redis-master-1 redis-cli INFO replication
+role:master
+connected_slaves:1
+master_replid:874ee2e862d553072123d7cd067b4c78a48c292d
+master_replid2:0000000000000000000000000000000000000000
+master_repl_offset:0
+second_repl_offset:-1
+$ docker exec fairdrop-redis-master-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+total_net_repl_input_bytes:0
+--- A 从节点重新连上之后：主节点
+$ docker exec fairdrop-redis-master-1 redis-cli TIME
+1795938578 201537 
+$ docker exec fairdrop-redis-master-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+run_id:4974b126de8273ecc33444253310f66e49cff6be
+uptime_in_seconds:8
+$ docker exec fairdrop-redis-master-1 redis-cli INFO replication
+role:master
+connected_slaves:1
+master_replid:874ee2e862d553072123d7cd067b4c78a48c292d
+master_replid2:0000000000000000000000000000000000000000
+master_repl_offset:14
+second_repl_offset:-1
+$ docker exec fairdrop-redis-master-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+total_net_repl_input_bytes:0
+
+=== B. 崩溃重启：$ docker kill fairdrop-redis-master-1 && docker start fairdrop-redis-master-1
+--- B 刚启动完：主节点
+$ docker exec fairdrop-redis-master-1 redis-cli TIME
+1795938580 292403 
+$ docker exec fairdrop-redis-master-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+run_id:ae0a640625afbb704d4e7b751a794676015117eb
+uptime_in_seconds:1
+$ docker exec fairdrop-redis-master-1 redis-cli INFO replication
+role:master
+connected_slaves:1
+master_replid:2f82bab88c03b1335a9b88a03a2d8912fcbea5a3
+master_replid2:0000000000000000000000000000000000000000
+master_repl_offset:14
+second_repl_offset:-1
+$ docker exec fairdrop-redis-master-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+total_net_repl_input_bytes:0
+--- B 从节点重新连上之后：主节点
+$ docker exec fairdrop-redis-master-1 redis-cli TIME
+1795938586 642983 
+$ docker exec fairdrop-redis-master-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+run_id:ae0a640625afbb704d4e7b751a794676015117eb
+uptime_in_seconds:7
+$ docker exec fairdrop-redis-master-1 redis-cli INFO replication
+role:master
+connected_slaves:1
+master_replid:2f82bab88c03b1335a9b88a03a2d8912fcbea5a3
+master_replid2:0000000000000000000000000000000000000000
+master_repl_offset:14
+second_repl_offset:-1
+$ docker exec fairdrop-redis-master-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+total_net_repl_input_bytes:0
+
+=== C. 从节点提升：$ docker exec fairdrop-redis-replica-1 redis-cli REPLICAOF NO ONE
+--- C 提升之前：从节点
+$ docker exec fairdrop-redis-replica-1 redis-cli TIME
+1795938587 31178 
+$ docker exec fairdrop-redis-replica-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+run_id:53d2e6ab91fdd7e4e0f70b7432747d56418c7252
+uptime_in_seconds:26
+$ docker exec fairdrop-redis-replica-1 redis-cli INFO replication
+role:slave
+master_link_status:up
+connected_slaves:0
+master_replid:2f82bab88c03b1335a9b88a03a2d8912fcbea5a3
+master_replid2:0000000000000000000000000000000000000000
+master_repl_offset:14
+second_repl_offset:-1
+$ docker exec fairdrop-redis-replica-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+total_net_repl_input_bytes:3983904
+--- C 刚提升完：新主
+$ docker exec fairdrop-redis-replica-1 redis-cli TIME
+1795938587 533763 
+$ docker exec fairdrop-redis-replica-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+run_id:53d2e6ab91fdd7e4e0f70b7432747d56418c7252
+uptime_in_seconds:26
+$ docker exec fairdrop-redis-replica-1 redis-cli INFO replication
+role:master
+connected_slaves:0
+master_replid:94844fae60428740045fc2a2d472e7d2f6af40f4
+master_replid2:2f82bab88c03b1335a9b88a03a2d8912fcbea5a3
+master_repl_offset:14
+second_repl_offset:15
+$ docker exec fairdrop-redis-replica-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+total_net_repl_input_bytes:3983904
+--- C 提升 10 秒后：新主
+$ docker exec fairdrop-redis-replica-1 redis-cli TIME
+1795938598 133648 
+$ docker exec fairdrop-redis-replica-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+run_id:53d2e6ab91fdd7e4e0f70b7432747d56418c7252
+uptime_in_seconds:37
+$ docker exec fairdrop-redis-replica-1 redis-cli INFO replication
+role:master
+connected_slaves:0
+master_replid:94844fae60428740045fc2a2d472e7d2f6af40f4
+master_replid2:2f82bab88c03b1335a9b88a03a2d8912fcbea5a3
+master_repl_offset:14
+second_repl_offset:15
+$ docker exec fairdrop-redis-replica-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+total_net_repl_input_bytes:3983904
+
+恢复：bench/restore-redis.sh 之后从节点 role:slave master_link_status:up 

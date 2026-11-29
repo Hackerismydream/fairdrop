@@ -1,5 +1,7 @@
 package com.fairdrop.support;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -14,6 +16,12 @@ import java.time.Duration;
 public final class Toxiproxy {
 
     public static final String RABBITMQ_PROXY = "rabbitmq-app";
+    /** 应用连 Redis 用的代理，平时指向 redis-master；切主演练把它改到新主。 */
+    public static final String REDIS_APP_PROXY = "redis-app";
+    public static final String REDIS_MASTER_UPSTREAM = "redis-master:6379";
+    public static final String REDIS_REPLICA_UPSTREAM = "redis-replica:6379";
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private static final URI API = URI.create("http://127.0.0.1:8474");
     private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
@@ -51,7 +59,38 @@ public final class Toxiproxy {
         call("DELETE", "/proxies/" + proxy + "/toxics/" + toxicName, null);
     }
 
-    private static void call(String method, String path, String json) {
+    /** 所有代理重新启用、毒性全部去掉。不改 upstream。 */
+    public static void resetAll() {
+        call("POST", "/reset", null);
+    }
+
+    /** 把代理改指到 upstream 并启用。改 upstream 会断开这个代理上已有的连接，客户端要重连。 */
+    public static void pointTo(String proxy, String upstream) {
+        call("POST", "/proxies/" + proxy, "{\"upstream\":\"" + upstream + "\",\"enabled\":true}");
+    }
+
+    /** 代理现在指向哪里、是否启用。 */
+    public record ProxyState(String upstream, boolean enabled) {
+    }
+
+    public static ProxyState state(String proxy) {
+        try {
+            JsonNode node = JSON.readTree(call("GET", "/proxies/" + proxy, null));
+            return new ProxyState(node.path("upstream").asText(), node.path("enabled").asBoolean());
+        } catch (IOException e) {
+            throw new IllegalStateException("Toxiproxy 返回的不是 JSON", e);
+        }
+    }
+
+    /** redis-app 不是「启用、指向 redis-master」时改回去；本来就是的话不动它（改了会断开已有连接）。 */
+    public static void restoreRedisApp() {
+        ProxyState state = state(REDIS_APP_PROXY);
+        if (!state.enabled() || !REDIS_MASTER_UPSTREAM.equals(state.upstream())) {
+            pointTo(REDIS_APP_PROXY, REDIS_MASTER_UPSTREAM);
+        }
+    }
+
+    private static String call(String method, String path, String json) {
         HttpRequest.Builder b = HttpRequest.newBuilder(API.resolve(path)).timeout(Duration.ofSeconds(5));
         if (json == null) {
             b.method(method, HttpRequest.BodyPublishers.noBody());
@@ -64,6 +103,7 @@ public final class Toxiproxy {
                 throw new IllegalStateException("Toxiproxy " + method + " " + path + " 返回 " + resp.statusCode()
                         + ": " + resp.body());
             }
+            return resp.body();
         } catch (IOException e) {
             throw new IllegalStateException("连不上 Toxiproxy（docker compose 起了吗？）", e);
         } catch (InterruptedException e) {

@@ -1064,6 +1064,11 @@ a:focus-visible,
   flex-basis: 100%;
   color: var(--fd-text-2);
 }
+.fd-load-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}
 
 /* ---------- 管理端 ---------- */
 

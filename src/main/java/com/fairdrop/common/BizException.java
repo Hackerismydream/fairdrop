@@ -1,5 +1,8 @@
 package com.fairdrop.common;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 
 /**
@@ -11,6 +14,7 @@ public class BizException extends RuntimeException {
     private final HttpStatus status;
     private final String code;
     private final Long retryAfterSeconds;
+    private final Map<String, Object> properties = new LinkedHashMap<>();
 
     public BizException(HttpStatus status, String code, String message) {
         this(status, code, message, null);
@@ -57,6 +61,21 @@ public class BizException extends RuntimeException {
 
     public String code() {
         return code;
+    }
+
+    /**
+     * 给 Problem Details 加一个扩展字段（和 code 并列）。值为 null 时不加。
+     * 扩展字段只能加，不能改名或删：前端和别的调用方可能已经在读。
+     */
+    public BizException with(String name, Object value) {
+        if (value != null) {
+            properties.put(name, value);
+        }
+        return this;
+    }
+
+    public Map<String, Object> properties() {
+        return Collections.unmodifiableMap(properties);
     }
 
     /** 429 时告诉客户端多少秒后再试，其他情况为 null。 */

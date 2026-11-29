@@ -97,7 +97,7 @@ public class RegistrationBrokerConfig {
     }
 
     /**
-     * 批量消费者：每批最多 batch-size 条；等下一条超过 receive-timeout，或者凑这一批总共超过 batch-max-wait，
+     * 批量消费者：每批最多 batch-size 条；等下一条超过 receive-timeout，或者凑这批总共超过 batch-max-wait，
      * 就先把手上的作为一批处理。手动 ack：批量写库返回（已提交）之后才确认。
      */
     @Bean

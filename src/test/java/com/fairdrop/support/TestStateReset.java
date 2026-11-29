@@ -1,0 +1,77 @@
+package com.fairdrop.support;
+
+import com.fairdrop.registration.RegistrationProperties;
+import jakarta.annotation.PostConstruct;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.amqp.core.AmqpAdmin;
+import org.springframework.context.annotation.Profile;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Component;
+
+/**
+ * 每个测试上下文启动时，把测试碰过的共享中间件恢复干净，和「先删表再建表」配套：
+ * <ul>
+ *   <li>上一轮中途退出时可能留下了故障注入：Toxiproxy 的代理被禁用、带着毒性，redis-app 指到了从节点
+ *       （slow 测试的切主），MySQL 全局只读，RabbitMQ 内存告警（见 {@link Toxiproxy}、{@link MysqlAdmin}、
+ *       {@link RabbitBroker}），先恢复；</li>
+ *   <li>表重建后 id 从 1 重新开始，Redis db 1 里上一轮留下的 key 会冒充新数据（比如 reg:{1}:window 冒充新发售的
+ *       登记窗口），所以按 {@link #REDIS_PREFIXES} 删掉；</li>
+ *   <li>上一轮中途退出时队列里可能还有消息，会被写进新建的空表，所以清空测试用的主队列和死信队列。</li>
+ * </ul>
+ * 在 Bean 初始化阶段执行，早于消费者启动（SmartLifecycle）和登记窗口预热（ApplicationRunner）。
+ * 只删测试的 Redis db 1、清名字带 .test 的队列，不碰开发数据；恢复故障注入是实例级别的，但只是恢复成正常状态。
+ *
+ * <p>这是 src/test 下的普通 @Component，会被组件扫描进所有带 test profile 的测试上下文。
+ */
+@Component
+@Profile("test")
+public class TestStateReset {
+
+    /**
+     * 测试上下文启动时要清掉的 Redis key 前缀（db 1）。新模块在 Redis 里存了按 id 编号的数据，就把自己的前缀加进来。
+     * 登录 token（login:）、验证码（login:code: 这类）不在里面：手机号每次随机，不会撞上。
+     */
+    public static final List<String> REDIS_PREFIXES = List.of(
+            "reg:");     // 登记：窗口、去重位、首次受理记录、重发冷却、对照组的 Stream
+
+    private final StringRedisTemplate redis;
+    private final AmqpAdmin rabbitAdmin;
+    private final RegistrationProperties properties;
+
+    public TestStateReset(StringRedisTemplate redis, AmqpAdmin rabbitAdmin, RegistrationProperties properties) {
+        this.redis = redis;
+        this.rabbitAdmin = rabbitAdmin;
+        this.properties = properties;
+    }
+
+    @PostConstruct
+    void reset() {
+        if (!properties.rabbit().queue().endsWith(".test")) {
+            throw new IllegalStateException("测试上下文用的不是测试队列，拒绝清空: " + properties.rabbit().queue());
+        }
+        // 先恢复代理：redis-app 要是还指着别处，下面清 Redis 就清错了地方
+        Toxiproxy.resetAll();
+        Toxiproxy.restoreRedisApp();
+        MysqlAdmin.setReadOnly(false);
+        RabbitBroker.clearMemoryAlarm();
+        for (String prefix : REDIS_PREFIXES) {
+            deleteByPrefix(prefix);
+        }
+        // purgeQueue 会先建连，建连时 RabbitAdmin 把交换机、队列、绑定都声明好
+        rabbitAdmin.purgeQueue(properties.rabbit().queue(), false);
+        rabbitAdmin.purgeQueue(properties.rabbit().deadLetterQueue(), false);
+    }
+
+    private void deleteByPrefix(String prefix) {
+        List<String> keys = new ArrayList<>();
+        try (Cursor<String> cursor = redis.scan(ScanOptions.scanOptions().match(prefix + "*").count(1000).build())) {
+            cursor.forEachRemaining(keys::add);
+        }
+        if (!keys.isEmpty()) {
+            redis.delete(keys);
+        }
+    }
+}

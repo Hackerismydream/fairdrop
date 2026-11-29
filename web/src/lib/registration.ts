@@ -32,6 +32,8 @@ export interface RegisterOutcome {
   httpStatus: number;
   code?: string;
   skuId?: number;
+  /** 409 换款式时后端点名的款式（他登记的那个）；核对模式下库里还没有行时没有 */
+  skuName?: string;
   acceptedAt?: string;
   /** 拿到这个结果后要不要自动查「我的登记」直到出结果 */
   poll: boolean;
@@ -106,15 +108,17 @@ export function outcomeFromError(error: unknown): RegisterOutcome {
   const base = { httpStatus: error.status, code: error.code, serverMessage: error.message };
   switch (error.code) {
     case 'REGISTRATION_SKU_LOCKED':
-      // 款式取「我的登记」：平时是第一次提交的款式；核对模式下名单里有就是名单里的，没有就不显示
+      // 409 带着他登记的款式（skuId、skuName），直接显示；核对模式下库里还没有行时不带，再查「我的登记」
       return {
         ...base,
         kind: 'SKU_LOCKED',
         tone: 'warning',
         title: '登记后不能更换款式',
         description: '这场发售以你第一次提交的款式为准，这次换的款式没有提交。',
+        skuId: error.skuId,
+        skuName: error.skuName,
         poll: false,
-        lookupMine: true,
+        lookupMine: error.skuId === undefined,
       };
     case 'REAL_NAME_REQUIRED':
       return {
@@ -159,6 +163,7 @@ export function outcomeFromError(error: unknown): RegisterOutcome {
       };
     case 'SKU_NOT_IN_DROP':
     case 'INVALID_REQUEST':
+    case 'INVALID_REQUEST_BODY':
       return {
         ...base,
         kind: 'SKU_INVALID',

@@ -41,15 +41,25 @@ describe('登记结果：200 / 202', () => {
 });
 
 describe('登记结果：错误', () => {
-  it('409 REGISTRATION_SKU_LOCKED：查「我的登记」拿款式', () => {
-    const o = outcomeFromError(err(409, 'REGISTRATION_SKU_LOCKED', '你在这场发售已经选了款式 1，登记后不能更换'));
-    expect(o).toMatchObject({ kind: 'SKU_LOCKED', lookupMine: true, poll: false });
+  it('409 REGISTRATION_SKU_LOCKED：款式直接用响应里的 skuId、skuName，不用再查「我的登记」', () => {
+    const o = outcomeFromError(
+      new ApiError({
+        status: 409,
+        code: 'REGISTRATION_SKU_LOCKED',
+        message: '你在这场发售已经选了「晴空·常规款」，登记后不能更换；登记状态请查看「我的登记」',
+        skuId: 1,
+        skuName: '晴空·常规款',
+      }),
+    );
+    expect(o).toMatchObject({ kind: 'SKU_LOCKED', skuId: 1, skuName: '晴空·常规款', lookupMine: false, poll: false });
     expect(o.description).toContain('第一次');
   });
 
-  it('核对模式下的 409 也是同一个 code，同样去查「我的登记」', () => {
+  it('核对模式下库里还没有行的 409 不点名款式：去查「我的登记」', () => {
     const o = outcomeFromError(err(409, 'REGISTRATION_SKU_LOCKED', '你在这场发售已经提交过登记，登记后不能更换款式；最终款式以「我的登记」为准'));
     expect(o).toMatchObject({ kind: 'SKU_LOCKED', lookupMine: true });
+    expect(o.skuId).toBeUndefined();
+    expect(o.skuName).toBeUndefined();
   });
 
   it('403 REAL_NAME_REQUIRED：引导去实名', () => {
@@ -71,6 +81,8 @@ describe('登记结果：错误', () => {
   it('404、400', () => {
     expect(outcomeFromError(err(404, 'DROP_NOT_FOUND', '发售不存在')).kind).toBe('DROP_NOT_FOUND');
     expect(outcomeFromError(err(400, 'SKU_NOT_IN_DROP', '款式不属于这场发售')).kind).toBe('SKU_INVALID');
+    // 请求体不是合法 JSON、skuId 类型不对或者是小数
+    expect(outcomeFromError(err(400, 'INVALID_REQUEST_BODY', '请求体格式不对')).kind).toBe('SKU_INVALID');
   });
 
   it('500、连不上：不说成功也不说失败', () => {

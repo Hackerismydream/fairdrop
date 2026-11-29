@@ -160,8 +160,7 @@ class SyncDbAckModeIntegrationTest extends RegistrationTestBase {
         Response switched = register(user, drop, otherSku);
 
         assertThat(switched.status()).isEqualTo(409);
-        assertThat(switched.text("code")).isEqualTo("REGISTRATION_SKU_LOCKED");
-        assertThat(switched.text("detail")).contains("款式 " + drop.skuId());
+        assertLockedTo(switched, drop.skuId(), "测试款");
         assertThat(registrationMapper.findOne(drop.id(), user.id()).getSkuId()).isEqualTo(drop.skuId());
         assertThat(myRegistration(user, drop).body().get("skuId").asLong()).isEqualTo(drop.skuId());
     }

@@ -41,9 +41,7 @@ class RegistrationResendIntegrationTest extends RegistrationTestBase {
         } finally {
             startConsumer();
         }
-        assertThat(changed.status()).as("%s", changed).isEqualTo(409);
-        assertThat(changed.text("code")).isEqualTo("REGISTRATION_SKU_LOCKED");
-        assertThat(changed.text("detail")).contains(String.valueOf(drop.skuId()));
+        assertLockedTo(changed, drop.skuId(), "测试款");
 
         awaitDbCount(drop, 1);
         awaitMainQueueEmpty();
@@ -56,8 +54,7 @@ class RegistrationResendIntegrationTest extends RegistrationTestBase {
 
         // 库里已经有行了：换款式还是 409，和没落库时一个规则
         Response changedAgain = register(user, drop, otherSku);
-        assertThat(changedAgain.status()).isEqualTo(409);
-        assertThat(changedAgain.text("code")).isEqualTo("REGISTRATION_SKU_LOCKED");
+        assertLockedTo(changedAgain, drop.skuId(), "测试款");
     }
 
     @Test
@@ -80,8 +77,7 @@ class RegistrationResendIntegrationTest extends RegistrationTestBase {
         assertThat(first.status()).isEqualTo(202);
 
         Response changed = register(user, drop, otherSku);
-        assertThat(changed.status()).as("%s", changed).isEqualTo(409);
-        assertThat(changed.text("code")).isEqualTo("REGISTRATION_SKU_LOCKED");
+        assertLockedTo(changed, drop.skuId(), "测试款");
         // 「处理中」也显示第一次受理的款式和时间
         Response processing = myRegistration(user, drop);
         assertThat(processing.text("status")).isEqualTo("PROCESSING");

@@ -37,7 +37,7 @@ class MyRegistrationVerifyingIntegrationTest extends RegistrationTestBase {
 
     @Test
     void verifyMode_processingAndNotRegistered_carryVerifyingTrue_andNoSku() {
-        TestDrop drop = openDrop();
+        TestDrop drop = openedBeforeRedisStart();
         TestUser marked = verifiedUser();
         TestUser absent = verifiedUser();
 

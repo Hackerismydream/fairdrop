@@ -286,6 +286,34 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
     }
 
     @Test
+    void switchingSkuAfterRegistering_is409_namingTheChosenSku() {
+        TestDrop drop = openDrop();
+        long otherSku = addSku(drop);
+        TestUser user = verifiedUser();
+        assertThat(register(user, drop).status()).isEqualTo(200);
+
+        Response changed = register(user, drop, otherSku);
+        assertLockedTo(changed, drop.skuId(), "测试款");
+        assertThat(changed.text("detail")).isEqualTo("你在这场发售已经选了「测试款」，登记后不能更换；登记状态请查看「我的登记」");
+    }
+
+    @Test
+    void malformedBody_is400InvalidRequestBody_beforeTakingTheDedupBit() {
+        TestDrop drop = openDrop();
+        TestUser user = verifiedUser();
+        // 小数不再被截成整数；类型不对、不是合法 JSON 也一样
+        for (String body : new String[] {"{\"skuId\":" + drop.skuId() + ".5}", "{\"skuId\":\"abc\"}", "{\"skuId\":"}) {
+            Response r = registerWithBody(user.token(), drop.id(), body);
+            assertThat(r.status()).as("%s -> %s", body, r).isEqualTo(400);
+            assertThat(r.text("code")).as(body).isEqualTo("INVALID_REQUEST_BODY");
+        }
+        assertThat(gate.isMarked(drop.id(), user.id())).isFalse();
+        // 整数照常
+        assertThat(registerWithBody(user.token(), drop.id(), "{\"skuId\":" + drop.skuId() + "}").status())
+                .isEqualTo(200);
+    }
+
+    @Test
     void registration_requiresLogin_andReadiness_requiresAdmin() {
         TestDrop drop = openDrop();
         assertThat(register(null, drop.id(), drop.skuId()).status()).isEqualTo(401);

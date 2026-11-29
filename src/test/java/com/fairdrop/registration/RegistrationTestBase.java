@@ -1,5 +1,7 @@
 package com.fairdrop.registration;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import com.fairdrop.auth.LoginUser;
 import com.fairdrop.auth.TokenStore;
 import com.fairdrop.drop.Drop;
@@ -26,6 +28,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -41,6 +44,7 @@ import org.springframework.amqp.core.QueueInformation;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.data.redis.core.RedisCallback;
 
 /** 登记测试的公共工具：造发售、造已实名用户、走真实 HTTP 调接口、并发发请求。 */
 abstract class RegistrationTestBase extends IntegrationTestBase {
@@ -135,6 +139,80 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
         return createDrop(now.minusHours(1), now.plus(closesIn));
     }
 
+    // ---------- 按 Redis 进程的启动时刻造发售 ----------
+    // 重启豁免（register.lua）看「发售是不是在当前 Redis 进程启动之后才开放」。测试连着的 Redis 已经跑了多久不固定
+    // （slow 测试会重启它），所以开放时间都按 Redis 的 TIME 和 uptime 现算，不写死偏移。
+
+    /** 测试连着的这个 Redis 进程已经跑了多少秒（INFO server 的 uptime_in_seconds）。 */
+    protected long redisUptimeSeconds() {
+        return Long.parseLong(redisInfo("server").getProperty("uptime_in_seconds"));
+    }
+
+    protected Properties redisInfo(String section) {
+        Properties info = redis.execute((RedisCallback<Properties>) c -> c.serverCommands().info(section));
+        if (info == null) {
+            throw new IllegalStateException("读不到 Redis INFO " + section);
+        }
+        return info;
+    }
+
+    /**
+     * 当前 Redis 进程启动时刻的上界，和 register.lua 的算法一样：(TIME 的秒 − uptime + 1) × 1000。
+     * 开放时间不早于它的发售，在开关打开、进程没当过从节点时可以豁免核对模式。
+     */
+    protected long redisStartedAtUpperMs() {
+        long nowSeconds = gate.redisTimeMillis() / 1000;
+        return (nowSeconds - redisUptimeSeconds() + 1) * 1000;
+    }
+
+    /**
+     * 登记中，开放时间早于当前 Redis 进程启动：opens_at = Redis 时间 − uptime − 1 分钟，一小时后截止。
+     * 用「把窗口的 runId 改成别的值」模拟切主、重启的测试都用它：这样的发售不管重启豁免开没开，换了进程都进核对模式。
+     */
+    protected TestDrop openedBeforeRedisStart() {
+        long now = gate.redisTimeMillis();
+        long opensAt = now - redisUptimeSeconds() * 1000 - Duration.ofMinutes(1).toMillis();
+        return createDrop(gate.toBusinessTime(opensAt), gate.toBusinessTime(now).plusHours(1));
+    }
+
+    /**
+     * 登记中，开放时间晚于当前 Redis 进程启动（不早于启动时刻的上界 + 1 秒），一小时后截止。
+     * Redis 刚启动不到 5 秒时先等一等，免得开放时间排不进「启动之后、现在之前」。
+     */
+    protected TestDrop openedAfterRedisStart() {
+        Await.until(Duration.ofSeconds(30), "Redis 进程跑满 5 秒", this::redisUptimeSeconds, u -> u >= 5);
+        long now = gate.redisTimeMillis();
+        long opensAt = Math.max(redisStartedAtUpperMs() + 1000, now - Duration.ofMinutes(1).toMillis());
+        return createDrop(gate.toBusinessTime(opensAt), gate.toBusinessTime(now).plusHours(1));
+    }
+
+    /** 已截止：开放时间早于当前 Redis 进程启动，一分钟前截止。 */
+    protected TestDrop closedBeforeNow() {
+        long now = gate.redisTimeMillis();
+        long opensAt = now - redisUptimeSeconds() * 1000 - Duration.ofMinutes(2).toMillis();
+        return createDrop(gate.toBusinessTime(opensAt), gate.toBusinessTime(now).minusMinutes(1));
+    }
+
+    /** 测试连着的 Redis 是「重启出来、没当过从节点」的主节点（重启豁免的前提），不是的话测试没法判断，直接失败。 */
+    protected void assertRedisIsAFreshMaster() {
+        Properties repl = redisInfo("replication");
+        Properties stats = redisInfo("stats");
+        assertThat(repl.getProperty("role")).as("测试连着的 Redis 不是主节点（redis-app 指到哪了？）").isEqualTo("master");
+        assertThat(repl.getProperty("master_replid2")).as("测试连着的 Redis 当过从节点：%s", repl)
+                .isEqualTo("0".repeat(40));
+        assertThat(repl.getProperty("second_repl_offset")).isEqualTo("-1");
+        assertThat(stats.getProperty("total_net_repl_input_bytes")).isEqualTo("0");
+    }
+
+    /** 409 换款式：提示里是款式名，扩展字段 skuId、skuName 是他登记的那个款式。 */
+    protected static void assertLockedTo(Response r, long skuId, String skuName) {
+        assertThat(r.status()).as("%s", r).isEqualTo(409);
+        assertThat(r.text("code")).isEqualTo("REGISTRATION_SKU_LOCKED");
+        assertThat(r.text("detail")).contains("已经选了「" + skuName + "」");
+        assertThat(r.body().get("skuId").asLong()).isEqualTo(skuId);
+        assertThat(r.text("skuName")).isEqualTo(skuName);
+    }
+
     /** 直接往库里插已实名的用户，并签发 token（比走发码登录快得多，1000 个用户也只要几秒）。 */
     protected List<TestUser> verifiedUsers(int n) {
         List<TestUser> users = new ArrayList<>(n);
@@ -183,9 +261,14 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
     }
 
     protected Response register(String token, long dropId, long skuId) {
+        return registerWithBody(token, dropId, "{\"skuId\":" + skuId + "}");
+    }
+
+    /** 请求体原样发出去，测格式不对的请求体用。 */
+    protected Response registerWithBody(String token, long dropId, String json) {
         HttpRequest.Builder b = request("/api/drops/" + dropId + "/registrations", token)
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString("{\"skuId\":" + skuId + "}"));
+                .POST(HttpRequest.BodyPublishers.ofString(json));
         return send(b.build());
     }
 
@@ -328,6 +411,11 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
         redis.opsForHash().delete(RegistrationKeys.firstAccept(drop.id()), Long.toString(user.id()));
         redis.delete(RegistrationKeys.resendCooldown(drop.id(), user.id()));
         markWindowFromAnotherRedis(drop);
+    }
+
+    /** 登记窗口现在记的进程身份（runId）。 */
+    protected Object windowRunId(TestDrop drop) {
+        return redis.opsForHash().get(RegistrationKeys.window(drop.id()), "runId");
     }
 
     /** 登记窗口记的进程身份改成旧主：下一次登记脚本是在「另一个进程」上执行的。 */

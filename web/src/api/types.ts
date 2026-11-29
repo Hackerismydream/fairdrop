@@ -83,6 +83,28 @@ export interface MyRegistration {
   verifying?: boolean;
 }
 
+/** GET /api/users/me/registrations 的一项：库里的一行登记。以后加的字段（抽签结果等）都是可选的。 */
+export interface MyRegistrationItem {
+  dropId: number;
+  dropTitle: string;
+  /** PUBLISHED、DRAWN 或 CANCELLED */
+  dropStatus: DropStatus;
+  /** 服务端按它的时钟现算的登记阶段，取消的是 UNAVAILABLE */
+  phase: DropPhase;
+  skuId: number;
+  /** 款式被删掉时没有 */
+  skuName?: string;
+  acceptedAt: string;
+}
+
+/** 「我的登记」列表的一页。没有总数，只有还有没有下一页。 */
+export interface MyRegistrationPage {
+  items: MyRegistrationItem[];
+  page: number;
+  size: number;
+  hasMore: boolean;
+}
+
 export interface SkinInfo {
   skin: string;
 }

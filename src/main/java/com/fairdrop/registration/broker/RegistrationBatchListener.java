@@ -86,7 +86,7 @@ public class RegistrationBatchListener implements ChannelAwareBatchMessageListen
                     lastSucceeded = Math.max(lastSucceeded, tag);
                 }
             }
-            // 失败的已经单独 nack 过；剩下的都成功了，用 multiple=true 一次确认到这一批里最大的成功 tag
+            // 失败的已经单独 nack 过；剩下的都成功了，用 multiple=true 一次确认到这批里最大的成功 tag
             if (lastSucceeded >= 0) {
                 channel.basicAck(lastSucceeded, true);
             }

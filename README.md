@@ -133,6 +133,7 @@ make web-dev    # 另开一个终端：前端开发服务器 http://127.0.0.1:51
 
 ```bash
 docker compose up -d --wait
+export FAIRDROP_REAL_NAME_PEPPER=dev-only-pepper-do-not-use-outside-local-machine   # 演示值，make run 会自己带上
 mvn spring-boot:run
 cd web && npm ci && npm run dev
 ```
@@ -199,11 +200,12 @@ fairdrop/
 
 ```bash
 make unit-test      # 只跑单元测试，不需要中间件：mvn test -DexcludedGroups=integration
-make test           # 全部测试，会先起中间件：docker compose up -d --wait && mvn test
+make test           # 全部测试（不含 slow），先拿 compose 锁、起中间件：docker compose up -d --wait && mvn test
+make test-slow      # 真的重启 Redis 主节点、真的提升从节点的 slow 测试，单独跑
 make web-test       # 前端：lint、类型检查、Vitest
 ```
 
-后端一共 215 个测试：51 个单元测试，164 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个）。集成测试连 compose 起的真实 MySQL、Redis 和 RabbitMQ，用单独的测试库、Redis db 和队列，不碰开发数据；故障注入的测试经 Toxiproxy 断开 broker、加延迟，或者把库改成只读。前端有 56 个 Vitest 测试，另有一个 Playwright 走查脚本。
+后端一共 226 个测试：53 个单元测试，173 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个），另有 2 个真的重启、切换 Redis 的 slow 测试，默认不跑（`make test-slow`）。集成测试连 compose 起的真实 MySQL、Redis 和 RabbitMQ，用单独的测试库、Redis db 和队列，不碰开发数据；故障注入的测试经 Toxiproxy 断开 broker、加延迟，或者把库改成只读。前端有 60 个 Vitest 测试，另有一个 Playwright 走查脚本。
 
 推到 main 和每个 pull request 都会跑 [CI](.github/workflows/ci.yml)：后端先跑单元测试，再起中间件跑集成测试；前端跑 lint、类型检查、测试和打包；另外构建两个镜像。
 

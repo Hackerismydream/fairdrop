@@ -32,7 +32,7 @@ const trendyToy: Skin = {
     realNameTitle: '实名认证',
     realNameIntro: '潮玩发售按实名登记。一个证件只能绑定一个账号，一个账号只能实名一次。',
     mineTitle: '我的登记',
-    mineEmpty: '还没有可以查看的发售。',
+    mineEmpty: '还没有写进名单的登记。',
   },
   theme: {
     light: {

@@ -2,6 +2,7 @@ package com.fairdrop.registration;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import java.util.Collection;
 import java.util.List;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -48,6 +49,23 @@ public interface RegistrationMapper extends BaseMapper<Registration> {
     /** 这场发售在库里有没有登记。走唯一索引 (drop_id, user_id) 的最左前缀，找到一行就停。 */
     @Select("SELECT EXISTS (SELECT 1 FROM fd_registration WHERE drop_id = #{dropId})")
     boolean existsByDrop(@Param("dropId") long dropId);
+
+    /**
+     * 「我的登记」列表的一页：这个人在这些发售里的登记，落库时间新的在前。走 idx_registration_user (user_id, created_at)，
+     * 倒着扫这个人的索引，drop_id 在索引之外过滤，数到 limit 行就停，不排序（EXPLAIN 见 docs/database.md）。
+     * id 跟在 created_at 后面打破同一毫秒落库的平局，翻页才稳定；二级索引里本来就带着主键，这样排序仍然走索引。
+     *
+     * @param dropIds 不能为空（IN () 是非法的 SQL），调用方先判断
+     * @param limit   调用方传每页条数 + 1，多取的一条用来判断还有没有下一页
+     */
+    @Select({"<script>",
+            "SELECT drop_id, sku_id, accepted_at, created_at FROM fd_registration",
+            "WHERE user_id = #{userId} AND drop_id IN",
+            "<foreach collection='dropIds' item='d' open='(' separator=',' close=')'>#{d}</foreach>",
+            "ORDER BY created_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}",
+            "</script>"})
+    List<Registration> selectPageOfUser(@Param("userId") long userId, @Param("dropIds") Collection<Long> dropIds,
+                                        @Param("limit") int limit, @Param("offset") long offset);
 
     /** 退出核对模式时按库重建 Redis 用：只取用户、款式、受理时间三列。 */
     default List<Registration> findAllByDrop(long dropId) {

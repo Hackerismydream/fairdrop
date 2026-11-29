@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -28,6 +29,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(BizException.class)
     public ResponseEntity<ProblemDetail> handleBiz(BizException e) {
         ProblemDetail body = problem(e.status(), e.code(), e.getMessage());
+        e.properties().forEach(body::setProperty);
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(e.status());
         if (e.retryAfterSeconds() != null) {
             builder.header(HttpHeaders.RETRY_AFTER, String.valueOf(e.retryAfterSeconds()));
@@ -60,6 +62,18 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                                 error.getDefaultMessage())))
                 .toList();
         return invalidRequest(errors);
+    }
+
+    /**
+     * 请求体读不出来：不是合法的 JSON、字段类型不对（"skuId":"abc"），或者整数字段传了小数（"skuId":1.5，
+     * spring.jackson.deserialization.accept-float-as-int 关掉了，不会悄悄截成 1）。Spring 默认的 400 没有 code，
+     * 这里补上 INVALID_REQUEST_BODY。不回显解析器的原话：里面会带上用户填的值。
+     */
+    @Override
+    protected ResponseEntity<Object> handleHttpMessageNotReadable(
+            HttpMessageNotReadableException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        return ResponseEntity.badRequest().body(problem(HttpStatus.BAD_REQUEST, ErrorCodes.INVALID_REQUEST_BODY,
+                "请求体格式不对：不是合法的 JSON，或者字段的类型不对"));
     }
 
     private static Map<String, String> fieldError(String field, String message) {

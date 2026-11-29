@@ -69,8 +69,18 @@ bench/leak-check.sh                             # 只 kill 主节点会不会丢
 bench/drill.sh BROKER_CONFIRM 1000 20 200 100000 run1   # 模式、复制延迟 ms、第几秒切主、并发、用户数、后缀
 bench/drill.sh REDIS_STREAM   1000 20 200 100000 run1
 bench/drill.sh BROKER_CONFIRM 1000 20 200 100000 skuswitch-after1 --sku-switch   # 丢位后换款式
+bench/drill.sh BROKER_CONFIRM 1000 5 200 30000 local-smoke --sku-switch          # 冒烟，见下文
 python3 -I bench/summarize.py
 ```
+
+这些脚本都先拿 compose 锁（见 [testing.md 的「compose 锁」](testing.md#compose-锁)），`bench/prepare.sh` 开头先跑 `make db-migrate`，已有的 `fairdrop_bench` 库也会跟上表结构的改动。
+
+**演练冒烟**：改了登记链路以后，先跑一次小的演练确认没坏，不出正式数字。参数是 BROKER_CONFIRM、复制延迟 1000ms、主轮第 5 秒切主、并发 200、3 万人、带 `--sku-switch`；后缀以 `local-` 开头，结果目录是 `bench/results/local-broker-confirm-drill-smoke/`，不进 git（已经存在就不跑，换个后缀或者先删掉）。第 5 秒切主是为了让切主落在主轮当中：用户少了主轮就短，第 20 秒切主可能主轮已经跑完了。脚本最后做检查，结果写进 `checks.txt`，有一项没过退出码就不是 0：
+
+- 切主时刻（`failover.json` 的 `isolatedAtMsSinceMainStart`）小于主轮用时；
+- BROKER_CONFIRM：`lost-users.csv` 没有数据行，`verify-mode.log` 里有进入核对模式的一行；带 `--sku-switch` 时 `sku-mismatch.csv` 也没有数据行。
+
+用户数小于 2 万时也按 2 万人准备（预热要用 2 万人）。
 
 `make bench` 等于 `bench/run-load-suite.sh BROKER_CONFIRM "200 500" local-broker-confirm`，`make bench MODE=REDIS_STREAM` 跑对照组，`make bench MODE=SYNC_DB` 跑同步写库。结果目录的前缀默认是 `local-<模式>`，不会覆盖上面表里引用的那些目录（直接跑 `bench/run-load-suite.sh BROKER_CONFIRM` 不带前缀时会覆盖 `broker-confirm-*`）；`local-` 开头的目录不进 git。`bench/summarize.py` 只读上面表里那些固定的目录名（另外留了 `sync-db-c200`、`sync-db-c500` 两个，同步写库正式跑过以后就有），不会汇总 `local-` 目录，自己跑出来的数看 `bench/results/local-<模式>-c<并发>/summary.json`。并发档位和前缀可以用 `LEVELS`、`BENCH_TAG` 改。跑之前先 `make up`；它会先打包，再重建 `fairdrop_bench` 库、清空 Redis db 2，只能在本机开发环境上跑。
 

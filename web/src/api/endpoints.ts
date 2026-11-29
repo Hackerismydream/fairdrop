@@ -10,6 +10,7 @@ import type {
   LoginResponse,
   Me,
   MyRegistration,
+  MyRegistrationPage,
   PageResult,
   RegisterResponse,
   SendCodeResponse,
@@ -24,7 +25,9 @@ export const queryKeys = {
   drops: ['drops'] as const,
   eligibility: (dropId: number) => ['eligibility', dropId] as const,
   myRegistration: (dropId: number) => ['my-registration', dropId] as const,
+  /** 所有「我的登记」：每场发售的 /me 和列表都在这个前缀下，登记以后一起失效 */
   myRegistrations: ['my-registration'] as const,
+  myRegistrationList: ['my-registration', 'list'] as const,
   adminStores: (name: string, page: number, size: number) => ['admin', 'stores', name, page, size] as const,
   adminStoresAll: ['admin', 'stores'] as const,
   adminDrops: (status: DropStatus | undefined, page: number, size: number) =>
@@ -66,6 +69,12 @@ export const register = (dropId: number, skuId: number): Promise<ApiResult<Regis
 
 export const fetchMyRegistration = (dropId: number, signal?: AbortSignal) =>
   api.get<MyRegistration>(`/api/drops/${dropId}/registrations/me`, signal);
+
+/** 「我的登记」列表：库里的行，落库时间新的在前。page 从 1 开始，size 最大 50。 */
+export function fetchMyRegistrations(page: number, size: number, signal?: AbortSignal) {
+  const q = new URLSearchParams({ page: String(page), size: String(size) });
+  return api.get<MyRegistrationPage>(`/api/users/me/registrations?${q.toString()}`, signal);
+}
 
 // ---------- 管理端：门店 ----------
 

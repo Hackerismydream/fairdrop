@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit;
  * 内存告警期间 broker 会阻塞所有发消息的连接，这是 Toxiproxy 模拟不出来的。
  *
  * <p>改的是共享的 broker：开发应用开着的话也会一起被阻塞。测试里一定要在 finally 里解除；
- * 每个测试上下文启动时 {@link RegistrationStateReset} 也会先解除一次。
+ * 每个测试上下文启动时 {@link TestStateReset} 也会先解除一次。
  */
 public final class RabbitBroker {
 

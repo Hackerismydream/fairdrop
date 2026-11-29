@@ -139,11 +139,189 @@ POST /api/drops/{dropId}/registrations   {"skuId": 1}
 - **窗口用 Redis 的时钟判**：开放、截止时间预热进 Redis（启动时预热已发布、没截止的发售；漏了的在第一次有人登记时从数据库补上）。脚本里 `redis.call('TIME')`，所有应用实例看的是同一个钟。截止时间不含：`now == closesAt` 已经算截止。
 - **先判窗口再判去重**：截止后一律拒收，去重位已经在的人也一样。这样截止之后不会再有新消息进队列，开抽前检查才站得住。
 - **一人一签用 BitMap**：偏移量就是用户 id（稠密的自增编号），`SETBIT` 返回旧值，判断和记录是同一条命令。BitMap 的大小按最大用户 id 算，用户 id 到 1000 万时约 1.2MB（按 1 位一个用户算出来的，没有实测）。
+- **换款式的 409 点名款式**：detail 是「你在这场发售已经选了「{款式名}」，登记后不能更换；登记状态请查看「我的登记」」，Problem Details 另带 `skuId`、`skuName`。款式名来自登记前判「款式属于这场发售」时一次查出的这场发售的全部款式（一场发售最多 20 个），不多查库；取不到名字时 detail 写「款式 {id}」，不带 `skuName`。三种确认模式都一样；核对模式下库里还没有行的那个分支不点名。
 - **首次受理记录**：去重位只说明「受理过」，不说明受理的是哪个款式。新登记时同一个脚本里 `HSET reg:{dropId}:first <userId> "<skuId>:<受理毫秒>"`。之后的重发、「已登记」的回显、`/me` 的 PROCESSING 都用这一份，不用这次请求带来的款式和时间；这次请求换了款式，一律 409 `REGISTRATION_SKU_LOCKED`。不这样做的话，A 款的消息还在队列里排着时改选 B 款，重发 B 款拿到确认、回 200「登记成功 B」，库里留下的却是先落库的 A。
   - 这个 Hash 每个受理过的用户占一个字段，比 BitMap 大得多。实测（2026-11-28，Redis 7.4.12，`MEMORY USAGE <key> SAMPLES 0`，字段是用户 id 1..N，值是 `"<款式 id>:<13 位毫秒>"`，超过 512 个字段后是 hashtable 编码）：1000 人 64,312 字节，10 万人 7,172,984 字节；同样 10 万人的 BitMap 是 16,448 字节。更大的规模没有测。截止 30 天后和窗口、去重位一起过期。
 - **切主之后：核对模式**（只有 BROKER_CONFIRM）：首次受理记录和去重位都在 Redis 里，切主时新主会少掉最近几百毫秒的写入。这些人换一个款式再提交，新主把这次当成新登记，确认后回 200「登记成功 B」，库里留下的却是先落库的 A：A 要么已经落库，要么还在队列里排在 B 前面。修复前的演练里，1795 个丢了去重位的人换款式，1795 人都是这样。新主自己分不清「真的新」和「丢了」，所以换了 Redis 进程之后，Redis 说的「新登记」和首次受理记录都不拿来回答成功：
   - **怎么发现换了进程**：登记窗口里记着 `runId`，是这场发售的数据一直写在哪个 Redis 进程上。脚本每次先读 `INFO server` 里的 `run_id`，和它不一样（切过主，或者重启过），就把 `runId` 改成当前进程、`verifySince` 记成现在，这场发售进入核对模式。核对期间又切了一次主也一样重记。预热不改这两个字段；窗口不在、库里却已经有这场发售的登记时，预热直接从核对模式开始。
-  - **核对模式下怎么回答**：新登记照常发消息，确认了也只回 202，不带款式和时间，不查库。去重位已经在的提交先查库：有行就按行回答，款式一样 200「已登记」，不一样 409、提示里是库里的款式；没有行时，换了款式 409、不点名款式，款式一样照常重发（冷却期内不发），确认了也只回 202。`/me` 不回显 Redis 里的款式。库里的一行写进去就不会再变，它就是最终款式。
+  - **哪些发售会进**：脚本先判窗口，已截止回 409 截止、还没开放回 409 未开始，都走不到 `run_id` 的比对，所以已截止和未开放的发售不受影响。窗口开着的发售，换了进程以后第一个人登记时进。
+  - **重启后才开放的发售不进**（开关 `verify.restart-exemption`）：重启前预热、重启后才开放的发售，旧进程活着的时候它还没开放，脚本对它只回过「未开始」，没受理过任何登记，也就没有东西可丢。开关打开时，`run_id` 不同、并且下面四项都对得上，才只把 `runId` 改成当前进程，不写 `verifySince`：
+    1. 发售的 `opensAtMs` 不早于当前进程启动时刻的上界。`uptime_in_seconds` 是两个整秒相减，真正的启动时刻在 `[TIME 的秒 − uptime, TIME 的秒 − uptime + 1)` 里，脚本取 `(TIME 的秒 − uptime + 1) × 1000`，开放时间只会被判得更「早」；
+    2. `INFO replication` 的 `role:master`；
+    3. `master_replid2` 全是 0，`second_repl_offset:-1`；
+    4. `INFO stats` 的 `total_net_repl_input_bytes:0`。
+
+    `INFO` 只在 `run_id` 不同时多调，平常的路径不变。重启前窗口已经开着的发售照旧进核对模式：AOF 是 `everysec`，崩溃可能丢最后一秒的写入，脚本分不清正常关机和崩溃，按会丢处理。从节点被提升成主（切主）时，窗口开着的发售全部照旧进核对模式。对照组 `REDIS_STREAM` 不判这些。
+  - **为什么是这四项**：用 `bench/redis-identity.sh` 实测了三种情况（2026-11-29，Redis 7.4.12，主节点 `appendonly yes`、`appendfsync everysec`、`aof-use-rdb-preamble yes`），每种都在事件刚发生和从节点重新连上（或者 10 秒后）各记一次：
+
+    | 情况 | 命令 | `run_id` | `uptime_in_seconds` | `role` | `master_replid2` | `second_repl_offset` | `total_net_repl_input_bytes` |
+    |---|---|---|---|---|---|---|---|
+    | A. 正常重启 | `docker restart fairdrop-redis-master-1` | 变了 | 1，7 秒后 8 | master | 全 0 | -1 | 0 |
+    | B. 崩溃重启 | `docker kill` 再 `docker start` | 变了 | 1，6 秒后 7 | master | 全 0 | -1 | 0 |
+    | C. 从节点提升 | `docker exec fairdrop-redis-replica-1 redis-cli REPLICAOF NO ONE` | 没变 | 接着从节点的（26） | master | 旧主的复制 ID | 15 | 3983904（提升前就有，提升后不变） |
+
+    A 和 B 从 AOF 加载后，`master_replid` 是新生成的，`master_replid2` 没有恢复成旧的复制 ID。A、B 在这几项上一样，所以脚本分不清正常关机和崩溃，上面「重启前已开放的照旧进」就是这个原因。C 在提升后 10 秒还是这个样子。
+    另外在一次性的容器里试过：提升出来的主节点一直没有从节点连上，过了 `repl-backlog-ttl`（试的时候设成 3 秒，默认 3600 秒）以后，`master_replid2` 变回全 0、`second_repl_offset` 变回 -1，这两项就和重启出来的一样了；`total_net_repl_input_bytes` 不受影响，但 `CONFIG RESETSTAT` 会把它清零。所以四项一起判，任何一项对不上都不豁免。剩下的漏洞见[已知的不足](#已知的不足)。
+    开关的默认值：代码里是 `false`，`application.yml` 里设成 `true`，依据就是上面三种情况能分开。原始命令和输出：
+
+    <details><summary>bench/results/redis-identity/result.txt</summary>
+
+    ```
+    测试时间：2026-11-29 15:49:28，Redis server v=7.4.12 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=41e69bfad3e13021
+    主节点参数：redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
+    appendfsync：everysec，aof-use-rdb-preamble：yes
+
+    --- 事件之前：主节点
+    $ docker exec fairdrop-redis-master-1 redis-cli TIME
+    1795938569 316921 
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+    run_id:64990c3883ddaff93f5ec7781cf58a21fdc16e42
+    uptime_in_seconds:10991
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO replication
+    role:master
+    connected_slaves:1
+    master_replid:09da717979d79aa186a00ada1d1eea9f217c2cc3
+    master_replid2:0000000000000000000000000000000000000000
+    master_repl_offset:6252656
+    second_repl_offset:-1
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+    total_net_repl_input_bytes:0
+    --- 事件之前：从节点
+    $ docker exec fairdrop-redis-replica-1 redis-cli TIME
+    1795938569 638007 
+    $ docker exec fairdrop-redis-replica-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+    run_id:53d2e6ab91fdd7e4e0f70b7432747d56418c7252
+    uptime_in_seconds:8
+    $ docker exec fairdrop-redis-replica-1 redis-cli INFO replication
+    role:slave
+    master_link_status:up
+    connected_slaves:0
+    master_replid:09da717979d79aa186a00ada1d1eea9f217c2cc3
+    master_replid2:0000000000000000000000000000000000000000
+    master_repl_offset:6252656
+    second_repl_offset:-1
+    $ docker exec fairdrop-redis-replica-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+    total_net_repl_input_bytes:1327970
+
+    === A. 正常重启：$ docker restart fairdrop-redis-master-1
+    --- A 刚重启完：主节点
+    $ docker exec fairdrop-redis-master-1 redis-cli TIME
+    1795938571 157207 
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+    run_id:4974b126de8273ecc33444253310f66e49cff6be
+    uptime_in_seconds:1
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO replication
+    role:master
+    connected_slaves:1
+    master_replid:874ee2e862d553072123d7cd067b4c78a48c292d
+    master_replid2:0000000000000000000000000000000000000000
+    master_repl_offset:0
+    second_repl_offset:-1
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+    total_net_repl_input_bytes:0
+    --- A 从节点重新连上之后：主节点
+    $ docker exec fairdrop-redis-master-1 redis-cli TIME
+    1795938578 201537 
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+    run_id:4974b126de8273ecc33444253310f66e49cff6be
+    uptime_in_seconds:8
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO replication
+    role:master
+    connected_slaves:1
+    master_replid:874ee2e862d553072123d7cd067b4c78a48c292d
+    master_replid2:0000000000000000000000000000000000000000
+    master_repl_offset:14
+    second_repl_offset:-1
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+    total_net_repl_input_bytes:0
+
+    === B. 崩溃重启：$ docker kill fairdrop-redis-master-1 && docker start fairdrop-redis-master-1
+    --- B 刚启动完：主节点
+    $ docker exec fairdrop-redis-master-1 redis-cli TIME
+    1795938580 292403 
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+    run_id:ae0a640625afbb704d4e7b751a794676015117eb
+    uptime_in_seconds:1
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO replication
+    role:master
+    connected_slaves:1
+    master_replid:2f82bab88c03b1335a9b88a03a2d8912fcbea5a3
+    master_replid2:0000000000000000000000000000000000000000
+    master_repl_offset:14
+    second_repl_offset:-1
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+    total_net_repl_input_bytes:0
+    --- B 从节点重新连上之后：主节点
+    $ docker exec fairdrop-redis-master-1 redis-cli TIME
+    1795938586 642983 
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+    run_id:ae0a640625afbb704d4e7b751a794676015117eb
+    uptime_in_seconds:7
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO replication
+    role:master
+    connected_slaves:1
+    master_replid:2f82bab88c03b1335a9b88a03a2d8912fcbea5a3
+    master_replid2:0000000000000000000000000000000000000000
+    master_repl_offset:14
+    second_repl_offset:-1
+    $ docker exec fairdrop-redis-master-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+    total_net_repl_input_bytes:0
+
+    === C. 从节点提升：$ docker exec fairdrop-redis-replica-1 redis-cli REPLICAOF NO ONE
+    --- C 提升之前：从节点
+    $ docker exec fairdrop-redis-replica-1 redis-cli TIME
+    1795938587 31178 
+    $ docker exec fairdrop-redis-replica-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+    run_id:53d2e6ab91fdd7e4e0f70b7432747d56418c7252
+    uptime_in_seconds:26
+    $ docker exec fairdrop-redis-replica-1 redis-cli INFO replication
+    role:slave
+    master_link_status:up
+    connected_slaves:0
+    master_replid:2f82bab88c03b1335a9b88a03a2d8912fcbea5a3
+    master_replid2:0000000000000000000000000000000000000000
+    master_repl_offset:14
+    second_repl_offset:-1
+    $ docker exec fairdrop-redis-replica-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+    total_net_repl_input_bytes:3983904
+    --- C 刚提升完：新主
+    $ docker exec fairdrop-redis-replica-1 redis-cli TIME
+    1795938587 533763 
+    $ docker exec fairdrop-redis-replica-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+    run_id:53d2e6ab91fdd7e4e0f70b7432747d56418c7252
+    uptime_in_seconds:26
+    $ docker exec fairdrop-redis-replica-1 redis-cli INFO replication
+    role:master
+    connected_slaves:0
+    master_replid:94844fae60428740045fc2a2d472e7d2f6af40f4
+    master_replid2:2f82bab88c03b1335a9b88a03a2d8912fcbea5a3
+    master_repl_offset:14
+    second_repl_offset:15
+    $ docker exec fairdrop-redis-replica-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+    total_net_repl_input_bytes:3983904
+    --- C 提升 10 秒后：新主
+    $ docker exec fairdrop-redis-replica-1 redis-cli TIME
+    1795938598 133648 
+    $ docker exec fairdrop-redis-replica-1 redis-cli INFO server   （只列 run_id、uptime_in_seconds）
+    run_id:53d2e6ab91fdd7e4e0f70b7432747d56418c7252
+    uptime_in_seconds:37
+    $ docker exec fairdrop-redis-replica-1 redis-cli INFO replication
+    role:master
+    connected_slaves:0
+    master_replid:94844fae60428740045fc2a2d472e7d2f6af40f4
+    master_replid2:2f82bab88c03b1335a9b88a03a2d8912fcbea5a3
+    master_repl_offset:14
+    second_repl_offset:15
+    $ docker exec fairdrop-redis-replica-1 redis-cli INFO stats   （只列 total_net_repl_input_bytes）
+    total_net_repl_input_bytes:3983904
+
+    恢复：bench/restore-redis.sh 之后从节点 role:slave master_link_status:up 
+    ```
+
+    </details>
+
+  - **测试**：`RestartExemptionIntegrationTest`、`RestartExemptionOffIntegrationTest` 把窗口的 `runId` 改成别的值，模拟换了进程，开关开、关各测三种发售；`RestartExemptionRealRedisSlowTest`（`@Tag("slow")`，`make test-slow`）真的重启主节点、真的提升从节点。见 [testing.md](testing.md)。
+  - **核对模式下怎么回答**：新登记照常发消息，确认了也只回 202，不带款式和时间，不查库。去重位已经在的提交先查库：有行就按行回答，款式一样 200「已登记」，不一样 409、提示和扩展字段里是库里的款式；没有行时，换了款式 409、不点名款式（不带 `skuId`、`skuName`），款式一样照常重发（冷却期内不发），确认了也只回 202。`/me` 不回显 Redis 里的款式。库里的一行写进去就不会再变，它就是最终款式。
   - **怎么退出**：`RegistrationVerifyRecovery` 每 5 秒检查一次：窗口记的是当前进程、从 `verifySince` 起过了 `settle-after-close`、主队列和死信队列都排空（和开抽前检查同一套查法）。满足了就按库把去重位和首次受理记录重建一遍（覆盖），再由 `verify_leave.lua` 核对 `verifySince` 和进程都没变之后删掉 `verifySince`。退出之后又按 Redis 回答。
   - 为什么不只是「新登记先查库」：A 还在队列里没落库时，查库查不到，B 照样拿到 200。别的做法和不选的原因见[课程第 12 章](../course/chapters/12-registration.md) 3.7 节「切主以后换款式：核对模式」，完整的对比表在 [course/notes/numbers/12-registration.md](../course/notes/numbers/12-registration.md)。
 - **重发冷却**：同一个人一个 `confirm-timeout` 内最多发一条消息。新登记时同一个脚本里 `SET reg:{dropId}:resend:<userId> 1 PX <confirm-timeout>`，冷却从首次发送就开始；去重位已经在、库里没行时，脚本 `SET ... NX PX <confirm-timeout>`，拿到才重发，拿不到直接 202。冷却期内上一条要么还在等确认、要么已经在队列里，再发一条没有用；队列积压时不限的话，同一个人每点一次就多一条持久化消息。实测一个冷却 key 占 72 字节，到点自己过期。
@@ -276,6 +454,7 @@ RabbitMQ（启动时自动声明，都是 classic 持久化）：
 | `settle-after-close` | `15s` | 截止后的静置期（`SYNC_DB` 下等截止前还没提交完的 INSERT） |
 | `redis-retention` | `30d` | 窗口、去重位、首次受理记录在截止后保留多久 |
 | `verify.recovery-interval` | `5s` | 核对模式多久检查一次能不能退出；`0s` 表示不在后台检查（测试 profile 里是 0，测试里手动调） |
+| `verify.restart-exemption` | 代码里 `false`，`application.yml` 里 `true` | 换了 Redis 进程时，重启出来、没当过从节点的进程上，开放时间晚于它启动的发售不进核对模式，见[切主之后：核对模式](#一次登记怎么走) |
 | `publisher.threads` / `publisher.queue-capacity` | `8` / `2000` | 发送线程池的线程数和排队上限，都满了直接 202 |
 | `consumer.batch-size` | `500` | 每批最多多少条，上限 500；prefetch 跟它一样 |
 | `consumer.batch-max-wait` | `1s` | 凑一批最多等多久 |
@@ -286,7 +465,7 @@ RabbitMQ（启动时自动声明，都是 classic 持久化）：
 
 ## 已知的不足
 
-- **每次登记多 3 次按主键查库**：查发售、款式、用户。洪峰时应该走缓存，留到「发售页缓存」一章。
+- **每次登记多 3 次查库**：按主键查发售和用户，按 `drop_id` 查这场发售的全部款式（判款式属于这场发售，也给 409 取款式名）。洪峰时应该走缓存，留到「发售页缓存」一章。
 - **重发限了频，但没有限到零**：同一个人每个冷却期（`confirm-timeout`）最多发一条。队列积压得比冷却期久时，冷却过了还会再发，消费端的唯一索引把重复的吸收掉。冷却期内的 202 不说明上一条的情况。
 - **确定失败时也要等满冷却期**：被退回、连不上这类「肯定没进队列」的失败，没有提前清掉冷却 key，用户要等满一个冷却期才能重发。清掉它要处理和下一次重发之间的竞态，现在没做。
 - **换款式的 409 不会自己解开**：款式在首次受理时就定了。即使第一次是 202、消息根本没进队列，也只能按原来的款式重新提交，`/me` 返回原来的款式，409 的提示里也写了。要允许改款式，得另做一个改款接口。
@@ -295,7 +474,9 @@ RabbitMQ（启动时自动声明，都是 classic 持久化）：
   - 登记窗口在切主前已经复制到从节点。开放前预热就是这样；窗口要是第一次有人登记时才懒加载的、又在复制延迟内切了主，新主上没有窗口、库里也还没有行，会被当成一场新发售；
   - 旧主不会回来。脑裂时应用要是又连回旧主，脚本看到的是旧主自己的 `run_id`，不会进核对模式；
   - 已经写进 socket 缓冲区、超时之后才到 broker 的帧（下面「发送挪出了请求线程」那条），也可能比退出核对模式还晚落库。
-- **核对模式的代价落在用户身上**：从切主到退出，新登记一律 202，要再提交一次才拿到 200。退出要等主队列和死信队列都排空，洪峰里一直排不空，演练里核对模式一直持续到洪峰结束（修复后三次持续 93–229 秒，最后一个人拿到 200 比主轮结束晚 85–133 秒，修复前主轮一结束就都拿到了）。死信队列是所有发售共用的，一条死信没处理，所有在核对模式里的发售都退不出来。Redis 正常重启（`run_id` 也会变）也会进核对模式。
+- **核对模式的代价落在用户身上**：从切主到退出，新登记一律 202，要再提交一次才拿到 200。退出要等主队列和死信队列都排空，洪峰里一直排不空，演练里核对模式一直持续到洪峰结束（修复后三次持续 93–229 秒，最后一个人拿到 200 比主轮结束晚 85–133 秒，修复前主轮一结束就都拿到了）。死信队列是所有发售共用的，一条死信没处理，所有在核对模式里的发售都退不出来。
+- **Redis 重启以后，重启前已经开着的发售也进核对模式**：重启（正常关机和崩溃一样）会换 `run_id`。重启后才开放的发售在开关 `verify.restart-exemption` 打开时不进（默认打开，见上文「重启后才开放的发售不进」）；重启前窗口已经开着的照旧进，因为实测里正常重启和崩溃重启在 `INFO` 上分不开，崩溃又可能丢最后一秒的写入。开关关掉时，换了进程的开着的发售都进。
+- **重启豁免认不出的一种从节点**：从节点被提升成主以后，一直没有从节点连上、过了 `repl-backlog-ttl`（默认 3600 秒），复制 ID 那两项就变回和重启出来的一样；这时再有人执行 `CONFIG RESETSTAT`，`total_net_repl_input_bytes` 也清零。这样的节点，脚本会把它当成重启出来的主节点，在它上面「开放时间晚于它启动」的发售不进核对模式。它的启动时刻是当从节点时的启动时刻，这种发售开放前的窗口来自旧主的复制，豁免它会漏掉切主丢的写入。要同时碰上「切主以后一个多小时没有从节点」和「有人清了统计」才会这样，没有为它改拓扑；担心的话把开关关掉。
 - **退出核对模式时，整场发售的登记一次读进内存**：按库重建用的 `findAllByDrop` 不分页，10 万行时没有问题，更大的规模没测。
 - **对照组没有核对模式**：对照组的定位就是原版做法，Lua 返回即成功。核对模式要求切主后先不说成功，等于改掉了这个本质，所以没加。对照组切主时本来就会「告诉了成功却不在名单里」（演练 20–113 人），丢位后换款式只是它的另一种表现。同样的演练测了一次（`redis-stream-drill-skuswitch-run1`）：313 人都有一个和库里不一样的 200，其中 52 人是主轮那次 200 错了（第一条跟着旧主丢了，换款式的那条落了库）。
 - **首次受理记录占内存**：比 BitMap 大得多，实测 10 万人约 7.2MB（条件见上文「首次受理记录」）。

@@ -57,7 +57,7 @@ public class RegistrationWriter {
         }
     }
 
-    /** 调用方不再等了，这一批没有写完。已经写进去的行（逐条写时）留在库里，重新投递时会按重复处理。 */
+    /** 调用方不再等了，这批没有写完。已经写进去的行（逐条写时）留在库里，重新投递时会按重复处理。 */
     public static final class Abandoned extends Exception {
         Abandoned() {
             super("调用方不再等待，放弃写库", null, false, false);
