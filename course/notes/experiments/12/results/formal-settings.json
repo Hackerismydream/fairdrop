@@ -1,0 +1,40 @@
+{
+  "protocol": "e0bc811",
+  "code": "70b76c1",
+  "chapter_blob": "a7e2bfe50126eb1cc1a3a45cdcf0bd7d895b593a",
+  "model": "gpt-6.2-sol",
+  "version_note": "CLI exposes the model ID, not a separate immutable server snapshot.",
+  "cli_version": "codex-cli 0.171.0-alpha.13.2",
+  "effort": "low",
+  "temperature": "CLI 不允许设置，用默认值",
+  "max_output_tokens": "CLI 不允许设置，用默认值",
+  "cli_argv": [
+    "codex",
+    "app-server",
+    "--strict-config",
+    "--listen",
+    "stdio://"
+  ],
+  "config": "model = \"gpt-6.2-sol\"\nmodel_reasoning_effort = \"low\"\nsandbox_mode = \"read-only\"\napproval_policy = \"never\"\nweb_search = \"disabled\"\n[features]\napps = false\nplugins = false\nmemories = false\nshell_tool = false\nunified_exec = false\nmulti_agent = false\nmulti_agent_v2 = false\n",
+  "thread": {
+    "environments": [],
+    "dynamicTools": [],
+    "runtimeWorkspaceRoots": [],
+    "allowProviderModelFallback": false,
+    "ephemeral": true,
+    "baseInstructions": "只根据本次输入完成作答。",
+    "developerInstructions": ""
+  },
+  "turn": {
+    "environments": [],
+    "effort": "low"
+  },
+  "reader_prompt": "按题目要求作答，拿不准的写拿不准。",
+  "grader_prompt": "请仅按所附评分表的得分点及算对标准，独立评阅这份答卷。每个指定得分点给 0 或 1，独立判断，不因别的得分点对错而连带给分；不考核引用。只按规定 JSON 格式返回分数。",
+  "reader_input": "提示词、questions.md 全文，开卷时再附章节 blob 的 Markdown 原文。各部分用两个换行分隔。封存两题另组，合在一次消息中，仅给编号及题面。自发引用原样记录。",
+  "grader_input": "阅卷提示词、answers.md 全文（封存题另用封存评分点）、匿名答卷，用两个换行分隔。输出 JSON 对象，键为指定得分点编号，值为 0 或 1。第三人只裁争议点，提示词相同，不见前两人的分数。",
+  "design": "每题组每条件三次，不加跑。先收齐正式与封存题组的全部答卷，打乱顺序并去标记，再独立双评，分歧交第三人。按 protocol.md 分别报告两组一致率和范围。",
+  "isolation": "读者、两位阅卷人和裁决者各用独立的空工作目录、临时配置目录和全新 CLI 会话。禁用环境、插件、搜索及工具。客户端仅连接推理服务。发生工具调用则记无效，不加跑。",
+  "limits": "测不出什么：采样参数没法控制，三次间波动部分来自采样，因此报范围。C1p、C2 沿用相同 CLI、模型、配置和提示词。版本或模型被迫变化则四个条件全部重跑。两稿先做场景筛查与数字、代码摘录核对。",
+  "binary_sha256": "e1c3d034b7fd295d160d6ab412357f9c54241c8ed7a2a861f4730b8a4dd88ddb"
+}
