@@ -20,7 +20,7 @@
 | 外键 | 不建 | 后续要按 user_id 分库分表，外键跨不了分片；关联完整性由应用保证 |
 | 主键 | 自增 `BIGINT` | 先用最简单的；「分布式 ID 与分库分表」一章（计划中）换成分布式 ID |
 | 枚举 | `VARCHAR` + `CHECK` | 加取值只改 CHECK，不用改列类型；不合法的值写不进去 |
-| 兜底约束 | 能用 `CHECK` 表达的不变式都写 `CHECK` | 应用有 bug 时，库拒绝写入，而不是悄悄存进脏数据 |
+| 兜底约束 | 能用 `CHECK` 表达的不变式都写 `CHECK` | 应用有 bug 时，库会拒绝写入，脏数据进不了库 |
 | 字符集 | `utf8mb4`，排序规则 `utf8mb4_0900_ai_ci` | 见 `docker-compose.yml` |
 | 表结构怎么生效 | 开发库：MySQL 容器只在空数据卷上执行一次；测试库：每个测试上下文启动时先删表再按 `schema.sql` 重建；压测库：`bench` profile 每次启动执行一遍（全是 `CREATE TABLE IF NOT EXISTS`） | 测的就是仓库里这一份表结构 |
 
@@ -78,7 +78,7 @@
 - **经纬度的范围和 Redis GEO 一致**：GEO 接受的纬度是 ±85.05112878。以后把门店写进 GEO（PICK-1，计划中）时不会被拒。
 - **不支持跨零点营业**：`open_time < close_time` 的 CHECK 就是这个意思。要支持通宵店，得把营业时间拆成多段。
 - **只停用、不删除**：以后的提货预约、核销记录按 `store_id` 引用门店，表之间又没有外键，删了门店，这些记录就查不到门店名和地址了。停用还能恢复，删除不能。代价是停用的门店仍然占着名字。
-- **名字唯一靠索引，不靠先查**：新建、改名撞了 `uk_store_name` 就回 409。先查「有没有同名的」再插入挡不住并发：两个请求可能都查不到，接着都插入。
+- **名字唯一靠唯一索引**：新建、改名撞了 `uk_store_name` 就回 409。没有先查「有没有同名的」再插入，因为这样挡不住并发：两个请求可能都查不到，接着都插入。
 - **查询**：用户端列表是 `WHERE enabled = TRUE ORDER BY id`；管理端分页是 `name LIKE '%关键字%'`（`%` 和 `_` 先转义）加 `ORDER BY id LIMIT … OFFSET …`，另一条 `COUNT` 算总数。前后都带 `%` 的 LIKE 用不上 `uk_store_name`，两条都是全表扫描；门店只有几家到几百家，这样够用。「附近门店」以后用 Redis GEO 做（PICK-1）。
 
 ### 2.3 `fd_drop` 发售
@@ -153,7 +153,7 @@
 
   重复的行什么都不改。核对模式就靠这一点：「库里的一行就是这个人的最终款式」（REG-5）。
 - **为什么不用 `INSERT IGNORE`**：它会把「列不能为空」「数据截断」这类真错误也降成警告，悄悄写进默认值。`ON DUPLICATE KEY UPDATE` 只吞重复键。
-- **为什么写 `user_id = user_id` 而不是 `id = id`**：同一批里有同一个人的两条时，第二条撞上的是这条语句刚插入、刚分配了自增 id 的行，给自增列赋值，MySQL 报「Auto-increment value in UPDATE conflicts with internally generated values」，整批失败。
+- **为什么写 `user_id = user_id`**：常见的写法是 `id = id`，它给自增列赋值。同一批里有同一个人的两条时，第二条撞上的是这条语句刚插入、刚分配了自增 id 的行，这时给自增列赋值，MySQL 报「Auto-increment value in UPDATE conflicts with internally generated values」，整批失败。
 - **为什么不用 MyBatis-Plus 的 `saveBatch`**：它是逐条 INSERT，一条重复整批失败。
 - **唯一索引的最左前缀 `drop_id`** 同时服务三个按发售的查询：`existsByDrop`（预热时判断库里有没有这场的登记）、`countByDrop`（开抽前检查的库里行数）、`findAllByDrop`（退出核对模式时按库重建，不分页，10 万行没有问题，更大的规模没测）。
 - **`(drop_id, sku_id)`**：给按款式统计和以后的按桶抽签用。
@@ -165,7 +165,7 @@
 | Redis key | 对应的表 | 关系 |
 |---|---|---|
 | `reg:{dropId}:window` | `fd_drop.opens_at`、`closes_at` | 预热出来的副本，库是事实来源；另记 `runId`、`verifySince`（核对模式） |
-| `reg:{dropId}:bitmap` | `fd_registration` 的 `(drop_id, user_id)` | 挡重复的第一道；偏移量是用户 id。BITCOUNT 只做监控对比，不是登记人数 |
+| `reg:{dropId}:bitmap` | `fd_registration` 的 `(drop_id, user_id)` | 挡重复的第一道；偏移量是用户 id。BITCOUNT 只做监控对比，登记人数看库里的行数 |
 | `reg:{dropId}:first` | `fd_registration.sku_id`、`accepted_at` | 首次受理的款式和时间，重发、回显用；退出核对模式时按库覆盖 |
 | `reg:{dropId}:resend:<userId>` | 无 | 重发冷却 |
 | `reg:stream` | `fd_registration` | 只有对照组 REDIS_STREAM 用 |
@@ -289,7 +289,7 @@
 
 索引：`uk_draw_result_user (drop_id, user_id)`、`uk_draw_result_rank (drop_id, bucket_key, bucket_rank)`。
 
-- **每个参与的人一行**，不只是中签的：没中签的人按名次就是候补顺序，递补按 `bucket_rank` 往下取；
+- **每个参与的人一行**，中签的和没中签的都有：没中签的人按名次就是候补顺序，递补按 `bucket_rank` 往下取；
 - `uk_draw_result_user` 服务「查我的结果」，也保证一个人在一场里只出现一次；
 - `uk_draw_result_rank` 服务递补取下一位，也保证同一个桶里名次不重复；
 - 定长的小写十六进制按字符串排序和按数值排序结果一样，所以 `score` 存成 `CHAR(64)` 也能直接排序、直接和复算结果逐字比对；
@@ -688,7 +688,7 @@ CHECK：`(kind = 'COMMENT' AND parent_id IS NOT NULL) OR (kind = 'POST' AND pare
 
 索引：`uk_announcement_version (drop_id, version)`、`uk_announcement_published (published_drop_id)`、`idx_announcement_drop (drop_id, status)`。
 
-- MySQL 没有带条件的唯一索引，用生成列加唯一索引实现「每场发售最多一版 PUBLISHED」：不是 PUBLISHED 的行，生成列是 NULL，互不冲突；
+- MySQL 没有带条件的唯一索引，用生成列加唯一索引实现「每场发售最多一版 PUBLISHED」：状态是 PUBLISHED 的行，生成列等于 `drop_id`，同一场只能有一行；其他状态的行，生成列是 NULL，互不冲突；
 - 发布时再算一次当前配置的哈希，和 `config_hash` 不一样就不能发布，要重新校验；
 - 已发布那一版的 `config_hash` 进抽签承诺（`fd_draw.config_hash`）。
 
