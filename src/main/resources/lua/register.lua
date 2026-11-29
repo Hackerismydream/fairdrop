@@ -56,7 +56,10 @@ end
 local broker = ARGV[2] == 'broker'
 
 -- 当前进程是重启出来的、没当过从节点，并且在 opensAtMs 之前（含）就已经启动了。只在 runId 对不上时调，
--- 平时的路径不多调 INFO
+-- 平时的路径不多调 INFO。
+-- 前提：window 里记的旧进程在当前进程启动之前就已经停了（同一个节点重启）。脚本只看得到当前进程自己，
+-- 看不到旧进程什么时候停的：从备份或 AOF 拷贝提前起好的备用实例（没当过从节点），旧主开放后还在受理，
+-- 应用再切到它，它和重启出来的一样会通过这几项检查，旧主开放后受理的登记丢了也不进核对模式。这种拓扑要把开关关掉
 local function restartedBeforeOpening(serverInfo, opensAtMs)
     local uptime = tonumber(string.match(serverInfo, 'uptime_in_seconds:(%d+)'))
     if not uptime then

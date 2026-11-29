@@ -87,14 +87,15 @@ CREATE TABLE IF NOT EXISTS fd_drop_sku (
     CONSTRAINT chk_drop_sku_quota CHECK (total_quota > 0)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '发售款式';
 
--- 登记。accepted_at 是服务端受理时间，created_at 是落库时间：
--- 登记经「受理 → MQ → 批量落库」写进来，两者之间隔着队列；判断「是否截止前登记」只看 accepted_at。
+-- 登记。accepted_at 是受理时间，取值看确认模式：BROKER_CONFIRM、REDIS_STREAM 是 register.lua 里 Redis TIME 的结果，
+-- 随消息带过来；SYNC_DB 是应用的 Clock 判登记阶段的那个时刻。created_at 是落库时间。
+-- 前两种模式下登记经「受理 → MQ → 批量落库」写进来，两者之间隔着队列；判断「是否截止前登记」只看 accepted_at。
 CREATE TABLE IF NOT EXISTS fd_registration (
     id          BIGINT          NOT NULL AUTO_INCREMENT,
     drop_id     BIGINT          NOT NULL,
     user_id     BIGINT          NOT NULL,
     sku_id      BIGINT          NOT NULL,
-    accepted_at DATETIME(3)     NOT NULL COMMENT '受理时间（服务端时钟）',
+    accepted_at DATETIME(3)     NOT NULL COMMENT '受理时间：BROKER_CONFIRM、REDIS_STREAM 取 Redis 的 TIME，SYNC_DB 取应用的 Clock',
     created_at  DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '落库时间',
     PRIMARY KEY (id),
     -- 一场发售一人只能登记一次；Redis 去重丢了位，这里是最终兜底

@@ -64,14 +64,16 @@ slow 测试会改变 Redis 的 uptime，重启以后开发库里开着的发售�
 
 整台机器只有一套 compose（项目名、端口固定）。跑测试、起应用、跑压测、重启 Redis、切主之前先拿锁：
 
-- 锁是目录 `$HOME/.cache/fairdrop-compose.lock`（`mkdir` 是原子的，macOS 没有 `flock`），里面写持有进程的 pid、它的启动时刻、命令和拿锁时间。路径可以用环境变量 `FAIRDROP_COMPOSE_LOCK` 改。
+- 锁是目录 `$HOME/.cache/fairdrop-compose.lock`（macOS 没有 `flock`），里面写持有进程（pid 和它的启动时刻）、命令和拿锁时间。拿锁时先建一个临时目录、把这几样写好，再用 `rename(2)` 把它改名成锁目录：锁目录已经在时改名失败，所以同一时刻只有一个进程拿得到，锁也不会有「目录建出来了、还没写持有进程」的时候。`mv` 遇到已经存在的目录会把源目录挪进去，不会失败，所以改名用 `perl` 的 `rename`。路径可以用环境变量 `FAIRDROP_COMPOSE_LOCK` 改。
 - 拿不到就每 10 秒再试一次，最多等 30 分钟，用 `FAIRDROP_LOCK_INTERVAL`、`FAIRDROP_LOCK_TIMEOUT`（秒）改。等的时候会打印谁拿着锁。
-- 持有进程已经不在（或者 pid 被别的进程复用了，启动时刻对不上），下一个拿锁的会把它当残留清掉。
+- 持有进程已经不在（或者 pid 被别的进程复用了，启动时刻对不上），下一个拿锁的会把它当残留清掉。清之前先拿一把只持有几十毫秒的「清理锁」（`$HOME/.cache/fairdrop-compose.lock.clearing`），拿到以后重新判一遍才删：几个等待者同时碰上同一把残留的锁时，一个一个来，慢的那个看到的已经是快的那个刚拿到的新锁，不会把它删掉。`bench/app.sh stop` 按 pid 放锁时也拿这把清理锁。清理锁的持有进程被 kill 了，30 秒以后当残留挪走。
 - 拿到锁的进程导出 `FAIRDROP_COMPOSE_LOCK_HELD`，它的子进程不再重复拿。
 - 入口：`make test`、`make integration-test`、`make test-slow`、`make e2e`，`bench/app.sh start`（锁记在后台的 JVM 名下，`bench/app.sh stop` 放锁），`bench/drill.sh`、`bench/run-load-suite.sh`、`bench/prepare.sh`、`bench/restore-redis.sh`、`bench/leak-check.sh`、`bench/redis-identity.sh`。
 - 手动操作（起 compose、起 dev 应用、手动演练）先 `make lock-shell`：打开一个拿着锁的子 shell，`exit` 以后放锁。任意命令也可以用 `bench/with-compose-lock.sh <命令>` 包一层。
 
 实测（2026-11-29）：同时起两个 `make test`（`MVN` 换成一条 `sleep` 命令，`FAIRDROP_LOCK_INTERVAL=2`），第二个每 2 秒打印一次「compose 锁被占着（pid …，开始时间，命令）」，第一个放锁的同一秒拿到锁、开始执行。
+
+残留锁的清理也测过（2026-11-29，临时锁路径）：先放一把持有进程已经不在的锁，再同时起 8 个独立的 bash 进程拿锁，拿到以后检查有没有别的进程也在里面，测 30 轮。原来的做法（判成残留就 `mv` 挪走、再看一眼持有进程就删）有 9 轮出现两个进程同时拿着锁；加了清理锁以后 30 轮都是 0，每轮正好清一次残留，和 `make test` 同时跑（机器有负载）的 20 轮也是 0。
 
 ## 前端测试
 
