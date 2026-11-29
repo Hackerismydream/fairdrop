@@ -237,34 +237,37 @@ public class RegistrationService {
      * 我在这场发售里的登记。以数据库为准；库里没有、去重位有，说明已受理还没落库（或者确认失败过），
      * 这时款式和受理时间取首次受理记录。核对模式下首次受理记录不一定是最终的，不回显；
      * 去重位没有也不说死「没登记」：切主可能把它丢了，第一条消息还在队列里。
+     * verifying 告诉前端这场发售正在核对，PROCESSING 和 NOT_REGISTERED 要换一种说法；库里有行时它总是 false：
+     * 那一行就是最终结果，核对不核对都一样。
      */
     public MyRegistration findMine(long userId, long dropId) {
         dropQueryService.requireVisible(dropId);
         Registration existing = registrationMapper.findOne(dropId, userId);
         if (existing != null) {
             return new MyRegistration(dropId, RegistrationStatus.REGISTERED, existing.getSkuId(),
-                    existing.getAcceptedAt(), "已登记");
+                    existing.getAcceptedAt(), "已登记", false);
         }
         boolean verifying = ackMode == AckMode.BROKER_CONFIRM && gate.isVerifying(dropId);
         boolean marked = gate.isMarked(dropId, userId);
         if (verifying) {
             return marked
                     ? new MyRegistration(dropId, RegistrationStatus.PROCESSING, null, null,
-                            "已受理，正在核对，最终款式以写入名单的为准，请稍后再查")
+                            "已受理，正在核对，最终款式以写入名单的为准，请稍后再查", true)
                     : new MyRegistration(dropId, RegistrationStatus.NOT_REGISTERED, null, null,
-                            "名单里还没有你的登记；系统正在核对，刚提交过的请稍后再查");
+                            "名单里还没有你的登记；系统正在核对，刚提交过的请稍后再查", true);
         }
         if (marked) {
             RegistrationGate.FirstAccept first = gate.firstAccept(dropId, userId);
             return new MyRegistration(dropId, RegistrationStatus.PROCESSING,
                     first == null ? null : first.skuId(),
                     first == null ? null : gate.toBusinessTime(first.acceptedAtMs()),
-                    "已受理，正在写入名单，请稍后再查；登记截止前一直没有变成已登记的话，请按原来的款式重新提交登记");
+                    "已受理，正在写入名单，请稍后再查；登记截止前一直没有变成已登记的话，请按原来的款式重新提交登记", false);
         }
-        return new MyRegistration(dropId, RegistrationStatus.NOT_REGISTERED, null, null, "还没有登记");
+        return new MyRegistration(dropId, RegistrationStatus.NOT_REGISTERED, null, null, "还没有登记", false);
     }
 
+    /** @param verifying 这场发售正处在核对模式（Redis 切过主或重启过），只有 BROKER_CONFIRM 会是 true */
     public record MyRegistration(long dropId, RegistrationStatus status, Long skuId, LocalDateTime acceptedAt,
-                                 String message) {
+                                 String message, boolean verifying) {
     }
 }
