@@ -99,7 +99,8 @@ export function MinePage() {
           </div>
           <div>
             <dt>处理中</dt>
-            <dd>{inFlight.length}</dd>
+            {/* 只数处理中的；核对模式下「名单里暂时没有」的不一定提交过，不算 */}
+            <dd>{inFlight.filter((x) => x.mine.status === 'PROCESSING').length}</dd>
           </div>
         </dl>
       </section>
