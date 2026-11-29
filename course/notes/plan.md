@@ -19,7 +19,7 @@
 | 03 | `chapters/03-requirements.md` | 需求分析 | 一 | 入门 | 不涉及 | 待写 |
 | 04 | `chapters/04-schema.md` | 库表设计 | 一 | 入门 | 已有 | 待写 |
 | 05 | `chapters/05-architecture.md` | 架构设计 | 一 | 入门 | 已有 | 待写 |
-| 06 | `chapters/06-store-crud.md` | 门店管理 | 二 | 入门 | 已有 | 待写 |
+| 06 | `chapters/06-store-crud.md` | 门店管理 | 二 | 入门 | 已有 | 已写 |
 | 07 | `chapters/07-drop-admin.md` | 发售和款式的管理 | 二 | 入门 | 已有 | 待写 |
 | 08 | `chapters/08-login.md` | 短信验证码登录 | 二 | 入门 | 已有 | 待写 |
 | 09 | `chapters/09-real-name.md` | 实名和资格 | 二 | 入门 | 已有 | 待写 |
@@ -263,7 +263,20 @@
   5. 异常从 Service 抛出，到 `GlobalExceptionHandler` 变成响应（Mermaid flowchart）；
   6. 分页的两条 SQL 和 `total`（SVG）；
   7. 名称重复时的分支（Mermaid flowchart）。
-- **状态**：待写。
+- **实际画的图**：8 张，全是 Mermaid。试写这一章的要求是图用 Mermaid，所以上面 2、3、4、6 原定的 SVG 都改成了 Mermaid；8 张都用 mermaid-cli 12.2.0 渲染过，没有语法错误。
+  1. `fd_store` 的 erDiagram（计划外加的）；
+  2. 三层各管什么（flowchart），对应计划 2；
+  3. 请求对象、实体、响应对象之间的转换（flowchart），对应计划 3；
+  4. 两个请求同时建同名门店（sequence），对应计划 7：没有画成分支图，画的是「先查后插」为什么挡不住，唯一索引怎么挡住；
+  5. 「新建门店」从 Controller 到 MySQL（sequence），对应计划 1；
+  6. 校验失败的请求走到哪一步停下（sequence），对应计划 4：`code` 和 `errors` 放在图前面的响应示例里讲，没有画带标注的响应图；
+  7. 异常到响应（flowchart），对应计划 5；
+  8. 分页的两条 SQL 和 `total`（sequence），对应计划 6。
+- **写这一章时记下的事**
+  - 标题按这张表用「门店管理」；派试写任务时用的名字是「第一个 CRUD：门店管理」，没有采用。
+  - 正文（不算代码块、表格和标题）大约 1.3 万字，比较长。作者看过试写以后，如果觉得读者一次跟不完，可以从「修改门店」处拆成两章，同时改这张表和 README。
+  - 代码里有几处过程用语。章里照原文摘到的有两处，要改得先改代码、再同步章里的代码段：`StoreForm` 上 `@AssertTrue` 的提示「营业开始时间要早于结束时间（这一批不支持跨零点营业）」，其中「这一批」会被残留检查 A 命中，接口还会把这句原样返回给调用方；`StoreForm` 经纬度前面的注释「范围和 Redis GEO 一致，后续章节把门店写进 GEO 时不会被拒」。`Store.java`、`StoreService.java` 的类注释和 `schema.sql` 的注释里也有「后续章节」「这一批」，章里摘代码时用 `// ...`、`-- ...` 略掉了。
+- **状态**：已写。
 
 ### 07 发售和款式的管理
 
