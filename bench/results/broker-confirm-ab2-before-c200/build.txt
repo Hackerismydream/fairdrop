@@ -1,5 +1,5 @@
-commit 5dc18cdd4a29（修复前的 src/main）
-src/main 未提交的改动：10 个文件（修复前那次是有意把 src/main 换成 5dc18cd 的）
+commit 533487e2355c（修复前的 src/main）
+src/main 未提交的改动：10 个文件（修复前那次是有意把 src/main 换成 533487e 的）
 jar 2936055b69046222dd654f85d9c7d23ea954206d332f81e270324c5820c02929  2026-11-29 02:45:59
 参数 bench/run-load-suite.sh BROKER_CONFIRM 200 broker-confirm-ab2-before
 开始前  2:45  up 15 days, 17:02, 5 users, load averages: 81.35 89.48 132.04

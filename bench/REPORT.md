@@ -208,16 +208,16 @@ BROKER_CONFIRM 和对照组相比（由上表算出）：
 
 | 结果目录 | 代码 | 新主上少的去重位 | 换款式的人 | 换款式那一轮的响应 | 主轮响应 | 主轮 QPS：隔离前 / 隔离后 | 隔离后 P99 | 所有人都拿到 200（距主轮开始） | 告诉了成功 | 库里行数 | **回了 200、款式和库里不一样** |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| broker-confirm-drill-skuswitch-before1 | 5dc18cd | 1795 | 1795 | 200:REGISTERED 1795 | 200:REGISTERED 100000 | 1472 / 1601 | 442.7 ms | 64.1 秒 | 100000 | 100000 | **1795** |
-| broker-confirm-drill-skuswitch-run1 | f6c1eb3 | 1387 | 1387 | 409:REGISTRATION_SKU_LOCKED 1387 | 202:PROCESSING 72989、200:REGISTERED 27011 | 1348 / 1054 | 657.5 ms | 153.7 秒 | 100000 | 100000 | **0** |
-| broker-confirm-drill-skuswitch-after1 | fdca50a | 1082 | 1082 | 202:PROCESSING 1082 | 202:PROCESSING 81182、200:REGISTERED 18818 | 937 / 1004 | 827.7 ms | 186.4 秒 | 100000 | 100000 | **0** |
-| broker-confirm-drill-skuswitch-after2 | fdca50a | 582 | 582 | 202:PROCESSING 581、409:REGISTRATION_SKU_LOCKED 1 | 202:PROCESSING 81045、200:REGISTERED 18955 | 944 / 453 | 2166.1 ms | 332.0 秒 | 100000 | 100000 | **0** |
-| broker-confirm-drill-skuswitch-after3 | 63f8c71 | 353 | 353 | 202:PROCESSING 352、409:REGISTRATION_SKU_LOCKED 1 | 202:PROCESSING 91650、200:REGISTERED 8350 | 416 / 438 | 2213.1 ms | 358.4 秒 | 100000 | 100000 | **0** |
-| redis-stream-drill-skuswitch-run1 | 4ebf323 | 313 | 313 | 200:REGISTERED 313 | 200:REGISTERED 100000 | 946 / 465 | 1789.5 ms | 194.1 秒 | 100000 | 100000 | **313** |
+| broker-confirm-drill-skuswitch-before1 | 533487e | 1795 | 1795 | 200:REGISTERED 1795 | 200:REGISTERED 100000 | 1472 / 1601 | 442.7 ms | 64.1 秒 | 100000 | 100000 | **1795** |
+| broker-confirm-drill-skuswitch-run1 | 084ac78 | 1387 | 1387 | 409:REGISTRATION_SKU_LOCKED 1387 | 202:PROCESSING 72989、200:REGISTERED 27011 | 1348 / 1054 | 657.5 ms | 153.7 秒 | 100000 | 100000 | **0** |
+| broker-confirm-drill-skuswitch-after1 | 7898450 | 1082 | 1082 | 202:PROCESSING 1082 | 202:PROCESSING 81182、200:REGISTERED 18818 | 937 / 1004 | 827.7 ms | 186.4 秒 | 100000 | 100000 | **0** |
+| broker-confirm-drill-skuswitch-after2 | 7898450 | 582 | 582 | 202:PROCESSING 581、409:REGISTRATION_SKU_LOCKED 1 | 202:PROCESSING 81045、200:REGISTERED 18955 | 944 / 453 | 2166.1 ms | 332.0 秒 | 100000 | 100000 | **0** |
+| broker-confirm-drill-skuswitch-after3 | cd861c7 | 353 | 353 | 202:PROCESSING 352、409:REGISTRATION_SKU_LOCKED 1 | 202:PROCESSING 91650、200:REGISTERED 8350 | 416 / 438 | 2213.1 ms | 358.4 秒 | 100000 | 100000 | **0** |
+| redis-stream-drill-skuswitch-run1 | 254acb1 | 313 | 313 | 200:REGISTERED 313 | 200:REGISTERED 100000 | 946 / 465 | 1789.5 ms | 194.1 秒 | 100000 | 100000 | **313** |
 
-（`python3 -I bench/summarize.py` 的「切主演练：丢位后换款式」表。「代码」是 `build.txt` 里的提交：after3 和对照组写的是 63f8c71、4ebf323，它们只比 fdca50a 多了结果文件和 `bench/info-cost.sh`，`src` 一样，jar 的 sha256 和 after1、after2 相同。复制延迟实测 P50 是 1026–1051ms，隔离都在主轮第 20026–20087ms，见各目录 `summary.json` 的 `failover`。）
+（`python3 -I bench/summarize.py` 的「切主演练：丢位后换款式」表。「代码」是 `build.txt` 里的提交：after3 和对照组写的是 cd861c7、254acb1，它们只比 7898450 多了结果文件和 `bench/info-cost.sh`，`src` 一样，jar 的 sha256 和 after1、after2 相同。复制延迟实测 P50 是 1026–1051ms，隔离都在主轮第 20026–20087ms，见各目录 `summary.json` 的 `failover`。）
 
-`run1` 用的是修复的第一版（f6c1eb3）：核对模式下的新登记也先查一次库。它的隔离后 QPS 掉得明显，去掉这次查库（fdca50a）之后又跑了 after1–after3，「修复后三次」指的是这三次。
+`run1` 用的是修复的第一版（084ac78）：核对模式下的新登记也先查一次库。它的隔离后 QPS 掉得明显，去掉这次查库（7898450）之后又跑了 after1–after3，「修复后三次」指的是这三次。
 
 **怎么理解**：
 
@@ -230,7 +230,7 @@ BROKER_CONFIRM 和对照组相比（由上表算出）：
 - **对照组不改，测一次看它是什么样**（`redis-stream-drill-skuswitch-run1`，同一个 jar，对照组的脚本不进核对模式）：新主上少了 313 个去重位，换款式的 313 人全部 200，313 人都有一个和库里不一样的 200。其中 261 人是换款式那次（告诉 B，库里 A）；另外 52 人是主轮那次（告诉 A，库里 B）：他们的 A 在隔离时还留在旧主的 Stream 里没投递（隔离时消费组的 lag 正好是 52），跟着旧主丢了，换款式的 B 落了库。不换款式的话，这 52 人就是 4.3 节那种「告诉了成功却不在名单里」。
 - **对照组那次隔离后也慢了一半**（946 → 465，0.49 倍），它没有核对模式。所以 after2 的 0.48 倍不能拿来说明核对模式的代价。
 
-**不切主时的代价**：把修复前（5dc18cd 的 `src/main`）和修复后（06559d3）的 jar 在同一台机器上背靠背各跑一套 `bench/run-load-suite.sh BROKER_CONFIRM 200`（冒烟 → 预热 → 10 万人并发 200），跑了两对，第二对把顺序反过来。每个目录的 `build.txt` 记了提交、jar 的 sha256，以及整套开始前、结束后的 `uptime`。
+**不切主时的代价**：把修复前（533487e 的 `src/main`）和修复后（e942b19）的 jar 在同一台机器上背靠背各跑一套 `bench/run-load-suite.sh BROKER_CONFIRM 200`（冒烟 → 预热 → 10 万人并发 200），跑了两对，第二对把顺序反过来。每个目录的 `build.txt` 记了提交、jar 的 sha256，以及整套开始前、结束后的 `uptime`。
 
 | 结果目录 | 代码 | 顺序 | QPS | P50 / P99 | 应用平均占用核数 | 每个请求的应用 CPU 时间 | 宿主机 CPU | 整套开始前 / 结束后的 1 分钟 load average |
 |---|---|---|---|---|---|---|---|---|
@@ -249,7 +249,7 @@ BROKER_CONFIRM 和对照组相比（由上表算出）：
 **修复前的复现测试**：`RegistrationFailoverSkuIntegrationTest` 的 3 个测试只用修复前就有的接口和 Redis key。换回修复前的代码时，除了 `src/main`，还要把两个跟着改过的测试文件换回去，并删掉修复新加的文件，否则编译不过：
 
 ```bash
-git checkout 5dc18cd -- src/main src/test/java/com/fairdrop/registration/RegistrationWriterTest.java \
+git checkout 533487e -- src/main src/test/java/com/fairdrop/registration/RegistrationWriterTest.java \
   src/test/resources/application-test.yml
 rm src/main/java/com/fairdrop/registration/RegistrationVerifyRecovery.java \
   src/main/resources/lua/warm_window.lua src/main/resources/lua/verify_leave.lua \
@@ -293,7 +293,7 @@ git checkout HEAD -- src && rm -rf target                  # 换回来（src 下
 - 各次演练前的预热：`*-drill-*-warmup`，BROKER_CONFIRM 为 1035–1137 QPS，REDIS_STREAM 为 1298–1341 QPS。4.5 节的 `*-drill-skuswitch-*-warmup` 不在这个范围里：before1 1113、run1 1034、after1–after3 884、726、529，对照组 659 QPS，宿主机上的别的负载在几次之间变化很大，这也是 4.5 节只比同一次里隔离前后比值的原因。
 - 4.5 节不切主 A/B 的冒烟和预热：`broker-confirm-ab-{before,after}-{smoke,warmup}`、`broker-confirm-ab2-{after,before}-{smoke,warmup}`。
 
-**`broker-confirm-drill-skuswitch-run1` 列在 4.5 节的表里，但不是最终的代码**：它是修复的第一版（f6c1eb3，核对模式下新登记也查一次库），放进表里是为了说明为什么去掉了那次查库。
+**`broker-confirm-drill-skuswitch-run1` 列在 4.5 节的表里，但不是最终的代码**：它是修复的第一版（084ac78，核对模式下新登记也查一次库），放进表里是为了说明为什么去掉了那次查库。
 
 **调脚本时还有几次探索性运行**，都是 BROKER_CONFIRM，在 22:39–22:58 之间：冒烟 2 次（第一次应用进程号记错了）、预热 1 次、试跑 1 次（1.5 万人、并发 200，3.4 节说的 `top` 就是这次看的），以及一次因脚本错误中止、后来重跑的演练预演。这些结果目录已经删掉，数字不引用。
 

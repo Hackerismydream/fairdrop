@@ -1,5 +1,5 @@
-commit 06559d34aa726122d21f811f100f2b6161162e78（修复后）
-src/main 未提交的改动：0 个文件（修复前那次是有意把 src/main 换成 5dc18cd 的）
+commit e942b19cccb5725324d6b18cbffe057e12dd589b（修复后）
+src/main 未提交的改动：0 个文件（修复前那次是有意把 src/main 换成 533487e 的）
 jar 5e41154017ea377f05fb589019dba1f77e86c9a3d1d880d428b625de5ff6df11  2026-11-29 02:42:52
 参数 bench/run-load-suite.sh BROKER_CONFIRM 200 broker-confirm-ab2-after
 开始前  2:42  up 15 days, 16:59, 5 users, load averages: 62.73 113.55 150.43
