@@ -6,6 +6,9 @@
 
 ### 新增
 
+- 开源用的文件：根目录 `LICENSE`（MIT，`Copyright (c) 2026 Hackerismydream`）、`CONTRIBUTING.md`（怎么跑起来、怎么跑测试、提交信息的格式）、`SECURITY.md`（在 GitHub 上用 Security Advisory 私下报告），`.github/ISSUE_TEMPLATE/` 加了功能建议模板和 `config.yml`。README 末尾「版权所有，保留所有权利」改成 MIT。
+- 吉祥物：一张会眨眼的像素签，`assets/mascot/` 放 16×16 小图、给站点用的像素数据 `pixel-snippet.ts` 和三张 image_gen 画的大图，过程和瑕疵见 `assets/mascot/README.md`；`scripts/render_mascot.py` 画小图，`scripts/mascot_palette.py` 做大图的缩放和换色。
+- `assets/demo/register-flow.gif`：用 `docs/screenshots/` 里 6 张走查截图拼的一次登记的动图，`scripts/make_demo_gif.py` 生成。
 - 第三种确认模式 `SYNC_DB`（同步写库），课程第 10、11 章的基线：请求线程里判阶段、判资格后 INSERT 一行，提交了才回 200；一人一签靠 `(drop_id, user_id)` 唯一索引，重复的回「已登记」，换款式 409；截止和受理时间看应用的 `Clock`。不用 Redis 去重，不走 MQ，不回 202。开抽前检查在这个模式下按应用的时钟判截止，管理端面板的提示跟着改；压测脚本多一个模式值。
 - 根目录 `Dockerfile`（后端，多阶段构建）和 `web/Dockerfile`（前端，node 构建、nginx 提供静态文件并反代 `/api`）。
 - `docker-compose.yml` 加了可选的 `full` profile，把后端 `app` 和前端 `web` 也跑在容器里；不带 profile 时的行为不变。

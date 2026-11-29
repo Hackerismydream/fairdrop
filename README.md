@@ -252,6 +252,6 @@ make web-test       # 前端：lint、类型检查、Vitest
 | [docs/README.md](docs/README.md) | 产品文档的索引：需求分析、库表设计、架构设计 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本记录 |
 
-## 版权
+## License
 
-版权所有，保留所有权利，未经许可不得转载或用于商业用途。
+[MIT](LICENSE) © 2026 Hackerismydream
