@@ -52,7 +52,7 @@ public class FcfsOrderService implements FcfsOrders {
         return counts;
     }
 
-    public Map<Long, Integer> liveFcfsOrdersBySku(long dropId) {
+    public Map<Long, Long> liveFcfsOrdersBySku(long dropId) {
         return orders.liveFcfs(dropId);
     }
 

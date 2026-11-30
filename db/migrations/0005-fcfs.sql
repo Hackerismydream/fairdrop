@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS fd_fcfs_return (
 CREATE TABLE IF NOT EXISTS fd_fcfs_compensation (
     order_no VARCHAR(32) NOT NULL, sale_id BIGINT NOT NULL, drop_id BIGINT NOT NULL,
     user_id BIGINT NOT NULL, sku_id BIGINT NOT NULL, stock_bucket VARCHAR(8) NOT NULL,
-    accepted_at DATETIME(3) NOT NULL, created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), PRIMARY KEY(order_no), INDEX idx_fcfs_compensation_sale(sale_id), INDEX idx_fcfs_compensation_user(user_id,drop_id)
+    accepted_at DATETIME(3) NOT NULL, status ENUM('PENDING','DONE') NOT NULL DEFAULT 'DONE', created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), PRIMARY KEY(order_no), INDEX idx_fcfs_compensation_sale(sale_id), INDEX idx_fcfs_compensation_user(user_id,drop_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS fd_fcfs_rejection (
@@ -69,3 +69,6 @@ CREATE TABLE IF NOT EXISTS fd_reconcile_run (
         (IF(action='MANUAL',JSON_UNQUOTE(JSON_EXTRACT(detail,'$.reason')),NULL)) STORED,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), INDEX idx_reconcile(kind,scope_key,created_at), UNIQUE KEY uk_reconcile_reason(kind,scope_key,manual_reason)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 旧版已向用户公布的补偿仍是终态，新意图由应用显式写 PENDING。
+CALL fd_mig_add_column('fd_fcfs_compensation','status',"ENUM('PENDING','DONE') NOT NULL DEFAULT 'DONE' AFTER accepted_at");

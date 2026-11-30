@@ -9,7 +9,7 @@ public interface FcfsOrders {
 
     Map<Long, Integer> releasedBySku(long dropId);
 
-    Map<Long, Integer> liveFcfsOrdersBySku(long dropId);
+    Map<Long, Long> liveFcfsOrdersBySku(long dropId);
 
     List<Long> usersWithOrders(long dropId);
 

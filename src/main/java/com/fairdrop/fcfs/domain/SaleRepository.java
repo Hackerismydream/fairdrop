@@ -20,6 +20,8 @@ public interface SaleRepository {
 
     Optional<Sale> sale(long id);
 
+    boolean lockActive(long id, boolean exclusive);
+
     List<Sale> active();
 
     List<Sale> history(long drop);

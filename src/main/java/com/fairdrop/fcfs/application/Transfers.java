@@ -12,8 +12,14 @@ class Transfers {
     private final StockStore stock;
     private final SaleRepository sales;
     private final int batch;
+    private final org.springframework.transaction.support.TransactionTemplate tx;
 
-    Transfers(StockStore stock, SaleRepository sales, FcfsProperties props) {
+    Transfers(
+            StockStore stock,
+            SaleRepository sales,
+            FcfsProperties props,
+            org.springframework.transaction.support.TransactionTemplate tx) {
+        this.tx = tx;
         this.stock = stock;
         this.sales = sales;
         this.batch = props.transferBatch();
@@ -57,7 +63,13 @@ class Transfers {
             var seq = stock.nextSequence(sale, target, minimum);
             String no = sale.id() + ":" + sku + ":" + target + ":" + seq;
             var t = new StockStore.Transfer(no, sale.id(), sku, source, target, batch);
-            if (sales.start(t)) return t;
+            if (Boolean.TRUE.equals(
+                    tx.execute(
+                            status -> {
+                                if (!sales.lockActive(sale.id(), false))
+                                    throw BizException.conflict("SALE_CLOSED", "场次已停售");
+                                return sales.start(t);
+                            }))) return t;
             // 切主可能回退了 xseq；绝不把上一次的取货凭据当成新调拨。
             minimum = sales.lastSequence(sale.id(), target);
         }
@@ -65,10 +77,14 @@ class Transfers {
     }
 
     long finish(StockStore.Transfer t) {
-        long n = stock.take(t);
-        if (n > 0) stock.give(t, n);
-        sales.done(t.transferNo(), n);
-        return n;
+        return tx.execute(
+                status -> {
+                    if (!sales.lockActive(t.saleId(), false)) return 0L;
+                    long n = stock.take(t);
+                    if (n > 0) stock.give(t, n);
+                    sales.done(t.transferNo(), n);
+                    return n;
+                });
     }
 
     BizException soldOut() {

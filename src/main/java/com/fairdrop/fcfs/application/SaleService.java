@@ -51,7 +51,7 @@ public class SaleService {
                 .map(
                         s -> {
                             long r = released.getOrDefault(s.id(), 0),
-                                    used = live.getOrDefault(s.id(), 0),
+                                    used = live.getOrDefault(s.id(), 0L),
                                     added = sales.restocked(drop, s.id());
                             return new Stock(
                                     s.id(),

@@ -9,7 +9,7 @@ import com.fairdrop.drop.*;
 import com.fairdrop.fcfs.application.*;
 import com.fairdrop.fcfs.domain.*;
 import com.fairdrop.payment.application.*;
-import com.fairdrop.support.IntegrationTestBase;
+import com.fairdrop.support.AdminApiTestBase;
 
 import org.junit.jupiter.api.*;
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
@@ -32,10 +32,10 @@ import java.util.concurrent.atomic.AtomicLong;
             "fairdrop.fcfs.confirm-timeout=900ms",
             "fairdrop.fcfs.settle-after=2s"
         })
-class FcfsIntegrationTest extends IntegrationTestBase {
+class FcfsIntegrationTest extends AdminApiTestBase {
     @Autowired SaleService sales;
     @Autowired ActiveSales active;
-    @Autowired SaleRepository repo;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean SaleRepository repo;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean Ledger ledger;
     @Autowired BackfillService backfill;
     @Autowired com.fairdrop.draw.DrawOutcomes draw;
@@ -54,7 +54,9 @@ class FcfsIntegrationTest extends IntegrationTestBase {
     @Autowired OrderQueryService query;
     @Autowired TransactionTemplate tx;
     @Autowired RabbitListenerEndpointRegistry registry;
-    @Autowired org.springframework.amqp.core.AmqpAdmin broker;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    org.springframework.amqp.core.AmqpAdmin broker;
 
     @BeforeEach
     void clearPreviousTestDeliveries() {
@@ -67,6 +69,10 @@ class FcfsIntegrationTest extends IntegrationTestBase {
     record Fixture(Sale sale, long sku) {}
 
     long[] drawn(int quota) {
+        return drawn(List.of(new DropForm.SkuForm("白熊", quota, 59900)));
+    }
+
+    long[] drawn(List<DropForm.SkuForm> forms) {
         var now = LocalDateTime.now(Sale.OFFSET);
         var drop =
                 drops.publish(
@@ -77,7 +83,7 @@ class FcfsIntegrationTest extends IntegrationTestBase {
                                                 now.plusHours(2),
                                                 now.plusHours(3),
                                                 30,
-                                                List.of(new DropForm.SkuForm("白熊", quota, 59900))))
+                                                forms))
                                 .id());
         db.sql(
                         """
@@ -88,7 +94,10 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
                 .param(drop.id())
                 .update();
         db.sql("UPDATE fd_drop SET status='DRAWN' WHERE id=?").param(drop.id()).update();
-        return new long[] {drop.id(), drop.skus().get(0).id()};
+        return java.util.stream.LongStream.concat(
+                        java.util.stream.LongStream.of(drop.id()),
+                        drop.skus().stream().mapToLong(sku -> sku.id()))
+                .toArray();
     }
 
     long create(long drop, long sku, int added) {
@@ -100,14 +109,17 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
     Fixture open(int quota) {
         var d = drawn(quota);
         issuer.issueOnce();
-        long id = create(d[0], d[1], 0);
+        return openSale(create(d[0], d[1], 0), d[1]);
+    }
+
+    Fixture openSale(long id, long sku) {
         db.sql("UPDATE fd_fcfs_sale SET opens_at=NOW(3)-INTERVAL 1 SECOND WHERE id=?")
                 .param(id)
                 .update();
         var s = sales.require(id);
         active.warm(s);
         active.refresh();
-        return new Fixture(s, d[1]);
+        return new Fixture(s, sku);
     }
 
     Reservation reserve(Fixture f, long u) {
@@ -364,29 +376,41 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
 
     @Test
     void sameUserRetriesReuseOneReservationAcrossConcurrentRequests() throws Exception {
-        var f = open(20);
+        var d =
+                drawn(
+                        List.of(
+                                new DropForm.SkuForm("白熊", 20, 59900),
+                                new DropForm.SkuForm("灰熊", 20, 19900)));
+        issuer.issueOnce();
+        var f = openSale(create(d[0], d[1], 0), d[1]);
         long u = users.incrementAndGet();
         var gate = new CountDownLatch(1);
         var nos = new HashSet<String>();
         var pool = Executors.newFixedThreadPool(12);
         try {
             var jobs = new ArrayList<Future<String>>();
-            for (int i = 0; i < 50; i++)
+            for (int i = 0; i < 50; i++) {
+                long sku = d[1 + (i % 2)];
                 jobs.add(
                         pool.submit(
                                 () -> {
                                     gate.await();
-                                    return purchases.buy(f.sale.dropId(), u, f.sku).get().orderNo();
+                                    return purchases.buy(f.sale.dropId(), u, sku).get().orderNo();
                                 }));
+            }
             gate.countDown();
             for (var job : jobs) nos.add(job.get(10, TimeUnit.SECONDS));
         } finally {
             pool.shutdownNow();
         }
         assertThat(nos).hasSize(1);
-        assertThat(left(f)).isEqualTo(19);
-        assertThat(purchases.buy(f.sale.dropId(), u, -1).get().skuId()).isEqualTo(f.sku);
+        assertThat(left(f)).isEqualTo(39);
         var entry = stock.pending(List.of(f.sale), u).get(0);
+        for (long sku : List.of(d[1], d[2], -1L)) {
+            var repeated = purchases.buy(f.sale.dropId(), u, sku).get();
+            assertThat(repeated.skuId()).isEqualTo(entry.skuId());
+            assertThat(repeated.orderNo()).isEqualTo(entry.orderNo());
+        }
         writer.handle(entry);
         writer.handle(entry);
         assertThat(ledger.facts(f.sale.id())).hasSize(1);
@@ -532,7 +556,12 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
                 new io.lettuce.core.RedisCommandExecutionException(
                         "ERR Error running script READONLY You can't write against a read only"
                                 + " replica.");
-        org.mockito.Mockito.doThrow(fault, fault, fault, fault)
+        org.mockito.Mockito.doThrow(
+                        fault,
+                        new io.lettuce.core.RedisCommandTimeoutException("timeout during recovery"),
+                        new org.springframework.data.redis.RedisConnectionFailureException(
+                                "reconnecting"),
+                        fault)
                 .doCallRealMethod()
                 .when(stock)
                 .transition(order, "claim", 0);
@@ -707,9 +736,10 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
         var f = open(8);
         var r = reserve(f, users.incrementAndGet());
         restore(r, "R");
+        var first = new java.util.concurrent.atomic.AtomicBoolean(true);
         org.mockito.Mockito.doAnswer(
                         call -> {
-                            writer.handle(r);
+                            if (first.getAndSet(false)) writer.handle(r);
                             return call.callRealMethod();
                         })
                 .when(ledger)
@@ -765,11 +795,12 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
         restore(r, "R");
         org.mockito.Mockito.doAnswer(
                         call -> {
-                            assertThat(ledger.compensated(r.orderNo())).isTrue();
-                            var result = call.callRealMethod();
-                            writer.handle(r);
+                            assertThat(ledger.compensationStatus(r.orderNo())).isEqualTo("PENDING");
+                            assertThat(ledger.failures(r.userId(), r.dropId(), false)).isEmpty();
+                            call.callRealMethod();
                             throw new io.lettuce.core.RedisCommandTimeoutException("reply lost");
                         })
+                .doCallRealMethod()
                 .when(stock)
                 .transition(
                         org.mockito.ArgumentMatchers.argThat(x -> x.orderNo().equals(r.orderNo())),
@@ -783,7 +814,10 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
                                         .isInstanceOf(
                                                 io.lettuce.core.RedisCommandTimeoutException
                                                         .class));
+        assertThat(ledger.compensationStatus(r.orderNo())).isEqualTo("PENDING");
+        writer.handle(r);
         assertThat(ledger.compensated(r.orderNo())).isTrue();
+        assertThat(payment.liveOrderNumbers(r.dropId())).isEmpty();
         assertThat(ledger.rejection(r.orderNo())).isNull();
         assertThat(left(f)).isEqualTo(4);
         assertThat((List<?>) views.me(r.dropId(), r.userId()).get("compensated")).hasSize(1);
@@ -980,5 +1014,384 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
         assertThat(repo.lastSequence(f.sale.id(), "0")).isEqualTo(2);
         assertThat(left(f)).isEqualTo(5);
         assertThat(repo.transfers(f.sale.id(), "DONE")).isEqualTo(2);
+    }
+
+    private void rewindReservation(Reservation r) {
+        redis.opsForHash().delete(resv(r), "" + r.userId());
+        redis.opsForHash().increment(stockKey(r), "" + r.skuId(), 1);
+        redis.opsForValue().setBit(resv(r).replace(":resv", ":dedupe"), r.userId(), false);
+    }
+
+    private static void await(CountDownLatch latch) throws InterruptedException {
+        assertThat(latch.await(15, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void settlementWinsBeforePausedConsumerAndOnlyNextSaleCanSell() throws Exception {
+        var first = open(1);
+        var old = reserve(first, 2 * users.incrementAndGet());
+        var claimed = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(
+                        call -> {
+                            var previous = call.callRealMethod();
+                            claimed.countDown();
+                            await(resume);
+                            return previous;
+                        })
+                .when(stock)
+                .transition(old, "claim", 0);
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var pending = executor.submit(() -> writer.handle(old));
+            await(claimed);
+            rewindReservation(old);
+            settle(first);
+            assertThat(sales.require(old.saleId()).status()).isEqualTo("SETTLED");
+            var second = openSale(create(old.dropId(), old.skuId(), 0), old.skuId());
+            var next = reserve(second, 2 * users.incrementAndGet());
+            writer.handle(next);
+            resume.countDown();
+            pending.get(15, TimeUnit.SECONDS);
+            assertThat(payment.liveOrderNumbers(old.dropId())).containsExactly(next.orderNo());
+            assertThat(repo.skus(old.saleId()).get(0).sold()).isZero();
+            assertThat(repo.skus(next.saleId()).get(0).sold()).isOne();
+            assertThat(ledger.rejection(old.orderNo())).isEqualTo("RESERVATION_LOST");
+            assertThat(ledger.manualItems(old.saleId()))
+                    .anyMatch(
+                            item ->
+                                    "SETTLED_BEFORE_PURCHASE"
+                                            .equals(item.losses().get(old.orderNo())));
+        } finally {
+            resume.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void consumerHoldingSaleLockCommitsBeforeSettlementAndNextAllocation() throws Exception {
+        var f = open(1);
+        var r = reserve(f, 2 * users.incrementAndGet());
+        db.sql("UPDATE fd_fcfs_sale SET cancelled_at=NOW(3)-INTERVAL 3 MINUTE WHERE id=?")
+                .param(r.saleId())
+                .update();
+        var ended = sales.require(r.saleId());
+        var incremented = new CountDownLatch(1);
+        var settling = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(
+                        call -> {
+                            var result = call.callRealMethod();
+                            incremented.countDown();
+                            await(resume);
+                            return result;
+                        })
+                .when(ledger)
+                .increment(r);
+        org.mockito.Mockito.doAnswer(
+                        call -> {
+                            settling.countDown();
+                            return call.callRealMethod();
+                        })
+                .when(repo)
+                .lockActive(r.saleId(), true);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var buying = pool.submit(() -> writer.handle(r));
+            await(incremented);
+            rewindReservation(r);
+            var closing = pool.submit(() -> reconcile.settle(ended));
+            await(settling);
+            resume.countDown();
+            buying.get(15, TimeUnit.SECONDS);
+            closing.get(15, TimeUnit.SECONDS);
+            reconcile.settle(ended);
+            assertThat(sales.require(r.saleId()).status()).isEqualTo("SETTLED");
+            assertThat(payment.liveOrderNumbers(r.dropId())).containsExactly(r.orderNo());
+            assertThatThrownBy(() -> create(r.dropId(), r.skuId(), 0))
+                    .isInstanceOfSatisfying(
+                            BizException.class,
+                            e -> assertThat(e.code()).isEqualTo("NOTHING_TO_SELL"));
+        } finally {
+            resume.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void returnRequestedDuringSettlementSnapshotAppearsInFinalBucketAudit() throws Exception {
+        var f = open(1);
+        var r = reserve(f, 2 * users.incrementAndGet());
+        writer.handle(r);
+        db.sql("UPDATE fd_fcfs_sale SET cancelled_at=NOW(3)-INTERVAL 3 MINUTE WHERE id=?")
+                .param(r.saleId())
+                .update();
+        var ended = sales.require(r.saleId());
+        var imaged = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var returning = new CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(
+                        call -> {
+                            var image = call.callRealMethod();
+                            imaged.countDown();
+                            await(resume);
+                            return image;
+                        })
+                .doCallRealMethod()
+                .when(stock)
+                .snapshot(ended, "1");
+        org.mockito.Mockito.doAnswer(
+                        call -> {
+                            returning.countDown();
+                            return call.callRealMethod();
+                        })
+                .when(repo)
+                .lockActive(r.saleId(), false);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var settling = pool.submit(() -> reconcile.settle(ended));
+            await(imaged);
+            forfeit.forfeit(r.userId(), r.orderNo());
+            var refund = pool.submit(writer::returnOnce);
+            await(returning);
+            resume.countDown();
+            settling.get(15, TimeUnit.SECONDS);
+            refund.get(15, TimeUnit.SECONDS);
+            assertThat(sales.require(r.saleId()).status()).isEqualTo("ACTIVE");
+            reconcile.settle(ended);
+            assertThat(sales.require(r.saleId()).status()).isEqualTo("SETTLED");
+            var totals =
+                    db.sql(
+                                    """
+SELECT SUM(b.n) AS remaining, SUM(b.p) AS persisting
+FROM fd_reconcile_run audit JOIN JSON_TABLE(audit.detail,'$.buckets[*]'
+  COLUMNS (n BIGINT PATH '$.remaining',p BIGINT PATH '$.persisting')) b
+WHERE audit.scope_key=? AND audit.action='NONE'
+""")
+                            .param("sale:" + r.saleId() + ":sku:" + r.skuId())
+                            .query(
+                                    (rs, i) ->
+                                            List.of(
+                                                    rs.getLong("remaining"),
+                                                    rs.getLong("persisting")))
+                            .single();
+            assertThat(totals).containsExactly(1L, 0L);
+        } finally {
+            resume.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void expiredTransferLockAllowsAnotherMoverWithoutDuplicatingUnits() throws Exception {
+        var f = open(20);
+        for (int i = 0; i < 8; i++) writer.handle(reserve(f, 2 * users.incrementAndGet()));
+        var started = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var first = new java.util.concurrent.atomic.AtomicBoolean(true);
+        org.mockito.Mockito.doAnswer(
+                        call -> {
+                            if (first.getAndSet(false)) {
+                                started.countDown();
+                                await(resume);
+                            }
+                            return call.callRealMethod();
+                        })
+                .when(stock)
+                .take(org.mockito.ArgumentMatchers.any());
+        long a = 2 * users.incrementAndGet(), b = 2 * users.incrementAndGet();
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            var early = pool.submit(() -> purchases.buy(f.sale.dropId(), a, f.sku).get());
+            await(started);
+            String key = "fcfs:{" + f.sale.id() + ":0}:xlock:" + f.sku;
+            org.awaitility.Awaitility.await()
+                    .atMost(Duration.ofSeconds(6))
+                    .until(() -> !Boolean.TRUE.equals(redis.hasKey(key)));
+            var later = purchases.buy(f.sale.dropId(), b, f.sku).get(5, TimeUnit.SECONDS);
+            resume.countDown();
+            assertThat(early.get(10, TimeUnit.SECONDS).orderNo()).isNotEqualTo(later.orderNo());
+            for (long buyer : List.of(a, b))
+                writer.handle(stock.pending(List.of(f.sale), buyer).get(0));
+            long sold = repo.skus(f.sale.id()).get(0).sold();
+            assertThat(sold).isEqualTo(10);
+            assertThat(left(f) + sold).isEqualTo(20);
+            assertThat(repo.transfers(f.sale.id(), "STARTED")).isZero();
+            assertThat(repo.transfers(f.sale.id(), "DONE")).isGreaterThanOrEqualTo(2);
+        } finally {
+            resume.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void lateMessageAfterCompensationAndFailoverCannotReopenOrder() {
+        var f = open(1);
+        var r = reserve(f, 2 * users.incrementAndGet());
+        restore(r, "R");
+        ledger.compensate(r);
+        assertThat(ledger.compensationStatus(r.orderNo())).isEqualTo("PENDING");
+        writer.handle(r);
+        assertThat(ledger.compensated(r.orderNo())).isTrue();
+        restore(r, "R");
+        redis.opsForHash().delete(resv(r).replace(":resv", ":receipts"), r.orderNo());
+        redis.opsForHash().increment(stockKey(r), "" + r.skuId(), -1);
+        redis.opsForValue().setBit(resv(r).replace(":resv", ":dedupe"), r.userId(), true);
+        writer.handle(r);
+        writer.handle(r);
+        assertThat(payment.liveOrderNumbers(r.dropId())).isEmpty();
+        assertThat(left(f)).isOne();
+        assertThat(ledger.failures(r.userId(), r.dropId(), false)).hasSize(1);
+        var next = reserve(f, 2 * users.incrementAndGet());
+        writer.handle(next);
+        assertThat(payment.liveOrderNumbers(r.dropId())).containsExactly(next.orderNo());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"R", "C"})
+    void twoReturnWorkersRepairRolledBackClaimAndCreditOnceDespiteLostReply(String state)
+            throws Exception {
+        var f = open(1);
+        var r = reserve(f, 2 * users.incrementAndGet());
+        writer.handle(r);
+        forfeit.forfeit(r.userId(), r.orderNo());
+        restore(r, state);
+        var applied = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var counted = new CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(
+                        call -> {
+                            assertThat(call.callRealMethod()).isEqualTo("DONE");
+                            applied.countDown();
+                            await(release);
+                            throw new io.lettuce.core.RedisCommandTimeoutException(
+                                    "return response lost");
+                        })
+                .doCallRealMethod()
+                .when(stock)
+                .transition(r, "return", 0);
+        long id =
+                ledger.returns().stream()
+                        .filter(row -> row.order().equals(r))
+                        .findFirst()
+                        .orElseThrow()
+                        .orderId();
+        org.mockito.Mockito.doCallRealMethod()
+                .doAnswer(
+                        call -> {
+                            counted.countDown();
+                            return call.callRealMethod();
+                        })
+                .when(ledger)
+                .returnCounted(id);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(writer::returnOnce);
+            await(applied);
+            var second = pool.submit(writer::returnOnce);
+            await(counted);
+            release.countDown();
+            assertThatThrownBy(() -> first.get(15, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(io.lettuce.core.RedisCommandTimeoutException.class);
+            second.get(15, TimeUnit.SECONDS);
+            assertThat(ledger.facts(r.saleId()).get(0).returnState()).isEqualTo("DONE");
+            assertThat(left(f)).isOne();
+            assertThat(repo.skus(r.saleId()).get(0).sold()).isZero();
+            var next = reserve(f, 2 * users.incrementAndGet());
+            writer.handle(next);
+            assertThat(payment.liveOrderNumbers(r.dropId())).containsExactly(next.orderNo());
+            assertThat(left(f)).isZero();
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void unprovenReturnStaysCountedAndVisibleForManualRepair() {
+        var f = open(1);
+        var r = reserve(f, 2 * users.incrementAndGet());
+        writer.handle(r);
+        forfeit.forfeit(r.userId(), r.orderNo());
+        redis.opsForHash().delete(resv(r), "" + r.userId());
+        writer.returnOnce();
+        writer.returnOnce();
+        assertThat(ledger.facts(r.saleId()).get(0).returnState()).isEqualTo("COUNTED");
+        assertThat(left(f)).isZero();
+        assertThat(ledger.manualItems(r.saleId()))
+                .anyMatch(
+                        item ->
+                                item.reason().equals("RETURN_UNKNOWN")
+                                        && item.orderNos().contains(r.orderNo()));
+        settle(f);
+        assertThat(sales.require(r.saleId()).status()).isEqualTo("ACTIVE");
+        // 人工补齐同单号凭据后，后台仍能拾到原退库行。
+        restore(r, "P");
+        writer.returnOnce();
+        assertThat(left(f)).isOne();
+    }
+
+    @Test
+    void committedAdminOperationsRemainReadableWithoutDeadLetterQueue() throws Exception {
+        var d = drawn(1);
+        issuer.issueOnce();
+        var token = adminToken();
+        var route = "/api/admin/drops/" + d[0] + "/fcfs";
+        org.mockito.Mockito.doReturn(null)
+                .doThrow(
+                        new org.springframework.amqp.AmqpConnectException(
+                                new java.io.IOException("queue unreadable")))
+                .when(broker)
+                .getQueueInfo("fairdrop.fcfs-order.dlq.test");
+        var body =
+                mvc.perform(
+                                bearer(post(route + "-sales"), token)
+                                        .contentType("application/json")
+                                        .content(
+                                                """
+                                                {"opensAt":"%s","closesAt":"%s","restocks":[]}
+                                                """
+                                                        .formatted(
+                                                                Instant.now().plusSeconds(180),
+                                                                Instant.now().plusSeconds(400))))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.status").value("ACTIVE"))
+                        .andExpect(jsonPath("$.deadLetters").doesNotExist())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
+        int id = com.jayway.jsonpath.JsonPath.read(body, "$.saleId");
+        assertThat(repo.history(d[0])).extracting(Sale::id).containsExactly((long) id);
+        String detail = "/api/admin/fcfs-sales/" + id;
+        mvc.perform(bearer(post(detail + "/cancel"), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.saleId").value(id))
+                .andExpect(jsonPath("$.phase").value("CANCELLED"))
+                .andExpect(jsonPath("$.deadLetters").doesNotExist());
+        assertThat(sales.require(id).cancelledAt()).isNotNull();
+        mvc.perform(bearer(get(detail), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.phase").value("CANCELLED"));
+        mvc.perform(bearer(get(route), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sales[0].saleId").value(id));
+    }
+
+    @Test
+    void manualItemsRetainOrderNumbersAfterTwentyNewerEntries() throws Exception {
+        var f = open(2);
+        var r = reserve(f, 2 * users.incrementAndGet());
+        ledger.redisLoss(r, "CLAIM_LOST");
+        for (int i = 0; i < 20; i++) ledger.settled(r.saleId(), r.skuId(), 2, 2, List.of());
+        mvc.perform(bearer(get("/api/admin/fcfs-sales/" + r.saleId()), adminToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reconcileRuns.length()").value(20))
+                .andExpect(
+                        jsonPath(
+                                "$.reconcileRuns[*].action",
+                                org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("NONE"))))
+                .andExpect(jsonPath("$.manualItems[0].reason").value("REDIS_LOSS"))
+                .andExpect(jsonPath("$.manualItems[0].orderNos[0]").value(r.orderNo()))
+                .andExpect(jsonPath("$.manualItems[0].losses." + r.orderNo()).value("CLAIM_LOST"));
     }
 }

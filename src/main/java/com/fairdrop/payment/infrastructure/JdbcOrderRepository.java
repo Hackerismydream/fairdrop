@@ -17,7 +17,7 @@ class JdbcOrderRepository implements OrderRepository {
             "WHERE drop_id IN (:drops) AND (:user IS NULL OR user_id=:user) AND (:status IS NULL OR"
                 + " status=:status)";
 
-    private record SkuCount(long skuId, int count) {}
+    private record SkuCount(long skuId, long count) {}
 
     private final NamedParameterJdbcTemplate batch;
 
@@ -201,7 +201,7 @@ VALUES (:no,:drop,:user,:sku,:source,:bucket,:slot,:round,:rank,:amount,:status,
     }
 
     @Override
-    public Map<Long, Integer> liveFcfs(long dropId) {
+    public Map<Long, Long> liveFcfs(long dropId) {
         return db
                 .sql(
                         "SELECT sku_id,COUNT(*) AS count FROM fd_order WHERE drop_id=? AND"

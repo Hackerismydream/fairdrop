@@ -98,10 +98,15 @@ public class RabbitOrders implements OrderMessages {
         return confirmed;
     }
 
-    public int deadLetters() {
-        var info = admin.getQueueInfo(dlq);
-        if (info == null) throw new IllegalStateException("找不到抢购死信队列");
-        return info.getMessageCount();
+    public Integer deadLetters() {
+        try {
+            var info = admin.getQueueInfo(dlq);
+            return info == null ? null : info.getMessageCount();
+        } catch (org.springframework.amqp.AmqpException unavailable) {
+            org.slf4j.LoggerFactory.getLogger(RabbitOrders.class)
+                    .warn("无法读取死信队列 {}", dlq, unavailable);
+            return null;
+        }
     }
 
     @PreDestroy

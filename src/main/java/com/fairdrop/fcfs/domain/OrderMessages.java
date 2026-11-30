@@ -5,5 +5,5 @@ import java.util.concurrent.CompletableFuture;
 public interface OrderMessages {
     CompletableFuture<Boolean> publish(Reservation order);
 
-    int deadLetters();
+    Integer deadLetters();
 }

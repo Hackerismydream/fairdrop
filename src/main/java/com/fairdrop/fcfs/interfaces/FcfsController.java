@@ -45,6 +45,18 @@ public class FcfsController {
         return views.me(drop, UserContext.require().id());
     }
 
+    record PurchaseResponse(
+            String result,
+            String orderNo,
+            long skuId,
+            @com.fasterxml.jackson.annotation.JsonInclude(
+                            com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+                    boolean repeated) {
+        static PurchaseResponse from(Purchases.Result r) {
+            return new PurchaseResponse(r.result(), r.orderNo(), r.skuId(), r.repeated());
+        }
+    }
+
     record Buy(@NotNull @Positive Long skuId) {}
 
     @PostMapping("/api/drops/{drop}/fcfs/purchases")
@@ -60,7 +72,7 @@ public class FcfsController {
                                 response.setResult(
                                         ResponseEntity.status(
                                                         r.result().equals("PURCHASED") ? 200 : 202)
-                                                .body(r));
+                                                .body(PurchaseResponse.from(r)));
                         });
         return response;
     }
@@ -76,7 +88,7 @@ public class FcfsController {
 
     @GetMapping("/api/admin/drops/{drop}/fcfs")
     public Object dashboard(@PathVariable long drop) {
-        return views.dashboard(drop);
+        return AdminSaleResponse.Dashboard.from(views.dashboard(drop));
     }
 
     @PostMapping("/api/admin/drops/{drop}/fcfs-sales")
@@ -99,7 +111,7 @@ public class FcfsController {
 
     @GetMapping("/api/admin/fcfs-sales/{id}")
     public Object detail(@PathVariable long id) {
-        return views.admin(sales.require(id));
+        return AdminSaleResponse.from(views.admin(sales.require(id)));
     }
 
     @PostMapping("/api/admin/fcfs-sales/{id}/cancel")

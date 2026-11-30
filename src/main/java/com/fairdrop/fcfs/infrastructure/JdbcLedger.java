@@ -71,7 +71,7 @@ class JdbcLedger implements Ledger {
     }
 
     public boolean compensated(String no) {
-        return exists("fd_fcfs_compensation", no);
+        return "DONE".equals(compensationStatus(no));
     }
 
     public String rejection(String no) {
@@ -83,11 +83,51 @@ class JdbcLedger implements Ledger {
     }
 
     public void compensate(Reservation r) {
-        insert("fd_fcfs_compensation", "", r).update();
+        insert("fd_fcfs_compensation", ",status", r, "PENDING").update();
+    }
+
+    public String compensationStatus(String no) {
+        return db.sql("SELECT status FROM fd_fcfs_compensation WHERE order_no=?")
+                .param(no)
+                .query(String.class)
+                .optional()
+                .orElse(null);
+    }
+
+    public List<Reservation> pendingCompensations(long sale) {
+        return db.sql(
+                        """
+                        SELECT order_no,sale_id,drop_id,user_id,sku_id,stock_bucket,accepted_at
+                        FROM fd_fcfs_compensation WHERE sale_id=? AND status='PENDING'
+                        """)
+                .param(sale)
+                .query(
+                        (rs, i) ->
+                                new Reservation(
+                                        rs.getString("order_no"),
+                                        sale,
+                                        rs.getLong("drop_id"),
+                                        rs.getLong("user_id"),
+                                        rs.getLong("sku_id"),
+                                        rs.getString("stock_bucket"),
+                                        rs.getObject("accepted_at", java.time.LocalDateTime.class)
+                                                .toInstant(Sale.OFFSET)
+                                                .toEpochMilli()))
+                .list();
+    }
+
+    public void completeCompensation(String no) {
+        db.sql(
+                        "UPDATE fd_fcfs_compensation SET status='DONE' WHERE order_no=? AND"
+                            + " status='PENDING'")
+                .param(no)
+                .update();
     }
 
     public void forgetCompensation(String no) {
-        db.sql("DELETE FROM fd_fcfs_compensation WHERE order_no=?").param(no).update();
+        db.sql("DELETE FROM fd_fcfs_compensation WHERE order_no=? AND status='PENDING'")
+                .param(no)
+                .update();
     }
 
     public void reject(Reservation r, String reason) {
@@ -102,7 +142,9 @@ class JdbcLedger implements Ledger {
         return db.sql(
                         "SELECT order_no,sku_id,accepted_at,"
                                 + from
-                                + " WHERE user_id=? AND drop_id=? ORDER BY accepted_at DESC,"
+                                + " WHERE user_id=? AND drop_id=?"
+                                + (rejected ? "" : " AND status='DONE'")
+                                + " ORDER BY accepted_at DESC,"
                                 + " order_no")
                 .params(user, drop)
                 .query(Failure.class)
@@ -129,6 +171,15 @@ class JdbcLedger implements Ledger {
                         .param(id)
                         .query(Boolean.class)
                         .single();
+    }
+
+    public boolean returnCounted(long orderId) {
+        return db.sql("SELECT status FROM fd_fcfs_return WHERE order_id=? FOR UPDATE")
+                .param(orderId)
+                .query(String.class)
+                .optional()
+                .filter("COUNTED"::equals)
+                .isPresent();
     }
 
     public List<Return> returns() {
@@ -303,6 +354,41 @@ ON DUPLICATE KEY UPDATE detail=JSON_MERGE_PATCH(
                             + " kind='FCFS_STOCK' AND scope_key LIKE ? ORDER BY id DESC LIMIT 20")
                 .param("sale:" + sale + ":sku:%")
                 .query(Audit.class)
+                .list();
+    }
+
+    public List<ManualItem> manualItems(long sale) {
+        return db.sql(
+                        """
+SELECT SUBSTRING_INDEX(scope_key,':',-1) AS sku_id, manual_reason, detail, expected, actual
+FROM fd_reconcile_run WHERE kind='FCFS_STOCK' AND scope_key LIKE ? AND action='MANUAL'
+ORDER BY id DESC
+""")
+                .param("sale:" + sale + ":sku:%")
+                .query(
+                        (rs, i) -> {
+                            try {
+                                var detail = json.readTree(rs.getString("detail"));
+                                var orderNos = new ArrayList<String>();
+                                String reason = rs.getString("manual_reason");
+                                if (!reason.equals("SETTLE_BLOCKED"))
+                                    detail.path("orders").forEach(no -> orderNos.add(no.asText()));
+                                Map<String, String> losses = new LinkedHashMap<>();
+                                detail.path("losses")
+                                        .fields()
+                                        .forEachRemaining(
+                                                e -> losses.put(e.getKey(), e.getValue().asText()));
+                                return new ManualItem(
+                                        rs.getLong("sku_id"),
+                                        reason,
+                                        orderNos,
+                                        losses,
+                                        rs.getLong("expected"),
+                                        rs.getLong("actual"));
+                            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                                throw new java.sql.SQLException("人工核对明细无法解析", e);
+                            }
+                        })
                 .list();
     }
 }

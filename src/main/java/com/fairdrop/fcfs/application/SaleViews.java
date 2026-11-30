@@ -123,119 +123,105 @@ public class SaleViews {
                 .toList();
     }
 
-    public Map<String, Object> dashboard(long drop) {
-        var d = drops.requireInActiveSkin(drop);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("backfillFinished", orders.backfillFinished(drop));
-        orders.backfillDeadline(drop)
-                .ifPresent(t -> result.put("backfillDeadline", t.atOffset(Sale.OFFSET)));
-        result.put(
-                "sellable",
-                d.getStatus() == DropStatus.DRAWN ? service.quantities(drop) : List.of());
-        result.put("sales", sales.history(drop).stream().map(this::admin).toList());
-        return result;
+    public record Dashboard(
+            boolean backfillFinished,
+            LocalDateTime deadline,
+            boolean missingPrice,
+            List<SaleService.Stock> sellable,
+            List<AdminSale> sales) {}
+
+    public record Bucket(SaleRepository.Bucket allocation, Long remaining) {}
+
+    public record AdminSku(
+            SaleRepository.Sku allocation,
+            List<Bucket> buckets,
+            Map<String, Long> reservations,
+            long liveOrders) {}
+
+    public record AdminSale(
+            Sale sale,
+            String phase,
+            List<AdminSku> skus,
+            long started,
+            long done,
+            String blockedBy,
+            Integer deadLetters,
+            List<Ledger.ManualItem> manual,
+            List<Ledger.Audit> runs) {}
+
+    public Dashboard dashboard(long drop) {
+        boolean drawn = drops.requireInActiveSkin(drop).getStatus() == DropStatus.DRAWN;
+        var history = sales.history(drop);
+        Integer deadLetters = history.isEmpty() ? null : messages.deadLetters();
+        return new Dashboard(
+                orders.backfillFinished(drop),
+                orders.backfillDeadline(drop).orElse(null),
+                drawn && draw.pinnedSnapshot(drop).schemaVersion() == 1,
+                drawn ? service.quantities(drop) : List.of(),
+                history.stream().map(s -> admin(s, deadLetters)).toList());
     }
 
-    public Map<String, Object> admin(Sale s) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("saleId", s.id());
-        m.put("status", s.status());
-        m.put("phase", s.phase(drops.now().toInstant(Sale.OFFSET)));
-        m.put("opensAt", s.opensAt().atOffset(Sale.OFFSET));
-        m.put("closesAt", s.closesAt().atOffset(Sale.OFFSET));
-        m.put("stockBuckets", s.stockBuckets());
-        m.put("poolPercent", s.poolPercent());
-        if (s.warmedAt() != null) m.put("warmedAt", s.warmedAt().atOffset(Sale.OFFSET));
-        if (s.settledAt() != null) m.put("settledAt", s.settledAt().atOffset(Sale.OFFSET));
+    public AdminSale admin(Sale s) {
+        return admin(s, messages.deadLetters());
+    }
+
+    private AdminSale admin(Sale s, Integer deadLetters) {
+        var counts = reservationCounts(s);
         var buckets = sales.buckets(s.id());
-        var counts = new HashMap<Long, Map<String, Long>>();
-        boolean redis = true;
-        try {
-            for (int i = 0; i < s.stockBuckets(); i++)
-                for (var e : stock.scan(s, "" + i))
-                    counts.computeIfAbsent(e.order().skuId(), k -> new HashMap<>())
-                            .merge(e.state(), 1L, Long::sum);
-        } catch (RuntimeException e) {
-            if (DependencyFailures.classify(e).isEmpty()) throw e;
-            redis = false;
-        }
         var facts = ledger.facts(s.id());
         var live = orders.liveOrderNumbers(s.dropId());
-        var items = new ArrayList<Object>();
-        for (var k : sales.skus(s.id())) {
-            var bins = new ArrayList<Object>();
-            for (var b : buckets)
-                if (b.skuId() == k.skuId()) {
-                    Map<String, Object> bin = new LinkedHashMap<>();
-                    bin.put("stockBucket", b.stockBucket());
-                    bin.put("initial", b.initialStock());
-                    if (redis) {
-                        try {
-                            var left = stock.remaining(s.id(), b.stockBucket(), k.skuId());
-                            if (left != null) bin.put("remaining", left);
-                        } catch (RuntimeException e) {
-                            if (DependencyFailures.classify(e).isEmpty()) throw e;
-                            redis = false;
-                        }
+        var items = new ArrayList<AdminSku>();
+        boolean readable = counts != null;
+        for (var sku : sales.skus(s.id())) {
+            var bins = new ArrayList<Bucket>();
+            for (var bucket : buckets) {
+                if (bucket.skuId() != sku.skuId()) continue;
+                Long left = null;
+                if (readable) {
+                    try {
+                        left = stock.remaining(s.id(), bucket.stockBucket(), sku.skuId());
+                    } catch (RuntimeException e) {
+                        if (DependencyFailures.classify(e).isEmpty()) throw e;
+                        readable = false;
                     }
-                    bins.add(bin);
                 }
-            var c = counts.getOrDefault(k.skuId(), Map.of());
+                bins.add(new Bucket(bucket, left));
+            }
+            long purchased =
+                    facts.stream()
+                            .filter(f -> f.skuId() == sku.skuId() && live.contains(f.orderNo()))
+                            .count();
             items.add(
-                    Map.of(
-                            "skuId",
-                            k.skuId(),
-                            "restockQty",
-                            k.restockQty(),
-                            "quantity",
-                            k.quantity(),
-                            "buckets",
+                    new AdminSku(
+                            sku,
                             bins,
-                            "reservations",
-                            Map.of(
-                                    "reserved",
-                                    c.getOrDefault("R", 0L),
-                                    "confirmed",
-                                    c.getOrDefault("C", 0L),
-                                    "persisting",
-                                    c.getOrDefault("P", 0L)),
-                            "liveOrders",
-                            facts.stream()
-                                    .filter(
-                                            f ->
-                                                    f.skuId() == k.skuId()
-                                                            && live.contains(f.orderNo()))
-                                    .count()));
+                            counts == null ? null : counts.getOrDefault(sku.skuId(), Map.of()),
+                            purchased));
         }
-        m.put("skus", items);
-        m.put(
-                "transfers",
-                Map.of(
-                        "started",
-                        sales.transfers(s.id(), "STARTED"),
-                        "done",
-                        sales.transfers(s.id(), "DONE")));
-        if (s.status().equals("ACTIVE"))
-            ledger.blocked(s.id()).ifPresent(reason -> m.put("settleBlockedBy", reason));
-        m.put("deadLetters", messages.deadLetters());
-        m.put(
-                "reconcileRuns",
-                ledger.audits(s.id()).stream()
-                        .map(
-                                a ->
-                                        Map.of(
-                                                "action",
-                                                a.action(),
-                                                "skuId",
-                                                a.skuId(),
-                                                "diff",
-                                                a.diff(),
-                                                "createdAt",
-                                                a.createdAt().atOffset(Sale.OFFSET),
-                                                "reason",
-                                                Objects.toString(a.reason(), "")))
-                        .toList());
-        return m;
+        return new AdminSale(
+                s,
+                s.phase(drops.now().toInstant(Sale.OFFSET)),
+                items,
+                sales.transfers(s.id(), "STARTED"),
+                sales.transfers(s.id(), "DONE"),
+                s.status().equals("ACTIVE") ? ledger.blocked(s.id()).orElse(null) : null,
+                deadLetters,
+                ledger.manualItems(s.id()),
+                ledger.audits(s.id()));
+    }
+
+    private Map<Long, Map<String, Long>> reservationCounts(Sale s) {
+        var counts = new HashMap<Long, Map<String, Long>>();
+        try {
+            for (int i = 0; i < s.stockBuckets(); i++)
+                for (var entry : stock.scan(s, Integer.toString(i)))
+                    counts.computeIfAbsent(entry.order().skuId(), k -> new HashMap<>())
+                            .merge(entry.state(), 1L, Long::sum);
+        } catch (RuntimeException e) {
+            if (DependencyFailures.classify(e).isEmpty()) throw e;
+            return null;
+        }
+        return counts;
     }
 
     public void cancel(long id) {

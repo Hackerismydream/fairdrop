@@ -16,6 +16,7 @@ import java.util.stream.Collectors;
 public class Reconciliation {
     private final SaleRepository sales;
     private final Ledger ledger;
+    private final Compensations compensations;
     private final StockStore stock;
     private final Transfers transfers;
     private final RedisRecovery recovery;
@@ -28,6 +29,7 @@ public class Reconciliation {
     Reconciliation(
             SaleRepository sales,
             Ledger ledger,
+            Compensations compensations,
             StockStore stock,
             Transfers transfers,
             RedisRecovery recovery,
@@ -37,6 +39,7 @@ public class Reconciliation {
             FcfsProperties props) {
         this.sales = sales;
         this.ledger = ledger;
+        this.compensations = compensations;
         this.stock = stock;
         this.transfers = transfers;
         this.recovery = recovery;
@@ -69,6 +72,18 @@ public class Reconciliation {
         var now = stock.now();
         Boolean defer = null;
         var restored = new LinkedHashMap<Long, List<String>>();
+        var pending = ledger.pendingCompensations(s.id());
+        if (!pending.isEmpty()) {
+            defer = recovery.defer();
+            if (!defer) {
+                for (var r : pending)
+                    if (compensations.resolve(r) == Compensations.Decision.REFUNDED) {
+                        restored.computeIfAbsent(r.skuId(), k -> new ArrayList<>())
+                                .add(r.orderNo());
+                        compensated++;
+                    }
+            }
+        }
         for (int i = 0; i < s.stockBuckets(); i++)
             for (var entry : stock.scan(s, "" + i)) {
                 var r = entry.order();
@@ -79,6 +94,8 @@ public class Reconciliation {
                     if (!state.equals("P")
                             && List.of("R", "C").contains(stock.transition(r, "reclaim", 0))) {
                         ledger.redisLoss(r, "CLAIM_LOST");
+                        org.slf4j.LoggerFactory.getLogger(Reconciliation.class)
+                                .debug("FCFS_RECLAIM {} {}", s.id(), r.orderNo());
                         metrics.counter("fcfs.reconcile.reclaimed").increment();
                         manual++;
                     }
@@ -87,6 +104,10 @@ public class Reconciliation {
                 String reason = ledger.rejection(r.orderNo());
                 if (reason != null) {
                     if (!reason.equals("RESERVATION_LOST")) stock.transition(r, reason, 0);
+                    continue;
+                }
+                if (ledger.compensated(r.orderNo())) {
+                    compensations.resolve(r);
                     continue;
                 }
                 if (state.equals("P")) {
@@ -102,12 +123,11 @@ public class Reconciliation {
                 }
                 if (defer == null) defer = recovery.defer();
                 if (defer) continue;
-                ledger.compensate(r);
-                String result = stock.transition(r, "compensate", grace.toMillis());
-                if (result.equals("DONE")) {
+                if (!compensations.prepare(r)) continue;
+                if (compensations.resolve(r) == Compensations.Decision.REFUNDED) {
                     restored.computeIfAbsent(r.skuId(), k -> new ArrayList<>()).add(r.orderNo());
                     compensated++;
-                } else if (!result.equals("MISSING")) ledger.forgetCompensation(r.orderNo());
+                }
             }
         restored.forEach((sku, numbers) -> ledger.compensationRun(s.id(), sku, numbers));
         if (s.warmedAt() != null && s.phase(now).equals("UPCOMING")) {
@@ -143,23 +163,29 @@ public class Reconciliation {
         Instant now = stock.now(), end = s.end().toInstant(Sale.OFFSET);
         if (now.isBefore(end.plus(settleAfter))) return;
         run(s);
+        tx.executeWithoutResult(
+                status -> {
+                    if (sales.lockActive(s.id(), true)) settleLocked(s, now, end);
+                });
+    }
+
+    private void settleLocked(Sale s, Instant now, Instant end) {
         var images =
                 StockBuckets.distribute(0, s.stockBuckets(), 0).keySet().stream()
                         .map(b -> stock.snapshot(s, b))
                         .toList();
         var snapshot =
-                tx.execute(
-                        status ->
-                                new Snapshot(
-                                        ledger.facts(s.id()),
-                                        orders.liveOrderNumbers(s.dropId()),
-                                        sales.skus(s.id())));
+                new Snapshot(
+                        ledger.facts(s.id()),
+                        orders.liveOrderNumbers(s.dropId()),
+                        sales.skus(s.id()));
         Set<String> purchased =
                 snapshot.facts().stream()
                         .map(Ledger.OrderFact::orderNo)
                         .collect(Collectors.toSet());
         var persisting = new HashMap<Long, Set<String>>();
         String blocked = "";
+        if (!ledger.pendingCompensations(s.id()).isEmpty()) blocked = "COMPENSATION_PENDING";
         if (sales.transfers(s.id(), "STARTED") > 0) blocked = "TRANSFER_STARTED";
         if (snapshot.facts().stream()
                 .anyMatch(f -> "NEW".equals(f.returnState()) || "COUNTED".equals(f.returnState())))
@@ -199,52 +225,33 @@ public class Reconciliation {
                                     .mapToLong(b -> b.remaining().getOrDefault(sku.skuId(), 0L))
                                     .sum()
                             + persisting.getOrDefault(sku.skuId(), Set.of()).size());
-        tx.executeWithoutResult(
-                status -> {
-                    if (!sales.settle(s.id())) return;
-                    for (var sku : snapshot.skus()) {
-                        long id = sku.skuId(), expected = sku.quantity(), actual = totals.get(id);
-                        var diff = differences.get(id);
-                        if (diff != null) {
-                            if (diff.differentOrders().isEmpty())
-                                ledger.audit(
-                                        s.id(),
-                                        id,
-                                        "MANUAL",
-                                        "ORDER_DIFF",
-                                        "",
-                                        diff.expected(),
-                                        diff.actual());
-                            for (var no : diff.differentOrders())
-                                ledger.audit(
-                                        s.id(),
-                                        id,
-                                        "MANUAL",
-                                        "ORDER_DIFF",
-                                        no,
-                                        diff.expected(),
-                                        diff.actual());
-                        }
-                        if (expected != actual)
-                            ledger.audit(s.id(), id, "MANUAL", "STOCK_DIFF", "", expected, actual);
-                        var buckets =
-                                images.stream()
-                                        .map(
-                                                b ->
-                                                        new Ledger.BucketCount(
-                                                                b.stockBucket(),
-                                                                b.remaining().getOrDefault(id, 0L),
-                                                                b.reservations().stream()
-                                                                        .filter(
-                                                                                e ->
-                                                                                        e.order()
-                                                                                                        .skuId()
-                                                                                                == id)
-                                                                        .count()))
-                                        .toList();
-                        ledger.settled(s.id(), id, expected, actual, buckets);
-                    }
-                });
+        if (!sales.settle(s.id())) return;
+        for (var sku : snapshot.skus()) {
+            long id = sku.skuId(), expected = sku.quantity(), actual = totals.get(id);
+            var diff = differences.get(id);
+            if (diff != null) {
+                if (diff.differentOrders().isEmpty())
+                    ledger.audit(
+                            s.id(), id, "MANUAL", "ORDER_DIFF", "", diff.expected(), diff.actual());
+                for (var no : diff.differentOrders())
+                    ledger.audit(
+                            s.id(), id, "MANUAL", "ORDER_DIFF", no, diff.expected(), diff.actual());
+            }
+            if (expected != actual)
+                ledger.audit(s.id(), id, "MANUAL", "STOCK_DIFF", "", expected, actual);
+            var buckets =
+                    images.stream()
+                            .map(
+                                    b ->
+                                            new Ledger.BucketCount(
+                                                    b.stockBucket(),
+                                                    b.remaining().getOrDefault(id, 0L),
+                                                    b.reservations().stream()
+                                                            .filter(e -> e.order().skuId() == id)
+                                                            .count()))
+                            .toList();
+            ledger.settled(s.id(), id, expected, actual, buckets);
+        }
         diffLastRound.remove(s.id());
     }
 }

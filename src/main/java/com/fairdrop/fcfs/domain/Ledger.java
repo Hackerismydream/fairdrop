@@ -16,6 +16,12 @@ public interface Ledger {
 
     void compensate(Reservation order);
 
+    String compensationStatus(String no);
+
+    List<Reservation> pendingCompensations(long sale);
+
+    void completeCompensation(String no);
+
     void forgetCompensation(String no);
 
     void reject(Reservation order, String reason);
@@ -31,6 +37,8 @@ public interface Ledger {
     record Return(long orderId, String status, Reservation order) {}
 
     List<Return> returns();
+
+    boolean returnCounted(long orderId);
 
     boolean advanceReturn(long orderId, String from, String to);
 
@@ -62,4 +70,14 @@ public interface Ledger {
     Optional<String> blocked(long sale);
 
     List<Audit> audits(long sale);
+
+    record ManualItem(
+            long skuId,
+            String reason,
+            List<String> orderNos,
+            Map<String, String> losses,
+            long expected,
+            long actual) {}
+
+    List<ManualItem> manualItems(long sale);
 }
