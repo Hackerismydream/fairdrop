@@ -85,7 +85,7 @@ def bills(app, no):
         app.db,
     )
     stats = mysql(
-        f"""SELECT JSON_OBJECT('input',input_tokens,'read',cache_read_tokens,'write',cache_creation_tokens,'output',output_tokens)
+        f"""SELECT JSON_OBJECT('turnNo',plugin_turn,'input',input_tokens,'read',cache_read_tokens,'write',cache_creation_tokens,'output',output_tokens)
         FROM fd_cs_turn_stat WHERE kind='TURN' AND dsh_session_id=(SELECT dsh_session_id FROM fd_cs_session WHERE session_no='{no}') ORDER BY id""",
         app.db,
     )
@@ -129,6 +129,7 @@ def send_turn(app, no, token, text, client=None):
     )
     return {
         **events[-1][1],
+        "turnNo": events[0][1]["turnNo"],
         "answer": "".join(d["text"] for k, d in events if k == "delta"),
         "tools": [d for k, d in events if k == "tool"],
         "latencyMs": round(1000 * (time.monotonic() - start)),

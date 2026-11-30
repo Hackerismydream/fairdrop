@@ -96,19 +96,22 @@ def summarize(results):
                 if i < len(row["history"]) - 1
                 else None
             )
-            if not why and (
-                any(t["result"] not in ("OK", "BLOCKED") for t in a["turns"])
-                or environment(a)
-            ):
+            if not why and any(t["result"] not in ("OK", "BLOCKED") for t in a["turns"]):
                 why = "incomplete"
+            if not why and any(c["status"] != "OK" or c["estimated"] for c in a["calls"]):
+                why = "unsettled-or-estimated"
             if why:
                 exclusions.append({"sessionNo": a["sessionNo"], "reason": why})
                 continue
             stats = a["stats"]
-            if len(stats) != len(a["turns"]) or any(
-                sum(b.get(k) or 0 for b in stats)
-                != sum(c.get(k) or 0 for c in a["calls"])
-                for k in ("input", "read", "write", "output")
+            per_turn = {t["turnNo"]: Counter() for t in a["turns"]}
+            buckets = ("input", "read", "write", "output")
+            for call in a["calls"]:
+                turn = int(call["callKey"].split(":")[-2])
+                per_turn.setdefault(turn, Counter()).update({k: call.get(k) or 0 for k in buckets})
+            if sorted(s["turnNo"] for s in stats) != sorted(t["turnNo"] for t in a["turns"]) or (
+                set(per_turn) != {s["turnNo"] for s in stats}
+                or any((s.get(k) or 0) != per_turn[s["turnNo"]][k] for s in stats for k in buckets)
             ):
                 mismatches.append(a["sessionNo"])
     known = all(a["costMicroYuan"] is not None for a in winners)
