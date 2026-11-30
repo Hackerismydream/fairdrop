@@ -173,3 +173,7 @@ curl -s -X POST localhost:8474/reset
 Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带的缓存，按 `pom.xml` 和 `web/package-lock.json` 的内容做 key。
 
 集成测试里有不少按时间判断的断言（确认超时、重发冷却、静置期），在 GitHub 的 runner 上还没有跑过，机器慢的时候可能要调。
+
+## 模型网关
+
+`make test` 包含 AiArchitectureTest、DeepSeekModelClientTest 和 GatewayIntegrationTest。HTTP 适配器用本机 HttpServer 核对报文、鉴权头、usage 和超时；守卫测试使用真实 MySQL、可控 Clock 和进程内桩，检查并发同键、预算竞争、熔断探测、逐请求结账、跨天和调用方回滚。test profile 选择 stub，各功能启用。六段端到端演练另见 [benchmark.md](benchmark.md)。

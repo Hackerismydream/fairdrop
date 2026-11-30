@@ -1,11 +1,11 @@
 # 库表设计
 
-这份文档写 MySQL 里的表：现有的 5 张表为什么这样设计，以及计划中各模块要加的表。需求编号（比如 `REG-1`）见 [requirements.md](requirements.md)。
+这份文档写 MySQL 里的表：已实现的表为什么这样设计，以及计划中各模块要加的表。需求编号（比如 `REG-1`）见 [requirements.md](requirements.md)。
 
 **状态标注**：
 
-- 第 2 节的 5 张表**已实现**，唯一的表结构文件是 [`src/main/resources/db/schema.sql`](../src/main/resources/db/schema.sql)，本文和它不一致时以它为准；
-- 第 3 节对现有表的变更、第 4 节的表都是**计划中**，`schema.sql` 里没有。字段、索引是现在的设计意图，实现到对应章节时可能会改。
+- 第 2 节的 5 张表和第 4.8 节的 2 张网关表**已实现**，唯一的表结构文件是 [`src/main/resources/db/schema.sql`](../src/main/resources/db/schema.sql)，本文和它不一致时以它为准；
+- 第 3 节对现有表的变更和第 4 节其余的表均为**计划中**，`schema.sql` 里没有。字段、索引是现在的设计意图，实现到对应章节时可能会改。
 
 ---
 
@@ -678,35 +678,21 @@ CHECK：`(kind = 'COMMENT' AND parent_id IS NOT NULL) OR (kind = 'POST' AND pare
 
 索引：`uk_review_task_post (post_id)`、`idx_review_task_open (status, created_at)`。
 
-### 4.8 AI 调用记录
+### 4.8 AI 调用记录与预算（已实现）
 
-#### `fd_ai_call`（AI-1、POST-3、ANN-1）
+迁移 `0006-ai-gateway.sql` 新建两张表。完整列定义、CHECK 和索引见 [迁移 SQL](../db/migrations/0006-ai-gateway.sql)。
 
-每次调用模型一行，降级时没调模型也记一行（`status = 'SKIPPED'`），这样才算得出降级率。
+| 表 | 字段 | 用途 |
+|---|---|---|
+| `fd_ai_call` | 自增 `id`、唯一 `call_key VARCHAR(128)` | 每次逻辑调用一行；同键查已有结果 |
+| | `feature`、`ref_type`、`ref_key`、`eval_run_id` | 功能、业务引用、可选评测批次 |
+| | `provider`、`model`、`prompt_id`、`prompt_version`、`prompt_sha256`、`input_sha256` | 追溯模型和输入；输入只留摘要 |
+| | `status`、`error_code`、`attempts`、`output_summary JSON` | 状态、原因、实际 HTTP 次数、通过结构校验的结果 |
+| | `uncached_input_tokens`、`cache_read_tokens`、`cache_write_tokens`、`output_tokens` | 各请求累加；供应商未报的桶为 NULL |
+| | `cost_micro_yuan`、`cost_estimated`、`latency_ms`、`started_at`、`finished_at` | 微元、估算标志、总耗时与起止时刻；只有 PENDING 的结束时间为空 |
+| `fd_ai_budget` | 联合主键 `(feature, day)`、`calls_used`、`cost_micro_yuan`、`updated_at` | 天按上海时区划分；金额含在途预留，次数含重试 |
 
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `call_key` | `VARCHAR(64)` | NOT NULL，唯一 | 幂等键：用途 + 业务 id + 第几次；消息重投时先查它，不重复花钱 |
-| `purpose` | `VARCHAR(32)` | NOT NULL，CHECK `IN ('POST_MODERATION','ANNOUNCEMENT_CHECK')` | |
-| `ref_type` | `VARCHAR(16)` | NOT NULL | `POST`、`ANNOUNCEMENT` |
-| `ref_id` | `BIGINT` | NOT NULL | |
-| `provider` | `VARCHAR(32)` | NOT NULL | |
-| `model` | `VARCHAR(64)` | NOT NULL | |
-| `prompt_version` | `VARCHAR(32)` | NOT NULL | |
-| `input_hash` | `CHAR(64)` | NOT NULL | 输入的 SHA-256，不存原文；原文在 `fd_post` 或公告表里 |
-| `status` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('OK','TIMEOUT','ERROR','RATE_LIMITED','PARSE_FAILED','SKIPPED')` | |
-| `output_summary` | `JSON` | NULL | 解析后的结论，比如 verdict、labels、抽取出的字段；不存模型的原始输出 |
-| `input_tokens`、`output_tokens` | `INT` | NULL | |
-| `cost_micro_yuan` | `BIGINT` | NULL | 成本，单位是百万分之一元，按调用时的单价算 |
-| `latency_ms` | `INT` | NULL | |
-| `error_code` | `VARCHAR(64)` | NULL | |
-| `started_at` | `DATETIME(3)` | NOT NULL | |
-| `finished_at` | `DATETIME(3)` | NULL | |
-
-索引：`uk_ai_call_key (call_key)`、`idx_ai_call_purpose (purpose, started_at)`（按时间算成本、降级率、耗时分位）、`idx_ai_call_ref (ref_type, ref_id)`、`idx_ai_call_status (status, started_at)`。
-
-「每千条成本」就是一段时间内 `cost_micro_yuan` 之和除以审核的帖子数再乘 1000。
+调用表按功能和开始时间、业务引用、状态和开始时间、评测批次建索引。功能取 ANNOUNCEMENT_CHECK、POST_MODERATION、CS_AGENT；进行中的同键调用向调用方返回 IN_FLIGHT，库中仍是 PENDING。
 
 ### 4.9 发售公告
 
@@ -1010,7 +996,7 @@ erDiagram
     fd_ai_call {
         bigint id PK
         varchar call_key UK
-        varchar purpose
+        varchar feature
         varchar model
         varchar status
         bigint cost_micro_yuan
@@ -1066,4 +1052,4 @@ erDiagram
 | POST-1 | `fd_post` | | **计划中** |
 | POST-2、POST-3 | `fd_moderation_record`、`fd_review_task` | `uk_moderation`、`uk_review_task_post` | **计划中** |
 | ANN-1、ANN-2 | `fd_drop_announcement`、`fd_announcement_check` | `uk_announcement_published` | **计划中** |
-| AI-1 | `fd_ai_call` | `uk_ai_call_key` | **计划中** |
+| AI-1 | `fd_ai_call`、`fd_ai_budget` | `uk_ai_call_key`、预算联合主键 | **已实现** |

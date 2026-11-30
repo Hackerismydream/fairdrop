@@ -38,10 +38,11 @@
 
 ## 2. 包结构
 
-按业务分包，不按层分包。下面是 `com.fairdrop` 下的包（**已实现**）：
+顶层按业务分包。ai 模块内再分 interfaces、application、domain、infrastructure 四层。下面是 `com.fairdrop` 下的包（**已实现**）：
 
 | 包 | 内容 | 对外的接口 |
 |---|---|---|
+| `ai` | 结构化调用、逐请求预留与结账、功能隔离、提示词注册表 | `LlmGateway`、`LlmGuard`、`/api/admin/ai/*` |
 | `auth` | 发验证码、登录、登出；token 存取（`TokenStore`）；两个拦截器、`@PublicApi`、`UserContext`；`BenchTokenIssuer`（bench profile 批量发 token） | `/api/auth/*` |
 | `auth.sms` | 短信通道：dev 把验证码放进响应，其他环境没配置时发码回 503 | |
 | `user` | 用户、当前用户接口、实名绑定（证件号校验、HMAC） | `/api/users/me`、`/api/users/me/real-name` |
@@ -70,7 +71,6 @@
 | `pickup` | 附近门店、提货时段、预约和改约、核销码、核销、爽约回收；店员 | PICK-1～6、AUTH-5 |
 | `community` | 帖子、评论、审核流水、人工审核队列 | POST-1～4 |
 | `announcement` | 发售公告、发布前的一致性校验 | ANN-1、ANN-2 |
-| `ai` | 调模型的客户端、超时和降级、调用记录 | AI-1 |
 | `outbox` | 本地消息表的写入和转发，各模块共用 | PAY-3、BACK-1、FCFS-6 |
 
 ---
@@ -173,7 +173,7 @@ flowchart LR
 
 | 中间件 | 版本 | 现在做什么（已实现） | 计划中还要做什么 | 说明 |
 |---|---|---|---|---|
-| MySQL | 8.4.13 | 5 张表；登记名单的事实来源；开发库 `fairdrop`、测试库 `fairdrop_test`、压测库 `fairdrop_bench` | 抽签结果、订单、支付、递补、提货、帖子、公告、AI 调用记录（[database.md](database.md) 第 4 节）；本地消息表；分库分表 | 单实例；业务时区 `+08:00` |
+| MySQL | 8.4.13 | 登记名单、模型调用记录和每日预算；开发库 `fairdrop`、测试库 `fairdrop_test`、压测库 `fairdrop_bench` | 抽签结果、订单、支付、递补、提货、帖子、公告（[database.md](database.md) 第 4 节）；本地消息表；分库分表 | 单实例；业务时区 `+08:00` |
 | Redis 主 | 7.4.12 | 验证码、发码冷却、登录 token；登记窗口、去重 BitMap、首次受理记录、重发冷却；对照组的 Stream | 发售页的二级缓存；先到先得的库存桶；附近门店（GEO）；限流和资格 token；提货时段计数（看实现方式） | 开了 AOF；`maxmemory 256mb`、`noeviction`：内存满了写入报错，不会悄悄淘汰去重位 |
 | Redis 从 | 7.4.12 | **只给切主演练用**，应用不读它。经 Toxiproxy 的 `redis-replication` 复制主节点，演练时在这条链路上加延迟 | 生产形态里换成 Sentinel 或 Cluster（6.2 节） | **没有 Sentinel**。切主由 `bench/LoadGen.java` 手动做：从节点 `REPLICAOF NO ONE`，再把 Toxiproxy 的 `redis-app` 指到从节点 |
 | RabbitMQ | 4.3.6 | 登记消息：交换机 `fairdrop.registration`、队列 `fairdrop.registration`，死信交换机和死信队列；带 `mandatory` 的 publisher confirm；发消息单独一条连接，挂了 `BlockedListener`；开抽前检查经管理 API 查队列深度 | 到期关单的延迟消息（TTL + 死信队列还是延迟插件，待定）；递补事件；帖子审核队列；先到先得的下单（如果走异步） | **单节点、classic 持久化队列**。broker 确认只说明这一个节点写了盘；它挂了期间登记全回 202 |
@@ -185,7 +185,6 @@ flowchart LR
 |---|---|---|
 | 本地缓存（比如 Caffeine） | 发售页的一级缓存，多实例之间的失效通知 | **计划中**，「发售页缓存」一章 |
 | 公开随机数源（比如 drand） | 抽签种子 | **计划中**，选哪个实现时定 |
-| 大模型接口 | 帖子审核、公告校验 | **计划中**，接哪家没定 |
 | 模拟支付渠道 | 演示支付回调、重复回调、晚到的回调 | **计划中**，不接真实渠道 |
 
 ---
@@ -530,3 +529,7 @@ sequenceDiagram
 - **每样数据只有一个事实来源**：登记名单、订单、支付、预约都以 MySQL 为准；Redis 里的东西是副本或加速，可以丢、可以重建；
 - **每个判断只看一个钟**：登记窗口只看 Redis 的 `TIME`，所有实例一致。发售列表里的阶段和 `serverTime` 用的是应用的 `Clock`，在截止前后可能和 Redis 的判断差几毫秒到几秒，以 Redis 为准（**已实现**）。先到先得的开售时刻也用 Redis 的 `TIME`（**计划中**）；
 - **拿不准时回 202**：确认点没到，或者核对模式里分不清一条登记是不是新的，都回 202，不回 200。代价是用户要再查一次或再提交一次。
+
+### 模型调用网关
+
+`LlmGateway.call` 渲染提示词、校验 JSON Schema 并处理重试，供公告校验和帖子审核接入。`LlmGuard.open` 单独暴露准入、每次请求的预留和结账、整次调用的终态，留给需要自己控制消息与响应的客服调用方。三个业务接入都在后续模块。网关通过 domain 端口使用 MyBatis 和 JDK HttpClient；接口层提供只读管理 API、bench 探针和过期清理任务。
