@@ -218,6 +218,10 @@ UPDATE fd_post SET status=?,final_verdict=?,decided_by='HUMAN',decided_at=?,next
                 == 1;
     }
 
+    public boolean hasPosts() {
+        return db.sql("SELECT EXISTS(SELECT 1 FROM fd_post)").query(Boolean.class).single();
+    }
+
     public long queuedBetween(LocalDateTime from, LocalDateTime to) {
         return db.sql(
                         "SELECT COUNT(*) FROM fd_post WHERE "

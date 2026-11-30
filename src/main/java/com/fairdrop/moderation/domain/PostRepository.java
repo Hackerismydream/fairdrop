@@ -55,5 +55,7 @@ public interface PostRepository {
 
     boolean judge(long id, PostStatus expected, String decision, LocalDateTime now);
 
+    boolean hasPosts();
+
     long queuedBetween(LocalDateTime from, LocalDateTime to);
 }

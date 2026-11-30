@@ -36,7 +36,7 @@ import java.util.concurrent.*;
             "fairdrop.moderation.rabbit.dead-letter-queue=moderation.transport.dlq.test",
             "fairdrop.moderation.rabbit.dead-letter-exchange=moderation.transport.dlx.test"
         })
-class ModerationTransportIntegrationTest extends IntegrationTestBase {
+class ModerationTransportIntegrationTest extends ModerationTestBase {
     @Autowired ModerationProperties config;
     @Autowired JdbcClient db;
     @Autowired AmqpAdmin amqp;

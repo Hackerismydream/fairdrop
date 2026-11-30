@@ -51,7 +51,7 @@ import java.util.concurrent.atomic.*;
             "fairdrop.ai.features.post-moderation.breaker.open-for=30s"
         })
 @ExtendWith(OutputCaptureExtension.class)
-class ModerationIntegrationTest extends AdminApiTestBase {
+class ModerationIntegrationTest extends ModerationTestBase {
     @Autowired JdbcClient db;
     @Autowired PostRepository posts;
     @Autowired ReviewRepository reviews;
@@ -227,6 +227,8 @@ class ModerationIntegrationTest extends AdminApiTestBase {
         var release = new CountDownLatch(1);
         stub.enqueue(
                 () -> {
+                    CompletableFuture.delayedExecutor(2, TimeUnit.SECONDS)
+                            .execute(release::countDown);
                     entered.countDown();
                     try {
                         assertTrue(release.await(6, TimeUnit.SECONDS));
@@ -250,7 +252,6 @@ class ModerationIntegrationTest extends AdminApiTestBase {
             assertThat(second.get(3, TimeUnit.SECONDS))
                     .isEqualTo(ModerationService.Result.DEFERRED);
             assertThat(third.get(3, TimeUnit.SECONDS)).isEqualTo(ModerationService.Result.DEFERRED);
-            release.countDown();
             assertThat(first.get(3, TimeUnit.SECONDS))
                     .isEqualTo(ModerationService.Result.CONCLUDED);
         } finally {
@@ -262,13 +263,13 @@ class ModerationIntegrationTest extends AdminApiTestBase {
         assertThat(
                         count(
                                 "SELECT COUNT(*) FROM fd_ai_call WHERE ref_type='POST' AND"
-                                    + " ref_key=?",
+                                        + " ref_key=?",
                                 String.valueOf(id)))
                 .isOne();
         assertThat(
                         count(
                                 "SELECT COUNT(*) FROM fd_post_review WHERE post_id=? AND"
-                                    + " status='OPEN'",
+                                        + " status='OPEN'",
                                 id))
                 .isOne();
     }
@@ -285,13 +286,22 @@ class ModerationIntegrationTest extends AdminApiTestBase {
                 .isEqualTo(ModerationService.Result.DEFERRED);
         var p = get(id);
         assertThat(p.nextDispatchAt()).isEqualTo(p.modelClaimedAt().plus(config.modelClaimLease()));
+        var later = Clock.offset(time, config.modelClaimLease().plusMillis(1));
+        var deliveries = new ArrayList<Long>();
+        var relay =
+                new PostDispatchService(
+                        posts,
+                        (postId, dispatch) -> {
+                            deliveries.add(postId);
+                            return CompletableFuture.completedFuture(true);
+                        },
+                        ctx.getBean(ThrottleService.class),
+                        config,
+                        later);
+        relay.dispatchDue();
+        assertThat(deliveries).contains(id);
         reply("NORMAL");
-        assertThat(
-                        with(
-                                        posts,
-                                        judge,
-                                        Clock.offset(time, config.modelClaimLease().plusMillis(1)))
-                                .moderate(id))
+        assertThat(with(posts, judge, later).moderate(id))
                 .isEqualTo(ModerationService.Result.CONCLUDED);
         assertThat(get(id).modelAttempt()).isEqualTo(2);
         assertThat(get(id).status()).isEqualTo(PostStatus.VISIBLE);
@@ -347,6 +357,11 @@ class ModerationIntegrationTest extends AdminApiTestBase {
         moderate.moderate(id);
         assertThat(get(id).modelStatus()).isEqualTo("CIRCUIT_OPEN");
         assertThat(calls.get()).isEqualTo(2);
+        var stats =
+                queries.stats(
+                        new ModerationQueryService.Range(
+                                now.minusSeconds(1), LocalDateTime.now(clock).plusSeconds(1)));
+        assertThat(json.valueToTree(stats).path("degradedRate").asDouble()).isPositive();
     }
 
     @Test
@@ -579,7 +594,7 @@ class ModerationIntegrationTest extends AdminApiTestBase {
         assertThat(
                         count(
                                 "SELECT COUNT(*) FROM fd_scalper_link WHERE post_id=? AND user_id=?"
-                                    + " AND `signal`='PHONE'",
+                                        + " AND `signal`='PHONE'",
                                 id,
                                 target.getId()))
                 .isOne();

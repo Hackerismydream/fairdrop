@@ -29,7 +29,8 @@ fairdrop:
       dead-letter-exchange: fairdrop.moderation.dlx.test
       dead-letter-queue: fairdrop.moderation.dlq.test
     throttle: { enabled: false }
-    relay: { interval: 100ms }
+    # 消息投递和调度用例显式触发。复用的旧测试上下文不会替下一组用例派发帖子。
+    relay: { interval: 1h }
     lead: { sync-interval: 1h }
   draw:
     entry-pepper: test-only-draw-entry-pepper

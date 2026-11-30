@@ -34,6 +34,7 @@ public class ScalperLeadReadiness implements DrawReadinessContributor {
 
     public List<String> check(long id) {
         var close = drops.requireInActiveSkin(id).getClosesAt();
+        if (!posts.hasPosts()) return List.of();
         var start = close.minus(config.lead().lookback());
         var reasons = new ArrayList<String>();
         long queued = posts.queuedBetween(start, close);

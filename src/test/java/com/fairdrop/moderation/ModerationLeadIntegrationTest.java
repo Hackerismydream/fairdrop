@@ -34,7 +34,7 @@ import java.util.concurrent.*;
             "fairdrop.registration.ack-mode=SYNC_DB",
             "fairdrop.registration.settle-after-close=0s"
         })
-class ModerationLeadIntegrationTest extends AdminApiTestBase {
+class ModerationLeadIntegrationTest extends ModerationTestBase {
     @Autowired JdbcClient db;
     @Autowired JudgeService judge;
     @Autowired LeadSyncService sync;
@@ -49,7 +49,7 @@ class ModerationLeadIntegrationTest extends AdminApiTestBase {
     @Autowired DrawReadinessService readiness;
     @Autowired DrawConfiguration configuration;
     @Autowired DrawPublication publication;
-    @Autowired Clock clock;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean Clock clock;
     @Autowired UserMapper userMapper;
     @Autowired UserService users;
     @Autowired DrawRunner runner;
@@ -228,12 +228,20 @@ class ModerationLeadIntegrationTest extends AdminApiTestBase {
 
     @Test
     void timedFreezeAndVerify() throws Exception {
+        var fixed = clock.instant();
+        doReturn(fixed).when(clock).instant();
+        doReturn(fixed.toEpochMilli()).when(clock).millis();
         register(author.getId());
         moderate.moderate(post("代抽 私我", false));
         sync.refresh(drop);
         runner.tick();
         assertThat(exclusions.isFrozen(drop)).isFalse();
         decide(author.getId(), true);
+        runner.tick();
+        assertThat(exclusions.isFrozen(drop)).isTrue();
+        var publishedAt = fixed.plusSeconds(20);
+        doReturn(publishedAt).when(clock).instant();
+        doReturn(publishedAt.toEpochMilli()).when(clock).millis();
         Await.until(
                 Duration.ofSeconds(25),
                 "补冻并公布",
