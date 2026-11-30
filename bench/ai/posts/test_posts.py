@@ -67,6 +67,14 @@ class Dataset(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "近似"):
             check_leak.check(
+                dev + [self.row("dev", 99, dev[0]["content"][:-1] + "啊", "another")],
+                [],
+            )
+        self.assertEqual(
+            check_leak.check(dev + [self.row("dev", 99, dev[0]["content"], "0")], []), 0
+        )
+        with self.assertRaisesRegex(ValueError, "近似"):
+            check_leak.check(
                 dev, frozen + [extra(dev[0]["content"][:-1] + "啊", "other")]
             )
         with self.assertRaisesRegex(ValueError, "近似"):
@@ -199,6 +207,7 @@ class Dataset(unittest.TestCase):
         )
         self.assertEqual(s["byTemplate"]["template:X"]["items"], 4)
         self.assertEqual(s["firstSendTimeoutRate"], 1 / 3)
+        self.assertEqual(s["firstSendStatus"], {"OK": 3, "TIMEOUT": 2})
         self.assertEqual(s["skippedByStatus"], {"CIRCUIT_OPEN": 1, "NOT_SENT": 1})
         self.assertEqual(s["notSentMaxCalls"], 1)
         self.assertFalse(s["valid"])
@@ -251,7 +260,11 @@ log() { echo "$*"; }
                 "import os; assert 'DEEPSEEK_API_KEY' not in os.environ and 'model_credential' not in os.environ"
             )
             (posts / "run_eval.py").write_text(
-                "import os, sys, pathlib; assert 'DEEPSEEK_API_KEY' not in os.environ; pathlib.Path(sys.argv[-2], 'build.txt').write_text('key：已设置')"
+                "import json, os, sys, pathlib\n"
+                "assert 'DEEPSEEK_API_KEY' not in os.environ\n"
+                "folder = pathlib.Path(sys.argv[-2])\n"
+                "(folder / 'build.txt').write_text('key：已设置')\n"
+                "(folder / 'score.json').write_text(json.dumps({'valid': sys.argv[6] == 'eval'}))\n"
             )
             java = repo / "java"
             java.write_text("""#!/usr/bin/env python3
@@ -281,8 +294,27 @@ time.sleep(30)
             )
             self.assertEqual(result.returncode, 0, result.stderr.decode())
             self.assertNotIn(marker.encode(), result.stdout + result.stderr)
+            self.assertEqual(result.stdout.decode().splitlines()[-1], "valid=true")
             for file in [evidence / "argv", evidence / "build.txt"]:
                 self.assertNotIn(marker, file.read_text())
+            prod = subprocess.run(
+                [
+                    "bash",
+                    str(ai / "eval.sh"),
+                    "posts",
+                    "--split",
+                    "dev",
+                    "--timeouts",
+                    "prod",
+                ],
+                env=env,
+                capture_output=True,
+                timeout=10,
+            )
+            self.assertEqual(prod.returncode, 0, prod.stderr.decode())
+            self.assertEqual(
+                prod.stdout.decode().splitlines()[-1], "valid=false（照生产超时，预期）"
+            )
 
     def test_human_merge_replaces_old_decision(self):
         with tempfile.TemporaryDirectory() as tmp:

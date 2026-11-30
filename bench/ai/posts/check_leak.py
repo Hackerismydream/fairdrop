@@ -1,8 +1,6 @@
 """Validate split ownership, diversity and content overlap before scoring."""
 
-import argparse
 from collections import Counter, defaultdict
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -64,13 +62,12 @@ def check(dev, frozen):
             content = norm(r["content"])
             g = grams(content)
             for other_split, other, text, other_g in previous:
-                if split == "dev":
-                    continue
                 if content == text or (
                     g and other_g and len(g & other_g) > 0.6 * len(g | other_g)
                 ):
                     if other_split == split and other == template:
-                        pairs += 1
+                        if split == "frozen":
+                            pairs += 1
                     else:
                         raise ValueError("近似重复 " + r["id"] + " " + other)
             previous.append((split, template, content, g))
@@ -148,7 +145,7 @@ def validate():
     dev = rows(ROOT / "dev.jsonl")
     frozen = rows(f) if f.exists() else []
     distribution(dev, "dev")
-    if frozen:
+    if f.exists():
         distribution(frozen, "frozen")
     return check(dev, frozen)
 

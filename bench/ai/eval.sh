@@ -40,7 +40,7 @@ if [[ -z "${BENCH_WINDOW:-}" && "$split" == dev ]]; then smoke_args=(--smoke); f
 export BENCH_WINDOW="${BENCH_WINDOW:-local-ai-$(date +%Y%m%d-%H%M%S)-$$}"
 compose_lock_hold "bench/ai/eval.sh $suite"
 work=$(mktemp -d "$OUT_DIR/eval.XXXXXX")
-app_pid="" stub_pid=""
+app_pid="" stub_pid="" verdict=""
 cleanup() {
   local rc=$?
   if [[ -n "$app_pid" ]]; then kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true; fi
@@ -52,6 +52,7 @@ cleanup() {
   fi
   rm -rf "$work"
   compose_lock_release
+  if [[ -n "$verdict" ]]; then printf '%s\n' "$verdict"; fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -88,17 +89,25 @@ app_pid=$!
 unset model_credential
 for _ in {1..240}; do kill -0 "$app_pid" || { log "评测应用启动失败"; exit 1; }; [[ -s "$work/admin.token" ]] && break; sleep .5; done
 [[ -s "$work/admin.token" ]]
-failed=0
+all_valid=true
 for ((n=1;n<=runs;n++)); do
   name="posts-$split-$n"
   [[ $timeouts == eval ]] || name="posts-prodtimeout-$split-$n"
   bench_begin ai "$name" ${smoke_args[@]+"${smoke_args[@]}"}
-  (( bench_skipped == 0 )) || continue
-  id=${run_id:-"eval-$(date +%s)-$$"}
-  (( runs == 1 )) || id="$id-$n"
-  python3 -I bench/ai/posts/run_eval.py "$split" "$id" "$concurrency" "$max_calls" "$prompt" "$timeouts" "$port" "$work/admin.token" "$dir" "$stub" || failed=$?
-  (( failed < 2 )) || exit "$failed"
-  bench_end
+  if (( bench_skipped == 0 )); then
+    id=${run_id:-"eval-$(date +%s)-$$"}
+    (( runs == 1 )) || id="$id-$n"
+    rc=0
+    python3 -I bench/ai/posts/run_eval.py "$split" "$id" "$concurrency" "$max_calls" "$prompt" "$timeouts" "$port" "$work/admin.token" "$dir" "$stub" || rc=$?
+    (( rc < 2 )) || exit "$rc"
+    bench_end
+  fi
+  valid=$(python3 -I -c 'import json, sys; print(str(json.load(open(sys.argv[1]))["valid"]).lower())' "$result/score.json")
+  if [[ $valid == false ]]; then all_valid=false; fi
   log "结果 $result"
 done
-exit "$failed"
+verdict="valid=$all_valid"
+if [[ $all_valid == false ]]; then
+  [[ $timeouts == prod ]] || exit 1
+  verdict+='（照生产超时，预期）'
+fi

@@ -7,7 +7,7 @@ from urllib.request import Request, build_opener, ProxyHandler
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gen_posts import ROOT, digest
-from check_leak import REPO, rows, locked_before_frozen, validate
+from check_leak import REPO, rows, locked_before_frozen
 from score import save
 
 
@@ -134,10 +134,6 @@ def run(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
     )
     score = save(folder, records, meta)
-    print(
-        f"valid={str(score['valid']).lower()}"
-        + ("（照生产超时，预期）" if timeouts == "prod" and not score["valid"] else "")
-    )
     return 0 if score["valid"] or timeouts == "prod" else 1
 
 

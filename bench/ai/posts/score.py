@@ -116,7 +116,9 @@ def save(folder, records, meta):
         ]
     )
     if meta["timeouts"]["profile"] == "prod":
-        lines.append("照生产超时运行。valid 为 false 时也保留跳过和首次发送的分布。")
+        lines.append(
+            "照生产超时运行。" if result["valid"] else "valid=false（照生产超时，预期）"
+        )
     else:
         lines.append("评测超时 10 秒、总期限 20 秒，生产是 3 秒、5 秒。")
     lines.append("")
