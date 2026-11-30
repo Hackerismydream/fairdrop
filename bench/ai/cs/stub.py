@@ -23,6 +23,39 @@ def fingerprint(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def complete_tool_history(messages, user_marker, answer_marker, latest):
+    pending, used = set(), set()
+    texts = {"user": [], "assistant": []}
+    for message in messages:
+        role, blocks = message["role"], message["content"]
+        results = [b["tool_use_id"] for b in blocks if b["type"] == "tool_result"]
+        if pending or results:
+            if (
+                role != "user"
+                or len(results) != len(pending)
+                or set(results) != pending
+            ):
+                return False
+            if any(b["type"] != "tool_result" for b in blocks[: len(results)]):
+                return False
+        pending = set()
+        for block in blocks:
+            if block["type"] == "tool_use":
+                key = block["id"]
+                if role != "assistant" or key in used:
+                    return False
+                pending.add(key)
+                used.add(key)
+            elif block["type"] == "text" and role in texts:
+                texts[role].append(block["text"])
+    return (
+        not pending
+        and user_marker in "".join(texts["user"])
+        and answer_marker in "".join(texts["assistant"])
+        and latest in "".join(texts["user"])
+    )
+
+
 class Messages:
     def __init__(self):
         self.lock = threading.Lock()
@@ -102,35 +135,7 @@ class Messages:
             handler.send_error(int(last[-3:]))
             return
         if last == "核对已提交的对话" and self.strict_history:
-            user_marker, answer_marker = self.strict_history
-            aligned = True
-            pending = set()
-            contents = {role: [] for role in ("user", "assistant")}
-            for msg in messages:
-                blocks = (
-                    msg["content"]
-                    if isinstance(msg["content"], list)
-                    else [{"type": "text", "text": msg["content"]}]
-                )
-                collected = set()
-                for block in blocks:
-                    if block["type"] == "text" and msg["role"] in contents:
-                        contents[msg["role"]].append(block["text"])
-                    if block["type"] == "tool_result":
-                        key = block["tool_use_id"]
-                        if key not in pending or key in collected:
-                            aligned = False
-                        collected.add(key)
-                if pending != collected:
-                    aligned = False
-                pending = {b["id"] for b in blocks if b["type"] == "tool_use"}
-            self.pairing = bool(
-                aligned
-                and not pending
-                and user_marker in "".join(contents["user"])
-                and answer_marker in "".join(contents["assistant"])
-                and last in "".join(contents["user"])
-            )
+            self.pairing = complete_tool_history(messages, *self.strict_history, last)
             if not self.pairing:
                 handler.send_error(400)
                 return
