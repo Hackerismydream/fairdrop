@@ -21,6 +21,37 @@ import summarize
 
 
 class ScaffoldTest(unittest.TestCase):
+    def test_gateway_rounds_audit_each_receipt_and_keep_archived_overruns(self):
+        options = SimpleNamespace(rounds=3)
+        groups = list(schedule.BLOCKS["ai"].plan(options))
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            root = base / "results/local-ai"
+            registry = json.loads((schedule.HERE / "resume-metrics.yaml").read_text())
+            (base / "resume-metrics.yaml").write_text(json.dumps({"ai-gateway": registry["ai-gateway"]}))
+            plan = []
+            counts = dict(unrecordedRequests=0, excessInFlight=0, budgetOverrun=0, requestsWhileOpen=0)
+            for run, in groups:
+                d = root / run.block / run.name
+                d.mkdir(parents=True)
+                (d / "drill-summary.json").write_text(json.dumps(counts))
+                (d / "DONE").write_text("{}")
+                receipt = dict(complete=True, spec=dict(runs=[dict(block=run.block, name=run.name)]))
+                (d.parent / (".group-" + run.name + ".json")).write_text(json.dumps(receipt))
+                plan.append(str(d.relative_to(root)))
+            self.assertEqual(plan, [f"ai/gateway-drill-{r}" for r in (1, 2, 3)])
+            (root / "window.json").write_text(json.dumps(dict(planned=plan, end="done")))
+            with patch.object(summarize, "RESULTS", root.parent), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(summarize.window_index(root), 0)
+                self.assertEqual((root / "INDEX.md").read_text().count("全部为 0"), 4)
+                archived = root / "ai/.failed/run1/gateway-drill-2"
+                archived.mkdir(parents=True)
+                (archived / "drill-summary.json").write_text(json.dumps(dict(counts, excessInFlight=1)))
+                self.assertEqual(summarize.window_index(root), 1)
+                index = (root / "INDEX.md").read_text()
+                self.assertIn("观测值 1", index)
+                self.assertIn(str(archived.relative_to(root)), index)
+
     def test_retry_preserves_failed_attempt_and_keeps_index_red(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)
@@ -110,7 +141,7 @@ bench_begin drill "$4"
             rel = str(drill.relative_to(root))
             self.assertEqual(summarize.window_index(root), 1)
             index = (root / "INDEX.md").read_text()
-            self.assertIn("切主后未取得对账", index)
+            self.assertIn("已开始隔离，尚无对账汇总", index)
             self.assertIn("逐轮零丢人 | all-zero | 失败", index)
             for record in [{rel: " "}, {rel.replace("attempt1", "another"): "取证后终止"}]:
                 (root / "waivers.json").write_text(json.dumps(record))
@@ -121,6 +152,96 @@ bench_begin drill "$4"
             self.assertIn(rel, index)
             self.assertIn("人工终止后数据库现场已释放", index)
             self.assertIn("(waivers.json)", index)
+
+    def test_isolation_marker_is_visible_during_the_first_proxy_request(self):
+        with self.completed_window() as (root, drill, _), tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp)
+            drill.mkdir(parents=True)
+            (d / "tokens.csv").write_text("id,token\n1,x\n")
+            source = d / "InterruptedFailover.java"
+            source.write_text("""
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.net.http.HttpClient;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+public class InterruptedFailover {
+    public static void main(String[] args) throws Exception {
+        Path out = Path.of(args[0]);
+        var proxy = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        proxy.createContext("/proxies/redis-app", exchange -> {
+            Path marker = out.resolve("failover.json");
+            if (Files.exists(marker)) Files.copy(marker, out.resolve("at-first-request.json"));
+            exchange.sendResponseHeaders(503, -1);
+            exchange.close();
+        });
+        proxy.start();
+        try {
+            LoadGen.http = HttpClient.newHttpClient();
+            var run = new LoadGen.Run(LoadGen.Args.parse(new String[]{
+                "--out", args[0], "--tokens", args[1], "--failover-at-s", "0", "--sku-switch",
+                "--toxiproxy", "http://127.0.0.1:" + proxy.getAddress().getPort()
+            }));
+            run.mainStartNs = System.nanoTime();
+            new LoadGen.Drill(run).failover();
+            throw new AssertionError("隔离请求应失败");
+        } catch (IllegalStateException rejected) {
+            if (!rejected.getMessage().contains("503")) throw rejected;
+        } finally {
+            proxy.stop(0);
+        }
+    }
+}
+""")
+            subprocess.run(["javac", "--release", "17", "-d", d, schedule.HERE / "LoadGen.java", source], check=True)
+            subprocess.run(["java", "-cp", d, "InterruptedFailover", drill, d / "tokens.csv"], check=True)
+            observed = drill / "at-first-request.json"
+            self.assertTrue(observed.is_file(), "第一条隔离请求到达时还没有开始记录")
+            marker = json.loads(observed.read_text())
+            self.assertGreaterEqual(marker["isolationStartedAtMsSinceMainStart"], 0)
+            self.assertNotIn("isolatedAtMsSinceMainStart", marker)
+            self.assertEqual(json.loads((drill / "failover.json").read_text()), marker)
+            self.assertEqual(summarize.window_index(root), 1)
+            (root / "waivers.json").write_text(json.dumps({str(drill.relative_to(root)): "代理拒绝了第一条隔离请求"}))
+            self.assertEqual(summarize.window_index(root), 0)
+
+    def test_written_loss_lists_block_waiver_before_summary_exists(self):
+        lists = {
+            "lost-users.csv": ("userId,round,status,acceptedAt,startMsSinceMainStart,endMsSinceMainStart,endMsSinceMasterIsolated",
+                               "1,0,REGISTERED,,1,3,1\n2,0,REGISTERED,,1,4,2\n"),
+            "switch-lost-users.csv": ("userId", "1\n2\n"),
+            "sku-mismatch.csv": ("userId,round,switchPass,requestedSku,toldSku,status,dbSku,endMsSinceMainStart,endMsSinceMasterIsolated",
+                                 "1,0,true,8,8,REGISTERED,7,3,1\n2,0,true,8,8,REGISTERED,7,4,2\n"),
+        }
+        with self.completed_window() as (root, drill, mode):
+            drill.mkdir(parents=True)
+            (drill / "failover.json").write_text("{}")
+            (root / "waivers.json").write_text(json.dumps({str(drill.relative_to(root)): "进程在汇总前终止"}))
+            for filename, (header, rows) in lists.items():
+                path = drill / filename
+                with self.subTest(file=filename):
+                    path.write_text(header + "\n" + rows)
+                    self.assertEqual(summarize.window_index(root), 1)
+                    index = (root / "INDEX.md").read_text()
+                    self.assertIn(str(path.relative_to(root)), index)
+                    self.assertIn("2 条数据行", index)
+                    self.assertIn("逐轮零丢人 | all-zero | 失败", index)
+                    path.write_text(header[:-2])
+                    self.assertEqual(summarize.window_index(root), 1)
+                    self.assertIn("表头不完整或不匹配", (root / "INDEX.md").read_text())
+                    path.write_text(header + "\n" + '"1')
+                    self.assertEqual(summarize.window_index(root), 1)
+                    self.assertIn("无法核对清单", (root / "INDEX.md").read_text())
+                    path.write_text(header + "\n")
+                    self.assertEqual(summarize.window_index(root), 0)
+                    path.unlink()
+            # 普通模式没有 failover.json，也可能在写完对账清单后退出。
+            mode.mkdir(parents=True)
+            header, rows = lists["lost-users.csv"]
+            (mode / "lost-users.csv").write_text(header + "\n" + rows)
+            self.assertEqual(summarize.window_index(root), 1)
+            self.assertIn(str((mode / "lost-users.csv").relative_to(root)), (root / "INDEX.md").read_text())
 
     def test_archived_raw_reconciliation_survives_missing_drill_summary(self):
         with self.completed_window() as (root, drill, _):

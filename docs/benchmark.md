@@ -127,6 +127,10 @@ docker compose up -d --wait --force-recreate toxiproxy redis-replica
 
 想绕过代理直连主节点，启动应用时设 `SPRING_DATA_REDIS_PORT=16379`。
 
+## 抽签用时
+
+正式指标记录十万条登记的 seeded_at 到 published_at，不含等信标的时间。冻结、打分排序和写结果单独计时，三种固定种子分别复算。逐行一致、篡改能检出、承诺早于实际轮次是记录用时的前提。本次交付验证功能。抽签后端合入后，独立 PR 接入统一窗口并跑一万条冒烟。
+
 ## 统一窗口怎么跑
 
 从仓库根目录先执行 `make package`，准备最终要测的 jar。窗口持有整机唯一的 compose 锁并用 `caffeinate -dimsu` 防止休眠。中间件在主工作区启动。查看计划可以在服务关闭时执行。
@@ -138,7 +142,7 @@ bench/window.sh --window w1 --only drill
 python3 -I bench/summarize.py --window w1
 ```
 
-`--from drill` 从演练继续到所选段末尾。第 1 段含 modes、drill，第 2、3 段留给后续模块。计划逐项列人数、并发、冷却，并按最近一次同模式、并发和负载类型的 DONE 用时乘人数比估算；暂时没有样本的显示「未测」。预热、起停和恢复耗时也包括在一次矩阵运行的 DONE 里，小规模线性外推只用于留时间。
+`--from drill` 从演练继续到所选段末尾。第 1 段含 modes、drill，第 2 段待后续模块接入，第 3 段含 ai。计划逐项列人数、并发、冷却，并按最近一次同模式、并发和负载类型的 DONE 用时乘人数比估算；暂时没有样本的显示「未测」。预热、起停和恢复耗时也包括在一次矩阵运行的 DONE 里，小规模线性外推只用于留时间。
 
 ### 宿主机、虚拟机与空闲基线
 
@@ -206,7 +210,7 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 
 ### 如何解释失败现场和隔离后的 202
 
-普通登记和补登的 200 按用户去重，对照最终 MySQL 名单写入 `lost-users.csv`。换款式的 200 独立去重，缺席用户写入 `switch-lost-users.csv`，同一人可能在两份清单中出现。库中有该用户但款式不同的响应仍在 `sku-mismatch.csv`。BROKER_CONFIRM 要求上述丢失和款式错误均为零，补登后所有人均已收到 200 并进名单。BROKER_CONFIRM 和 REDIS_STREAM 还须在主轮内切主，并从新旧主快照确认新主实际少了去重位。
+普通登记和补登的 200 按用户去重，对照最终 MySQL 名单写入 `lost-users.csv`。换款式的 200 独立去重，缺席用户写入 `switch-lost-users.csv`，同一人可能在两份清单中出现。库中有该用户但款式不同的响应仍在 `sku-mismatch.csv`。BROKER_CONFIRM 要求上述丢失和款式错误均为零，补登后所有人均已收到 200 并进名单。REDIS_STREAM 切主演练用作对照，丢人清单出现数据行符合预期，完整演练按各轮实测丢失人数报告范围。两种模式都须在主轮内切主，并从新旧主快照确认新主实际少了去重位。
 
 `drill-summary.json` 的 `main202Percent` 以全主轮人数为分母。隔离前后的人数分别为 `main202BeforeIsolation`、`main202AfterIsolation`，对应的 Percent 字段以各段内主轮响应数为分母。请求按响应结束时刻归段，恰好等于隔离时刻归入后段。某段没有响应时，该段比例为空，索引会注明缺少有效的数值。另登记 `main202AfterIsolationPercentOfMain`，表示隔离后 202 占全轮人数。第 1 条简历引用时需写明分母，隔离前收到的 202 仅进全轮统计。
 
@@ -214,12 +218,15 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 
 | 归档现场 | 同一窗口续跑成功后，INDEX 如何处理 |
 |---|---|
-| 演练只有开跑前的记录，没有 `failover.json` 和对账结果 | 列出现场，标记「切主前中断，不作证据」。普通模式等不切主的块在对账前中断，同样只留记录。 |
-| 有 `failover.json`，还没有 `summary.json` | 无法确认切主后的名单，对应断言及整窗索引都失败。只有逐现场记明原因的豁免可以放过这一缺口。 |
+| 演练既无 `failover.json`，也无对账清单或汇总 | 列出现场，标记「切主前中断，不作证据」。普通模式等不切主的块在对账前中断，同样只留记录。 |
+| 已有 `failover.json`，尚无 `summary.json` | 隔离尝试已开始，最终名单尚无法确认。对应断言及整窗索引失败。只有已写出的清单均可读取且没有数据行，才允许按现场和原因豁免这个缺口。 |
+| 普通模式或演练已写出对账清单，还没有 `summary.json` | INDEX 逐份链接 `lost-users.csv`、`switch-lost-users.csv`、`sku-mismatch.csv` 并列出数据行数。任一清单有数据行或无法核对，都会阻止豁免，包括 REDIS_STREAM 演练。若进程在创建清单到写出表头的几毫秒内中断，留下的 0 字节文件也会阻止豁免。只有表头完整且无数据行的清单才计为零条明细。 |
 | 已写 `summary.json` | 直接从 `reconcile` 核对丢人、换款式缺席、款式不符及确认入库人数，即使来不及写 `drill-summary.json` 或 `FAILED` 也能追到原值。核对的项目取决于该模式的指标约定。 |
 | 仅因切主时机、零丢位或环境问题被淘汰，实际对账通过 | 列出失败原因。实际丢位等有效性门槛由最终纳入的每次运行重新满足。索引保留 FAILED 和原始汇总中已记录的不变量失败。 |
 
-需要说明切主后缺对账时，在该窗口根目录建 `waivers.json`。键是 INDEX 列出的归档目录相对路径，值写明这一次为何缺失、为何接受。本例的现场目录和原因需换成本轮实际值。
+从本版起，LoadGen 在发出第一条隔离请求前先将 `isolationStartedAtMsSinceMainStart` 写入 `failover.json`。若请求失败或进程中断，这份记录仍在。完整演练结束后再原子替换文件，保留开始时刻并补上应用代理确认隔离的时刻、快照和换款式结果。主轮 202 的分段仍使用隔离请求成功后的 `isolatedAtMsSinceMainStart`。旧版本在演练后段才写文件，历史现场缺文件时，仍须结合当时日志判断隔离是否开始。
+
+需要说明隔离开始后缺少对账汇总时，在该窗口根目录建 `waivers.json`。键是 INDEX 列出的归档目录相对路径，值写明这一次为何缺失、为何接受。本例的现场目录和原因需换成本轮实际值。
 
 ```json
 {
@@ -227,7 +234,7 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 }
 ```
 
-索引同时链接豁免、原现场并展示原因。空原因、路径不匹配或已有 `summary.json` 记录丢人时，索引返回非零。目前隔离开始到 `failover.json` 落盘之间发生的中断仍可能被归入切主前。若缺少 `summary.json`，索引也不会核对已落盘的 `lost-users.csv`、`switch-lost-users.csv` 和 `sku-mismatch.csv`。写豁免前须逐份查看清单，有数据行或文件不完整时保留失败现场。豁免的尝试不提供「零丢人」证据。旧版纯文本 FAILED 仍可读取。索引保留旧检查器已报告的对账异常，其他旧原因按原文列出，同时核查实际对账值。
+索引同时链接豁免、原现场并展示原因。空原因或路径不匹配的豁免会使索引返回非零。试图豁免已知对账失败时，索引仍返回非零。豁免的尝试不提供「零丢人」证据。旧版纯文本 FAILED 仍可读取。索引保留旧检查器已报告的对账异常，其他旧原因按原文列出，同时核查实际对账值。
 
 ### 后面的模块怎么加块
 
@@ -249,4 +256,12 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 
 ### 网关演练
 
-先打包当前 jar，在本机运行 `bench/ai/gateway-drill.sh`。脚本持 compose 锁，在 fairdrop_bench 上依次跑正常、部分 500、全部超时、半开恢复、每日预算、并发限制。结果目录的 drill-summary.json 给出每段桩请求数、状态分布和四项对账。模块阶段只记录一次冒烟，不上简历。
+先打包当前 jar。网关块使用本机模型桩，在 `fairdrop_bench` 依次跑正常、部分 500、全部超时、半开恢复、每日预算和并发限制。每轮固定 225 次业务探针，最高并发 20。恢复前按需发出的额外探针使用独立的 runId。估时取最近一轮已发布的网关演练用时。
+
+```bash
+bench/window.sh --window local-ai --only ai --dry-run
+bench/window.sh --window local-ai --only ai --rounds 1 --smoke --cooldown 0
+python3 -I bench/summarize.py --window local-ai
+```
+
+结果在 `bench/results/local-ai/ai/gateway-drill-1/`。每轮的 `drill-summary.json` 保存六段状态、桩请求数和原始对账值。窗口的 INDEX 按 all-zero 核对请求与入账尝试之差、超出并发上限数、预算段请求与额度之差、熔断打开后新增请求数。并发登记值 `excessInFlight` 取 `max(0, maxInFlightOverLimit)`，原始差值可以为负。只跑 ai 时，INDEX 会列出其他块缺少的指标并返回非零。直接运行 `bench/ai/gateway-drill.sh --smoke` 会创建独立的本地冒烟窗口。统一测量时运行三轮，模块冒烟不上简历。

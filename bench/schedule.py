@@ -20,7 +20,7 @@ sys.path.insert(0, str(HERE))
 from hostcheck import CONF, allowlist_digest
 
 MODES = ["SYNC_DB", "BROKER_CONFIRM", "REDIS_STREAM"]
-SEGMENTS = {1: ["modes", "drill"], 2: [], 3: []}
+SEGMENTS = {1: ["modes", "drill"], 2: [], 3: ["ai"]}
 hung_up = False
 
 
@@ -73,6 +73,11 @@ def window_drills(a):
         yield [Run("drill", "SYNC_DB", f"SYNC_DB-drill-r{r}", a.concurrency, a.users)]
 
 
+def gateway_drills(a):
+    for round_number in range(1, a.rounds + 1):
+        yield [Run("ai", "gateway-drill", f"gateway-drill-{round_number}", 20, 225)]
+
+
 def drill_command(run, a):
     return ["drill.sh", run.mode, "1000", str(a.failover_at), str(run.concurrency),
             str(run.users), run.name] + (["--sku-switch"] if run.switch else [])
@@ -88,7 +93,11 @@ class Block:
     command: Callable
 
 
-BLOCKS = {"drill": Block(window_drills, drill_command), "modes": Block(window_modes, mode_command)}
+BLOCKS = {
+    "drill": Block(window_drills, drill_command),
+    "modes": Block(window_modes, mode_command),
+    "ai": Block(gateway_drills, lambda run, a: ["ai/gateway-drill.sh"]),
+}
 
 
 def read(p):
@@ -117,6 +126,8 @@ def run_path(root, run):
 
 def estimate(run):
     candidates = []
+    gateway = run.block == "ai" and run.mode == "gateway-drill"
+    filename = "drill-summary.json" if gateway else "summary.json"
     for p in RESULTS.glob("**/DONE"):
         parent = p.parent
         if any(part.startswith(".") or part.endswith(".partial") for part in parent.relative_to(RESULTS).parts):
@@ -124,15 +135,21 @@ def estimate(run):
         flat = parent.parent == RESULTS
         if not flat and parent.parent.name != run.block:
             continue
-        if not (parent / "summary.json").is_file():
-            continue
-        s = read(parent / "summary.json")
-        if not isinstance(s, dict):
+        source = parent / filename
+        if not source.is_file():
             continue
         done = read(p)
         if not isinstance(done, dict) or (flat and done.get("block") != run.block):
             continue
         if not all(isinstance(done.get(k), (int, float)) for k in ("end", "seconds")):
+            continue
+        if gateway:
+            # 六段探针数与并发固定，轮次不影响规模。
+            if re.fullmatch(r"gateway-drill-[0-9]+", parent.name):
+                candidates.append((done["end"], done["seconds"]))
+            continue
+        s = read(source)
+        if not isinstance(s, dict):
             continue
         if run.block not in ("modes", "drill"):
             if parent.name == run.name and isinstance(s.get("users"), int) and s["users"] > 0:
@@ -278,7 +295,8 @@ def main():
     if a.dry_run:
         for g in groups:
             for run in g:
-                print(f"{run.block}/{run.name}  {run.users} 人 并发 {run.concurrency}  {estimate(run)} + 冷却 {a.cooldown} 秒")
+                unit = "次探针 峰值并发" if run.block == "ai" else "人 并发"
+                print(f"{run.block}/{run.name}  {run.users} {unit} {run.concurrency}  {estimate(run)} + 冷却 {a.cooldown} 秒")
         return
     root.mkdir(exist_ok=True)
     identity = build()

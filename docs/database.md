@@ -4,7 +4,7 @@
 
 **状态标注**：
 
-- 第 2 节的 5 张表和第 4.8 节的 2 张网关表**已实现**，唯一的表结构文件是 [`src/main/resources/db/schema.sql`](../src/main/resources/db/schema.sql)，本文和它不一致时以它为准；
+- 第 2 节的 5 张业务表、第 4.2 节的 6 张抽签表和第 4.8 节的 2 张网关表**已实现**，唯一的表结构文件是 [`src/main/resources/db/schema.sql`](../src/main/resources/db/schema.sql)，本文和它不一致时以它为准；
 - 第 3 节对现有表的变更和第 4 节其余的表均为**计划中**，`schema.sql` 里没有。字段、索引是现在的设计意图，实现到对应章节时可能会改。
 
 ---
@@ -98,7 +98,8 @@
 | `skin` | `VARCHAR(32)` | NOT NULL | 外壳 id，比如 `trendy-toy` |
 | `opens_at` | `DATETIME(3)` | NOT NULL，CHECK `opens_at < closes_at` | 开放登记时间 |
 | `closes_at` | `DATETIME(3)` | NOT NULL，CHECK `closes_at <= draw_at` | 登记截止时间，不含：`now == closes_at` 已截止 |
-| `draw_at` | `DATETIME(3)` | NOT NULL | 抽签时间。**字段已有、逻辑没有**（DRAW，计划中） |
+| `config_hash`、`config_snapshot`、`draw_freeze_at` | CHAR(64)、MEDIUMTEXT、DATETIME(3) | 可空 | 发布事务固定的摘要、规范 JSON 原文、预计冻结时间 |
+| `draw_at` | `DATETIME(3)` | NOT NULL | 抽签原轮次取产生时间达到 draw_at 的第一轮 |
 | `payment_window_minutes` | `INT` | NOT NULL，CHECK `BETWEEN 1 AND 1440` | 中签后的付款窗口。**字段已有、逻辑没有**（PAY-1，计划中） |
 | `status` | `VARCHAR(16)` | NOT NULL，默认 `'DRAFT'`，CHECK `IN ('DRAFT','PUBLISHED','DRAWN','CANCELLED')` | 生命周期状态 |
 | `created_at`、`updated_at` | `DATETIME(3)` | | |
@@ -111,7 +112,7 @@
 - **截止时间不含**：数据库、`register.lua`、开抽前检查都按 `now >= closes_at` 算截止。
 - **数据库是窗口的事实来源**：登记时真正判窗口的是 Redis 里预热的副本（见 2.6 节），用 Redis 的 `TIME`。发布的事务提交之后预热一次；预热失败不影响发布，第一次有人登记时再从库里补。Redis 里的窗口不会跟着库自动变，所以**只有草稿能改**：发布之后整场不能改，要改只能取消了重建。
 - **状态只用条件更新推进**：改草稿是 `UPDATE … WHERE id = ? AND status = 'DRAFT'`，发布是 `SET status = 'PUBLISHED' WHERE id = ? AND status = 'DRAFT'`，取消是 `WHERE id = ? AND status IN ('DRAFT','PUBLISHED')`。看影响行数判断这一次改没改成；两个请求同时来，行锁让它们排队，只有一个返回 1。发布在同一个事务里先条件更新、再按库里的数据检查时间、款式和名额，检查不过就回滚。
-- **`DRAWN` 现在没有代码会写**：它是给抽签留的。发售列表把 `PUBLISHED` 和 `DRAWN` 都当作用户可见。
+- 抽签公布时更新为 `DRAWN`。发售列表把 `PUBLISHED` 和 `DRAWN` 都当作用户可见。
 - **索引**：`(status, opens_at)` 对应用户端列表「已发布的发售按开放时间倒序」。用户端列表还按 `skin` 过滤；管理端分页按 `status` 过滤、按 `id` 倒序；登记窗口预热和核对模式的退出检查按 `status` + `closes_at` 过滤。这几个查询都只能用上索引的 `status` 这一列。现在发售只有几场到几十场，不影响；发售多了以后可以改成 `(skin, status, opens_at)`（见第 3 节）。
 
 ### 2.4 `fd_drop_sku` 发售款式
@@ -219,7 +220,6 @@
 | 表 | 变更 | 为哪个需求 | 连带要改的 |
 |---|---|---|---|
 | `fd_user` | `role` 的 CHECK 加上 `'STORE_CLERK'` | AUTH-5 | `UserRole` 枚举；拦截器加店员接口的路由规则 |
-| `fd_drop` | 加 `mode VARCHAR(16) NOT NULL DEFAULT 'RAFFLE'`，CHECK `IN ('RAFFLE','FCFS')` | DROP-5 | 先到先得没有抽签：`draw_at` 改成可空，`chk_drop_draw` 改成 `draw_at IS NULL OR closes_at <= draw_at`，再加一条 `mode = 'FCFS' OR draw_at IS NOT NULL` |
 | `fd_drop` | 加 `pickup_starts_on DATE`、`pickup_ends_on DATE` | PICK-2 | 提货期；时段只能落在这个范围内 |
 | `fd_drop` | 加 `backfill_deadline DATETIME(3) NULL` | BACK-3 | 过了这个时间不再递补。规则待定 |
 | `fd_drop` | 索引 `idx_drop_status_opens` 改成 `(skin, status, opens_at)` | DROP-1 | 发售多了以后才需要 |
@@ -271,69 +271,18 @@
 
 ### 4.2 抽签
 
-#### `fd_draw` 一场发售的抽签（DRAW-2、DRAW-3、DRAW-5、ANN-2）
+下列六张表已实现，完整列定义见 schema.sql。迁移文件 0003-draw-core.sql 可重复执行。
 
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `drop_id` | `BIGINT` | NOT NULL，唯一 | 一场发售只抽一次 |
-| `status` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('FROZEN','COMMITTED','SEEDED','DRAWN','PUBLISHED')` | 见 requirements.md 4.4 节的状态图 |
-| `algorithm_version` | `VARCHAR(16)` | NOT NULL | 打分和排序规则的版本，复算脚本按它选算法 |
-| `entry_count` | `INT` | NOT NULL | 冻结名单的人数 |
-| `excluded_count` | `INT` | NOT NULL | 剔除的人数 |
-| `list_hash` | `CHAR(64)` | NOT NULL | 冻结名单按规范格式序列化后的 SHA-256 |
-| `exclusion_hash` | `CHAR(64)` | NOT NULL | 剔除名单的 SHA-256 |
-| `config_hash` | `CHAR(64)` | NOT NULL | 发布公告时的配置哈希（`fd_drop_announcement.config_hash`） |
-| `beacon` | `VARCHAR(32)` | NOT NULL | 公开随机数的来源，比如 drand 的某条链 |
-| `beacon_round` | `BIGINT` | NOT NULL | 承诺里指定的轮次，它的产生时间晚于承诺公布时间 |
-| `beacon_value` | `VARCHAR(128)` | NULL | 取到的那一轮随机数，SEEDED 之后才有 |
-| `seed` | `CHAR(64)` | NULL | 由 `beacon_value` 推出的种子 |
-| `frozen_at`、`committed_at`、`seeded_at`、`drawn_at`、`published_at` | `DATETIME(3)` | NULL | 每一步的时间 |
-| `created_at`、`updated_at` | `DATETIME(3)` | | |
+| 表 | 用途及约束 |
+|---|---|
+| fd_draw | 每场每轮一行，唯一键 (drop_id,round_no)。保存 algorithm_version、名单和剔除人数、三个摘要、信标身份与链参数、实际轮次、late_commit、种子和各阶段时间。runner_id、lease_until 分配推进权 |
+| fd_draw_exclusion | (drop_id,user_id) 唯一。管理员留 reason_code、note、decided_by，冻结时固定对外的 entry_ref，提交后禁止增删 |
+| fd_draw_entry | 冻结时按 entry_ref 写入。分别以 (drop_id,round_no,entry_ref) 和 (drop_id,round_no,user_id) 保证唯一。保留 bucket_key、seats、weight |
+| fd_draw_result | 全量排名。每场每轮 user_id 唯一，(drop_id,round_no,bucket_key,bucket_rank) 唯一。score、won、entry_ref 可公开；user_id 供付款使用。v1 每条 seats=1，weight 留空 |
+| fd_draw_commit_log | 按 (skin,seq) 追加，每场每轮仅一条。含 SHA-256 承诺摘要、前行哈希、当前行哈希、承诺时间 |
+| fd_draw_log_head | 每个外壳一行，串行分配日志 seq 并保存末行哈希。首条序号 1 |
 
-索引：`uk_draw_drop (drop_id)`。CHECK：`status IN ('FROZEN','COMMITTED') OR seed IS NOT NULL`。
-
-- **承诺字段只写一次**：`list_hash`、`exclusion_hash`、`config_hash`、`beacon_round` 在 FROZEN 时写入，之后的每次更新都带 `WHERE status = <当前状态>`，不会改到它们；
-- **规范格式**：名单序列化成「每人一行、按用户 id 升序、字段顺序固定」，具体格式和复算脚本一起公布，写进 `algorithm_version`；
-- 一场发售一行，所以开抽也是幂等的：第二次开抽撞 `uk_draw_drop`。
-
-#### `fd_draw_exclusion` 风控剔除名单（DRAW-1）
-
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `drop_id` | `BIGINT` | NOT NULL | |
-| `user_id` | `BIGINT` | NOT NULL | |
-| `reason_code` | `VARCHAR(32)` | NOT NULL | 比如 `MULTI_ACCOUNT`、`RATE_ABUSE` |
-| `note` | `VARCHAR(255)` | NULL | 不写个人信息 |
-| `decided_by` | `BIGINT` | NOT NULL | 管理员 id |
-| `created_at` | `DATETIME(3)` | NOT NULL | |
-
-索引：`uk_draw_exclusion (drop_id, user_id)`。
-
-- 只能在 `fd_draw` 还没有这场的行时增删；冻结名单时一起读出、一起进哈希。增删和冻结用同一把锁（锁 `fd_drop` 这一行），避免冻结的同时有人改名单；
-- 冻结之后的申诉不能改这一次的结果，怎么补偿待定。
-
-#### `fd_draw_result` 抽签结果（DRAW-4、DRAW-5、DRAW-6、BACK-1）
-
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `drop_id` | `BIGINT` | NOT NULL | |
-| `bucket_key` | `VARCHAR(64)` | NOT NULL | |
-| `user_id` | `BIGINT` | NOT NULL | |
-| `score` | `CHAR(64)` | NOT NULL | `HMAC-SHA256(seed, drop_id ‖ user_id)` 的小写十六进制 |
-| `bucket_rank` | `INT` | NOT NULL，CHECK `> 0` | 桶内名次，从 1 开始，分数小的在前；分数相同按用户 id |
-| `won` | `BOOLEAN` | NOT NULL | 名次 ≤ 这个桶的名额 |
-| `created_at` | `DATETIME(3)` | NOT NULL | |
-
-索引：`uk_draw_result_user (drop_id, user_id)`、`uk_draw_result_rank (drop_id, bucket_key, bucket_rank)`。
-
-- **每个参与的人一行**，中签的和没中签的都有：没中签的人按名次就是候补顺序，递补按 `bucket_rank` 往下取；
-- `uk_draw_result_user` 服务「查我的结果」，也保证一个人在一场里只出现一次；
-- `uk_draw_result_rank` 服务递补取下一位，也保证同一个桶里名次不重复；
-- 定长的小写十六进制按字符串排序和按数值排序结果一样，所以 `score` 存成 `CHAR(64)` 也能直接排序、直接和复算结果逐字比对；
-- 行只插入不更新。
+付款模块可以扫描 PUBLISHED 轮次，按 won 读取首轮中签者，再按桶和名次取完整候补。抽签结果只插入一次，生成订单在付款模块进行。
 
 ### 4.3 订单和支付
 
@@ -849,12 +798,12 @@ erDiagram
 
 ```mermaid
 erDiagram
-    fd_drop ||--o| fd_draw : "抽一次"
+    fd_drop ||--o{ fd_draw : "分轮抽签"
     fd_drop ||--o{ fd_draw_exclusion : "剔除"
     fd_drop ||--o{ fd_drop_quota : "分桶名额"
     fd_drop ||--o{ fd_drop_store : "参与门店"
     fd_store ||--o{ fd_drop_store : "参与"
-    fd_registration ||--o| fd_draw_result : "冻结进名单"
+    fd_registration ||--o| fd_draw_entry : "冻结进名单"
     fd_draw ||--o{ fd_draw_result : "结果"
     fd_draw_result ||--o| fd_slot_assignment : "中签或递补"
     fd_drop ||--o{ fd_backfill_cursor : "每桶一个"
@@ -909,7 +858,7 @@ erDiagram
         varchar bucket_key
         bigint user_id "drop_id 加 user_id 唯一"
         char score
-        int bucket_rank "drop_id 加 bucket_key 加 bucket_rank 唯一"
+        int bucket_rank "每场每轮的桶内名次唯一"
         boolean won
     }
     fd_slot_assignment {
@@ -1063,12 +1012,12 @@ erDiagram
 | STORE-1、STORE-2 | `fd_store` | `uk_store_name`；`enabled` 列 | **已实现** |
 | DROP-1～3 | `fd_drop`、`fd_drop_sku` | | **已实现** |
 | DROP-4 | `fd_drop`、`fd_drop_sku` | 带当前状态的条件更新；`uk_drop_sku_name` | **已实现** |
-| DROP-5 | `fd_drop.mode` | CHECK | **计划中** |
+| DROP-5 | 发售统一先登记抽签。补货、递补结束后剩余的名额由 fcfs 接手 | — | 先到先得计划中 |
 | REG-1～5、CLOSE-1～2 | `fd_registration`（加 Redis、RabbitMQ） | `uk_registration_drop_user` | **已实现** |
 | REG-6 | — | — | **不做** |
-| DRAW-1 | `fd_draw_exclusion` | `uk_draw_exclusion` | **计划中** |
-| DRAW-2、DRAW-3、DRAW-5 | `fd_draw` | `uk_draw_drop` | **计划中** |
-| DRAW-4、DRAW-6 | `fd_draw_result`、`fd_drop_quota` | `uk_draw_result_user`、`uk_draw_result_rank` | **计划中** |
+| DRAW-1 | `fd_draw_exclusion` | `uk_draw_exclusion` | 人工剔除已实现，黄牛线索复核待接入 |
+| DRAW-2、DRAW-3、DRAW-5 | `fd_draw` | `uk_draw_drop` | 承诺和 FixedBeacon 已实现，drand 待接入 |
+| DRAW-4、DRAW-6 | `fd_draw_result`、款式配置快照 | `uk_draw_result_user`、`uk_draw_result_rank` | 后端排名与承诺已实现 |
 | PAY-1、PAY-3 | `fd_order`、`fd_outbox` | 条件更新；`idx_order_status_expire` | **计划中** |
 | PAY-2 | `fd_payment` | `uk_payment_channel_txn` | **计划中** |
 | PAY-4 | `fd_refund` | `uk_refund_payment` | **计划中** |

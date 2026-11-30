@@ -148,6 +148,45 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 
 `SYNC_DB` 模式下，这两个接口里的「现在」换成应用的时钟，和这个模式的登记接口判阶段用同一个钟。
 
+## 抽签公示与管理
+
+
+时间字符串采用 `+08:00`，精确到毫秒。首轮 `roundNo=1`。公开接口允许匿名访问。管理接口使用 `Authorization: Bearer <token>`。
+
+| 方法与路径 | 请求 | 成功响应 |
+|---|---|---|
+| GET `/api/drops/{id}/draw` | 无 | 200 公示 JSON，下载时命名为 `draw.json`。发布后即可查询 |
+| GET `/api/drops/{id}/draw/entries.csv` | 无 | 200 UTF-8，每行 `entry_ref,bucket_key,seats`，按匿名编号升序 |
+| GET `/api/drops/{id}/draw/exclusions.csv` | 无 | 200 UTF-8，每行 `entry_ref,reason_code`，按匿名编号升序 |
+| GET `/api/drops/{id}/draw/results.csv` | 无 | 200 UTF-8，每行 `bucket_key,bucket_rank,entry_ref,score,won`，按桶名、数值名次升序，won 为 true 或 false |
+| GET `/api/draws/log?after=0` | 可选游标，默认 0 | 200 NDJSON，每行 `{seq,skin,dropId,roundNo,drawJsonSha256,prevHash,entryHash,createdAt}`。`drawJsonSha256` 是不可变 `commitment` 对象的规范 JSON（键排序、UTF-8、无空白）的 SHA-256。每页最多 500 行，下一页传本页最后一个 seq，空响应表示结束 |
+| GET `/api/admin/drops/{id}/draw` | 无 | 200 同公示 JSON，前端据此显示状态和时间线 |
+| POST `/api/admin/drops/{id}/draw` | 无请求体 | 200 同公示 JSON。通过开抽前检查后可提前冻结，已冻结时返回当前进度 |
+| GET `/api/admin/drops/{id}/draw/exclusions` | 无 | 200 数组，每项 `{userId,reasonCode,note?,decidedBy}` |
+| POST `/api/admin/drops/{id}/draw/exclusions` | JSON `{"userId":23,"reasonCode":"MANUAL","note":"审核确认"}` | 204。userId 为正整数，原因限 MULTI_ACCOUNT、RATE_ABUSE、MANUAL。note 可省略，最多 255 字，请填写非个人信息 |
+| DELETE `/api/admin/drops/{id}/draw/exclusions?userId=23` | 正整数查询参数 | 204。未冻结时重复删除仍返回 204 |
+
+公示 JSON 随状态增加字段，空字段省略。
+
+- `PENDING` 起含 `status,configSnapshot,configHash,freezeAt,waitingForRandomness`。`configSnapshot` 是可直接保存或计算 SHA-256 的原文字符串。解析后含 `schemaVersion,dropId,skin,opensAt,closesAt,drawAt,paymentWindowMinutes,skus:[{id,name,quota}],commitLeadMillis,beacon:{chain:{source,chainHash,genesis,period},round}`。genesis 为 Unix 秒，period 为秒。
+- `COMMITTED` 起含不可变对象 `commitment:{algorithmVersion,dropId,roundNo,configHash,listHash,exclusionHash,entryCount,excludedCount,originalRound,beaconRound,lateCommit,frozenAt,committedAt}`。两个名单 CSV 开放。界面在此状态轮询。`waitingForRandomness` 仅在此时为 true。
+- `SEEDED` 起含 `randomness,seed,seededAt`，信标提供签名时有 `signature`。`DRAWN` 增加 `drawnAt`。`PUBLISHED` 增加 `publishedAt,winnersByBucket`，例如 `{"sku:1":2,"sku:2":0}`，同时开放结果 CSV。
+- 开抽前检查沿用 `GET /api/admin/drops/{id}/draw-readiness` 的 `ready,reasons,settleAfterCloseMillis`。编辑页建议抽签时间至少为「截止 + 静置期 + 承诺提前量 + 自动冻结余量」。`freezeAt` 是原轮次最晚承诺时间；自动冻结可以提前一个余量开始，倒计时可标「原轮次承诺截止」。draw-api 将提供 `DrandBeacon`、`GET /api/drops/{id}/draw/me`、「我的登记」的抽签字段和复算脚本的 `--online` 选项。
+
+错误沿用 Problem Details，业务判断读 `code`。
+
+| 状态 | code | 条件 |
+|---|---|---|
+| 400 | INVALID_REQUEST | 参数越界、请求体字段校验失败 |
+| 400 | INVALID_REQUEST_BODY | JSON 或字段类型错误、未知 reasonCode |
+| 400 | Spring 默认参数错误 | 路径、查询参数类型不对或缺少必填查询参数，可能没有 code |
+| 401 / 403 | UNAUTHENTICATED / FORBIDDEN | 管理路由缺少登录态或 ADMIN 权限 |
+| 404 | DROP_NOT_FOUND | 发售不存在、外壳不匹配。公示及状态查询对草稿、已取消发售也回 404 |
+| 409 | DRAW_NOT_READY | 立即冻结时检查未通过，扩展字段 `reasons` 为中文原因数组 |
+| 409 | DRAW_FILE_UNAVAILABLE | 名单尚未承诺或结果尚未公布 |
+| 409 | DRAW_NOT_OPEN / DRAW_FROZEN | 发售状态不支持本次写入，或名单已经冻结 |
+| 409 | DRAW_ALREADY_EXCLUDED / DRAW_REF_COLLISION | 重复剔除，或本轮匿名编号冲突导致整次冻结回滚 |
+
 ## 模型调用管理
 
 以下路径都在 `/api/admin/ai` 下，要求管理员身份。

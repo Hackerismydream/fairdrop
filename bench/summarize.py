@@ -227,6 +227,40 @@ def archived_failures(marker):
             ["旧版记录：" + r for r in reasons if not r.startswith(invariant)])
 
 
+# LoadGen 的三份清单早于 summary.json 落盘。只有完整表头才能将一份清单记为零行。
+LOSS_CSV_HEADERS = {
+    "lost-users.csv": "userId,round,status,acceptedAt,startMsSinceMainStart,endMsSinceMainStart,endMsSinceMasterIsolated",
+    "switch-lost-users.csv": "userId",
+    "sku-mismatch.csv": "userId,round,switchPass,requestedSku,toldSku,status,dbSku,endMsSinceMainStart,endMsSinceMasterIsolated",
+}
+
+
+def loss_list_rows(path, header):
+    with path.open(encoding="utf-8", newline="") as source:
+        rows = csv.reader(source, strict=True)
+        columns = header.split(",")
+        if next(rows, None) != columns:
+            raise ValueError("表头不完整或不匹配")
+        count = 0
+        for row in rows:
+            if len(row) != len(columns) or not row[0].isdecimal():
+                raise ValueError(f"第 {rows.line_num} 行数据不完整，此前有 {count} 条完整数据行")
+            count += 1
+        return count
+
+
+def interrupted_loss_lists(directory):
+    for filename, header in LOSS_CSV_HEADERS.items():
+        path = directory / filename
+        if path.exists():
+            try:
+                count = loss_list_rows(path, header)
+                yield path, f"{count} 条数据行", count > 0
+            except (OSError, ValueError, csv.Error) as exc:
+                reason = exc.strerror if isinstance(exc, OSError) else str(exc)
+                yield path, f"无法核对清单（{reason}）", True
+
+
 def archive_evidence(root, registry, lines, errors):
     """按切主和对账的实际进度列现场，只把有对账值的尝试交给指标核对。"""
     waivers = {}
@@ -270,21 +304,35 @@ def archive_evidence(root, registry, lines, errors):
 
         raw = (path / "summary.json").is_file()
         block = name.split("/", 1)[0]
+        lists = list(interrupted_loss_lists(path)) if not raw and block in ("drill", "modes") else []
+        list_blocks_waiver = False
+        for source, note, blocked in lists:
+            link = source.relative_to(root)
+            notes.append(f"[{source.name}]({link}) {note}")
+            if blocked:
+                list_blocks_waiver = True
+                errors.append(f"{link} {note}")
+                blockers.append((name, source, note))
         is_drill = block == "drill"
         switched = is_drill and (path / "failover.json").is_file()
         if switched and not raw:
             reason = waivers.pop(rel, None) if not path.name.endswith(".partial") else None
-            if reason:
-                notes.append(f"切主后未取得对账，[豁免记录](waivers.json) {reason}")
+            if reason and not list_blocks_waiver:
+                notes.append(f"已开始隔离，尚无对账汇总，[豁免记录](waivers.json) {reason}")
             else:
-                notes.append("切主后未取得对账")
-                errors.append(f"{rel} 切主后未取得对账（缺少 summary.json）")
-                blockers.append((name, path / "failover.json", "切主后未取得对账"))
+                notes.append("已开始隔离，尚无对账汇总")
+                if reason:
+                    notes.append(f"清单阻止豁免，[未采纳的豁免记录](waivers.json) {reason}")
+                errors.append(f"{rel} 已开始隔离，尚无对账汇总（缺少 summary.json）")
+                blockers.append((name, path / "failover.json", "已开始隔离，尚无对账汇总"))
         # 已有派生汇总或 DONE 的旧现场也保留，不能用原始文件缺失掩盖已记录的丢失。
         if raw or (path / "DONE").is_file() or any((path / f).is_file() for f in evidence_files.get(block, ())):
             evidence.append((name, path))
         elif not switched:
-            notes.append("切主前中断，不作证据" if is_drill else "对账前中断，不作证据")
+            if lists:
+                notes.append("已写对账清单，尚无对账汇总")
+            else:
+                notes.append("切主前中断，不作证据" if is_drill else "对账前中断，不作证据")
         lines.append(f"- [{rel}/]({rel}/)" + (" " + "。".join(notes) if notes else ""))
     if archives:
         lines.append("")

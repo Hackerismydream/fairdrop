@@ -15,6 +15,10 @@ spring:
       database: 2
 
 fairdrop:
+  draw:
+    commit-lead: 5s
+    freeze-margin: 2s
+    period: 3
   auth:
     # 压测用户的 token 签一次要用好几轮压测，有效期放长。每次访问照样续期
     token-ttl: 12h

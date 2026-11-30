@@ -1,6 +1,7 @@
 package com.fairdrop.bench;
 
 import com.fairdrop.common.BizException;
+import com.fairdrop.draw.DrawConfiguration;
 import com.fairdrop.drop.Drop;
 import com.fairdrop.drop.DropMapper;
 import com.fairdrop.drop.DropSku;
@@ -43,6 +44,7 @@ public class BenchController {
     private static final Duration WINDOW = Duration.ofHours(2);
 
     private final DropMapper dropMapper;
+    private final DrawConfiguration drawConfiguration;
     private final DropSkuMapper skuMapper;
     private final RegistrationGate gate;
     private final SkinRegistry skins;
@@ -51,12 +53,13 @@ public class BenchController {
     private final Clock clock;
 
     public BenchController(DropMapper dropMapper, DropSkuMapper skuMapper, RegistrationGate gate, SkinRegistry skins,
-                           TransactionTemplate tx, Environment env, RegistrationProperties properties, Clock clock) {
+                           TransactionTemplate tx, Environment env, RegistrationProperties properties, Clock clock, DrawConfiguration drawConfiguration) {
         if (!env.matchesProfiles("dev")) {
             // bench 会签出大量 token、提供改截止时间的接口，只允许和本机开发环境一起用
             throw new IllegalStateException("bench profile 只能和 dev 一起用：--spring.profiles.active=dev,bench");
         }
         this.dropMapper = dropMapper;
+        this.drawConfiguration = drawConfiguration;
         this.skuMapper = skuMapper;
         this.gate = gate;
         this.skins = skins;
@@ -94,6 +97,7 @@ public class BenchController {
             DropSku b = DropSku.of(drop.getId(), "压测款 B", 100);
             skuMapper.insert(a);
             skuMapper.insert(b);
+            drawConfiguration.pin(dropMapper.selectById(drop.getId()), skuMapper.selectByDropId(drop.getId()));
             return List.of(a.getId(), b.getId());
         });
         gate.warm(drop);
@@ -115,7 +119,9 @@ public class BenchController {
             throw BizException.conflict("BENCH_ALREADY_CLOSING", "这场发售的截止时间已经比这次要改的早");
         }
         drop.setClosesAt(closesAt);
-        dropMapper.updateById(drop);
+        if (dropMapper.benchClose(dropId, closesAt) != 1) {
+            throw BizException.conflict("BENCH_ALREADY_CLOSING", "截止时间已变更或名单已经冻结");
+        }
         gate.warm(drop);
         return new Closed(dropId, closesAt, closesAtMs);
     }

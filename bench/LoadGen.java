@@ -32,6 +32,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -246,7 +247,7 @@ public class LoadGen {
                 summary.put("failover", drill.report);
             }
             summary.put("finishedAt", LocalDateTime.now(ZONE).toString());
-            Files.writeString(out.resolve("summary.json"), Json.write(summary, 0) + "\n");
+            writeJsonAtomically(out.resolve("summary.json"), summary);
             if (cost != null) {
                 cost.getOutputStream().close();
                 if (cost.waitFor() != 0) {
@@ -799,6 +800,13 @@ public class LoadGen {
             // 心跳线程别再往主节点写，免得把演练时刻之后的写入也算成「没复制过去」
             stopProbe.set(true);
 
+            // 代理可能已经隔离了主节点，即使调用方随后超时。先留开始记录，再发第一条请求。
+            Path failoverFile = run.out.resolve("failover.json");
+            Map<String, Object> started = Map.of("isolationStartedAtMsSinceMainStart",
+                    (System.nanoTime() - run.mainStartNs) / 1_000_000);
+            writeJsonAtomically(failoverFile, started);
+            report.putAll(started);
+
             step(steps, "禁用 redis-app（应用连不上主节点）",
                     () -> toxi("/proxies/redis-app", "{\"enabled\":false}"));
             isolatedNs = System.nanoTime();
@@ -843,7 +851,7 @@ public class LoadGen {
                 }
                 report.put("lostOnFailover", d);
             }
-            Files.writeString(run.out.resolve("failover.json"), Json.write(report, 0) + "\n");
+            writeJsonAtomically(failoverFile, report);
             log("切主完成：%s", report.get("lostOnFailover"));
         }
 
@@ -974,6 +982,12 @@ public class LoadGen {
             steps.add(m);
             log("切主步骤：%s（%.1fms）%s", name, (e - s) / 1e6, result);
         }
+    }
+
+    static void writeJsonAtomically(Path target, Map<String, Object> data) throws IOException {
+        Path temporary = target.resolveSibling(target.getFileName() + ".tmp");
+        Files.writeString(temporary, Json.write(data, 0) + "\n");
+        Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
     static String exec(String... cmd) throws Exception {
