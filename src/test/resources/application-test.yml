@@ -22,6 +22,11 @@ spring:
     password: fairdrop
 
 fairdrop:
+  ai:
+    provider: stub
+    features:
+      cs-agent: { enabled: true }
+      post-moderation: { enabled: true }
   real-name:
     pepper: test-only-pepper-for-mvn-test-0123456789
   registration:

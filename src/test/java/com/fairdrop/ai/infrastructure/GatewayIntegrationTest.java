@@ -1,0 +1,515 @@
+package com.fairdrop.ai.infrastructure;
+
+import static com.fairdrop.ai.domain.LlmFeature.ANNOUNCEMENT_CHECK;
+import static com.fairdrop.ai.domain.LlmStatus.*;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.fairdrop.ai.application.*;
+import com.fairdrop.ai.domain.*;
+import com.fairdrop.support.AdminApiTestBase;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.math.BigDecimal;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+
+@org.junit.jupiter.api.extension.ExtendWith(
+        org.springframework.boot.test.system.OutputCaptureExtension.class)
+class GatewayIntegrationTest extends AdminApiTestBase {
+    @Autowired AiProperties defaults;
+    @Autowired AiCallRepository calls;
+    @Autowired BudgetRepository budgets;
+    @Autowired PlatformTransactionManager transactions;
+    @Autowired ObjectMapper json;
+    @Autowired PromptCatalog catalog;
+    @Autowired JdbcTemplate jdbc;
+
+    // 晚于后台清理任务的系统时间，只有测试显式拨钟才能让行过期。
+    final AtomicReference<Instant> time =
+            new AtomicReference<>(Instant.parse("2036-12-01T15:59:59Z"));
+    final Clock clock =
+            new Clock() {
+                public ZoneId getZone() {
+                    return ZoneId.of("Asia/Shanghai");
+                }
+
+                public Clock withZone(ZoneId zone) {
+                    return this;
+                }
+
+                public Instant instant() {
+                    return time.get();
+                }
+            };
+    final LocalDate day = LocalDate.of(2036, 12, 1);
+    final StubModelClient stub = new StubModelClient();
+    AiProperties config;
+    FeatureGuards guards;
+    GuardService guard;
+    StructuredCallService gateway;
+    final String valid = "{\"ok\":true,\"echo\":\"checked\"}";
+
+    @BeforeEach
+    void setup() {
+        jdbc.update("DELETE FROM fd_ai_call");
+        jdbc.update("DELETE FROM fd_ai_budget");
+        configure(2, 200, "5", 10, 1, Duration.ofSeconds(5));
+    }
+
+    void configure(int slots, int cap, String money, int samples, int retries, Duration deadline) {
+        var policy =
+                new AiProperties.Feature(
+                        true,
+                        slots,
+                        Duration.ofMillis(100),
+                        Duration.ofSeconds(1),
+                        deadline,
+                        retries,
+                        1,
+                        12000,
+                        1500,
+                        cap,
+                        new BigDecimal(money),
+                        new BigDecimal("0.05"),
+                        new AiProperties.Breaker(20, samples, 0.5, Duration.ofSeconds(3)));
+        var features = new EnumMap<>(defaults.features());
+        features.put(ANNOUNCEMENT_CHECK, policy);
+        config =
+                new AiProperties(
+                        "stub",
+                        Duration.ofMinutes(3),
+                        defaults.deepseek(),
+                        defaults.pricing(),
+                        defaults.prompts(),
+                        features);
+        wire(config);
+    }
+
+    void wire(AiProperties properties) {
+        guards = new AiConfiguration().featureGuards(properties, clock);
+        guard = new GuardService(properties, guards, calls, budgets, json, clock, transactions);
+        gateway = new StructuredCallService(catalog, guard, stub, properties, json, clock);
+    }
+
+    LlmRequest request(String key) {
+        return new LlmRequest(
+                ANNOUNCEMENT_CHECK,
+                key,
+                "PROBE",
+                "scope",
+                "gateway-probe",
+                Map.of("token", "private-input-marker"),
+                "eval");
+    }
+
+    CallMeta meta(String key) {
+        return new CallMeta(
+                ANNOUNCEMENT_CHECK,
+                key,
+                "PROBE",
+                "scope",
+                "direct",
+                "v1",
+                "1".repeat(64),
+                "2".repeat(64),
+                null);
+    }
+
+    ModelClient.Reply reply(AttemptOutcome outcome, String content) {
+        return new ModelClient.Reply(outcome, content, null, null);
+    }
+
+    CircuitBreaker breaker() {
+        return guards.byFeature().get(ANNOUNCEMENT_CHECK).circuit().breaker();
+    }
+
+    void attempt(GuardedCall call, AttemptOutcome outcome, Usage usage) {
+        AttemptTicket t = call.beginAttempt();
+        assertThat(t.allowed()).isTrue();
+        call.endAttempt(t, outcome, usage);
+    }
+
+    @Test
+    void incrementalSettlementCrossesMidnightAndSurvivesOuterRollback() {
+        var outer = new TransactionTemplate(transactions);
+        outer.setIsolationLevel(
+                org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+        outer.executeWithoutResult(
+                tx -> {
+                    try (GuardedCall call = guard.open(meta("direct"))) {
+                        AttemptTicket t = call.beginAttempt(123456);
+                        assertThat(t.reservedMicroYuan()).isEqualTo(123456);
+                        assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day).costMicroYuan())
+                                .isEqualTo(123456);
+                        time.updateAndGet(i -> i.plusSeconds(2));
+                        call.endAttempt(t, AttemptOutcome.OK, new Usage(5, 7, null, 3));
+                        assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day).costMicroYuan())
+                                .isEqualTo(35);
+                        attempt(call, AttemptOutcome.TIMEOUT, null);
+                        AiCall pending = calls.byKey("direct");
+                        assertThat(pending.status).isEqualTo(PENDING);
+                        assertThat(pending.attempts).isEqualTo(2);
+                        assertThatThrownBy(() -> call.endAttempt(t, AttemptOutcome.OK, null))
+                                .isInstanceOf(IllegalStateException.class);
+                        call.finish(OK, null, null);
+                    }
+                    tx.setRollbackOnly();
+                });
+        var row = calls.byKey("direct");
+        assertThat(row.outputSummary).isNull();
+        assertThat(row.cacheWriteTokens).isNull();
+        assertThat(row.uncachedInputTokens).isEqualTo(5);
+        assertThat(row.cacheReadTokens).isEqualTo(7);
+        assertThat(row.costEstimated).isTrue();
+        assertThat(row.costMicroYuan).isEqualTo(50035);
+        assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day.plusDays(1)).callsUsed()).isOne();
+    }
+
+    @Test
+    void stalePendingAndUnfinishedHandles() {
+        GuardedCall lost = guard.open(meta("lost"));
+        attempt(lost, AttemptOutcome.OK, null);
+        attempt(lost, AttemptOutcome.OK, null);
+        assertThat(calls.byKey("lost").attempts).isEqualTo(2);
+        time.updateAndGet(i -> i.plusSeconds(181));
+        new StalePendingSweeper(calls, clock, config).sweep();
+        lost.close();
+        assertThat(calls.byKey("lost").status).isEqualTo(ABANDONED);
+        assertThat(calls.byKey("lost").finishedAt).isNotNull();
+        try (var duplicate = guard.open(meta("lost"))) {
+            assertThat(duplicate.settled().orElseThrow().errorCode()).isEqualTo("STALE_PENDING");
+        }
+        guard.open(meta("unfinished")).close();
+        assertThat(calls.byKey("unfinished").errorCode).isEqualTo("INTERNAL");
+        assertThat(
+                        guards.byFeature()
+                                .get(ANNOUNCEMENT_CHECK)
+                                .concurrency()
+                                .slots()
+                                .availablePermits())
+                .isEqualTo(2);
+    }
+
+    @Test
+    void idempotencyDuringAndAfterCall() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        stub.enqueue(
+                () -> {
+                    entered.countDown();
+                    await(release);
+                    return reply(AttemptOutcome.OK, valid);
+                });
+        var first = CompletableFuture.supplyAsync(() -> gateway.call(request("same")));
+        try {
+            await(entered);
+            assertThat(gateway.call(request("same")).status()).isEqualTo(IN_FLIGHT);
+        } finally {
+            release.countDown();
+        }
+        var original = first.get(5, TimeUnit.SECONDS);
+        var reused = gateway.call(request("same"));
+        assertThat(reused.reused()).isTrue();
+        assertThat(reused.callId()).isEqualTo(original.callId());
+        assertThat(reused.output()).isEqualTo(original.output());
+        assertThat(jdbc.queryForList("SELECT * FROM fd_ai_call").toString())
+                .doesNotContain("private-input-marker");
+        assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day).callsUsed()).isOne();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"not-json", "{}"})
+    void schemaReaskHasItsOwnRetryAndDoesNotEchoContent(String invalid) {
+        var sequence =
+                new ArrayDeque<>(
+                        List.of(
+                                reply(AttemptOutcome.OK, invalid),
+                                reply(AttemptOutcome.HTTP_5XX, null),
+                                reply(AttemptOutcome.OK, valid)));
+        var history = new ArrayList<List<ModelClient.Message>>();
+        ModelClient client =
+                (tag, messages, limit, timeout) -> {
+                    history.add(List.copyOf(messages));
+                    return sequence.removeFirst();
+                };
+        var result =
+                new StructuredCallService(catalog, guard, client, config, json, clock)
+                        .call(request("reask"));
+        assertThat(result.status()).isEqualTo(OK);
+        assertThat(result.attempts()).isEqualTo(3);
+        assertThat(history.get(0)).hasSize(2);
+        assertThat(history.get(1)).hasSize(3);
+        assertThat(history.get(1).get(2).content()).doesNotContain(invalid);
+        assertThat(breaker().snapshot().failureRate()).isCloseTo(1.0 / 3, within(.00001));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"not-json", "{}"})
+    void breakerOpensBeforeSchemaReaskAndRetainsActualParseError(String invalid) {
+        configure(2, 100, "5", 1, 1, Duration.ofSeconds(3));
+        stub.enqueue(
+                () -> {
+                    try (var other = guard.open(meta("other"))) {
+                        attempt(other, AttemptOutcome.HTTP_401, null);
+                        other.finish(ERROR, "HTTP_401", null);
+                    }
+                    return reply(AttemptOutcome.OK, invalid);
+                });
+        var result = gateway.call(request("bad"));
+        assertThat(result.status()).isEqualTo(PARSE_FAILED);
+        assertThat(result.errorCode())
+                .isEqualTo(invalid.equals("{}") ? "SCHEMA_INVALID" : "JSON_INVALID");
+        assertThat(result.attempts()).isOne();
+        assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day).callsUsed()).isEqualTo(2);
+    }
+
+    @Test
+    void openStopsRetryAndHalfOpenAllowsExactlyOneHttpAttempt() {
+        for (int i = 0; i < 9; i++) {
+            stub.enqueue(() -> reply(AttemptOutcome.HTTP_401, null));
+            assertThat(gateway.call(request("401-" + i)).attempts()).isOne();
+        }
+        stub.enqueue(() -> reply(AttemptOutcome.HTTP_5XX, null));
+        var stopped = gateway.call(request("last"));
+        assertThat(stopped.status()).isEqualTo(ERROR);
+        assertThat(stopped.errorCode()).isEqualTo("HTTP_5XX");
+        assertThat(stopped.attempts()).isOne();
+        assertThat(gateway.call(request("denied")).status()).isEqualTo(CIRCUIT_OPEN);
+        time.updateAndGet(i -> i.plusSeconds(4));
+        stub.enqueue(
+                () -> {
+                    assertThat(gateway.call(request("busy")).status()).isEqualTo(CIRCUIT_OPEN);
+                    return reply(AttemptOutcome.TIMEOUT, null);
+                });
+        assertThat(gateway.call(request("failed-probe")).attempts()).isOne();
+        assertThat(breaker().snapshot().state()).isEqualTo(CircuitBreaker.State.OPEN);
+        time.updateAndGet(i -> i.plusSeconds(4));
+        stub.enqueue(() -> reply(AttemptOutcome.OK, valid));
+        assertThat(gateway.call(request("recovered")).status()).isEqualTo(OK);
+        assertThat(breaker().snapshot().windowCalls()).isZero();
+        assertThat(breaker().snapshot().state()).isEqualTo(CircuitBreaker.State.CLOSED);
+    }
+
+    @Test
+    void invalidOutputExhaustsReaskAnd429RespectsDeadline() {
+        stub.enqueue(() -> reply(AttemptOutcome.OK, "{}"));
+        stub.enqueue(() -> reply(AttemptOutcome.OK, "?"));
+        assertThat(gateway.call(request("bad")).errorCode()).isEqualTo("JSON_INVALID");
+        configure(2, 200, "5", 10, 1, Duration.ofMillis(900));
+        stub.enqueue(
+                () ->
+                        new ModelClient.Reply(
+                                AttemptOutcome.HTTP_429, null, null, Duration.ofSeconds(1)));
+        var timed = gateway.call(request("limited"));
+        assertThat(timed.errorCode()).isEqualTo("DEADLINE");
+        assertThat(timed.attempts()).isOne();
+        assertThat(timed.costMicroYuan()).isZero();
+    }
+
+    @Test
+    void missingKeyAndUnknownPromptNeverSend() {
+        var blank =
+                new AiProperties.DeepSeek(
+                        config.deepseek().baseUrl(),
+                        "deepseek-flash",
+                        "",
+                        Duration.ofSeconds(2),
+                        false);
+        wire(
+                new AiProperties(
+                        "deepseek",
+                        config.pendingStaleAfter(),
+                        blank,
+                        config.pricing(),
+                        config.prompts(),
+                        config.features()));
+        var denied = gateway.call(request("disabled"));
+        assertThat(denied.errorCode()).isEqualTo("NO_API_KEY");
+        assertThat(denied.attempts()).isZero();
+        assertThatThrownBy(
+                        () ->
+                                gateway.call(
+                                        new LlmRequest(
+                                                ANNOUNCEMENT_CHECK,
+                                                "unknown",
+                                                "P",
+                                                "r",
+                                                "absent",
+                                                Map.of(),
+                                                null)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(calls.byKey("unknown")).isNull();
+    }
+
+    @Test
+    void missingBucketPriceKeepsBudgetReservationAndUnknownCostAcrossAttempts() {
+        try (var c = guard.open(meta("unpriced"))) {
+            attempt(c, AttemptOutcome.OK, new Usage(1, 2, 13, 4));
+            attempt(c, AttemptOutcome.OK, new Usage(1, null, null, null));
+            var result = c.finish(OK, null, null);
+            assertThat(result.costMicroYuan()).isNull();
+        }
+        assertThat(calls.byKey("unpriced").costEstimated).isTrue();
+        assertThat(calls.byKey("unpriced").cacheWriteTokens).isEqualTo(13);
+        assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day).costMicroYuan()).isEqualTo(50002);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void concurrentBudgetStopsAtFive(boolean costCap) throws Exception {
+        configure(24, costCap ? 200 : 5, costCap ? "0.25" : "5", 10, 0, Duration.ofSeconds(5));
+        for (int i = 0; i < 5; i++) stub.enqueue(() -> reply(AttemptOutcome.OK, valid));
+        List<LlmResult> results = simultaneous(20, key -> gateway.call(request(key)));
+        assertThat(results.stream().filter(r -> r.status() == OK)).hasSize(5);
+        assertThat(
+                        results.stream()
+                                .filter(
+                                        r ->
+                                                r.status() == BUDGET_EXCEEDED
+                                                        && (costCap ? "DAILY_COST" : "DAILY_CALLS")
+                                                                .equals(r.errorCode())))
+                .hasSize(15);
+        assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day).callsUsed()).isEqualTo(5);
+    }
+
+    @Test
+    void semaphoreCapsRequestsUnderContention() throws Exception {
+        var denied = new CountDownLatch(8);
+        var current = new AtomicInteger();
+        var peak = new AtomicInteger();
+        for (int i = 0; i < 2; i++)
+            stub.enqueue(
+                    () -> {
+                        peak.accumulateAndGet(current.incrementAndGet(), Math::max);
+                        await(denied);
+                        current.decrementAndGet();
+                        return reply(AttemptOutcome.OK, valid);
+                    });
+        var results =
+                simultaneous(
+                        10,
+                        key -> {
+                            var r = gateway.call(request(key));
+                            if (r.status() == CONCURRENCY_LIMITED) denied.countDown();
+                            return r;
+                        });
+        assertThat(results.stream().filter(r -> r.status() == OK)).hasSize(2);
+        assertThat(peak).hasValue(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM fd_ai_call", Integer.class))
+                .isEqualTo(10);
+    }
+
+    @Test
+    void highestInputRateSetsReserveFloorAndWarns(
+            org.springframework.boot.test.system.CapturedOutput logs) {
+        var rates =
+                new SettlementRule.Prices(
+                        BigDecimal.ONE, new BigDecimal("3"), new BigDecimal("5"), BigDecimal.TEN);
+        wire(
+                new AiProperties(
+                        "stub",
+                        config.pendingStaleAfter(),
+                        config.deepseek(),
+                        Map.of(config.deepseek().model(), rates),
+                        config.prompts(),
+                        config.features()));
+        try (var call = guard.open(meta("floor"))) {
+            var ticket = call.beginAttempt();
+            assertThat(ticket.reservedMicroYuan()).isEqualTo(75000);
+            call.endAttempt(ticket, AttemptOutcome.OK, null);
+            var next = call.beginAttempt(90000);
+            assertThat(next.reservedMicroYuan()).isEqualTo(90000);
+            call.endAttempt(next, AttemptOutcome.CONNECT, null);
+            assertThat(call.finish(ERROR, "CONNECT", null).costMicroYuan()).isEqualTo(75000);
+        }
+        assertThat(logs.getAll()).contains("单次预留额低于");
+    }
+
+    @Test
+    void adminFiltersAndSummary() throws Exception {
+        stub.enqueue(() -> reply(AttemptOutcome.OK, valid));
+        var row = gateway.call(request("query"));
+        mvc.perform(bearer(get("/api/admin/ai/features"), userToken()))
+                .andExpect(status().isForbidden());
+        String admin = adminToken();
+        mvc.perform(bearer(get("/api/admin/ai/features"), admin))
+                .andExpect(jsonPath("$.features.length()").value(3))
+                .andExpect(jsonPath("$.prompts[0].version").value("v1"));
+        mvc.perform(
+                        bearer(
+                                get("/api/admin/ai/calls")
+                                        .param("evalRunId", "eval")
+                                        .param("refType", "PROBE"),
+                                admin))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].attempts").value(1))
+                .andExpect(jsonPath("$.items[0].outputSummary").doesNotExist());
+        mvc.perform(bearer(get("/api/admin/ai/calls/" + row.callId()), admin))
+                .andExpect(jsonPath("$.callKey").value("query"))
+                .andExpect(jsonPath("$.outputSummary.echo").value("checked"));
+        mvc.perform(bearer(get("/api/admin/ai/calls/99999999"), admin))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("AI_CALL_NOT_FOUND"));
+        mvc.perform(
+                        bearer(
+                                get("/api/admin/ai/summary")
+                                        .param("from", "2036-12-01T00:00:00+08:00")
+                                        .param("to", "2036-12-02T00:00:00+08:00"),
+                                admin))
+                .andExpect(jsonPath("$.byStatus.OK").value(1))
+                .andExpect(jsonPath("$.latencyMs.p95").value(0))
+                .andExpect(jsonPath("$.byPromptVersion[0].okRate").value(1));
+        mvc.perform(
+                        bearer(
+                                get("/api/admin/ai/summary")
+                                        .param("from", "2036-12-01T00:00:00Z")
+                                        .param("to", "2037-02-01T00:00:00Z"),
+                                admin))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    private static List<LlmResult> simultaneous(
+            int count, java.util.function.Function<String, LlmResult> run) throws Exception {
+        var pool = Executors.newFixedThreadPool(count);
+        var start = new CyclicBarrier(count);
+        try {
+            var futures = new ArrayList<Future<LlmResult>>();
+            for (int i = 0; i < count; i++) {
+                String key = "race-" + i;
+                futures.add(
+                        pool.submit(
+                                () -> {
+                                    start.await(5, TimeUnit.SECONDS);
+                                    return run.apply(key);
+                                }));
+            }
+            var results = new ArrayList<LlmResult>();
+            for (var future : futures) results.add(future.get(15, TimeUnit.SECONDS));
+            return results;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException ex) {
+            throw new AssertionError(ex);
+        }
+    }
+}

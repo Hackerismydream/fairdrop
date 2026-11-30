@@ -1,0 +1,49 @@
+package com.fairdrop.ai.infrastructure;
+
+import com.fairdrop.ai.application.AiProperties;
+import com.fairdrop.ai.application.FeatureGuards;
+import com.fairdrop.ai.domain.*;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.time.Clock;
+import java.util.EnumMap;
+import java.util.concurrent.Semaphore;
+
+@Configuration
+@org.springframework.scheduling.annotation.EnableScheduling
+class AiConfiguration {
+    @Bean
+    FeatureGuards featureGuards(AiProperties config, Clock clock) {
+        var guards = new EnumMap<LlmFeature, FeatureGuards.Checks>(LlmFeature.class);
+        for (LlmFeature feature : LlmFeature.values()) {
+            var f = config.features().get(feature);
+            var b = f.breaker();
+            if (f.deadline().compareTo(config.pendingStaleAfter()) >= 0
+                    || f.maxConcurrency() < 1
+                    || b.minCalls() < 1
+                    || b.window() < b.minCalls()
+                    || b.failureRate() <= 0
+                    || b.failureRate() > 1
+                    || f.maxRetries() < 0
+                    || f.schemaReask() < 0
+                    || f.maxOutputTokens() < 1)
+                throw new IllegalArgumentException("无效的网关配置 " + feature);
+            var breaker =
+                    new CircuitBreaker(
+                            clock, b.window(), b.minCalls(), b.failureRate(), b.openFor());
+            guards.put(
+                    feature,
+                    new FeatureGuards.Checks(
+                            new AvailabilityCheck(
+                                    f.enabled(),
+                                    "stub".equals(config.provider())
+                                            || !config.deepseek().apiKey().isBlank()),
+                            new CircuitBreakerCheck(breaker),
+                            new ConcurrencyCheck(
+                                    new Semaphore(f.maxConcurrency()), f.acquireTimeout())));
+        }
+        return new FeatureGuards(guards);
+    }
+}
