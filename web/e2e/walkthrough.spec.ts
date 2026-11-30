@@ -471,7 +471,13 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
   if (VERIFY_MODE) {
     await test.step('核对模式：Redis 主节点重启后，「我的登记」怎么说', async () => {
       execFileSync('docker', ['restart', 'fairdrop-redis-master-1'], { stdio: 'ignore' });
-      // 等应用重连上 Redis（经 Toxiproxy）
+      // 进程已启动时 Redis 仍可能在载入数据，应用的健康端点此时也可能返回 200。
+      await expect(() => {
+        const persistence = execFileSync('docker', ['exec', 'fairdrop-redis-master-1', 'redis-cli', '--raw', 'INFO', 'persistence'], {
+          encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        expect(persistence).toMatch(/^loading:0\s*$/m);
+      }).toPass({ timeout: 60_000 });
       await expect
         .poll(async () => (await request.get(`${API}/actuator/health`)).status(), { timeout: 60_000 })
         .toBe(200);
