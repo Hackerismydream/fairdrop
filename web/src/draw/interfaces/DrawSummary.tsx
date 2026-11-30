@@ -1,3 +1,4 @@
+import { DownloadOutlined } from '@ant-design/icons';
 import { Alert, Descriptions, Space, Tag, Timeline } from 'antd';
 import type { DescriptionsProps } from 'antd';
 import { Link } from 'react-router';
@@ -83,7 +84,9 @@ export function DrawSummary({ draw, detailLink = false }: { draw: Draw; detailLi
     <WaitingForBeacon draw={draw} />
     <Descriptions size="small" column={1} items={items} />
     <Space wrap aria-label="公示文件">{files.map(file =>
-      <a key={file} download={file} href={file === 'draw.json' ? base : base + '/' + file}>{file}</a>)}</Space>
+      <a key={file} download={file} href={file === 'draw.json' ? base : base + '/' + file}>
+        <DownloadOutlined aria-hidden /> {file}
+      </a>)}</Space>
     {command && <div>
       <h3>{status === 'PUBLISHED' ? '复算抽签结果' : status === 'CANCELLED' ? '核对取消记录' : '核对公告'}</h3>
       <pre className="fd-draw-command">{command}</pre>

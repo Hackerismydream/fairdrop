@@ -676,6 +676,11 @@ a:focus-visible,
 .fd-detail-main > .fd-section + .fd-section {
   margin-top: 0;
 }
+.fd-draw a, .fd-draw-page > a {
+  color: var(--fd-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .fd-draw-command, .fd-announcement {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

@@ -33,7 +33,9 @@ function demoPhone(): string {
 
 /** 格式和校验位都对、但地区码 999999 明显是假的证件号。后端演示版只查格式和校验位。 */
 function demoIdNumber(): string {
-  const first17 = '999999' + '20000101' + String(Math.floor(Math.random() * 1000)).padStart(3, '0');
+  // 走查反复使用同一个开发库，固定生日只有 1000 个可用测试证件号。
+  const birth = new Date(Date.UTC(1970, 0, 1 + Math.floor(Math.random() * 10_000)));
+  const first17 = '999999' + birth.toISOString().slice(0, 10).replaceAll('-', '') + String(Math.floor(Math.random() * 1000)).padStart(3, '0');
   const w = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
   const c = '10X98765432';
   const sum = [...first17].reduce((s, ch, i) => s + Number(ch) * (w[i] ?? 0), 0);
@@ -376,7 +378,7 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
     await admin.getByLabel('用户 ID').fill(String(id));
     await admin.getByRole('button', { name: '保存剔除记录' }).click();
     await expect(admin.getByText(`用户 #${id}`, { exact: true })).toBeVisible();
-    await admin.getByRole('button', { name: '移除' }).click();
+    await admin.getByRole('button', { name: /移\s?除/ }).click();
     await admin.getByRole('button', { name: '确认移除' }).click();
     await expect(admin.getByText('还没有剔除记录。')).toBeVisible();
   });
