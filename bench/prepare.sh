@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 # 准备一份干净的压测数据：重建 fairdrop_bench 库、清空 Redis db 2、删掉 .bench 队列。
 # 不碰开发库 fairdrop、测试库 fairdrop_test、Redis db 0/1。
-# 先对已有的库执行一遍迁移（make db-migrate）：fairdrop_bench 马上要删掉重建，迁移主要是给开发库 fairdrop 补上新的列和索引。
 #   bench/prepare.sh
 source "$(dirname "$0")/lib.sh"
 compose_lock_hold "bench/prepare.sh"
 
-make -C "$REPO_DIR" --no-print-directory db-migrate
 compose up -d --wait >/dev/null 2>&1
 assert_replica_linked
 

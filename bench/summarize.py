@@ -3,10 +3,16 @@
 
     python3 -I bench/summarize.py
 """
+import argparse
 import csv
 import datetime as dt
+import fnmatch
+import itertools
 import json
+import math
 import pathlib
+import re
+import sys
 
 RESULTS = pathlib.Path(__file__).resolve().parent / "results"
 
@@ -149,7 +155,7 @@ def main():
     # 后两个是同步写库 SYNC_DB（bench/run-load-suite.sh SYNC_DB 的默认目录名），还没跑过时目录不在，表里没有这两行
     loads = ["broker-confirm-c200", "broker-confirm-c500", "redis-stream-c200", "redis-stream-c500",
              "sync-db-c200", "sync-db-c500"]
-    extra = sorted(p.name for p in RESULTS.iterdir() if p.is_dir() and p.name.endswith(("-c50",)))
+    extra = sorted(p.name for p in RESULTS.iterdir() if p.is_dir() and not p.name.startswith("local-") and p.name.endswith(("-c50",)))
     print("### 登记压测（主轮）\n")
     load_table(loads + extra)
     print("\n### 截止后\n")
@@ -157,7 +163,8 @@ def main():
     print("\n### CPU\n")
     cpu_table(loads + extra)
     drills = sorted(p.name for p in RESULTS.iterdir()
-                    if p.is_dir() and "-drill-" in p.name and not p.name.endswith("-warmup"))
+                    if p.is_dir() and not p.name.startswith("local-") and "-drill-" in p.name
+                    and not p.name.endswith(("-warmup", ".partial")))
     print("\n### 切主演练\n")
     drill_table(drills)
     print("\n### 切主演练：丢位后换款式\n")
@@ -171,8 +178,299 @@ def main():
         print()
         cpu_table(ab)
     print("\n### 预热和冒烟（不计入结果）\n")
-    load_table(sorted(p.name for p in RESULTS.iterdir() if p.is_dir() and p.name.endswith(("-warmup", "-smoke"))))
+    load_table(sorted(p.name for p in RESULTS.iterdir() if p.is_dir() and not p.name.startswith("local-") and p.name.endswith(("-warmup", "-smoke"))))
+
+
+def aggregate(values, op):
+    if op == "all-true":
+        if not all(v is True for v in values):
+            raise ValueError("all-true 未成立")
+        return "全部为 true"
+    if any(type(v) not in (int, float) or not math.isfinite(v) for v in values):
+        raise ValueError("缺少有效的数值")
+    if op == "range":
+        return f"{min(values):g}–{max(values):g}"
+    if op == "sum":
+        return f"{sum(values):g}"
+    if op == "all-zero":
+        if any(values):
+            raise ValueError("all-zero 未成立")
+        return "全部为 0"
+    raise ValueError(f"未知聚合方式 {op}")
+
+
+def prior_attempts(root):
+    """同一逻辑轮次可以有多个现场；保留现场目录名和原来的块名/运行名。"""
+    attempts = []
+    for pattern in ("*/.failed/*/*", "*/.rejected/*/*", "*/*.partial"):
+        for path in sorted(root.glob(pattern)):
+            if path.is_dir():
+                block = path.relative_to(root).parts[0]
+                name = path.name.removesuffix(".partial")
+                attempts.append((f"{block}/{name}", path))
+    return attempts
+
+
+def archived_failures(marker):
+    text = marker.read_text().strip()
+    if text.startswith("{"):
+        failures = json.loads(text)
+        for kind in ("invariant", "validity"):
+            reasons = failures[kind]
+            if not isinstance(reasons, list) or any(not isinstance(r, str) or not r.strip() for r in reasons):
+                raise ValueError(f"FAILED 的 {kind} 字段应为原因列表")
+        return failures["invariant"], ["有效性或环境：" + r for r in failures["validity"]]
+    # 旧 FAILED 逐行写原因。保留旧检查器的对账结论，其余原文列出，原始对账值仍独立核查。
+    invariant = ("主轮及补登", "已确认 ", "补登后所有用户", "换款式", "款式回显错误", "确认后缺席")
+    reasons = text.splitlines()
+    return ([r for r in reasons if r.startswith(invariant)],
+            ["旧版记录：" + r for r in reasons if not r.startswith(invariant)])
+
+
+# LoadGen 的三份清单早于 summary.json 落盘。只有完整表头才能将一份清单记为零行。
+LOSS_CSV_HEADERS = {
+    "lost-users.csv": "userId,round,status,acceptedAt,startMsSinceMainStart,endMsSinceMainStart,endMsSinceMasterIsolated",
+    "switch-lost-users.csv": "userId",
+    "sku-mismatch.csv": "userId,round,switchPass,requestedSku,toldSku,status,dbSku,endMsSinceMainStart,endMsSinceMasterIsolated",
+}
+
+
+def loss_list_rows(path, header):
+    with path.open(encoding="utf-8", newline="") as source:
+        rows = csv.reader(source, strict=True)
+        columns = header.split(",")
+        if next(rows, None) != columns:
+            raise ValueError("表头不完整或不匹配")
+        count = 0
+        for row in rows:
+            if len(row) != len(columns) or not row[0].isdecimal():
+                raise ValueError(f"第 {rows.line_num} 行数据不完整，此前有 {count} 条完整数据行")
+            count += 1
+        return count
+
+
+def interrupted_loss_lists(directory):
+    for filename, header in LOSS_CSV_HEADERS.items():
+        path = directory / filename
+        if path.exists():
+            try:
+                count = loss_list_rows(path, header)
+                yield path, f"{count} 条数据行", count > 0
+            except (OSError, ValueError, csv.Error) as exc:
+                reason = exc.strerror if isinstance(exc, OSError) else str(exc)
+                yield path, f"无法核对清单（{reason}）", True
+
+
+def archive_evidence(root, registry, lines, errors):
+    """按切主和对账的实际进度列现场，只把有对账值的尝试交给指标核对。"""
+    waivers = {}
+    waiver_file = root / "waivers.json"
+    if waiver_file.exists():
+        try:
+            data = json.loads(waiver_file.read_text())
+            if not isinstance(data, dict) or any(not isinstance(r, str) or not r.strip() for r in data.values()):
+                raise ValueError("每个现场相对路径须对应非空原因")
+            waivers = data
+        except (OSError, ValueError) as exc:
+            errors.append(f"waivers.json 读取失败（{exc}）")
+    evidence_files = {"drill": {"drill-summary.json"}}
+    for groups in registry.values():
+        for group in groups:
+            if any(op in ("all-true", "all-zero") for _, op in group["metrics"].values()):
+                source = pathlib.PurePosixPath(group["glob"])
+                evidence_files.setdefault(source.parts[0], set()).add(source.name)
+    evidence, blockers = [], []
+    archives = prior_attempts(root)
+    if archives:
+        lines.extend(["## 失败、中断与被替换的运行", ""])
+    for name, path in archives:
+        rel = str(path.relative_to(root))
+        notes = []
+        if path.name.endswith(".partial"):
+            errors.append(f"{rel} 尚未发布")
+        marker = path / "FAILED"
+        if marker.is_file():
+            notes.append(f"[FAILED]({rel}/FAILED)")
+            try:
+                invariants, other_notes = archived_failures(marker)
+                notes.extend(other_notes)
+                notes.extend("不变量：" + r for r in invariants)
+                errors.extend(f"{rel}/FAILED：{r}" for r in invariants)
+                if invariants:
+                    blockers.append((name, marker, "对账不变量未通过"))
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                errors.append(f"{rel}/FAILED 读取失败（{exc}）")
+                blockers.append((name, marker, "无法判定 FAILED 的原因"))
+
+        raw = (path / "summary.json").is_file()
+        block = name.split("/", 1)[0]
+        lists = list(interrupted_loss_lists(path)) if not raw and block in ("drill", "modes") else []
+        list_blocks_waiver = False
+        for source, note, blocked in lists:
+            link = source.relative_to(root)
+            notes.append(f"[{source.name}]({link}) {note}")
+            if blocked:
+                list_blocks_waiver = True
+                errors.append(f"{link} {note}")
+                blockers.append((name, source, note))
+        is_drill = block == "drill"
+        switched = is_drill and (path / "failover.json").is_file()
+        if switched and not raw:
+            reason = waivers.pop(rel, None) if not path.name.endswith(".partial") else None
+            if reason and not list_blocks_waiver:
+                notes.append(f"已开始隔离，尚无对账汇总，[豁免记录](waivers.json) {reason}")
+            else:
+                notes.append("已开始隔离，尚无对账汇总")
+                if reason:
+                    notes.append(f"清单阻止豁免，[未采纳的豁免记录](waivers.json) {reason}")
+                errors.append(f"{rel} 已开始隔离，尚无对账汇总（缺少 summary.json）")
+                blockers.append((name, path / "failover.json", "已开始隔离，尚无对账汇总"))
+        # 已有派生汇总或 DONE 的旧现场也保留，不能用原始文件缺失掩盖已记录的丢失。
+        if raw or (path / "DONE").is_file() or any((path / f).is_file() for f in evidence_files.get(block, ())):
+            evidence.append((name, path))
+        elif not switched:
+            if lists:
+                notes.append("已写对账清单，尚无对账汇总")
+            else:
+                notes.append("切主前中断，不作证据" if is_drill else "对账前中断，不作证据")
+        lines.append(f"- [{rel}/]({rel}/)" + (" " + "。".join(notes) if notes else ""))
+    if archives:
+        lines.append("")
+    errors.extend(f"waivers.json 中的 {rel} 不对应切主后缺少对账的归档现场" for rel in waivers)
+    return evidence, blockers
+
+
+# LoadGen 先写原始对账，随后演练才生成 drill-summary。两步之间中断也要核对同一批用户。
+RAW_DRILL_INVARIANTS = {
+    "lostUsers": ("reconcile.toldSuccessButNotInDb",),
+    "switchToldSuccessButNotInDb": ("reconcile.switchToldSuccessButNotInDb",),
+    "skuMismatch": ("reconcile.toldSkuDiffersFromDb",),
+    "allUsersConfirmed": ("users", "reconcile.usersToldSuccess", "reconcile.dbRows"),
+}
+
+
+def read_metric(path, fields):
+    data = json.loads(path.read_text())
+    values = []
+    for field in fields:
+        value = data
+        for part in field.split("."):
+            value = value[part]
+        values.append(value)
+    if len(values) == 1:
+        return values[0]
+    if any(type(v) is not int or v < 0 for v in values) or values[0] < 1:
+        raise ValueError("用户数和名单数必须为有效计数")
+    return all(v == values[0] for v in values[1:])
+
+
+def window_index(root):
+    registry = json.loads((RESULTS.parent / "resume-metrics.yaml").read_text())
+    manifest = root / "window.json"
+    window = json.loads(manifest.read_text()) if manifest.exists() else {}
+    planned = set(window.get("planned", []))
+    known = set(planned)
+    errors = []
+    exceeded = []
+    for receipt in sorted(root.glob("*/*/DONE")):
+        name = str(receipt.parent.relative_to(root))
+        if not manifest.exists():
+            known.add(name)
+        try:
+            if json.loads(receipt.read_text()).get("clockExceeded"):
+                exceeded.append(f"[{name}]({name}/DONE)")
+        except (OSError, ValueError, AttributeError) as e:
+            errors.append(f"{name}/DONE 读取失败（{e}）")
+    lines = [f"# {root.name} 指标索引", ""]
+    if root.name.startswith("local-"):
+        lines.extend(["冒烟，不上简历。", ""])
+    if exceeded:
+        lines.extend(["时钟超限，不作数。涉及运行：" + "、".join(exceeded), ""])
+    archives, blockers = archive_evidence(root, registry, lines, errors)
+    lines.extend(["| 条目 | 运行组 | 指标 | 聚合 | 结果 | 原始文件与字段 |", "|---|---|---|---|---|---|"])
+    complete_runs = set()
+    scheduled = set()
+    receipts = sorted(root.glob("*/.group-*.json"))
+    for receipt in receipts:
+        group = json.loads(receipt.read_text())
+        runs = {f"{r['block']}/{r['name']}" for r in group["spec"]["runs"]}
+        scheduled.update(runs)
+        if group["complete"]:
+            complete_runs.update(runs)
+        else:
+            errors.append(f"{receipt.parent.name}/{receipt.name} 的配对尚未完成")
+    paired_blocks = {p.parent.name for p in receipts}
+    if receipts and not manifest.exists():
+        known = scheduled | {name for name in known if name.split("/")[0] not in paired_blocks}
+    for name in sorted(planned - complete_runs):
+        errors.append(f"{name} 缺少已完成的配对回执")
+    if manifest.exists() and "end" not in window:
+        errors.append("窗口尚未完成")
+    for item, groups in registry.items():
+        for group in groups:
+            dims = group.get("dimensions", {})
+            for vals in itertools.product(*dims.values()):
+                glob = pathlib.PurePosixPath(group["glob"].format(**dict(zip(dims, vals))))
+                names = sorted(n for n in known if fnmatch.fnmatchcase(n, str(glob.parent)))
+                for metric, (field, op) in group["metrics"].items():
+                    values, sources, problems = [], [], []
+                    if not names:
+                        problems.append(f"缺少 {glob}")
+                    attempts = [(root / name, True) for name in names]
+                    if op in ("all-zero", "all-true") and field not in group.get("validity", []):
+                        attempts.extend((p, False) for name, p in archives if fnmatch.fnmatchcase(name, str(glob.parent)))
+                        for name, marker, reason in blockers:
+                            if fnmatch.fnmatchcase(name, str(glob.parent)):
+                                rel = marker.relative_to(root)
+                                sources.append(f"[{rel}]({rel})")
+                                problems.append(f"{rel} {reason}")
+                    for attempt, published in attempts:
+                        path, fields = attempt / glob.name, (field,)
+                        if (not published and glob.name == "drill-summary.json" and field in RAW_DRILL_INVARIANTS
+                                and (attempt / "summary.json").is_file()):
+                            path, fields = attempt / "summary.json", RAW_DRILL_INVARIANTS[field]
+                        rel = path.relative_to(root)
+                        source = " == ".join(fields)
+                        sources.append(f"[{rel}]({rel}) `{source}`")
+                        try:
+                            needs_receipt = manifest.exists() or attempt.parent.name in paired_blocks
+                            if published and needs_receipt and str(attempt.relative_to(root)) not in complete_runs:
+                                raise ValueError("缺少已完成的配对回执")
+                            if published and not (attempt / "DONE").is_file():
+                                raise ValueError("缺少 DONE")
+                            value = read_metric(path, fields)
+                        except (OSError, KeyError, TypeError, ValueError) as e:
+                            problems.append(f"{rel} {source} 读取失败（{e}）")
+                            continue
+                        if not published:
+                            try:
+                                aggregate([value], op)
+                            except ValueError as e:
+                                problems.append(f"{rel} {source} {e}，观测值 {value}")
+                        values.append(value)
+                    result = "失败"
+                    if not problems:
+                        try:
+                            result = aggregate(values, op)
+                        except ValueError as e:
+                            problems.append(f"{glob} {field} {e}，观测值 {values}")
+                    errors.extend(problems)
+                    lines.append(f"| {item} | `{glob.parent}` | {metric} | {op} | {result} | {'、'.join(sources)} |")
+    if errors:
+        lines.extend(["", "## 未通过", "", *[f"- {e}" for e in dict.fromkeys(errors)]])
+    (root / "INDEX.md").write_text("\n".join(lines) + "\n")
+    for reason in dict.fromkeys(errors):
+        print(reason, file=sys.stderr)
+    return int(bool(errors))
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--window")
+    args = parser.parse_args()
+    if args.window is None:
+        main()
+    elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.window) and (RESULTS / args.window).is_dir():
+        sys.exit(window_index(RESULTS / args.window))
+    else:
+        parser.error("窗口不存在或名字无效")
