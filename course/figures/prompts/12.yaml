@@ -1,173 +1,70 @@
-# 第 12 章「登记洪峰与截止对账」的生图 prompt。写法见 course/notes/figures.md。
-# 压测对比图不走生图，用 course/figures/src/bench_charts.py 从 bench/results 画。
-
+# 第 12 章机制图。甲、乙、丙是发售 1 的三位示例用户，四图均跟随丙的 A 款登记。
+# T 表示 Redis 给这条登记的受理时间。演练人数来自 bench/REPORT.md 第 4.4 节。
 - id: 12-replication
-  goal: Redis 主节点执行完写命令马上回复，复制随后才送到从节点；主节点带着没送出去的写入宕机，从节点升成新主，这些写入在新主上就没有了
-  alt: 左边是正常时，应用写主节点，主节点马上回复，再异步复制给从节点；右边是切主以后，旧主宕机，没复制出去的去重位和 Stream 消息丢了，应用改连由从节点升上来的新主。
+  goal: 主节点已给三人回了成功。乙和丙的去重位都没复制到新主。乙的登记已经投递，照常落库。丙的登记还留在旧主 Stream 里，没投递也没复制，名单里少了丙。
+  alt: 发售 1 的旧主上，甲、乙、丙的去重位都是 1，Stream 里甲、乙已投递，丙的 A 款登记未投递。从节点只收到了甲的写入。切主后新主上只有甲的位和登记，乙已交给消费者，只有丙的登记丢失。
   layout: |
-    Two containers side by side, left one and right one, same size.
-    Left container: three boxes stacked top to bottom: "应用", "Redis 主节点", "Redis 从节点".
-    Arrows ① (down) and ② (up) are two parallel vertical arrows between "应用" and "Redis 主节点".
-    Arrow ③ goes down from "Redis 主节点" to "Redis 从节点".
-    Right container: "应用" at the top center. Below it, two boxes side by side: "Redis 旧主" on the left,
-    "Redis 新主" on the right. Directly under "Redis 旧主", the box "没复制出去的写入".
-    Arrow ⑤ goes down from "应用" to "Redis 新主" only. Arrow ④ goes from "没复制出去的写入" to "Redis 新主".
+    Three conceptual zones across the landscape. In the old master show the request step directly above its inventory and the immediate successful reply directly below, numbered one and two. Old master inventory on the left. In the center draw the replication connection with its in-flight payload ABOVE the replica snapshot. New master and the outcome ledger on the right. Distinguish the arrived prefix from the interrupted tail. No icon, no extra numbers. Use rules inside each inventory, not extra boxes for each row. The interrupted tail must not have an arrowhead entering the replica. Exactly the quoted text, no quotation marks.
   layout_m: |
-    Single column, top to bottom. First the container "正常时" with "应用", "Redis 主节点", "Redis 从节点" stacked,
-    arrows ① ② between the first two and ③ between the last two. Then the container "切主以后" with these boxes
-    stacked: "应用", "Redis 新主", "Redis 旧主", "没复制出去的写入". Arrow ⑤ goes down from "应用" to "Redis 新主".
-    Arrow ④ goes from "没复制出去的写入" UP to "Redis 新主", drawn along the right edge of the column,
-    passing beside "Redis 旧主" without touching it.
-  accent: [箭头 ③ 的线和标签]
-  red: [框 "Redis 旧主" 右上角的 ✕, 框 "没复制出去的写入" 的边框, 箭头 ④ 中间的 ✕]
+    One full-width column. Within the old master show the numbered request step above the inventory and the immediate reply directly below it. Old master inventory, replication connection and its in-flight payload, replica, then new master and outcome ledger below. Use compact horizontal rules inside each. Interrupted tail stops short of the replica. No side columns or decorative labels. Use large type. Exactly the quoted text, no quotation marks.
+  accent: [异步复制的标签和线条，以及线上表示在途写入的两条数据]
+  red: [结果行「丙　没投递也没复制，丢失」]
   content: |
-    Left container, name at its top-left corner in bold: "正常时"; gray subtitle: "主节点不等从节点".
-    Box "应用", gray subtitle "RegistrationService".
-    Box "Redis 主节点", gray subtitle "执行完马上回复".
-    Box "Redis 从节点", gray subtitle "随后照着执行一遍".
-    Arrows in the left container, each with a circled number and label:
-    ① "应用" → "Redis 主节点", label "① 写命令".
-    ② "Redis 主节点" → "应用", label "② 回复 OK".
-    ③ "Redis 主节点" → "Redis 从节点", label "③ 异步复制".
-    Right container, name at its top-left corner in bold: "切主以后"; gray subtitle: "从节点升为新主".
-    Box "应用", gray subtitle "RegistrationService".
-    Box "Redis 旧主", gray subtitle "宕机". A red ✕ mark at the top-right corner of this box (a mark, not text).
-    Box "没复制出去的写入", gray subtitle "去重位、Stream 消息". Its border is red.
-    Box "Redis 新主", gray subtitle "原来的从节点".
-    Arrows in the right container:
-    ④ "没复制出去的写入" → "Redis 新主", gray dashed line with a red ✕ mark in its middle, label "④ 没送到".
-    ⑤ "应用" → "Redis 新主", label "⑤ 改连新主".
-    There is no arrow between "应用" and "Redis 旧主" in the right container.
+    Master inventory heading "Redis 主节点", subtitle "发售 1 · A 款". Step above the ledger "① 受理登记". Inventory lines "去重位　甲 1　乙 1　丙 1", "Stream", "甲　已投递", "乙　已投递", "丙　未投递". Final line in this master panel "② 回登记成功".
+    Replication connection caption "③ 异步复制", interrupted tail caption "④ 没送到". Put two payload strips ON the interrupted tail: "乙的位和登记", "丙的位和登记".
+    Replica heading "Redis 从节点", inventory "去重位　甲 1　乙 0　丙 0", "Stream　甲".
+    The replica becomes the new master. New master heading "切主以后", subtitle "从节点升成新主". Inventory reads "只剩甲的位和登记".
+    The final outcome ledger directly below the new master reads "乙　已投递，照常落库", "丙　没投递也没复制，丢失". Only the final loss line is red.
 
 - id: 12-confirm-point
-  goal: 返回「登记成功」之前，登记至少要落到哪里：原版秒杀在 Redis 主节点的内存里就回成功，这个项目等 RabbitMQ 写盘以后才回
-  alt: 从左到右四个位置：Redis 主节点内存、Redis 从节点内存、RabbitMQ 磁盘、MySQL。原版秒杀在第一个位置回成功，切主时会丢；这个项目在 RabbitMQ 写盘以后回成功；WAIT 和同步写库两种没有实现，画成虚线框。
+  goal: 并发 200、复制链路加 1 秒延迟的三次切主演练中，对照组分别丢了 20、113、23 人。这个项目等 RabbitMQ 写盘才回成功，同步写库则等到 MySQL 提交。
+  alt: 发售 1 中丙的 A 款登记有四种确认点。Redis 主节点受理就回成功，三次切主演练丢了 20、113、23 人。WAIT 等到从节点收到，仍不保证切主不丢。RabbitMQ 写盘和 MySQL 提交后的登记都能保住。WAIT 没写，SYNC_DB 已实现、没有压过。
   layout: |
-    Four boxes in one horizontal row, evenly spaced, same size, left to right in the order given in Content.
-    Under the row, one long thin arrow from the left edge of the first box to the right edge of the fourth box,
-    pointing right, with its label centered under it. No arrows between the four boxes.
+    Landscape. Four equal-width alternatives resting on a single horizontal comparison axis with four ticks. No arrows between cards. Place the shared example above the axis as its label. Within each card separate mode, receipt and failover outcome with understated rules. Set type large; the loss figures are one line. Only the WAIT card has a dashed border. Exactly quoted text, no quotation marks.
   layout_m: |
-    At the very top, one line of text: the long arrow's label, written horizontally across the full width,
-    at the same size as the box names (at least 40px tall).
-    Under it, a single column of four boxes stacked top to bottom in the order given in Content, same width,
-    indented to the right so that a narrow empty lane stays on the left.
-    In that lane, one long thin arrow from the top of the first box to the bottom of the fourth box, pointing down,
-    with nothing written beside it.
-  accent: [框 "RabbitMQ 磁盘" 的边框和名字]
-  red: [框 "Redis 主节点内存" 右上角的 ✕ 和它旁边的标签 "切主时会丢"]
+    One vertical comparison axis along the left with four ticks. Example label at its head, then four wide cards from top to bottom. Each card aligns text on the left; use line breaks between the fields. No arrows between cards. Only WAIT has a dashed border. Exactly quoted text, no quotation marks.
+  accent: [RabbitMQ 磁盘卡片的边框和名称]
+  red: [20、113、23 人的丢失结果行]
   content: |
-    Box 1: "Redis 主节点内存", gray subtitle "原版秒杀在这里回成功". A red ✕ mark at its top-right corner,
-    and next to the ✕ a small red label "切主时会丢".
-    Box 2: "Redis 从节点内存", gray subtitle "Redis WAIT，没实现". Draw this box with a gray dashed border.
-    Box 3: "RabbitMQ 磁盘", gray subtitle "这个项目在这里回成功". Solid border in the accent color.
-    Box 4: "MySQL", gray subtitle "同步写库，没实现". Draw this box with a gray dashed border.
-    The long thin arrow's label: "越往右，回成功越晚，越不容易丢". This arrow has NO circled number:
-    its label is only the quoted text.
-  content_m: |
-    Box 1: "Redis 主节点内存", gray subtitle "原版秒杀在这里回成功". A red ✕ mark at its top-right corner,
-    and next to the ✕ a small red label "切主时会丢".
-    Box 2: "Redis 从节点内存", gray subtitle "Redis WAIT，没实现". Draw this box with a gray dashed border.
-    Box 3: "RabbitMQ 磁盘", gray subtitle "这个项目在这里回成功". Solid border in the accent color.
-    Box 4: "MySQL", gray subtitle "同步写库，没实现". Draw this box with a gray dashed border.
-    The long thin arrow's label: "越往下，回成功越晚，越不容易丢".
+    Shared axis label "发售 1 · 丙 · A 款".
+    First card, four lines: "Redis 主节点内存", "REDIS_STREAM", "Stream 已写入", "切主丢了 20、113、23 人".
+    Second card, four lines: "Redis 从节点内存", "WAIT　没写，没测", "至少一个从节点收到", "切主仍可能丢".
+    Third card, four lines: "RabbitMQ 磁盘", "BROKER_CONFIRM", "持久化消息已写盘", "Redis 切主，消息还在".
+    Fourth card, four lines: "MySQL", "SYNC_DB", "登记行已提交", "Redis 切主，行还在". Add one final implementation-status line to this card: "已实现，没有压过".
 
 - id: 12-architecture
-  goal: 一次登记经过的组件：应用里的 RegistrationController、RegistrationService、发送线程池和批量消费者，Redis 上的 register.lua，RabbitMQ 的持久化队列，最后是 MySQL
-  alt: 用户把登记发给应用里的 RegistrationController；RegistrationService 在 Redis 上执行 register.lua；发送线程池把持久化消息发给 RabbitMQ，RabbitMQ 写盘后回确认，应用才回 200 或 202；RabbitMQ 把消息投递给批量消费者，消费者用多行 INSERT 写进 MySQL。
+  goal: 丙的 A 款和首次受理时间从 Redis 带到消息和登记行。发送线程池只发消息，broker 写盘后，确认回调完成 future，Spring 才给丙回 200。
+  alt: 发售 1 中丙选择 A 款。Redis 把丙的去重位设成 1，记下 A 款和受理时间 T。向发送线程池提交任务后，Controller 返回 CompletableFuture，请求线程还给 Tomcat。RabbitMQ 持久化队列收到丙的消息，写盘后的确认回调完成 future，Spring 回 200。另一条路上，批量消费者把同一条登记写进 fd_registration，提交后 ack。
   layout: |
-    Far left: box "用户", vertically centered.
-    Center-left: one tall container named "应用". Inside it, four boxes stacked top to bottom:
-    "RegistrationController", "RegistrationService", "发送线程池", "RegistrationBatchListener".
-    Thin unlabeled arrows inside the container: "RegistrationController" → "RegistrationService" → "发送线程池".
-    Right column, outside the container, three boxes stacked top to bottom: "register.lua" level with
-    "RegistrationService", "fairdrop.registration" level with "发送线程池", "MySQL" level with "RegistrationBatchListener".
-    ① and ⑤ are two parallel horizontal arrows between "用户" and "RegistrationController".
-    ② is horizontal from "RegistrationService" to "register.lua".
-    ③ and ④ are two parallel horizontal arrows between "发送线程池" and "fairdrop.registration".
-    ⑥ goes diagonally down-left from "fairdrop.registration" to "RegistrationBatchListener".
-    ⑦ goes from "RegistrationBatchListener" to "MySQL", passing under "fairdrop.registration".
-    There is NO arrow between "发送线程池" and "RegistrationBatchListener": the only arrow that reaches
-    "RegistrationBatchListener" is ⑥, coming from "fairdrop.registration".
+    Use six connected nodes. On the left, a tall request panel: example, then a visibly inset Redis data record, then three actions performed by the request thread after the script returns. A connector from the task submission goes to sender; sender points to RabbitMQ. On the right the broker line splits, one short blue branch ends at the callback panel, the other goes to consumer then to its own MySQL panel. Render only the quoted content. All arrows here are UNLABELLED, without numbers. No line from Redis to sender or from broker back to sender. Make the left request panel wide enough to set its Redis rows at full body size. In the first-acceptance row the separator after the user is a FULL-WIDTH COLON with two vertically stacked dots, unlike the centered dots of the payload. Keep all labels large and use the height of the canvas.
   layout_m: |
-    Single column. The order of the whole column, top to bottom, is "用户", "RegistrationController", "RegistrationService", "register.lua",
-    "发送线程池", "fairdrop.registration", "RegistrationBatchListener", "MySQL".
-    No container and no outline around any group of boxes: eight separate boxes, all the same width.
-    ① points down from "用户" to "RegistrationController"; ⑤ points up from "RegistrationController" to "用户",
-    drawn beside ①. ② points down from "RegistrationService" to "register.lua". The thin unlabeled arrow from
-    "RegistrationService" to "发送线程池" runs along the left margin past "register.lua". ③ points down from
-    "发送线程池" to "fairdrop.registration"; ④ points up, drawn beside ③. ⑥ points down from "fairdrop.registration"
-    to "RegistrationBatchListener". ⑦ points down from "RegistrationBatchListener" to "MySQL".
-  accent: [箭头 ④ 的线和标签, 箭头 ⑤ 的线和标签]
+    One stack of SIX cards. Top is a single request panel: example, inset Redis inventory with its two rows, then the three request-thread actions outside the inset. Below the request panel the sequence is sender, queue, callback, consumer, MySQL. The queue connects directly to BOTH callback and consumer: the consumer line bypasses the callback down the left margin. Only consumer points to MySQL. Every connecting line is a plain stroke terminating in a single arrowhead. Keep every inter-card gap EMPTY except for lines. No connector captions or numbers anywhere, no title, copy only the literal strings in Content. Keep filenames unbroken and type large.
+  accent: [从 RabbitMQ 到确认回调的线和确认回调标题]
   red: []
   content: |
-    Box "用户", gray subtitle "App 或网页".
-    Container, name at its top-left corner in bold: "应用"; gray subtitle: "Spring Boot".
-    Box "RegistrationController", gray subtitle "返回 CompletableFuture".
-    Box "RegistrationService", gray subtitle "判资格、调脚本".
-    Box "发送线程池", gray subtitle "8 个线程".
-    Box "RegistrationBatchListener", gray subtitle "批量写库，提交后 ack".
-    Box "register.lua", gray subtitle "Redis：判截止、去重". The name "register.lua" is one file name
-    with no space anywhere, set in monospace like the other code names.
-    Box "fairdrop.registration", gray subtitle "RabbitMQ 持久化队列".
-    Box "MySQL", gray subtitle "fd_registration".
-    Arrows, each with a circled number and label:
-    ① "用户" → "RegistrationController", label "① POST 登记".
-    ② "RegistrationService" → "register.lua", label "② 执行脚本".
-    ③ "发送线程池" → "fairdrop.registration", label "③ 发持久化消息".
-    ④ "fairdrop.registration" → "发送线程池", label "④ 写盘后确认".
-    ⑤ "RegistrationController" → "用户", label "⑤ 200 或 202".
-    ⑥ "fairdrop.registration" → "RegistrationBatchListener", label "⑥ 投递一批".
-    ⑦ "RegistrationBatchListener" → "MySQL", label "⑦ 多行 INSERT".
-  content_m: |
-    Box "用户", gray subtitle "App 或网页".
-    Box "RegistrationController", gray subtitle "应用：返回 CompletableFuture".
-    Box "RegistrationService", gray subtitle "应用：判资格、调脚本".
-    Box "register.lua", gray subtitle "Redis：判截止、去重".
-    Box "发送线程池", gray subtitle "应用：8 个线程".
-    Box "fairdrop.registration", gray subtitle "RabbitMQ 持久化队列".
-    Box "RegistrationBatchListener", gray subtitle "应用：批量写库，提交后 ack".
-    Box "MySQL", gray subtitle "fd_registration".
-    Arrows, each with a circled number and label:
-    ① "用户" → "RegistrationController", label "① POST 登记".
-    ② "RegistrationService" → "register.lua", label "② 执行脚本".
-    ③ "发送线程池" → "fairdrop.registration", label "③ 发持久化消息".
-    ④ "fairdrop.registration" → "发送线程池", label "④ 写盘后确认".
-    ⑤ "RegistrationController" → "用户", label "⑤ 200 或 202".
-    ⑥ "fairdrop.registration" → "RegistrationBatchListener", label "⑥ 投递一批".
-    ⑦ "RegistrationBatchListener" → "MySQL", label "⑦ 多行 INSERT".
-    Thin unlabeled arrows: "RegistrationController" → "RegistrationService"; "RegistrationService" → "发送线程池".
+    Request panel heading "请求线程", example "发售 1 · 丙 · A 款". The inset data record within the panel is headed "Redis · register.lua" and contains only "去重位　丙 1", "首次受理　丙：A 款，受理时间 T". Outside that inset but still INSIDE the request panel the three short lines are "提交发送任务", "返回 CompletableFuture", "请求线程还给 Tomcat".
+    Sender card has "发送线程池" and "发持久化消息".
+    Queue card has "RabbitMQ 持久化队列" and one message "发售 1 · 丙 · A 款 · T".
+    First branch ends in callback card: "确认回调", "写盘后确认，完成 future", "Spring 回 200".
+    Second branch goes through consumer card "批量消费者", "多行 INSERT，提交后 ack" and ends in a distinct database card "MySQL", "fd_registration", "发售 1 · 丙 · A 款 · T".
+    Render every string literally on its designated card. Arrows are silent connectors, no text, numerals or circles on them.
 
 - id: 12-draw-ready
-  goal: 开抽前检查的五条都满足，ready 变成 true；截止前受理、截止时还在队列里的登记，要等它们落了库才能开抽
-  alt: 管理员在一道门前等，门前列着五条条件：过了截止、过了静置期、主队列和死信队列排空、对照组 Stream 排空、这些都查得到；门后是 ready 等于 true。下面一条时间线：截止，截止后 3 秒最晚的消息发出，截止后 15 秒静置期结束。
+  goal: 截止时还在队列里的甲、乙、丙可以在静置期里落库。15 秒覆盖确认期限、管理 API 的统计延迟和余量，五项检查全部通过才能开抽。
+  alt: 发售 1 截止时，队列里还有甲、乙、丙的 A 款登记，消费者把它们写进 fd_registration，提交以后才 ack。15 秒静置期包含 3 秒确认期限、当前 compose 配置下管理 API 实测最长 5.33 秒的统计延迟和余量。开抽前逐项检查 Redis 时钟、静置期、主队列和死信队列、对照组 Stream 和统计是否查得到。
   layout: |
-    Upper part, left to right: box "管理员"; then a column of five condition boxes stacked top to bottom;
-    then a gate; then box "开抽".
-    The gate is two tall vertical posts joined by a horizontal top bar (a simple line drawing, no icon, no fill).
-    Its name "开抽前检查" and subtitle "五条都满足才放行" are written just above the top bar.
-    Thin unlabeled lines connect each of the five condition boxes to the left post of the gate.
-    ① goes from "管理员" to the gate's left post, passing above the condition column. ② goes from the gate to "开抽".
-    Lower part: one horizontal timeline across the full width, an arrow pointing right, with three tick marks,
-    each tick labelled underneath, left to right in the order given in Content.
+    Upper half is one wide five-row readiness checklist. Set the result in a distinct right-hand cell attached to the checklist. Lower half is a left-to-right time ruler with three adjacent segments of lengths in approximate proportion to 3, 5.33 and the remaining time. Inside each segment or directly under it place its one label; wrap at word boundaries. Under the ruler show the queue inventory at the beginning, batch commit in the middle, and MySQL rows within the settling window. No fixed timestamp on the commit. Exactly quoted text, no quotation marks.
   layout_m: |
-    Single column, top to bottom: box "管理员"; arrow ① pointing down; the five condition boxes stacked;
-    the gate drawn horizontally (two short posts and a top bar) with its name and subtitle above the bar;
-    arrow ② pointing down; box "开抽". At the bottom, the timeline drawn as a vertical arrow pointing down,
-    with the three tick labels to the right of their ticks, top to bottom in the order given in Content.
-  accent: [框 "开抽" 的边框, 门的横梁]
+    Single column. Checklist at top as five full-width plain typographic rows inside one panel, separated by horizontal hairlines. Absolutely no checkboxes, ticks or icons next to these rows, result at bottom edge of that panel. Below it use a vertical time ruler with exactly three successive segments topped by the overall duration. At the side of this ruler, one single vertical sequence of wide rows interleaves the time labels with the data snapshots. Queue at cutoff; committed rows and ack during the window, without assigning a precise time of commit. No second column of cards, no footnote, no added numbers. Exactly quoted text, no quotation marks.
+  accent: [静置期的线段和标签「静置期 15 秒」, 就绪结果]
   red: []
   content: |
-    Box "管理员", gray subtitle "GET draw-readiness".
-    Condition boxes, top to bottom:
-    Box "过了截止", gray subtitle "按 Redis 的时钟".
-    Box "过了静置期", gray subtitle "截止后再等 15 秒".
-    Box "主队列、死信队列排空", gray subtitle "ready、unacked 都是 0".
-    Box "对照组 Stream 排空", gray subtitle "未投递、待确认都是 0".
-    Box "上面这些都查得到", gray subtitle "查不到就当没排空".
-    Gate name "开抽前检查", gray subtitle "五条都满足才放行".
-    Box "开抽", gray subtitle "ready = true".
-    Arrows:
-    ① "管理员" → gate, label "① 调接口查 ready".
-    ② gate → "开抽", label "② 五条都满足".
-    Timeline tick labels, left to right:
-    "截止", "+3 秒：最晚的消息发出", "+15 秒：静置期结束".
+    Checklist heading "开抽前检查". Five rows exactly:
+    "按 Redis 的时钟已经过了截止时间"
+    "截止后又过了静置期"
+    "主队列和死信队列：ready、unacked 都是 0"
+    "对照组 Stream：没投递、已投递未确认、死信都是 0"
+    "上面这些都查得到，查不到就当没排空"
+    Result "ready = true".
+    Time ruler scope "静置期 15 秒". Start tick "截止". Three successive segments "确认期限 3 秒", "管理 API 统计延迟", "实测最长 5.33 秒" (these last two lines form ONE label), "余量".
+    Data snapshots and transition, in order: "发售 1 · A 款", "队列　甲、乙、丙", "批量写库", "fd_registration　甲、乙、丙", "提交后 ack". Use no circled numbers or other text.
