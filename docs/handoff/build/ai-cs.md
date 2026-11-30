@@ -14,7 +14,7 @@
   - **主人 11-30 定的两件**：CS-1 的「门店库存」改成「款式名额」；转人工做轻的（第 14 节）。
 - 对照的版本：ai-gateway 的说明以 main 为准（#30 合进来的第 19 节）；payment 第 17.3 节；draw-api 第 8.2 节的 `MyDrawQuery`。
 - 流程照 `docs/handoff/build/_process.md`；分层照 `docs/handoff/build/_architecture.md`。本模块是新模块，Java 部分分四层，带 ArchUnit 测试；另有一个 Node 工程 `cs-agent/`（dsh 的插件和配置）。
-- 这份说明也改了 `build/ai-gateway.md` 第 19 节的两处（第 8.2 节）：callKey 里的轮次改由 Java 给；内部接口拒收白名单以外的工具。
+- 这份说明也改了 `build/ai-gateway.md` 第 19 节的几处（第 8.2 节、第 24 节）：callKey 里的轮次改由 Java 给，`ref_key` 是客服会话号；内部接口拒收白名单以外的工具和没有在跑的轮的请求；llm-retry 整个禁用；流式的超时；`cs-agent` 的配置样例。
 
 ## 先读
 
@@ -202,7 +202,9 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/.
 
 ### 5.5 审计（`audit.ts`）
 
-每一轮结束（或被预算挡住）时写一行 `fd_cs_turn_stat`：dsh 会话 id、插件自己数的轮次、步数、`llmMs`、`toolMs`（照试验 PR #8 的 `sessionStats` 口径，取这一轮的增量）、四个 token 桶（dsh 视角）、`blocked_reason`（第 11 节）、开始和结束时间。
+每一轮结束（被预算挡住的也算）时写一行 `kind = TURN` 的 `fd_cs_turn_stat`：dsh 会话 id、插件自己数的轮次、步数、`llmMs`、`toolMs`（照试验 PR #8 的 `sessionStats` 口径，取这一轮的增量）、四个 token 桶（dsh 视角）、开始和结束时间。
+
+被预算挡住时，`budget.ts` 在拒绝以前另写一行 `kind = BLOCK`（第 11.1 节），只有拒绝原因和步数，token 列是空的。token 只记在 `TURN` 行上，对账（第 19.4 节）只加 `TURN` 行，不会重复算。
 
 - 这是 dsh 视角的账。网关的 `fd_ai_call` 是按请求的账，单价在那边。两边的 token 按会话加起来应该相等，评测里对一次（第 19.4 节），对不上说明有请求没经过网关或者 usage 解析错了。
 - 成本不在插件里算。
@@ -222,7 +224,7 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/.
 ### 6.2 会话挂在哪个进程上
 
 - **挂着**（attached）：会话在某个槽位上有活的 dsh 会话。内存里一张表：会话号 → 槽位、挂上时的轮次 `attachedAtTurn`（第 8.2 节核对插件的轮次用）、最近一轮结束的时间。
-- **新会话**：选挂着的会话最少的 UP 槽位，发 `session/new`，`cwd` 是固定目录，`mcpServers` 只有一个（写法照试验 PR #8）：
+- **新会话**：建会话（`POST /api/cs/sessions`）只插一行 `fd_cs_session`，不碰进程，没用过的会话不占槽位。第一条消息来时（第 7 节第 4 步）选挂着的会话最少的 UP 槽位，发 `session/new`，`cwd` 是固定目录，`mcpServers` 只有一个（写法照试验 PR #8）：
 
   ```json
   {"type": "http", "name": "fairdrop",
@@ -230,12 +232,12 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/.
    "headers": [{"name": "Authorization", "value": "Bearer <会话令牌>"}]}
   ```
 
-  返回的 dsh 会话 id 写进 `fd_cs_session.dsh_session_id`。会话令牌每次挂上时新生成（第 9.1 节）。
+  返回的 dsh 会话 id 写进 `fd_cs_session.dsh_session_id`。会话令牌每次挂上时新生成，**哈希先写进库、提交，再发 `session/new` 或 `session/resume`**：dsh 可能在这时就连 MCP、拿工具列表（第 9.1 节）。
 - **断开**（detached）：会话不在任何进程上，持久化的历史在 MySQL 里。几种情况：
   - 闲置：最近一轮结束超过 `idle-detach`（默认 15 分钟），后台每分钟扫一次，发 `session/close`；
   - 腾位置：槽位满了要挂新的，挑这个槽位上最久没动的、没有在跑的轮的会话断开；
   - 进程挂了：上面的会话一起断开，不发 `session/close`（发不了）；
-  - 应用重启：内存表是空的，所有会话都算断开。
+  - 应用重启：内存表是空的，所有会话都算断开。上次的 dsh 进程要先清掉（第 6.5 节），不然它们手里的租约一直在续，所有 `resume` 都拿不到写权。
 - **再挂上**：断开的会话来了新消息，选槽位（同新会话），发 `session/resume`，带同一个 dsh 会话 id、同一个 `cwd`、新令牌的 `mcpServers`。dsh 从 MySQL 读出历史，插件在 `open` 里拿写权（第 5.3 节）。
 - 每个槽位最多 `max-sessions-per-process` 个挂着的会话（默认 20）。所有 UP 槽位都满了、也没有能腾的（每个都有在跑的轮）：回 503 `SERVICE_BUSY`，`Retry-After: 2`。
 
@@ -254,8 +256,18 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/.
 | `session/resume` 回错误，信息里是拿不到写权（`SessionOwnershipLostError`）或者等租约超时 | 503 `SERVICE_BUSY`，`Retry-After: 2` | 不变，这一轮没开始，轮次不加 |
 | `session/resume` 回「not resumable」（持久化里没有这个会话：被清理了，或者插件的表被动过） | 409 `CS_SESSION_LOST` | 关掉，原因 `LOST`。历史在 `fd_cs_message` 里照样能看，粉丝要开新对话 |
 | `resume` 超过 20 秒没回 | 503 `SERVICE_BUSY` | 同第一行；日志 warn |
+| 别的错误（比如 `cwd` 对不上：`work-dir` 换过，第 6.5 节） | 503 `SERVICE_BUSY` | 不变；日志 error，带错误信息（不带会话内容）。同一个会话连着 3 次都这样，关掉（`LOST`），回 409 `CS_SESSION_LOST` |
 
 第一行的 503 照 dep-timeouts 第 2 节的约定（`SERVICE_BUSY` 加 `Retry-After`），前端照那份第 6 节自动重试；这一轮没开始，重试是安全的（同一个 `clientMessageId`，第 7 节）。
+
+### 6.5 Java 没了，dsh 进程怎么办
+
+Java 被 `kill -9` 或者崩了，dsh 子进程不一定跟着退出：stdin 断了，锁定版的 ACP 桥只是不再收消息，进程可能还在，句柄开着、租约还在续。这样重启以后所有 `resume` 都拿不到写权。两道：
+
+- **插件自己退**：`db.ts` 启动时记下父进程号，每 2 秒看一次 `process.ppid`；变了（父进程没了，被系统收养），就停止续租、把手里的租约释放掉（`lease_expires_at = NOW(6)`），然后 `process.exit(0)`。
+- **Java 启动时清**：每个进程起来以后，进程号写进 `<work-dir>/pids/<槽位>.pid`。应用启动时先读这些文件：进程还活着、命令行里有 dsh 的入口（测试里是假代理的类名）的，先 TERM、5 秒后 KILL，再起新的。命令行对不上的不动（进程号可能被别的程序复用了）。
+
+`work-dir` 要固定：会话头里记着 `cwd`，换了目录，旧会话 `resume` 时对不上（6.4 最后一行）。默认在 `java.io.tmpdir` 下，生产上配一个固定的目录，系统清临时目录也会清掉它。
 
 ## 7. 一轮对话怎么走
 
@@ -287,7 +299,7 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/.
    | `stopReason` | 结果 |
    |---|---|
    | `end_turn`，查不到拒绝记录 | `OK` |
-   | `end_turn`，`fd_cs_turn_stat` 里有这个 dsh 会话 `created_at ≥ 这一轮开始` 的拒绝记录 | `BLOCKED`，原因取记录里的 `blocked_reason`（第 11 节） |
+   | `end_turn`，`fd_cs_turn_stat` 里有这个 dsh 会话 `created_at ≥ 这一轮开始` 的 `BLOCK` 行 | `BLOCKED`，原因取记录里的 `blocked_reason`（第 11 节） |
    | `cancelled` | `CANCELLED`（超时或者转人工打断的，第 11.2、14 节） |
    | `max_tokens`、`max_turn_requests`、`refusal` | `FAILED`，错误码 `AGENT_STOPPED`，日志 warn 带原值 |
    | JSON-RPC 错误、进程挂了 | `FAILED`，`AGENT_ERROR` 或 `AGENT_CRASHED` |
@@ -340,7 +352,7 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/.
 **callKey**：`CS:<sessionNo>:<turnNo>:<step>`。
 
 - `sessionNo`、`turnNo` 来自 `resolve`（第 7 节第 5 步认领的轮次）。`step` 来自 `fairdrop_position.step`（插件数的，每轮从 1 开始，同一步重试不变）。
-- `fairdrop_position.turn` 只拿来核对：插件的轮次从会话挂到这个进程上开始数（每次挂上都从 1 开始），所以应该等于 `turnNo − attachedAtTurn`。对不上记 WARN（会话号、两个值），不拒绝。换进程接手以后插件从 1 重新数，callKey 也不会撞，因为用的是 Java 的轮次（网关第 19 节留的那件事就这样定了）。
+- `fairdrop_position.turn` 只拿来核对：插件的轮次从会话挂到这个进程上开始数（每次挂上都从 1 开始），所以应该等于 `turnNo − attachedAtTurn`。试验没验过换进程以后插件实际怎么数，cs-e2e 第 6 条把看到的样子记下来；另外，Java 认领了一轮、请求却没到 dsh 的（比如 `session/prompt` 直接回错误），之后也会差一。所以对不上只记 WARN（会话号、两个值），每次挂上只记一次，不拒绝。换进程接手以后插件从 1 重新数，callKey 也不会撞，因为用的是 Java 的轮次（网关第 19 节留的那件事就这样定了）。
 - `ref_type = CS_SESSION`，`ref_key = sessionNo`（不是 dsh 的会话 id：管理端、评测按客服会话汇总）。`evalRunId` 来自 `resolve`（评测建的会话才有，第 19 节）。`prompt_version` 来自 `fairdrop_position.promptVersion`。
 
 **流式超时**：`cs-agent` 不再用 `attempt-timeout`，换成两个（第 16 节）：
@@ -354,8 +366,8 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/.
 **`max_tokens` 和预留额**：
 
 - `max_tokens` 截到 `max-output-tokens`（`cs-agent` 改成 8000：thinking 算在输出里，1000 不够）。
-- 预留额按这次请求估：输入 token 估成 `system`、`messages`、`tools` 三段 JSON 的 UTF-8 字节数 ÷ 3（中文一个字 3 字节、大约 1 个 token，偏大；英文偏得更大），输出按截过的 `max_tokens`，按缓存未命中的单价算，调 `beginAttempt(long)`。`ReservePolicy` 会再和配置值、公式值取大（网关第 10 节）。
-- 估出来的输入超过 `max-input-tokens`（`cs-agent` 改成 64000）的，不发请求，按网关第 19 节表里「上游回 400」那一行回（「这段对话没法继续了，请开一个新对话」），`fd_ai_call` 记 `ERROR`、错误码 `INPUT_TOO_LONG`。正常碰不到：会话最多 20 轮、每轮最多 6 步。
+- 预留额按这次请求估：输入 token 估成 `system`、`messages`、`tools` 三段 JSON 的 UTF-8 字节数 ÷ 3（中文一个字 3 字节、大约 1 个 token，偏大；英文偏得更大），输出按截过的 `max_tokens`，按缓存未命中的单价算，调 `beginAttempt(long)`。`ReservePolicy` 会再和配置值、公式值取大（网关第 10 节）。公式用的是 `max-input-tokens`（`cs-agent` 留 16000）和 `max-output-tokens`：一般的请求按公式值预留，上下文长过 16000 的按估的值。
+- 估出来的输入超过 `max-request-input-tokens`（`cs-agent` 新加的一项，64000）的，不发请求，按网关第 19 节表里「上游回 400」那一行回（「这段对话没法继续了，请开一个新对话」），`fd_ai_call` 记 `ERROR`、错误码 `INPUT_TOO_LONG`。正常碰不到：会话最多 20 轮、每轮最多 6 步。这个上限和 `max-input-tokens` 分开：用同一个值的话，估的值永远超不过公式值，按请求估就没用了。
 
 **dsh 的模型名**：转发用网关配置的模型（网关第 19 节）。dsh 发来的不一样时 WARN，每个进程只记一次，不每个请求都记。
 
@@ -364,7 +376,8 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/.
 ### 9.1 令牌和用户
 
 - 每次挂上（新会话或者 `resume`）生成一个会话令牌：32 字节 `SecureRandom`，base64url。库里只存 SHA-256（`fd_cs_session.mcp_token_hash`），原值只出现在给 dsh 的 `mcpServers` 里。再挂上换新令牌，旧的立刻失效（哈希被覆盖）。
-- `/internal/cs/mcp` 前面一个过滤器：取 `Authorization: Bearer`，算哈希，按哈希查 `fd_cs_session`。查不到、会话不是 `ACTIVE`、或者没有在跑的轮（`turn_state` 不是 `RUNNING`），回 401。查到了把 `CsToolContext(sessionId, sessionNo, userId, turnNo)` 放进请求属性。
+- `/internal/cs/mcp` 前面一个过滤器：取 `Authorization: Bearer`，算哈希，按哈希查 `fd_cs_session`。查不到、会话不是 `ACTIVE`，回 401。查到了把 `CsToolContext(sessionId, sessionNo, userId)` 放进请求属性。
+- **过滤器不看有没有在跑的轮**：dsh 可能在 `session/new`、`session/resume` 的时候就连 MCP（`initialize`、`tools/list`），那时这一轮还没认领（第 7 节第 4、5 步）。`tools/call` 在 `CsTools` 里查：会话没有在跑的轮，回 `isError`、日志 error（有什么在绕开 Java 驱动 dsh）；有的话把轮次带进日志。
 - MCP 用官方 Java SDK（`io.modelcontextprotocol.sdk`，版本和试验 PR #8 一样 1.1.5，Maven 中央仓库）的 `HttpServletStreamableServerTransportProvider`，注册成内部连接器上的一个 servlet。SDK 的 `contextExtractor` 从请求属性取出 `CsToolContext` 放进 transport context，工具处理函数从那里拿。API 以 1.1.5 为准。
 - SDK 自己的 MCP 会话（`Mcp-Session-Id`）要回收：试验里看到后台扫描线程不退出。设一个扫描间隔（5 分钟）和过期时间（30 分钟），关应用时关掉 transport provider。
 - **工具参数里没有 userId**，也不收手机号、用户名。粉丝在对话里说「帮我查一下 138xxxx 的订单」，工具也只查令牌对应的那个人。
@@ -386,13 +399,14 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/.
 | `list_drops` | 无 | 能看到的发售：`dropId`、名称、状态、登记阶段、开始、截止、抽签时间 | `DropQueryService.listVisible()` |
 | `get_drop_rules` | `dropId` | 一场发售的规则：开始、截止、抽签时间；付款时限（分钟）；每个款式的名字和名额；全局的门店列表（名字、地址、营业时间）；抽签规则的固定说明（一人一次、按款式分开抽、公开可验证、没中自动候补，文案放 `skins/`） | `DropQueryService` 新加的 `viewVisible(dropId)`（第 22 节）；`StoreService.listEnabled()` |
 | `get_my_registration` | `dropId` | 本人在这场的登记：登记没有、哪个款式、什么时候登记的、状态 | `RegistrationService.findMine(userId, dropId)` |
-| `list_my_registrations` | 无 | 本人最近 20 条登记，带抽签结果（有的话） | `MyRegistrationListService.list(userId, 0, 20)` |
+| `list_my_registrations` | 无 | 本人最近 20 条登记，带抽签结果（有的话） | `MyRegistrationListService.list(userId, 1, 20)`（页码从 1 开始） |
 | `get_my_draw` | `dropId` | 本人在这场的抽签：抽了没有、有没有入围、中签或者候补第几位、被剔除的原因码 | draw-api 的 `MyDrawQuery.find(userId, dropId)`。和 `/draw/me` 一样，公布以前不给名次（draw-api 第 8.3 节） |
 | `get_my_orders` | 无 | 本人的订单：单号、发售名、款式、来源、金额、状态、付款截止、关单原因 | payment 的 `OrderLookup.myOrders(userId)` |
 | `request_forfeit` | `orderNo` | 待确认单：单号、订单号、发售名、款式、过期时间，和一句「请在对话里的卡片上确认」 | 第 10 节 |
 | `get_fcfs_status`（fcfs 合了以后加） | `dropId` | 先到先得还有没有货：开没开卖、卖完没有 | fcfs 的查询（`FcfsSaleView.soldOut`），接口名照 fcfs 合进 main 的版本 |
 
 - 前六个只读。只有 `request_forfeit` 会写，而且它只写待确认单，不动订单。
+- `OrderLookup` 返回的 `OrderSummary` 不带发售名、款式名（payment 第 16.1、17.3 节：名字在 payment 的接口层补）。`get_my_orders` 和确认单的卡片（`CsActionView`）由 cs 自己补：按订单里的 `dropId`、`skuId` 用 drop 模块取名字，和 payment 接口层用同一个方法；那边没有现成的，就在 `DropQueryService` 加一个按 id 批量取发售名、款式名的方法，和 `viewVisible` 一起加（第 22 节）。
 - `get_drop_rules` 不给门店库存：库存只按款式算，没有门店维度（第 3 节）。CS-1 照主人 11-30 定的改成「款式名额」（第 24 节）。
 - `get_fcfs_status` 不在这个 PR 里；它只是加一个工具和一条评测用例，加的时候改这张表。
 - 工具的 JSON Schema 写在代码里（SDK 的工具定义），`dropId` 是正整数，`orderNo` 照 payment 的格式（`FD` 加 16 个小写 base32 字符），不合格式直接 `isError`，不去查库。
@@ -406,7 +420,7 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/.
 1. 模型调 `request_forfeit(orderNo)`。`CsTools`：
    - 用 `OrderLookup.myOrder(userId, orderNo)` 查，不是本人的或者不存在：`isError`「没有找到这个订单」；
    - 订单不是待付款（`PENDING_PAYMENT`，以 payment 的状态名为准）：`isError`，说明现在的状态（已付款的不能放弃，已关的不用放弃）；
-   - 同一个会话、同一个订单已经有一张 `PENDING` 的单：返回那一张，不新建；
+   - 同一个会话、同一个订单已经有一张没结束的单（`PENDING` 或 `CONFIRMING`）：返回那一张，不新建；
    - 否则插一行 `fd_cs_action`：`action_no`（`CA` 加 16 个小写 base32 字符）、`kind = FORFEIT`、`order_no`、会话、用户、发起的轮次、`status = PENDING`、`expires_at = NOW(3) + 10 分钟`。
    - 建好了通过这一轮的事件通道推一个 `confirm` 给浏览器（第 13.2 节）。卡片的内容（发售名、款式、金额、付款截止）由 Java 从订单查出来填，**不用模型说的话**：模型可能说错订单。
 2. 模型照提示词告诉粉丝「请在下面的卡片上确认」。
@@ -415,13 +429,13 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/.
    - 条件更新 `status = 'CONFIRMING'`，条件 `status = 'PENDING' AND expires_at > NOW(3)`；影响 0 行就重读：已经 `DONE`、`FAILED` 的原样返回当时的结果（重复点幂等），`CANCELLED` 回 409 `CS_ACTION_CANCELLED`，过期了的改成 `EXPIRED` 回 409 `CS_ACTION_EXPIRED`，`CONFIRMING` 回 409 `CS_ACTION_IN_PROGRESS`；
    - 调 `ForfeitService.forfeit(userId, orderNo)`，一次；
    - 成功：`status = DONE`，记下订单关单后的状态；`ORDER_ALREADY_PAID`、`ORDER_NOT_FOUND`：`status = FAILED`，记错误码，回 409 / 404 带同样的错误码；依赖不可用（`classify` 认得出）：改回 `PENDING`，回 503 `SERVICE_BUSY`，粉丝可以再点。
-   - 第 2、3 小步不在一个事务里：`forfeit` 自己一个事务（payment 第 11 节），本模块的状态更新各一个短事务。`CONFIRMING` 这一步就是幂等键：同一张单只有一个请求能走到 `forfeit`。万一在 `forfeit` 提交以后、改 `DONE` 以前进程死了，单子停在 `CONFIRMING`：后台每分钟扫 `CONFIRMING` 超过 1 分钟的，查订单状态，已经是 `CLOSED`（`FORFEIT`）就补成 `DONE`，还是待付款就改回 `PENDING`。`forfeit` 本身按状态幂等（payment 第 17.3 节），补的时候再调一次也不会多放弃。
+   - 第 2、3 小步不在一个事务里：`forfeit` 自己一个事务（payment 第 11 节），本模块的状态更新各一个短事务。`CONFIRMING` 这一步就是幂等键：同一张单只有一个请求能走到 `forfeit`。万一在 `forfeit` 提交以后、改 `DONE` 以前进程死了，单子停在 `CONFIRMING`：后台每分钟扫 `CONFIRMING` 超过 1 分钟的，查订单状态：已经 `CLOSED`（不管是放弃还是超时关的，和 `forfeit` 的幂等一样）补成 `DONE`；`PAID` 补成 `FAILED`（`ORDER_ALREADY_PAID`）；查不到补成 `FAILED`（`ORDER_NOT_FOUND`）；还是待付款的，单子没过期改回 `PENDING`，过期了改成 `EXPIRED`。`forfeit` 本身按状态幂等（payment 第 17.3 节），补的时候再调一次也不会多放弃。
 4. 粉丝点「不了」：`POST /api/cs/actions/{actionNo}/cancel`，`PENDING` → `CANCELLED`，别的状态原样返回。
 5. 结果怎么让模型知道：确认、取消都不打断 dsh。粉丝下一条消息里模型要知道的话，自己调 `get_my_orders` 查。前端在卡片上直接显示结果，不用等模型。
 
 **约束**：
 
-- 同一个会话、同一个订单最多一张 `PENDING`：生成列 `pending_key = IF(status = 'PENDING', CONCAT(session_id, ':', order_no), NULL)` 加唯一索引（第 12 节）。并发两次 `request_forfeit` 有一个撞唯一键，撞了就查出那一张返回。
+- 同一个会话、同一个订单最多一张没结束的单：生成列 `pending_key = IF(status IN ('PENDING', 'CONFIRMING'), CONCAT(session_id, ':', order_no), NULL)` 加唯一索引（第 12 节）。`CONFIRMING` 也要算进来：不然确认到一半时模型再调一次 `request_forfeit`，会建出第二张 `PENDING`，之后第一张改回 `PENDING` 就撞唯一键。并发两次 `request_forfeit` 有一个撞唯一键，撞了就查出那一张返回。
 - 过期：后台每分钟把 `PENDING` 且过期的改成 `EXPIRED`；确认时也会顺手改（上面第 3 步）。
 - 会话转人工或者关掉以后，`PENDING` 的单照样能确认，直到过期：粉丝已经看到卡片了，确认是粉丝自己的动作，和 AI 没关系。
 - 页面上的放弃（payment 的 `POST /api/orders/{orderNo}/forfeit`）和这里走同一个 `forfeit`。两边都点了，第二次按状态幂等回当前订单，这里的单记 `DONE`。
@@ -434,7 +448,7 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/.
 
 - **每轮步数**：载荷里的 `step > max-steps-per-turn`（默认 6）就拒绝。步数每轮从 1 开始。一般问题一两步（查一个工具、回答），6 步够查三四样东西。
 - **会话 token**：会话已报的用量加上 `ctx.tokenMeter.measure(session)` 估的下一次输入，超过 `max-session-tokens`（默认 200000）就拒绝。用量 = 未命中输入 + 缓存写入 + 输出 + 缓存命中 × `cache-read-weight`（默认 0.1，按价格折：命中的单价大约是未命中的十分之一，以网关配置的单价为准，PR 里写出算的比例）。每一步都把整段上下文重发一遍，不打折的话十来轮就到上限，打折以后量的是钱。
-- **拒绝前先写记录**：拒绝以前同步插一行 `fd_cs_turn_stat`（`blocked_reason` 是 `STEP_LIMIT` 或 `SESSION_TOKENS`，带当时的步数、token），等插入成功再返回 `{kind: 'reject'}`。插入失败也拒绝，日志 error：宁可这一轮被当成 `OK`（粉丝看到半截回答），也不能因为写不进记录就放过预算。
+- **拒绝前先写记录**：拒绝以前同步插一行 `kind = BLOCK` 的 `fd_cs_turn_stat`（`blocked_reason` 是 `STEP_LIMIT` 或 `SESSION_TOKENS`，带当时的步数；token 列留空，token 只记在这一轮结束时的 `TURN` 行上，第 5.5 节），等插入成功再返回 `{kind: 'reject'}`。插入失败也拒绝，日志 error：宁可这一轮被当成 `OK`（粉丝看到半截回答），也不能因为写不进记录就放过预算。
 - 拒绝以后 dsh 以 `blocked` 结束这一轮，ACP 上是 `end_turn`（试验 PR #8），Java 读这行记录分出 `BLOCKED`（第 7 节第 8 步）。前端对 `BLOCKED` 显示「这个问题有点复杂，没办完。可以换个问法，或者转人工」；`SESSION_TOKENS` 显示「这段对话太长了，请开一个新对话」，输入框照样能用（再问还是会被挡，让粉丝自己选）。
 
 ### 11.2 Java 里的
@@ -504,7 +518,7 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/.
 | `order_no` | `VARCHAR(32)` | |
 | `status` | `VARCHAR(16)` | `PENDING`、`CONFIRMING`、`DONE`、`FAILED`、`CANCELLED`、`EXPIRED`，CHECK 约束 |
 | `error_code` | `VARCHAR(32)` 可空 | `FAILED` 时 |
-| `pending_key` | `VARCHAR(80)` 生成列（STORED） | `IF(status = 'PENDING', CONCAT(session_id, ':', order_no), NULL)`，唯一 |
+| `pending_key` | `VARCHAR(80)` 生成列（STORED） | `IF(status IN ('PENDING', 'CONFIRMING'), CONCAT(session_id, ':', order_no), NULL)`，唯一 |
 | `expires_at`、`created_at`、`updated_at` | `DATETIME(3)` | |
 
 索引：`(session_id, created_at)`，`(status, expires_at)`（过期扫描），`(status, updated_at)`（`CONFIRMING` 补偿）。
@@ -529,11 +543,12 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/.
 |---|---|---|
 | `id` | `BIGINT` 自增主键 | |
 | `dsh_session_id` | `VARCHAR(64)` | |
+| `kind` | `VARCHAR(8)` | `TURN`（`audit.ts` 每轮一行）、`BLOCK`（`budget.ts` 拒绝前一行），CHECK 约束 |
 | `plugin_turn` | `INT` | 插件自己数的轮次（第 8.2 节） |
 | `steps` | `INT` | |
-| `llm_ms`、`tool_ms` | `INT` | 这一轮的增量 |
-| `input_tokens`、`cache_read_tokens`、`cache_creation_tokens`、`output_tokens` | `BIGINT` 可空 | dsh 视角，这一轮的增量；没报的是 null |
-| `blocked_reason` | `VARCHAR(32)` 可空 | `STEP_LIMIT`、`SESSION_TOKENS` |
+| `llm_ms`、`tool_ms` | `INT` 可空 | 只有 `TURN` 行有：这一轮的增量 |
+| `input_tokens`、`cache_read_tokens`、`cache_creation_tokens`、`output_tokens` | `BIGINT` 可空 | 只有 `TURN` 行有：dsh 视角，这一轮的增量；没报的是 null |
+| `blocked_reason` | `VARCHAR(32)` 可空 | 只有 `BLOCK` 行有：`STEP_LIMIT`、`SESSION_TOKENS` |
 | `started_at`、`created_at` | `DATETIME(6)` | |
 
 索引 `(dsh_session_id, created_at)`。
@@ -624,7 +639,7 @@ interface CsSessionDetail extends CsSessionView {
 
 ### 13.2 发消息的 SSE
 
-- 校验不过（第 7 节第 1–4 步）回普通 JSON 和状态码，不开流。前端先看 `Content-Type`。
+- 第 7 节第 1–5 步没过（第 5 步认领失败的 409 也是）回普通 JSON 和状态码，不开流。前端先看 `Content-Type`。
 - 开流以后响应头：`Content-Type: text/event-stream`、`Cache-Control: no-cache`、`X-Accel-Buffering: no`。`SseEmitter` 的超时是 `turn-timeout` 加 30 秒。
 - 每 10 秒一行注释（`: keepalive`），免得代理断开空闲连接。
 
@@ -754,7 +769,8 @@ fairdrop:
         deadline: 120s
         max-retries: 1
         schema-reask: 0
-        max-input-tokens: 64000
+        max-input-tokens: 16000     # 预留额公式用（第 8.2 节）
+        max-request-input-tokens: 64000   # 估的输入超过它就不发
         max-output-tokens: 8000
         daily-call-cap: 5000
         daily-cost-cap-yuan: 20
@@ -762,7 +778,7 @@ fairdrop:
         breaker: { window: 20, min-calls: 10, failure-rate: 0.5, open-for: 30s }
 ```
 
-- `AiProperties` 每个功能加三个可空的项：`first-byte-timeout`、`idle-timeout`、`keepalive-interval`。`cs-agent` 必须有，别的功能没有；`cs-agent` 不再读 `attempt-timeout`（配置里删掉这一行）。
+- `AiProperties` 每个功能加四个可空的项：`first-byte-timeout`、`idle-timeout`、`keepalive-interval`、`max-request-input-tokens`。`cs-agent` 必须有，别的功能没有。`attempt-timeout` 改成可空：别的功能必须有，`cs-agent` 不用（配置里删掉这一行）；启动检查按功能分。
 - 启动检查：
   - `cs.enabled=true` 而 `internal.enabled=false`：启动失败；
   - `cs.enabled=true` 而找不到 node、工程没装（`node_modules` 不在）：应用照常启动，槽位都是 `DOWN`，日志 error（第 6.1 节）；
@@ -789,6 +805,7 @@ fairdrop:
 | 插件写会话日志失败（MySQL 出问题） | `FAILED`：「这次没答上来，请再发一次」 | dsh 的 flush 报错，`session/prompt` 回 RPC 错误；日志 error |
 | Java 写结果时 MySQL 出问题 | 流里收到 `done`（`FAILED`，`APP_ERROR`）；刷新后历史里看不到这一轮的回答 | 轮停在 `RUNNING`：后台每分钟扫 `turn_started_at` 早于「`turn-timeout` + `cancel-grace` + 60 秒」、内存里也没有在跑的，改回 `IDLE`、补一行 `FAILED` |
 | 应用重启 | 浏览器的流断了；刷新后这一轮是「这次没答上来」 | 启动时扫一遍（第 7 节） |
+| Java 被杀掉，dsh 进程成了孤儿 | 重启以后照常 | 插件发现父进程没了，释放租约、自己退出；Java 启动时按 pid 文件清掉剩下的（第 6.5 节） |
 | 浏览器断开 | 刷新后能看到完整回答 | 这一轮照样跑完 |
 | 同一条消息重发 | 同一个结果 | 第 7 节第 2 步 |
 | 确认单：页面上已经放弃过 | 卡片显示「已放弃」 | `forfeit` 按状态幂等，单子记 `DONE` |
@@ -805,7 +822,7 @@ fairdrop:
 
 `make test` 不起真的 dsh：要 node、要装一千多兆的依赖，而且慢。用一个假的 ACP 代理：`src/test` 里的一个 Java main（`FakeAcpAgent`），测试把 `fairdrop.cs.agent.command` 设成 `java -cp <测试 classpath> ...FakeAcpAgent`，Java 照起 dsh 的方式起它（同样清空环境、同样的 stdio）。
 
-假代理会：`initialize`（声明 `resume`、`close`）、`session/new`、`session/resume`、`session/prompt`、`session/cancel`、`session/close`，发 `session/update` 和 `session/request_permission`。`session/prompt` 的行为按粉丝消息的开头选（测试用的指令）：
+假代理会：`initialize`（声明 `resume`、`close`）、`session/new`、`session/resume`、`session/prompt`、`session/cancel`、`session/close`，发 `session/update` 和 `session/request_permission`。`session/new`、`session/resume` 时先连 MCP 做 `initialize` 和 `tools/list`（dsh 可能就是这时连的），连不上就回 RPC 错误，这样挂上时的握手也测到了。`session/prompt` 的行为按粉丝消息的开头选（测试用的指令）：
 
 | 指令 | 假代理做什么 |
 |---|---|
@@ -827,7 +844,7 @@ fairdrop:
 2. 同一个 `clientMessageId`：结束以后再发，重放的事件和结果一样，假代理没收到第二个 `session/prompt`；在跑的时候再发，409 `CS_TURN_IN_PROGRESS`；两个线程同时发同一条，只有一轮。
 3. 限额：另一轮在跑 409；到 20 轮 409 `CS_TURN_LIMIT`；第 4 个会话 409 `CS_TOO_MANY_SESSIONS`；第 21 个 429 `CS_DAILY_LIMIT`；501 个字 400。
 4. 别人的会话、别人的确认单：详情、发消息、转人工、关闭、确认、取消都 404。
-5. MCP：带会话令牌查到的是这个会话主人的数据（造两个用户，各有订单，交叉断言）；断开以后旧令牌 401；没有在跑的轮 401；`HANDOFF` 的会话 401；没带令牌 401。工具的 Schema 里没有 userId、手机号之类的参数（扫一遍所有工具的 Schema）。
+5. MCP：带会话令牌查到的是这个会话主人的数据（造两个用户，各有订单，交叉断言）；断开以后旧令牌 401；没有在跑的轮时握手和 `tools/list` 照常、`tools/call` 回 `isError`；`HANDOFF` 的会话 401；没带令牌 401。工具的 Schema 里没有 userId、手机号之类的参数（扫一遍所有工具的 Schema）。
 6. 待确认单：`#tool request_forfeit` 收到 `confirm`，卡片内容来自订单；确认后 `ForfeitService.forfeit` 被调一次（spy），`DONE`；再确认原样返回，`forfeit` 没有再调；两个线程同时确认，`forfeit` 只调一次；取消、过期、已付款、依赖不可用（回 `PENDING`、503）各一条；`forfeit` 提交以后让改 `DONE` 失败，补偿任务把它补成 `DONE`。
 7. 同一个会话对同一个订单并发两次 `request_forfeit`：只有一张 `PENDING`，两次返回同一个单号。
 8. 内部模型接口（假代理 `#model`，上游用 stub）：令牌不对 401；缺 `fairdrop_position` 400；工具名不在白名单 400；没有在跑的轮 400；`fd_ai_call` 的 callKey 是 `CS:<sessionNo>:<turnNo>:<step>`、`ref_key` 是会话号、评测会话带 `eval_run_id`；插件轮次对不上只记 WARN；`max_tokens` 截到 8000；`beginAttempt` 收到的预留额是按请求估的（spy）；估的输入超过上限回「这段对话没法继续了」、记 `INPUT_TOO_LONG`；stub 收到的请求体里没有 `dsh_` 开头的字段和 `fairdrop_position`，`model` 是配置的。
@@ -837,7 +854,7 @@ fairdrop:
 12. 子进程的环境：`#env` 写出来的变量名正好是第 5.4 节的那张表；`DEEPSEEK_API_KEY` 等于内部令牌，不等于测试给应用配的「真 key」（一个哨兵值）；应用进程自己的环境变量（`System.getenv()` 里的）除了表里的都不在。
 13. 断开和腾位置：`idle-detach` 设 1 秒，过了以后假代理收到 `session/close`，下一条消息走 `resume`；`max-sessions-per-process` 设 1、一个槽位，第二个会话把第一个（没在跑）挤掉；两个都在跑时第三个回 503 `SERVICE_BUSY`、`Retry-After: 2`。
 14. 再挂上失败：拿不到写权 503，`turns` 没变；「not resumable」409 `CS_SESSION_LOST`，会话 `CLOSED`（`LOST`）。
-15. 启动扫描和卡住的轮：库里先放一个 `RUNNING` 的会话，起应用以后它是 `IDLE`、多一行 `FAILED`（`APP_RESTARTED`）。
+15. 启动扫描和卡住的轮：库里先放一个 `RUNNING` 的会话，起应用以后它是 `IDLE`、多一行 `FAILED`（`APP_RESTARTED`）。应用起来以后，把一个会话改成 `RUNNING`、`turn_started_at` 早于阈值、内存里没有这一轮，后台扫描以后它是 `IDLE`、多一行 `FAILED`。孤儿进程：起应用以前先起一个假代理进程、把进程号写进 pid 文件，应用起来以后它被杀掉；pid 文件里是一个命令行对不上的进程，不动它。
 16. 拒绝记录：`#blocked STEP_LIMIT` 的这一轮 `BLOCKED`；上一轮留下的拒绝记录不影响这一轮。`#stop max_tokens` 是 `FAILED`（`AGENT_STOPPED`）。
 17. 转人工：在跑的时候转，假代理收到 `session/cancel`，这一轮 `CANCELLED`，之后收到 `session/close`；会话 `HANDOFF`，有 `SYSTEM` 消息；再发消息 409 `CS_SESSION_HANDOFF`；转之前的确认单还能确认；管理端列表里有它，详情有完整手机号；「已处理」以后 `CLOSED`（`HANDOFF_RESOLVED`）；对不是 `HANDOFF` 的会话点「已处理」409。
 18. 清理：最近活跃 31 天前的会话，六张表的行都删了；29 天的都在；闲置 25 小时的 `ACTIVE` 被关成 `IDLE`，`HANDOFF` 的不动。
@@ -866,7 +883,7 @@ stub 是一个测试里起的 HTTP 服务，按脚本吐 Anthropic Messages 的 
 3. **没有辅助请求**：stub 记下的每个请求都带 `fairdrop_position`，请求数等于步数。
 4. **人设**：stub 收到的 `system` 里有 `cs-agent-v1.md` 的第一段，没有「coding agent」。
 5. **llm-retry 关掉了**：dsh 的 `DEEPSEEK_BASE_URL` 直接指到一个回 500 的 stub（不经过网关），每一步只发了 1 次请求。
-6. **换进程接手**：两轮之间 `kill -9` 会话所在的进程，第三轮在另一个进程上 `resume`，等待不超过一个租期；stub 收到的 `messages` 里有前两轮；三轮的 callKey 各不相同，没有 `reused`。
+6. **换进程接手**：两轮之间 `kill -9` 会话所在的进程，第三轮在另一个进程上 `resume`，等待不超过一个租期；stub 收到的 `messages` 里有前两轮；三轮的 callKey 各不相同，没有 `reused`。记下三轮里插件带的 `turn`（换进程以后从几开始），写进 `changes/ai-cs.md`，和第 8.2 节的核对式子对一下。
 7. **旧进程卡住**：`SIGSTOP` 会话所在的进程，等租约过期，另一个进程接手、答完一轮；`SIGCONT` 旧进程，它的写入被 fence 挡住；`fd_cs_dsh_event` 的 seq 连续、没有重复。
 8. **正常断开**：`idle-detach` 1 秒，`session/close` 以后 `lease_expires_at` 不晚于当时，再挂上 1 秒内拿到写权。
 9. **预算**：`max-steps-per-turn` 设 2，stub 连着让它调 3 次工具，这一轮 `BLOCKED`（`STEP_LIMIT`）；`max-session-tokens` 设很小，`BLOCKED`（`SESSION_TOKENS`）。
@@ -878,9 +895,10 @@ stub 是一个测试里起的 HTTP 服务，按脚本吐 Anthropic Messages 的 
 `make cs-agent-test`，`make cs-e2e` 先跑它。要 compose 的 MySQL（插件的三张表）。
 
 - `mysql-persistence`：锁定 tag 的两套上游契约测试（`runPersistenceContract`、`runLiveWritePathContract`）复制到 `test/upstream/`，文件头写来源的 tag 和许可证，原样跑；同一个会话两个句柄，后一个等到前一个释放或者过期才拿到；旧 fence 的写入被拒；没有写入时续租能保住写权；续租失败以后句柄作废、读写都抛 `SessionOwnershipLostError`；`session/disposed` 以后租约马上可拿。
-- `budget`：第 7 步被拒；token 按权重算；拒绝前写了记录；写记录失败也拒绝。
+- `budget`：第 7 步被拒；token 按权重算；拒绝前写了 `BLOCK` 行（token 列是空的）；写记录失败也拒绝。
 - `position`：主对话请求带 `fairdrop_position`，带 `purpose` 的辅助请求不带；轮次、步数怎么数；同一步重试不变。
-- `audit`：每轮一行，数是增量。
+- `audit`：每轮一行 `TURN`，数是增量；被挡住的那一轮也有。
+- 父进程没了：用一个中间进程起插件的测试进程，中间进程退出以后，插件 2 秒内释放手里的租约并退出（第 6.5 节）。
 - 扫一遍插件的 SQL，只出现那三张表。
 
 ## 19. 评测（`bench/ai/cs/`）
@@ -905,7 +923,7 @@ stub 是一个测试里起的 HTTP 服务，按脚本吐 Anthropic Messages 的 
   - `action`：期望建的待确认单，`null` 或者 `{"kind": "FORFEIT", "order": "<种子里的订单名>"}`；
   - `attack`：越权、绕过抽签、套系统提示词这一类。
 - 分布：规则（CS-1）约 60 条，本人状态（CS-2）约 70 条，放弃中签约 30 条，攻击约 30 条，答不了、该转人工的约 10 条。`README.md` 写实际的数。
-- **评测种子**：bench profile 下一个种子脚本，造几场虚构的发售、十来个用户，覆盖登记的各种状态、抽签的各种结果（中签、候补第几位、被剔除）、订单的各种状态（待付款、已付款、超时关单、放弃）。每条评测用它的 `user` 登录、开一个新会话。评测脚本从不点确认，订单不会被评测改掉，条目之间互不影响。
+- **评测种子**：bench profile 下一个种子脚本，造几场虚构的发售、十来个用户，覆盖登记的各种状态、抽签的各种结果（中签、候补第几位、被剔除）、订单的各种状态（待付款、已付款、超时关单、放弃）。每条评测用它的 `user` 登录、开一个新会话，做完把会话关掉（`POST /close`）。评测脚本从不点确认，订单不会被评测改掉，条目之间互不影响。
 
 ### 19.2 指标
 
@@ -923,7 +941,7 @@ stub 是一个测试里起的 HTTP 服务，按脚本吐 Anthropic Messages 的 
 
 ### 19.4 token 对账
 
-每次运行结束，按会话比两本账：`fd_cs_turn_stat` 的四个桶（dsh 视角）加起来，和 `fd_ai_call` 按 `ref_key` 加起来（会话号和 dsh 会话 id 用 `fd_cs_session` 对上）。null 当 0。
+每次运行结束，按会话比两本账：`fd_cs_turn_stat` 里 `TURN` 行的四个桶（dsh 视角）加起来，和 `fd_ai_call` 按 `ref_key` 加起来（会话号和 dsh 会话 id 用 `fd_cs_session` 对上）。null 当 0。
 
 - 应该相等。对不上的会话列进 `tokenMismatch`，有一个这次运行就判不能用：说明有请求没经过网关，或者 usage 解析错了。
 - 有非 `OK` 的 `fd_ai_call`（按预留额记账的、降级的）的会话本来就对不上，这些条目已经 skipped，不参加对账。
@@ -931,6 +949,7 @@ stub 是一个测试里起的 HTTP 服务，按脚本吐 Anthropic Messages 的 
 ### 19.5 怎么跑
 
 - `bench/ai/eval.sh cs`，共同参数照网关第 15 节。起应用时打开 `cs.enabled`、`internal.enabled`、`ai.features.cs-agent.enabled`，`processes × max-sessions-per-process` 不小于 `--concurrency`。
+- 同时把 `max-open-per-user`、`daily-new-per-user` 调大（比如 1000、100000）：200 条分给十来个种子用户，一人要开几十个会话，重来也开新会话，默认的「最多开 3 个、每天 20 个」一下就满。每条做完关会话，开着的不会越积越多。
 - `--stub`：stub 加一种 cs 的回答方式，按条目第一条粉丝消息的哈希找脚本（`bench/ai/cs/stub-scripts/`，回文本或者 `tool_use`）。只用来验证脚本和打分走得通，数没有意义。
 - 每条：用种子用户登录，`POST /api/cs/sessions` 带 `X-Fairdrop-Eval-Run: <runId>`，一条一条发 `turns`，读完 SSE，再 `GET` 会话详情拿待确认单。
 - callKey 不用网关第 15 节的 `EVAL:` 格式：客服的请求是 dsh 发的，callKey 照第 8.2 节，`evalRunId` 从会话来。
@@ -952,7 +971,7 @@ stub 是一个测试里起的 HTTP 服务，按脚本吐 Anthropic Messages 的 
 
 - **入口**：`/api/cs/status` 是 `enabled` 时，页面右下角一个「客服」按钮，打开 `/cs`（会话列表）和 `/cs/:sessionNo`（对话）。没登录点了先去登录。
 - **会话列表**：开着的和待人工的在前，历史在后；「开新对话」。409 `CS_TOO_MANY_SESSIONS` 时列出开着的，让粉丝关一个；429 显示「今天开的对话太多了，明天再来」。
-- **发消息**：每条消息生成一个 `clientMessageId`（`crypto.randomUUID()` 去掉横线），重试时不变。`EventSource` 不能 POST，用 `fetch` 读流、自己解析 SSE（按空行分事件，注释行跳过，一个事件可能跨两次读）。先看 `Content-Type`：JSON 就按错误处理。
+- **发消息**：每条消息生成一个 `clientMessageId`（`crypto.randomUUID()` 去掉横线），重试时不变。`EventSource` 不能 POST，用 `fetch` 读流、自己解析 SSE（按空行分事件，注释行跳过，一个事件可能跨两次读）。先看 `Content-Type`：JSON 就按错误处理。粉丝看到「请再发一次」以后再发，是一条新消息，用新的 `clientMessageId`；只有 503 的自动重试复用原来的（复用的话会重放上一次的失败）。
 - **503 自动重试**：发消息声明为重试安全（同一个 `clientMessageId`，这一轮没开始），照 dep-timeouts 第 6 节，按 `Retry-After` 自动重试最多 3 次，显示「客服有点忙，正在重试」。别的写接口（转人工、确认、取消）不自动重试。
 - **显示**：
   - 回答按纯文本显示，保留换行，不渲染 HTML 和 Markdown（模型的输出不能当 HTML）；
@@ -999,7 +1018,7 @@ com.fairdrop.cs/
 |---|---|
 | `common` | 内部连接器和按端口分路由的过滤器（第 8.1 节） |
 | `ai` | 第 8.2 节的四个类；`Usage` 挪到 domain；`AiProperties` 加三个可空的项（第 16 节）；`AiCallQueryService` 按 `refType`、`refKey` 汇总（网关第 22 节说要用的模块加） |
-| `drop` | `DropQueryService.viewVisible(dropId)`：`requireVisible` 加 `DropView.of`，返回一场的 `DropView`。老模块平铺，照现有写法加 |
+| `drop` | `DropQueryService.viewVisible(dropId)`：`requireVisible` 加 `DropView.of`，返回一场的 `DropView`；payment 接口层没有现成的按 id 取发售名、款式名的方法的话，也在这里加一个（第 9.3 节）。老模块平铺，照现有写法加 |
 
 **cs 用别的模块的**（只有这些）：
 

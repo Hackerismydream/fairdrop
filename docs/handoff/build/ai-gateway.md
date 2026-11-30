@@ -411,16 +411,19 @@ fairdrop:
         daily-cost-cap-yuan: 20
         reserve-per-attempt-yuan: 0.01
         breaker: { window: 50, min-calls: 20, failure-rate: 0.5, open-for: 30s }
-      cs-agent:                    # 同上，ai-cs 打开并调参
+      cs-agent:                    # ai-cs 定的，见 build/ai-cs.md 第 8.2、16 节
         enabled: false
         max-concurrency: 8
         acquire-timeout: 1s
-        attempt-timeout: 20s
-        deadline: 45s
+        first-byte-timeout: 15s    # 流式：等到第一个事件；不用 attempt-timeout
+        idle-timeout: 30s          # 两个上游事件之间最长隔多久
+        keepalive-interval: 5s     # 给 dsh 的 SSE 注释
+        deadline: 120s             # 留够 thinking 的时间
         max-retries: 1
         schema-reask: 0
-        max-input-tokens: 16000    # 先占位，ai-cs 定；客服按请求预留（第 4 节）
-        max-output-tokens: 1000    # 同上
+        max-input-tokens: 16000    # 预留额公式用；客服另按请求估（第 19 节）
+        max-request-input-tokens: 64000   # 估的输入超过它就不发
+        max-output-tokens: 8000    # thinking 算在输出里；dsh 的 max_tokens 截到它
         daily-call-cap: 5000
         daily-cost-cap-yuan: 20
         reserve-per-attempt-yuan: 0.05
