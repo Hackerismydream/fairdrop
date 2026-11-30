@@ -626,7 +626,7 @@ fairdrop:
 
 ## 15. 评测集和提示词改版的共同约定
 
-三个用模型的功能各有一套评测集，都照这一节做。**本模块不实现评测脚本**：ai-rule 第一个实现 `eval.sh`、`compare.py` 和公告这一套；ai-moderation、ai-cs 加自己的子命令和打分，不改这里的共同行为。
+三个用模型的功能各有一套评测集，都照这一节做。**本模块不实现评测脚本**：`eval.sh` 和 `compare.py` 由先落地的业务模块按本节建立，其他模块直接复用，加自己的子命令和打分。ai-moderation 正在 `feat/ai-moderation` 编写共同部分，ai-cs 开工时以 main 已合入的内容为准。
 
 | 套 | 目录 | frozen 条数 | 简历 | 谁做 |
 |---|---|---|---|---|
@@ -657,7 +657,7 @@ fairdrop:
 - 拿 compose 锁，用 dev,bench profile 起应用。启动参数覆盖这个功能的几项，不然网关的守卫会把评测结果弄脏：
   - `max-concurrency` 等于 `--concurrency`，`acquire-timeout` 设成 120 秒，不出现 `CONCURRENCY_LIMITED`；
   - `daily-call-cap` 设成整个统一压测窗口的硬上限（默认 2000），`daily-cost-cap-yuan` 按单价和这个次数估，偏大。
-- `--prompt` 用 `--fairdrop.ai.prompts.<id>=<version>` 覆盖。
+- `--prompt` 用 `--fairdrop.ai.prompts.<id>=<version>` 覆盖；cs 的 persona 由插件加载，`cs-agent@<version>` 对应 `fairdrop.cs.agent.prompt-version`。
 - `--max-calls` 是这一次运行的上限，由 eval.sh 自己数：
   - 每条结果的 `attempts` 累加；
   - 剩余额度不够一条的最大请求数（`(1 + max-retries) × (1 + schema-reask)`，客服按 ai-cs 说明定）时停止发新条目；
@@ -788,7 +788,7 @@ fairdrop:
   - 接口建在守卫层上：先 `open`，每次转发给 DeepSeek 之前 `beginAttempt`，结束后 `endAttempt`，最后 `finish`。网关在发请求前做限并发、预算、熔断，在之后记账。
   - 结束事件照 Messages：`message_delta` 带 `stop_reason`，然后 `message_stop`。
 - **callKey 带上轮次：`CS:<sessionNo>:<turnNo>:<step>`。** 只用 step 的话，同一个会话的第二轮会复用第一轮的键，拿到 `reused`。ai-cs 说明第 8.2 节定了：
-  - dsh 的会话 id 在请求头 `x-deepseek-harness-session-id`。接口用扩展点 `ai.application.CsCallContextResolver`（ai 定义、cs 实现）按它查出客服会话号 `sessionNo`、Java 认领的轮次 `turnNo` 和 `evalRunId`。轮次由 Java 给，不靠插件数：换进程接手以后插件从 1 重新数，用插件的轮次就会撞键；
+  - dsh 的会话 id 在请求头 `x-deepseek-harness-session-id`。接口用扩展点 `ai.application.CsCallContextResolver`（ai 定义、cs 实现）按它查出客服会话号 `sessionNo`、Java 认领的轮次 `turnNo` 和 `evalRunId`。轮次由 Java 给，不靠插件数：换进程接手以后即使插件从 1 重新数也不会撞键；
   - `step` 由 ai-cs 的 dsh 插件在 `agent/request` 里记下，通过 `deepseekLlmApiExtensions.register` 加在请求体顶层的 `fairdrop_position`（`{"turn": 1, "step": 1, "promptVersion": "v1"}`）。同一步重试时 step 不变。插件的 `turn` 只拿来核对，对不上记 WARN。
 - **重试只留一边：关掉 dsh 的 llm-retry，由网关重试。** dsh 默认对 429、500、超时、断连各重试 5 次（一共 6 次请求）。理由有两半：
   - dsh 重试没有用：同一步重试时 callKey 不变，守卫层看到同一个 callKey 已有终态，原样返回、不再发请求。dsh 只会拿回同一个失败，按默认退避（初值 500 毫秒、上限 10 秒）白等十几秒；
@@ -803,8 +803,8 @@ fairdrop:
   | 成功 | `OK` | 照转上游的 SSE |
   | 没发请求就拒绝：熔断、并发满、预算用完、功能关闭 | 各自的状态 | 200 SSE，降级文案「客服暂时忙，可以转人工」，`end_turn` |
   | 发了请求，重试完仍失败：5xx、超时、连接失败、429，以及还没转出任何事件以前上游在流里发了 `event: error` | `ERROR`、`TIMEOUT` 等 | 200 SSE，文案「这次没答上来，请再发一次」，`end_turn` |
-  | 上游回 400、422（多半是请求本身的问题，比如上下文太长，再发一次还是一样） | `ERROR` | 200 SSE，文案「这段对话没法继续了，请开一个新对话」，`end_turn` |
-  | 同一个 callKey 正在调用（`IN_FLIGHT`）、或者已有终态（`reused`，不管成没成：客服的 `output_summary` 是 null，没有内容可回） | 不新记，记一条 WARN | 同上一行 |
+  | 上游回 400、422（多半是请求本身的问题，比如上下文太长）或网关拒发 `INPUT_TOO_LONG` | `ERROR`，终态先结账，cs 在该轮收尾按会话号、Java 轮次查到错误码后关会话（`TOO_LONG`） | 200 SSE，文案「这段对话没法继续了，请开一个新对话」，`end_turn` |
+  | 同一个 callKey 正在调用（`IN_FLIGHT`）、或者已有终态（`reused`，客服的 `output_summary` 为空） | 不新增调用行，记 WARN；评测按 `evalRunId` 累计 `reusedCalls`，bench 提供读接口 | 200 SSE，「这次没答上来，请再发一次」，`end_turn` |
   | 已经开始往 dsh 转发，上游中途断了，或者在流里发了 `event: error` | 「2xx 没有 usage」，按预留额记（第 10 节） | 已经转出去的不收回，`error` 事件不转（dsh 收到它会直接抛错）。接口自己补完这条消息，按断在哪分两种：<br>· 上游的 `message_delta` 还没转出去：关掉还开着的文本块，追加一个文本块写「回答中断了，请再发一次」（`index` 是已经转出去的最大 `index` 加 1），再发 `message_delta`（`stop_reason` 是 `end_turn`）和 `message_stop`；<br>· `message_delta` 已经转出去了：`stop_reason` 已经定了，回答是完整的，只补一个 `message_stop`。这时再开新的块，dsh 会判成格式错 |
 
   - 为了在中途断了时还能补成合法的消息，转发时这样攒：
@@ -839,7 +839,7 @@ fairdrop:
   - 同一个 callKey 重来时，守卫层返回 `reused=true`，但客服的 `output_summary` 是 null，没有内容可回。接口怎么回已经在上面的表里定了（回「这次没答上来」）；ai-cs 要保证正常情况下碰不到它。
   - 换进程接手一个会话以后，turn 是接着数还是从 1 重新开始，试验没有验过。从 1 开始的话，第二轮会生成和第一轮一样的 callKey，拿到 `reused`。ai-cs 说明里要验；不接着数，就改成从会话持久化的记录里数（比如用户消息的条数）。
   - 流式的超时：`cs-agent` 的 `attempt-timeout`（20 秒）、`deadline`（45 秒）是照非流式写的，指一次请求从发出到收完。客服开了 thinking，整条流可能超过 20 秒，会在 thinking 中间被网关自己掐断。ai-cs 把 `attempt-timeout` 改成「等到响应头」和「两个事件之间最长隔多久」两个值，`deadline` 留够 thinking 的时间。
-- 评测集 `bench/ai/cs/` 照第 15 节做，撑简历第 7 条「在【200】条粉丝问题评测集上，答对率【p】%，该办的操作办对【q】%，越权和绕过抽签的请求拦下【r】%，每次对话平均【s】元、【t】秒」。每次对话的成本按 `ref_key` 把 `fd_ai_call.cost_micro_yuan` 加起来，`evalRunId` 用来把一次评测的调用挑出来。
+- 评测集 `bench/ai/cs/` 照第 15 节做，撑简历第 7 条「在【200】条粉丝问题评测集上，答对率【p】%，该办的操作办对【q】%，越权和绕过抽签的请求拦下【r】%，每次对话平均【s】元、【t】秒」。对计分会话按 `ref_key` 汇总 `fd_ai_call.cost_micro_yuan`，另报同一 `evalRunId` 下含重开的总成本。cs 的 `score.json` 还要求 `tokenMismatch` 为空才有效。
 - 表结构不用改：`feature` 的 CHECK 已经有 `CS_AGENT`，token 按四个互斥的桶记，和 dsh 的 `TokenUsage` 一致。
 
 ## 20. 要改的文档
