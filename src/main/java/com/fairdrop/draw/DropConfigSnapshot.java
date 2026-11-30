@@ -1,7 +1,6 @@
 package com.fairdrop.draw;
 
-import com.fairdrop.drop.Drop;
-import com.fairdrop.drop.DropSku;
+import com.fairdrop.drop.PublishingDrop;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.json.JsonMapper;
@@ -35,22 +34,22 @@ public record DropConfigSnapshot(
             JsonMapper.builder().enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY).build();
 
     public static DropConfigSnapshot of(
-            Drop drop, List<DropSku> skus, BeaconSource.Chain chain, long leadMillis) {
+            PublishingDrop drop, BeaconSource.Chain chain, long leadMillis) {
         List<Sku> sorted =
-                skus.stream()
-                        .sorted(Comparator.comparing(DropSku::getId))
-                        .map(s -> new Sku(s.getId(), s.getName(), s.getTotalQuota()))
+                drop.skus().stream()
+                        .sorted(Comparator.comparingLong(PublishingDrop.Sku::id))
+                        .map(s -> new Sku(s.id(), s.name(), s.totalQuota()))
                         .toList();
         return new DropConfigSnapshot(
                 1,
-                drop.getId(),
-                drop.getSkin(),
-                time(drop.getOpensAt()),
-                time(drop.getClosesAt()),
-                time(drop.getDrawAt()),
-                drop.getPaymentWindowMinutes(),
+                drop.id(),
+                drop.skin(),
+                time(drop.opensAt()),
+                time(drop.closesAt()),
+                time(drop.drawAt()),
+                drop.paymentWindowMinutes(),
                 sorted,
-                new Beacon(chain, chain.roundAtOrAfter(drop.getDrawAt().toInstant(OFFSET))),
+                new Beacon(chain, chain.roundAtOrAfter(drop.drawAt().toInstant(OFFSET))),
                 leadMillis);
     }
 
