@@ -11,7 +11,7 @@ import time
 import urllib.request
 from urllib.error import HTTPError
 
-from runtime import ROOT, check, launch, mysql, port, seed, verify_manifest, wait
+from runtime import ROOT, check, launch, mysql, port, save, seed, verify_manifest, wait
 from stub import NAMES, PREFIX
 
 runner = import_module("eval")
@@ -469,9 +469,7 @@ def main():
             2,
             extra=(("fairdrop.cs.agent.max-session-tokens", "1"),),
         ) as app:
-            count = len(server.cs.calls)
             budget(app, app.users[0]["token"], "SESSION_TOKENS", server)
-            check(len(server.cs.calls) == count, "被拒的步骤调用了上游")
 
 
 def budget(app, owner, reason, server):
@@ -480,6 +478,7 @@ def budget(app, owner, reason, server):
         lambda slots: any(slot["status"] == "UP" for slot in slots),
     )
     no = app.request("/api/cs/sessions", {}, owner)["sessionNo"]
+    before = len(server.cs.calls)
     if reason == "STEP_LIMIT":
         server.cs.tool_plan = [("list_drops", {})] * 3
     try:
@@ -517,11 +516,78 @@ def budget(app, owner, reason, server):
             f"预算 {reason} 收到 {result['result']}/{result.get('errorCode')}，"
             f"网关入口 {info['modelRequests']} 次，步骤账 {len(calls)} 行，错误分类 {codes}"
         )
-    calls, stats = runner.bills(app, no)
+    # A new dsh session can have no measured request header or priced history.
+    # Its first accepted call reports usage before the next pre-step budget check.
+    accepted = 2 if reason == "STEP_LIMIT" else 1
+    calls, _ = runner.bills(app, no)
+
+    def blocked_steps():
+        return mysql(
+            "SELECT CONCAT(plugin_turn,':',steps) FROM fd_cs_turn_stat t "
+            "JOIN fd_cs_session s ON s.dsh_session_id=t.dsh_session_id "
+            f"WHERE s.session_no='{no}' AND kind='BLOCK' AND blocked_reason='{reason}' "
+            "AND input_tokens IS NULL AND cache_read_tokens IS NULL "
+            "AND cache_creation_tokens IS NULL AND output_tokens IS NULL ORDER BY t.id",
+            app.db,
+        )
+
+    report = {
+        "reason": reason,
+        "userResult": result["result"],
+        "userCode": result["errorCode"],
+        "userMessage": result["message"],
+        "acceptedCalls": calls,
+        "blockedTurnSteps": blocked_steps(),
+        "upstreamAttempts": len(server.cs.calls) - before,
+    }
+    report_path = app.log.parent / "budget-steps.json"
+    save(report_path, report)
     check(
-        len(calls) == (2 if reason == "STEP_LIMIT" else 0), "预算挡住后的计费次数错误"
+        [c["callKey"] for c in calls]
+        == [f"CS:{no}:1:{i}" for i in range(1, accepted + 1)]
+        and all(
+            c["status"] == "OK"
+            and c["attempts"] == 1
+            and not c["estimated"]
+            and (c["input"], c["read"], c["write"], c["output"]) == (7, 11, None, 5)
+            and c["costMicroYuan"] == 55
+            for c in calls
+        )
+        and report["blockedTurnSteps"] == [f"1:{accepted + 1}"]
+        and report["upstreamAttempts"] == accepted,
+        "预算拒绝步与已派发步骤的账单不符",
     )
-    print("budget", reason, "upstream steps", len(calls), flush=True)
+    if reason == "SESSION_TOKENS":
+        again = runner.send_turn(app, no, owner, "继续查询")
+        after, _ = runner.bills(app, no)
+        report["nextTurn"] = {
+            "userResult": again["result"],
+            "userCode": again.get("errorCode"),
+            "blockedTurnSteps": blocked_steps(),
+            "upstreamAttempts": len(server.cs.calls) - before - accepted,
+        }
+        save(report_path, report)
+        check(
+            result["message"] == again["message"] == "这段对话太长了，请开一个新对话"
+            and again["result"] == "BLOCKED"
+            and again.get("errorCode") == reason
+            and not again["tools"]
+            and report["nextTurn"]["blockedTurnSteps"] == ["1:2", "2:1"]
+            and report["nextTurn"]["upstreamAttempts"] == 0
+            and calls == after,
+            "已耗尽预算的下一轮仍有工具、模型调用或费用",
+        )
+    print(
+        "budget",
+        reason,
+        "upstream steps",
+        len(calls),
+        "admitted costs (micro-yuan)",
+        [c["costMicroYuan"] for c in calls],
+        "blocked",
+        blocked_steps(),
+        flush=True,
+    )
     return no
 
 
