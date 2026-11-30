@@ -1,1 +1,41 @@
-{"walkfix": [], "bench-scaffold": ["walkfix"], "cache": ["bench-scaffold"], "draw-core": ["cache"], "draw-web": ["draw-core"], "ids": ["walkfix"], "payment-core": ["draw-web", "ids"], "backfill": ["payment-core"], "fcfs": ["backfill"], "antiscalper": ["fcfs"], "pickup": ["payment-core", "antiscalper"], "shard-route": ["draw-core", "backfill", "fcfs", "pickup", "ids"], "shard-migrate": ["shard-route"], "ai-rule": ["draw-core", "payment-core"], "ai-post": ["ai-rule", "antiscalper"], "concert-core": ["shard-route", "draw-web"], "concert-fulfil": ["concert-core", "backfill", "pickup"], "campus-core": ["concert-fulfil"], "campus-checkin": ["campus-core"]}
+{
+  "version": 4,
+  "plan": "docs/handoff/2026-11-30-plan-v4.md",
+  "process": "docs/handoff/build/_process.md",
+  "legend": {
+    "deps": "合并之前必须已经在 main 上的模块",
+    "resume": "撑简历第四版的第几条",
+    "migration": "预留的迁移文件名（db/migrations/ 下），null 表示不改表；要改表找 Claude 从 0012 往后分配",
+    "owner": "codex 实现后端和脚本；claude 写说明、审查、做前端",
+    "status": "merged 已合 | in-progress 开工 | spec-writing 说明在写 | spec-pending 等说明 | proposed 提议、等主人定 | todo 未开工 | optional 备选",
+    "open": "计划第六节「待定」里和这个模块有关的条目"
+  },
+  "modules": {
+    "walkfix": {"deps": [], "resume": [1], "migration": "0001-walkfix.sql", "owner": "codex", "spec": "build/walkfix.md", "status": "merged"},
+    "bench-scaffold": {"deps": ["walkfix"], "resume": "all", "migration": "0002-bench-scaffold.sql", "owner": "codex", "spec": "build/bench-scaffold.md", "status": "in-progress", "open": ["D3", "D10"], "note": "迁移号是备用的：说明里不改表，真要改才用"},
+    "draw-core": {"deps": ["walkfix", "bench-scaffold"], "resume": [2], "migration": "0003-draw-core.sql", "owner": "codex", "spec": "build/draw-core.md", "status": "in-progress", "open": ["D1", "D2", "D3"], "note": "做 draw-core 的 Codex 已经在用 0003 这个名字"},
+    "draw-api": {"deps": ["draw-core"], "resume": [2], "migration": null, "owner": "codex", "spec": null, "status": "proposed", "open": ["D4"]},
+    "draw-web": {"deps": ["draw-api"], "resume": [2], "migration": null, "owner": "claude", "spec": "build/draw-web.md（只取「前端」一节）", "status": "todo"},
+    "payment": {"deps": ["draw-core"], "resume": [3], "migration": "0004-payment.sql", "owner": "codex", "spec": null, "status": "spec-pending", "open": ["D9", "D12"]},
+    "fcfs": {"deps": ["payment"], "resume": [4], "migration": "0005-fcfs.sql", "owner": "codex", "spec": null, "status": "spec-pending", "open": ["D9"]},
+    "ai-gateway": {"deps": ["walkfix"], "resume": [5, 6, 7], "migration": "0006-ai-gateway.sql", "owner": "codex", "spec": "build/ai-rule.md（第一部分）", "status": "spec-writing"},
+    "ai-rule": {"deps": ["ai-gateway", "draw-core"], "resume": [5], "migration": "0007-ai-rule.sql", "owner": "codex", "spec": "build/ai-rule.md（第二部分）", "status": "spec-writing", "open": ["D12"]},
+    "ai-moderation": {"deps": ["ai-gateway", "draw-core"], "resume": [6], "migration": "0008-ai-moderation.sql", "owner": "codex", "spec": null, "status": "spec-pending", "open": ["D7"]},
+    "ai-cs": {"deps": ["ai-gateway", "payment"], "resume": [7], "migration": "0009-ai-cs.sql", "owner": "codex", "spec": null, "status": "spec-pending", "open": ["D8", "D9", "D11"]},
+    "pickup": {"deps": ["payment"], "resume": ["备选"], "migration": "0010-pickup.sql", "owner": "codex", "spec": null, "status": "optional", "open": ["D6", "D8"]},
+    "cache": {"deps": ["bench-scaffold"], "resume": ["备选"], "migration": "0011-cache.sql", "owner": "codex", "spec": null, "status": "optional", "open": ["D1"]}
+  },
+  "dropped": {
+    "shard-route": "砍掉：分库分表",
+    "shard-migrate": "砍掉：分库分表",
+    "concert-core": "砍掉：场景改成最后写包装章",
+    "concert-fulfil": "砍掉：场景改成最后写包装章",
+    "campus-core": "砍掉：场景改成最后写包装章",
+    "campus-checkin": "砍掉：场景改成最后写包装章",
+    "ids": "并入 payment",
+    "payment-core": "并入 payment",
+    "backfill": "并入 payment",
+    "ai-post": "并入 ai-moderation",
+    "antiscalper": "第四版表里没有，建议砍掉（待定 D6）"
+  }
+}
