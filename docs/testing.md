@@ -216,6 +216,12 @@ Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带
 
 draw-api 的 Java 与 Python 测试使用本地 HTTP 中继和录制的 quicknet 数据。MyDrawIntegrationTest 对照结果 CSV、本人接口与混合登记页，并记录四条 SQL。取消测试覆盖关窗前后 1 毫秒、日志头锁等待、原文与时间核对和跨事务回滚。公告及取消文件由 Python 脚本复算。真实中继只用于手动冒烟，可对持锁运行的短窗口 dev 后端执行 `python3 tools/draw-verify/smoke_drand.py`。
 
+## 审核与线索
+
+用 `make test` 运行 moderation 的归一化和审核链单元测试、ArchUnit、RabbitMQ / MySQL 集成测试、抽签前后的一致性和离线数据校验。进程内 StubModelClient 可编排超时、熔断和 UNSURE。租约测试控制 Clock，并发判定用屏障控制投递时机。外部接口冒烟用回环地址的模型桩。
+
+在共享环境使用 `bench/with-compose-lock.sh <命令>`。生产超时对照以 `bench/ai/eval.sh posts --stub --smoke --split dev --timeouts prod --timeout-rate 0.3` 运行。检查结果中的首次发送状态、重试后跳过的条目和退出码。
+
 ## 支付边界
 
 `PaymentIntegrationTest` 让关单、回调与放弃竞争同一订单，核对退款与 outbox。同一名额重复投递经过测试队列；接力游标、释放记录和先到先得开卖前的共享锁都用真实 MySQL 验证。测试关闭支付定时任务，单独的 `PaymentSchedulingTest` 验证抽签和支付的线程隔离。渠道密钥在测试进程内生成。

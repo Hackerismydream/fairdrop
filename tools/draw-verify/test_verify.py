@@ -43,6 +43,20 @@ class V1Test(unittest.TestCase):
                     else:
                         self.assertIn("实际轮次或迟到标志不符", proc.stderr)
 
+    def test_scalper_lead_exclusion_is_part_of_commitment(self):
+        sample = Path(__file__).resolve().parents[2] / "src/test/resources/draw/late-v1"
+        with tempfile.TemporaryDirectory() as temp:
+            directory = shutil.copytree(sample, Path(temp) / "publication")
+            exclusions = b"c187cb70bb110f98,SCALPER_LEAD\n"
+            (directory / "exclusions.csv").write_bytes(exclusions)
+            publication = directory / "draw.json"
+            doc = json.loads(publication.read_bytes())
+            doc["commitment"].update(exclusionHash=hashlib.sha256(exclusions).hexdigest(), excludedCount=1)
+            publication.write_text(json.dumps(doc), encoding="utf-8")
+            proc = subprocess.run([sys.executable, Path(__file__).with_name("verify_draw.py"), directory],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
     def test_round_boundaries(self):
         chain = {"genesis": 100, "period": 3}
         self.assertEqual([1, 1, 2, 2, 3], [round_after(t, chain) for t in (0, 100000, 100001, 103000, 103001)])
