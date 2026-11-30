@@ -9,18 +9,21 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.sql.SQLException;
 import java.time.*;
 import java.util.Optional;
 
 @Service
 public class GuardService implements LlmGuard {
     private static final Logger log = LoggerFactory.getLogger(GuardService.class);
+    private static final int MAX_INSERT_TRIES = 3;
     private final AiProperties config;
     private final FeatureGuards guards;
     private final AiCallRepository calls;
@@ -54,7 +57,7 @@ public class GuardService implements LlmGuard {
         AiCall row = pending(meta);
         Session session = new Session(row);
         try {
-            tx.executeWithoutResult(t -> calls.insert(row));
+            insertInNewTransaction("调用行", row, () -> calls.insert(row));
         } catch (DuplicateKeyException duplicate) {
             AiCall existing = tx.execute(t -> calls.byKey(meta.callKey()));
             LocalDateTime now = LocalDateTime.now(clock);
@@ -80,6 +83,28 @@ public class GuardService implements LlmGuard {
         } catch (RuntimeException ex) {
             session.admission.close();
             throw ex;
+        }
+    }
+
+    private void insertInNewTransaction(String target, AiCall row, Runnable insert) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                tx.executeWithoutResult(t -> insert.run());
+                return;
+            } catch (PessimisticLockingFailureException ex) {
+                // 1213 已回滚整个插入事务，此时还没有预留预算或发送请求。
+                if (attempt >= MAX_INSERT_TRIES
+                        || !(ex.getMostSpecificCause() instanceof SQLException sql)
+                        || sql.getErrorCode() != 1213) {
+                    throw ex;
+                }
+                log.warn(
+                        "MySQL 1213 插入重试 target={} feature={} retry={} callKey={}",
+                        target,
+                        row.feature,
+                        attempt,
+                        json.getNodeFactory().textNode(row.callKey));
+            }
         }
     }
 
@@ -160,6 +185,8 @@ public class GuardService implements LlmGuard {
             }
             LocalDate day = LocalDate.now(clock);
             try {
+                // 期限耗尽只撤回额度更新，其他等待者仍能使用已提交的当日预算行。
+                insertInNewTransaction("预算行", row, () -> budgets.ensureDay(row.feature, day));
                 return tx.execute(
                         t -> {
                             String reason =

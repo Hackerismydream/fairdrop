@@ -21,6 +21,52 @@ import summarize
 
 
 class ScaffoldTest(unittest.TestCase):
+    def test_gateway_rounds_audit_each_receipt_and_keep_archived_overruns(self):
+        options = SimpleNamespace(rounds=3)
+        groups = list(schedule.BLOCKS["ai"].plan(options))
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            root = base / "results/local-ai"
+            registry = json.loads((schedule.HERE / "resume-metrics.yaml").read_text())
+            (base / "resume-metrics.yaml").write_text(json.dumps({"ai-gateway": registry["ai-gateway"]}))
+            plan = []
+            counts = dict(unrecordedRequests=0, excessInFlight=0, budgetOverrun=0, requestsWhileOpen=0)
+            for run, in groups:
+                d = root / run.block / run.name
+                d.mkdir(parents=True)
+                (d / "drill-summary.json").write_text(json.dumps(counts))
+                (d / "DONE").write_text("{}")
+                receipt = dict(complete=True, spec=dict(runs=[dict(block=run.block, name=run.name)]))
+                (d.parent / (".group-" + run.name + ".json")).write_text(json.dumps(receipt))
+                plan.append(str(d.relative_to(root)))
+            self.assertEqual(plan, [f"ai/gateway-drill-{r}" for r in (1, 2, 3)])
+            (root / "window.json").write_text(json.dumps(dict(planned=plan, end="done")))
+            with patch.object(summarize, "RESULTS", root.parent), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(summarize.window_index(root), 0)
+                self.assertEqual((root / "INDEX.md").read_text().count("全部为 0"), 4)
+                archived = root / "ai/.failed/run1/gateway-drill-2"
+                archived.mkdir(parents=True)
+                report = archived / "drill-summary.json"
+                missing_open = dict(counts, valid=False, firstOpenRequestCount=None, requestsWhileOpen=None)
+                report.write_text(json.dumps(missing_open))
+                (archived / "FAILED").write_text(json.dumps(dict(invariant=[], validity=["未观测到熔断"])))
+                self.assertEqual(summarize.window_index(root), 0)
+                self.assertIn("未观测到熔断", (root / "INDEX.md").read_text())
+                published = root / plan[1] / "drill-summary.json"
+                published.write_text(json.dumps(missing_open))
+                self.assertEqual(summarize.window_index(root), 1)
+                published.write_text(json.dumps(counts))
+                # 已经观测到熔断时，缺读数和真实非零差值都必须留在索引中。
+                report.write_text(json.dumps(dict(missing_open, firstOpenRequestCount=8)))
+                self.assertEqual(summarize.window_index(root), 1)
+                report.write_text(json.dumps(dict(missing_open, firstOpenRequestCount=8, requestsWhileOpen=2)))
+                self.assertEqual(summarize.window_index(root), 1)
+                (archived / "drill-summary.json").write_text(json.dumps(dict(counts, excessInFlight=1)))
+                self.assertEqual(summarize.window_index(root), 1)
+                index = (root / "INDEX.md").read_text()
+                self.assertIn("观测值 1", index)
+                self.assertIn(str(archived.relative_to(root)), index)
+
     def test_retry_preserves_failed_attempt_and_keeps_index_red(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)

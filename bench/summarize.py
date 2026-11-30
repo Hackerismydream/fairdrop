@@ -349,7 +349,7 @@ RAW_DRILL_INVARIANTS = {
 }
 
 
-def read_metric(path, fields):
+def read_metric(path, fields, *, archived_gateway=False):
     data = json.loads(path.read_text())
     values = []
     for field in fields:
@@ -358,6 +358,11 @@ def read_metric(path, fields):
             value = value[part]
         values.append(value)
     if len(values) == 1:
+        # 旧演练把未观测到开路写成 null。仅归档且已明确无开路起点时，可知区间内请求数为零。
+        if (archived_gateway and fields == ("requestsWhileOpen",) and values[0] is None
+                and data.get("valid") is False and "firstOpenRequestCount" in data
+                and data["firstOpenRequestCount"] is None):
+            return 0
         return values[0]
     if any(type(v) is not int or v < 0 for v in values) or values[0] < 1:
         raise ValueError("用户数和名单数必须为有效计数")
@@ -438,7 +443,8 @@ def window_index(root):
                                 raise ValueError("缺少已完成的配对回执")
                             if published and not (attempt / "DONE").is_file():
                                 raise ValueError("缺少 DONE")
-                            value = read_metric(path, fields)
+                            value = read_metric(path, fields, archived_gateway=(
+                                not published and glob.parts[0] == "ai" and glob.name == "drill-summary.json"))
                         except (OSError, KeyError, TypeError, ValueError) as e:
                             problems.append(f"{rel} {source} 读取失败（{e}）")
                             continue

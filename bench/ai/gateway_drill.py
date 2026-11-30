@@ -15,12 +15,13 @@ POST = "POST_MODERATION"
 
 
 class Drill:
-    def __init__(self, app_port, stub_port, token_file, run_id, result, mysql_container):
+    def __init__(self, app_port, stub_port, token_file, run_id, result, mysql_container, window):
         self.app = f"http://127.0.0.1:{int(app_port)}/api/admin"
         self.stub = f"http://127.0.0.1:{int(stub_port)}"
         self.token = Path(token_file).read_text().strip()
         self.run_id = run_id
         self.mysql_container = mysql_container
+        self.window = window
         self.result = Path(result)
         self.sequence = itertools.count(1)
         self.sections = []
@@ -126,20 +127,32 @@ class Drill:
         invariants = dict(unrecordedRequests=sum(s["stub"]["requests"] for s in self.sections) - total,
                           maxInFlightOverLimit=limited["stub"]["maxInFlight"] - 2,
                           budgetOverrun=budget["stub"]["requests"] - 30,
-                          requestsWhileOpen=timeout["stub"]["requests"] - first_open[0] if first_open else None)
-        valid = (normal["statuses"] == {"OK": 50} and partial["stub"]["byResult"].get("500", 0) > 0
-                 and partial["attempts"] > 50 and timeout["stub"]["byResult"].get("timeout", 0) > 0 and still_open
-                 and probe_requests == 1 and sum(r["status"] == "CIRCUIT_OPEN" for r in peers) == 9
-                 and all(r["status"] == "OK" for r in serial) and closed
-                 and budget["statuses"] == {"OK": 30, "BUDGET_EXCEEDED": 30}
-                 and limited["statuses"] == {"OK": 2, "CONCURRENCY_LIMITED": 18}
-                 and invariants["maxInFlightOverLimit"] <= 0
-                 and all(invariants[k] == 0 for k in ("unrecordedRequests", "budgetOverrun", "requestsWhileOpen")))
-        doc = dict(runId=self.run_id, scope="冒烟，不上简历", valid=valid, stages=self.sections,
-                   recoveryProbeRequests=probe_requests, firstOpenRequestCount=first_open[0] if first_open else None,
-                   recordedAttempts=total, **invariants)
+                          requestsWhileOpen=timeout["stub"]["requests"] - first_open[0] if first_open else 0)
+        invariants["excessInFlight"] = max(0, invariants["maxInFlightOverLimit"])
+        validity_checks = [
+            (normal["statuses"] == {"OK": 50}, "正常段未全部成功"),
+            (partial["stub"]["byResult"].get("500", 0) > 0 and partial["attempts"] > 50, "部分 500 段未触发故障或重试"),
+            (timeout["stub"]["byResult"].get("timeout", 0) > 0 and still_open and first_open, "全部超时段未观测到超时和熔断"),
+            (probe_requests == 1 and sum(r["status"] == "CIRCUIT_OPEN" for r in peers) == 9
+             and all(r["status"] == "OK" for r in serial) and closed, "半开探测或后续恢复未达预期"),
+            (budget["statuses"] == {"OK": 30, "BUDGET_EXCEEDED": 30}, "预算段未达到预期放行与拒绝数"),
+            (limited["statuses"] == {"OK": 2, "CONCURRENCY_LIMITED": 18}, "并发段未达到预期放行与拒绝数"),
+        ]
+        failures = dict(invariant=[f"{k} = {invariants[k]}，要求为 0"
+                                   for k in ("unrecordedRequests", "excessInFlight", "budgetOverrun", "requestsWhileOpen")
+                                   if invariants[k] != 0],
+                        validity=[reason for ok, reason in validity_checks if not ok])
+        valid = not any(failures.values())
+        doc = dict(runId=self.run_id, scope="冒烟，不上简历" if self.window.startswith("local-") else "窗口演练",
+                   valid=valid, stages=self.sections, recoveryProbeRequests=probe_requests,
+                   firstOpenRequestCount=first_open[0] if first_open else None, recordedAttempts=total, **invariants)
         path = self.result / "drill-summary.json"
         path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+        (self.result / "checks.txt").write_text(
+            "\n".join([f"{k} = {v}" for k, v in invariants.items()] + failures["invariant"] + failures["validity"])
+            + ("\n六段有效性检查通过\n" if valid else "\n"))
+        if not valid:
+            (self.result / "FAILED").write_text(json.dumps(failures, ensure_ascii=False) + "\n")
         print(path, invariants, "valid =", valid)
         return valid
 

@@ -33,7 +33,7 @@
 | 接口 | 作用 | 潮玩的实现 | 现在的状态 |
 |---|---|---|---|
 | `EligibilityPolicy` | 谁能登记 | 完成实名才能登记 | 已实现，资格检查接口和登记接口在用 |
-| `QuotaBucketing` | 名额怎么分桶 | 按款式分（REG-6 不做，不按门店分） | 骨架；抽签、先到先得两章用 |
+| `QuotaBucketing` | 名额怎么分桶 | 按款式分（REG-6 不做），读取发布快照里的款式名额 | 冻结名单和桶内排名 |
 | `FulfillmentMethod` | 怎么履约 | 到店提货 `STORE_PICKUP` | 骨架；门店分时提货一章用 |
 
 `SkinRegistry` 按配置 `fairdrop.skin` 选实现，默认值是 `trendy-toy`。配置的外壳缺少任何一个实现，或者有两个实现，应用启动时就失败，错误信息里会列出可选的外壳。
@@ -465,6 +465,8 @@ RabbitMQ（启动时自动声明，都是 classic 持久化）：
 
 ## 已知的不足
 
+- 抽签在内存排序。百万条登记未测，正式十万条耗时留到统一压测。
+
 - **每次登记多 3 次查库**：按主键查发售和用户，按 `drop_id` 查这场发售的全部款式（判款式属于这场发售，也给 409 取款式名）。洪峰时应该走缓存，留到「发售页缓存」一章。
 - **重发限了频，但没有限到零**：同一个人每个冷却期（`confirm-timeout`）最多发一条。队列积压得比冷却期久时，冷却过了还会再发，消费端的唯一索引把重复的吸收掉。冷却期内的 202 不说明上一条的情况。
 - **确定失败时也要等满冷却期**：被退回、连不上这类「肯定没进队列」的失败，没有提前清掉冷却 key，用户要等满一个冷却期才能重发。清掉它要处理和下一次重发之间的竞态，现在没做。
@@ -514,6 +516,18 @@ RabbitMQ（启动时自动声明，都是 classic 持久化）：
 - ThreadLocal 在 `afterCompletion` 里清理，有测试覆盖。
 - Lua 脚本文件名全小写：原版的 `unlock.lua` 和 `unLock.lua` 大小写不一致，打成 jar 或在 Linux 上会找不到。
 - 公共配置里没有数据库密码。
+
+## 抽签承诺与复算
+
+发布事务保存规范 JSON 原文、SHA-256 和预计冻结时间。v1 使用 UTF-8、按键名排序、无缩进或分隔空白的 JSON。款式按数值 id 排序，时间固定为带毫秒的 +08:00。链的第 r 轮产生时间为 genesis + (r − 1) × period，原轮次 R 取第一个产生时间达到 drawAt 的轮次。提前量也进入快照，默认 10 分钟，test 和 bench 为 5 秒。bench 专用 close 可以提前关闭登记，会清空 config_hash，下次按新截止时间、原链参数和原提前量补算。常规发布后不可改时间。
+
+`freezeAt` 是按原轮次 R 承诺的最晚时刻，等于 R 的产生时间减去承诺提前量。每秒扫描的 runner 从 `freezeAt − fairdrop.draw.freeze-margin` 起尝试自动冻结，且必须已截止、readiness 通过。余量默认 2 分钟，test 和 bench 为 2 秒，只影响扫描开始时间。排期时建议抽签时间至少为「截止 + 静置期 + 承诺提前量 + 自动冻结余量」。管理员可以在 ready 后提前冻结。冻结锁发售行，在 READ COMMITTED 隔离级别读取剔除名单和登记游标。入围名单排序后每批插入 1000 行。最后锁本外壳日志链头，记录承诺时间，以原轮次和“承诺时间加提前量所需的最早轮次”中较大的一个为实际轮次。实际承诺超过 `freezeAt` 就按原规则顺延轮次。取种、排名完成和公布时间使用与信标相同的应用时钟，租约仍由数据库计时。日志与两份名单在同一事务提交。
+
+v1 匿名编号是 UTF-8 的十进制 `drop_id:user_id` 用 entry-pepper 计算 HMAC-SHA256 后的前 16 个小写十六进制字符。编号冲突则整次回滚。dev 使用演示值，其他部署从 FAIRDROP_DRAW_ENTRY_PEPPER 注入。entries.csv 包含 entry_ref,bucket_key,seats，exclusions.csv 包含 entry_ref,reason_code。两份文件分别按 entry_ref 升序， UTF-8 编码，无表头，每行以 LF 结尾，空名单为零字节。两个哈希分别取文件原始字节的 SHA-256。
+
+FixedBeacon 的 randomness 是 UTF-8 字符串 `fixed:<种子>:<轮次>` 的 SHA-256。它到约定时间才供 runner 读取。快照内的链身份同时绑定固定种子、genesis 和周期，运行中改配置的实例无法替换先前承诺的源。seed 等于 randomness，HMAC 密钥是十六进制解码后的 32 个字节，消息为 UTF-8 的 `drop_id:entry_ref`。每桶按小写十六进制分数、匿名编号升序排名，前 K 名中签，保留全部候补。每批 1000 条的结果与 DRAWN 状态同一个事务提交。下一事务同时写 PUBLISHED 与发售 DRAWN，提交后触发 drawn 通知，送达后记 notified_at。提交后宕机或通知失败时，后续扫描按 dropId 补送，接收方要能重复处理。
+
+公示日志绑定 draw.json 里不可变的 commitment 对象。drawJsonSha256 是该对象规范 JSON 的 SHA-256。每个外壳一条链，seq 从 1 开始，首个 prevHash 为 64 个 0。entryHash 输入按顺序为 prevHash、skin、seq、dropId、roundNo、drawJsonSha256、createdAt，各字段之间为 LF，最后无 LF。日志仅追加。外部提前保存快照、承诺和日志后，可以核对轮次并发现历史改写。无人留档时，控制整库的平台仍能重写整条链。复算只验证给定名单和种子产生的顺序，验证不了账号是否代表不同真人。FixedBeacon 仅演示时间门槛和复算，种子可预测，外部随机数核对留给后续 drand 接入。
 
 ## 模型请求的并发、熔断与预算
 

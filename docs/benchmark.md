@@ -127,6 +127,10 @@ docker compose up -d --wait --force-recreate toxiproxy redis-replica
 
 想绕过代理直连主节点，启动应用时设 `SPRING_DATA_REDIS_PORT=16379`。
 
+## 抽签用时
+
+正式指标记录十万条登记的 seeded_at 到 published_at，不含等信标的时间。冻结、打分排序和写结果单独计时，三种固定种子分别复算。逐行一致、篡改能检出、承诺早于实际轮次是记录用时的前提。本次交付验证功能。抽签后端合入后，独立 PR 接入统一窗口并跑一万条冒烟。
+
 ## 统一窗口怎么跑
 
 从仓库根目录先执行 `make package`，准备最终要测的 jar。窗口持有整机唯一的 compose 锁并用 `caffeinate -dimsu` 防止休眠。中间件在主工作区启动。查看计划可以在服务关闭时执行。
@@ -138,7 +142,7 @@ bench/window.sh --window w1 --only drill
 python3 -I bench/summarize.py --window w1
 ```
 
-`--from drill` 从演练继续到所选段末尾。第 1 段含 modes、drill，第 2、3 段留给后续模块。计划逐项列人数、并发、冷却，并按最近一次同模式、并发和负载类型的 DONE 用时乘人数比估算；暂时没有样本的显示「未测」。预热、起停和恢复耗时也包括在一次矩阵运行的 DONE 里，小规模线性外推只用于留时间。
+`--from drill` 从演练继续到所选段末尾。第 1 段含 modes、drill，第 2 段待后续模块接入，第 3 段含 ai。计划逐项列人数、并发、冷却，并按最近一次同模式、并发和负载类型的 DONE 用时乘人数比估算；暂时没有样本的显示「未测」。预热、起停和恢复耗时也包括在一次矩阵运行的 DONE 里，小规模线性外推只用于留时间。
 
 ### 宿主机、虚拟机与空闲基线
 
@@ -252,4 +256,12 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 
 ### 网关演练
 
-先打包当前 jar，在本机运行 `bench/ai/gateway-drill.sh`。脚本持 compose 锁，在 fairdrop_bench 上依次跑正常、部分 500、全部超时、半开恢复、每日预算、并发限制。结果目录的 drill-summary.json 给出每段桩请求数、状态分布和四项对账。模块阶段只记录一次冒烟，不上简历。
+先打包当前 jar。网关块使用本机模型桩，在 `fairdrop_bench` 依次跑正常、部分 500、全部超时、半开恢复、每日预算和并发限制。每轮固定 225 次业务探针，最高并发 20。恢复前按需发出的额外探针使用独立的 runId。估时取最近一轮已发布的网关演练用时。
+
+```bash
+bench/window.sh --window local-ai --only ai --dry-run
+bench/window.sh --window local-ai --only ai --rounds 1 --smoke --cooldown 0
+python3 -I bench/summarize.py --window local-ai
+```
+
+结果在 `bench/results/local-ai/ai/gateway-drill-1/`。每轮的 `drill-summary.json` 保存六段状态、桩请求数和原始对账值。窗口的 INDEX 按 all-zero 核对请求与入账尝试之差、超出并发上限数、预算段请求与额度之差、熔断打开后新增请求数。并发登记值 `excessInFlight` 取 `max(0, maxInFlightOverLimit)`，原始差值可以为负。超时段没有观测到开路时，`firstOpenRequestCount` 为空，`requestsWhileOpen` 记 0，该轮因有效性检查失败而无法发布 DONE。旧版失败归档中两者均为 null 且 `valid=false` 时，INDEX 也按 0 核对这一项；已经观测到开路却缺少计数仍会报错。只跑 ai 时，INDEX 会列出其他块缺少的指标并返回非零。直接运行 `bench/ai/gateway-drill.sh --smoke` 会创建独立的本地冒烟窗口。统一测量时运行三轮，模块冒烟不上简历。
