@@ -178,7 +178,7 @@ test('真实 ACP 入口只请求一次 500，关闭遥测，并在 Java 退出�
       const active = inventory.ids.map((id) => id.split(':').at(-1));
       for (const id of ['budget', 'position', 'audit', 'mysql-persistence'])
         assert.ok(active.includes(id), id + ' inactive');
-      for (const id of ['llm-retry', 'mcp-resources', 'tool-bash', 'tool-fs', 'session-telemetry-otel'])
+      for (const id of ['llm-retry', 'mcp-resources', 'tool-bash', 'tool-fs', 'session-telemetry-otel', 'deepseek-account', 'llm-pi-ai', 'remote-access'])
         assert.ok(!active.includes(id), id + ' unexpectedly active');
       assert.equal(inventory.streamIdleTimeoutMs, 300000);
     }

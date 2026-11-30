@@ -377,5 +377,9 @@ export async function apply(ctx: Context) {
         setTimeout(() => process.exit(0), 1000).unref();
         void backend.release().finally(() => process.exit(0));
     }, 2000).unref();
-    ctx.effect(() => () => clearInterval(parentCheck));
+    // ACP can dispose its plugins as stdin closes while MySQL still holds the event loop open.
+    // Keep the unreferenced parent check until that process exits, even if Java dies during drain.
+    ctx.effect(() => () => {
+        if (!process.stdin.readableEnded && !process.stdin.destroyed) clearInterval(parentCheck);
+    });
 }
