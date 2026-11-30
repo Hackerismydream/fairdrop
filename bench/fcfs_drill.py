@@ -228,7 +228,8 @@ def run(jar, directory, count, work):
                         status=int(row["status"]),
                         result=row["result"],
                         orderNo=row["orderNo"],
-                        visible=row["visible"] == "true" if row["visible"] else None,
+                        visible=row.get("visible") == "true",
+                        observed=int(row["observedMs"]) / 1000 if row.get("observedMs") else None,
                     )
                 )
         final = {a["user"]: a for a in attempts}
@@ -252,7 +253,8 @@ def run(jar, directory, count, work):
         )
         lines = logfile.read_text().splitlines()
         skipped = {line.split()[-1] for line in lines if f"FCFS_SKIP {sid} " in line}
-        dropped = sum(f"FCFS_DROP {sid} " in line for line in lines)
+        dropped = [line.split()[-1] for line in lines if f"FCFS_DROP {sid} " in line]
+        reclaimed = [line.split()[-1] for line in lines if f"FCFS_RECLAIM {sid} " in line]
         dead = api("GET", f"/api/admin/fcfs-sales/{sid}", admin)["deadLetters"]
         if not queue_depths:
             raise RuntimeError("没有取到队列采样")
@@ -266,6 +268,7 @@ def run(jar, directory, count, work):
             restart_at,
             skipped,
             dropped,
+            reclaimed,
             max(queue_depths),
             dead,
             count,

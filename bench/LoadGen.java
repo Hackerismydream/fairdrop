@@ -117,6 +117,7 @@ public class LoadGen {
             long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
             while (System.nanoTime() < deadline) {
                 var response = request("/api/orders/me?dropId=" + drop, token, null);
+                if (System.nanoTime() > deadline) return false;
                 if (response.status() == 200) {
                     var page = Json.obj(response.data().get("page"));
                     return java.util.stream.Stream.concat(Json.list(response.data().get("pending")).stream(),
@@ -141,8 +142,9 @@ public class LoadGen {
                 if ((response.status() == 200 || response.status() == 202) && no.isEmpty())
                     throw new IllegalStateException("抢购成功响应缺少单号");
                 String visible = response.status() == 200 ? Boolean.toString(visible(token, no)) : "";
+                String observedMs = response.status() == 200 ? Long.toString(System.currentTimeMillis()) : "";
                 synchronized (csv) {
-                    csv.println(user + "," + start + "," + end + "," + response.status() + "," + result + "," + no + "," + visible);
+                    csv.println(user + "," + start + "," + end + "," + response.status() + "," + result + "," + no + "," + visible + "," + observedMs);
                 }
                 if (response.status() != 0 && response.status() != 503) return;
                 if (response.status() == 0 && user % 10 == 3) return;
@@ -155,7 +157,7 @@ public class LoadGen {
         void execute() throws Exception {
             var executor = java.util.concurrent.Executors.newFixedThreadPool(concurrency);
             try (var csv = new PrintWriter(Files.newBufferedWriter(out.resolve("requests.csv")))) {
-                csv.println("user,startMs,endMs,status,result,orderNo,visible");
+                csv.println("user,startMs,endMs,status,result,orderNo,visible,observedMs");
                 var jobs = new ArrayList<java.util.concurrent.Future<Void>>();
                 try (var lines = Files.lines(tokens)) {
                     lines.skip(1).forEach(line -> {

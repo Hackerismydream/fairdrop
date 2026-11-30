@@ -28,32 +28,63 @@ def remaining(sale, sku):
     )
 
 
-def audit(
-    directory,
-    sale,
-    sku,
-    quantity,
-    attempts,
-    kill_at,
-    restart_at,
-    skipped,
-    dropped,
-    peak,
-    dead,
-    expected_users,
-):
-    orders = {
-        row[0]
-        for row in rows(
-            f"SELECT o.order_no FROM fd_fcfs_purchase p JOIN fd_order o USING(order_no) WHERE sale_id={sale}"
-        )
-    }
-    live = scalar(
-        f"SELECT COUNT(*) FROM fd_fcfs_purchase p JOIN fd_order o USING(order_no) WHERE sale_id={sale} AND o.status IN ('PENDING_PAYMENT','PAID')"
-    )
+def compensation_receipts(sale):
+    ids = set()
+    for bucket in range(8):
+        raw = subprocess.check_output([
+            "docker", "exec", "fairdrop-redis-master-1", "redis-cli", "--raw", "-n", "2",
+            "HGETALL", f"fcfs:{{{sale}:{bucket}}}:receipts"
+        ], text=True).splitlines()
+        ids.update(no for no, kind in zip(raw[::2], raw[1::2]) if kind == "COMPENSATED")
+    return ids
+
+
+def check_requests(attempts, owners, kill_at, restart_at, expected_users):
     ok = [a for a in attempts if a["status"] == 200]
-    missing = {a["orderNo"] for a in ok} - orders
-    disconnected = {a["user"] for a in attempts if a["status"] == 0}
+    interrupted = {}
+    for a in attempts:
+        if a["status"] == 0 and a["start"] <= restart_at and a["end"] >= kill_at:
+            user = a["user"]
+            interrupted[user] = min(interrupted.get(user, a["end"]), a["end"])
+    missing = sorted({a.get("orderNo", "") for a in ok if owners.get(a.get("orderNo")) != a["user"]})
+    invisible = sum(
+        a.get("visible") is not True or a.get("observed") is None
+        or not a["end"] <= a["observed"] <= a["end"] + 30
+        for a in ok
+    )
+    # 同毫秒结束的最后一批都必须售罄，不能从并列的响应中挑一个。
+    last = max((a["end"] for a in attempts), default=None)
+    checks = dict(
+        allUsersAttempted=len({a["user"] for a in attempts}) == expected_users,
+        expectedResponses=all(a["start"] <= a["end"] and a["status"] in (0, 200, 202, 409, 503) for a in attempts),
+        beforeKill=any(a["end"] <= kill_at for a in ok),
+        afterRestart=any(a["start"] >= restart_at for a in ok),
+        retried=any(a["user"] in interrupted and a["start"] >= max(interrupted[a["user"]], restart_at) for a in ok),
+        disconnected=bool(interrupted),
+        soldOut=last is not None and all(a["status"] == 409 and a["result"] == "SOLD_OUT" for a in attempts if a["end"] == last),
+        visible=invisible == 0,
+        allPurchasedExist=not missing,
+    )
+    return checks, missing, invisible
+
+
+def audit(directory, sale, sku, quantity, attempts, kill_at, restart_at, skipped,
+          dropped, reclaimed, peak, dead, expected_users):
+    owners = {
+        no: int(user) for no, user in rows(f"""
+            SELECT o.order_no,o.user_id FROM fd_fcfs_purchase p JOIN fd_order o ON o.id=p.order_id
+            WHERE p.sale_id={sale} AND p.sku_id={sku} AND p.order_no=o.order_no AND p.user_id=o.user_id
+              AND p.drop_id=o.drop_id AND p.sku_id=o.sku_id AND o.source='FCFS'
+        """)
+    }
+    live = scalar(f"""
+        SELECT COUNT(*) FROM fd_fcfs_purchase p JOIN fd_order o ON p.order_id=o.id
+        WHERE p.sale_id={sale} AND p.sku_id={sku} AND o.source='FCFS'
+          AND o.status IN ('PENDING_PAYMENT','PAID')
+    """)
+    checks, missing, invisible = check_requests(attempts, owners, kill_at, restart_at, expected_users)
+    refunded = {r[0] for r in rows(f"SELECT order_no FROM fd_fcfs_compensation WHERE sale_id={sale} AND status='DONE'")}
+    receipt_ids = compensation_receipts(sale)
     counts = Counter(f"{a['status']}:{a['result']}" for a in attempts)
     stock = remaining(sale, sku)
     response_counts = Counter(a["status"] for a in attempts)
@@ -64,9 +95,9 @@ def audit(
         stockDiff=quantity - stock - live,
         missingOrders=len(missing),
         missingOrderNos=sorted(missing),
-        compensated=scalar(
-            f"SELECT COUNT(*) FROM fd_fcfs_compensation WHERE sale_id={sale}"
-        ),
+        compensated=len(refunded),
+        compensatedOrderNos=sorted(refunded),
+        compensatedRedisReceipts=sorted(receipt_ids),
         transfers=scalar(
             f"SELECT COUNT(*) FROM fd_stock_transfer WHERE sale_id={sale} AND taken>0"
         ),
@@ -76,11 +107,11 @@ def audit(
         manual=rows(
             f"SELECT manual_reason FROM fd_reconcile_run WHERE scope_key LIKE 'sale:{sale}:%' AND action='MANUAL'"
         ),
-        reclaimed=scalar(f"""SELECT COUNT(*) FROM fd_reconcile_run AS a JOIN JSON_TABLE(
-            JSON_EXTRACT(a.detail,'$.losses.*'),'$[*]' COLUMNS (loss VARCHAR(32) PATH '$')) AS losses
-            WHERE a.scope_key LIKE 'sale:{sale}:%' AND a.manual_reason='REDIS_LOSS' AND losses.loss='CLAIM_LOST'"""),
+        reclaimed=len(reclaimed),
+        reclaimedEvents=reclaimed,
         confirmedSkipped=sorted(skipped),
-        dropped=dropped,
+        dropped=len(dropped),
+        droppedEvents=dropped,
         statuses=counts,
         httpCounts={status: response_counts[status] for status in (0, 200, 202, 409, 503)},
         peakQueue=peak,
@@ -88,27 +119,18 @@ def audit(
         persistedAfterCloseSeconds=rows(
             f"SELECT TIMESTAMPDIFF(MICROSECOND,s.closes_at,MAX(p.created_at))/1000000 FROM fd_fcfs_sale s JOIN fd_fcfs_purchase p ON p.sale_id=s.id WHERE s.id={sale} GROUP BY s.closes_at"
         ),
-        invisible=sum(a.get("visible") is False for a in ok),
+        invisible=invisible,
     )
-    checks = dict(
-        allUsersAttempted=len({a["user"] for a in attempts}) == expected_users,
-        expectedResponses=all(a["status"] in (0, 200, 202, 409, 503) for a in attempts),
-        beforeKill=any(a["end"] <= kill_at for a in ok),
-        afterRestart=any(a["start"] >= restart_at for a in ok),
-        retried=any(a["user"] in disconnected for a in ok),
-        disconnected=bool(disconnected),
-        soldOut=counts["409:SOLD_OUT"] > 0,
+    checks.update(
         transferred=result["transfers"] > 0,
-        compensated=result["compensated"] > 0,
-        skipped=bool(skipped) and skipped <= orders,
-        dropped=dropped > 0,
+        compensated=bool(refunded) and receipt_ids == refunded and refunded.isdisjoint(owners),
+        skipped=bool(skipped) and skipped.issubset(owners),
+        dropped=bool(dropped) and set(dropped) <= refunded,
         noRejections=not result["rejections"],
         noManual=not result["manual"],
         noReclaimed=result["reclaimed"] == 0,
-        visible=result["invisible"] == 0,
         noDeadLetters=dead == 0,
         conserved=result["stockDiff"] == 0,
-        allPurchasedExist=not missing,
     )
     result.update(
         valid=all(checks.values()), missing=[k for k, v in checks.items() if not v]
