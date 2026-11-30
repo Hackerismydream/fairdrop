@@ -10,11 +10,11 @@ export interface Session {
   me: Me | undefined;
   meLoading: boolean;
   /**
-   * 取用户信息（/api/users/me）失败、手上也没有之前取到的：比如 Redis 超时回 503。这时不知道是不是管理员、
+   * 取用户信息（/api/users/me）失败，包括已有缓存时刷新失败：比如 Redis 超时回 503。这时不知道是不是管理员、
    * 有没有实名，页面要显示「服务繁忙」和重试，不能当成普通用户、没实名。401 不会到这里：token 已经清掉，算没登录。
    */
   meError: unknown;
-  /** 重新取用户信息，给「重试」按钮用。重取期间 meLoading 是 true、meError 是 undefined */
+  /** 重新取用户信息，给「重试」按钮用。 */
   retryMe: () => void;
   isAdmin: boolean;
   logout: () => Promise<void>;
@@ -34,7 +34,7 @@ export function useSession(): Session {
     staleTime: 60_000,
   });
   const me = token ? meQuery.data : undefined;
-  const meError = token && me === undefined && meQuery.isError ? meQuery.error : undefined;
+  const meError = token && meQuery.isError ? meQuery.error : undefined;
   const { refetch } = meQuery;
 
   const logout = async () => {
@@ -57,7 +57,7 @@ export function useSession(): Session {
     meLoading: token !== null && meQuery.isPending,
     meError,
     retryMe: () => void refetch(),
-    isAdmin: me?.role === 'ADMIN',
+    isAdmin: !meError && me?.role === 'ADMIN',
     logout,
   };
 }

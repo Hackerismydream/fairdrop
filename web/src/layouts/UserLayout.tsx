@@ -22,7 +22,7 @@ export function UserLayout() {
   const accountItems: MenuProps['items'] = [
     { key: 'me', icon: <UserOutlined />, label: '我的登记' },
     // 用户信息还没取到（加载中，或者 503 之类的错误）时不知道实没实名，不显示这一项
-    ...(session.me
+    ...(session.me && !session.meError
       ? [
           {
             key: 'real-name',

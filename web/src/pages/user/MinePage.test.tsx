@@ -3,7 +3,8 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MinePage } from './MinePage';
 import { renderPage } from '../../test/render';
-import { busy, mockFetch } from '../../test/fetchMock';
+import { busy, mockFetch, problem } from '../../test/fetchMock';
+import { queryKeys } from '../../api/endpoints';
 import { getToken, setToken } from '../../api/session';
 import type { Drop, MyRegistrationItem } from '../../api/types';
 
@@ -120,6 +121,19 @@ describe('我的登记', () => {
     expect(screen.getByText('还没有写进名单的登记。')).toBeInTheDocument();
     await waitFor(() => expect(calls.some((c) => c.url === '/api/drops/3/registrations/me')).toBe(true));
     expect(calls.some((c) => c.url === '/api/drops/4/registrations/me')).toBe(false);
+  });
+
+  it('逐场登记查询失败时处理中数量未知，已登记的主列表仍可读', async () => {
+    mockFetch({
+      ...base,
+      'GET /api/drops': { body: { serverTime: '2026-11-29T09:00:00', drops: [drop(1, '进行中', true)] } },
+      'GET /api/drops/1/registrations/me': problem(500, 'INTERNAL_ERROR', '读取登记失败'),
+      'GET /api/users/me/registrations': { body: { items: [item(3, '星夜')], page: 1, size: 20, hasMore: false } },
+    });
+    const { queryClient } = renderMine();
+    await waitFor(() => expect(queryClient.getQueryState(queryKeys.myRegistration(1))?.status).toBe('error'));
+    expect(screen.getByText('星夜')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: '账号' })).getByText('—')).toBeVisible();
   });
 
   it('/me 回 503：账号卡片不当成没实名，不显示「去实名」', async () => {

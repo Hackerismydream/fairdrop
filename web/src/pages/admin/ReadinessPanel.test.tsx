@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { screen } from '@testing-library/react';
-import { ReadinessPanel } from './ReadinessPage';
+import userEvent from '@testing-library/user-event';
+import { ReadinessPage, ReadinessPanel } from './ReadinessPage';
 import { renderPage } from '../../test/render';
-import { mockFetch } from '../../test/fetchMock';
+import { mockFetch, problem } from '../../test/fetchMock';
 import type { DrawReadiness } from '../../api/types';
 
 const base: DrawReadiness = {
@@ -60,6 +61,20 @@ describe('开抽前检查面板', () => {
     expect(await screen.findByText('SYNC_DB')).toBeInTheDocument();
     expect(screen.getByLabelText(/按应用的时钟判断/)).toBeInTheDocument();
     expect(screen.getByText(/当前不是这个模式，照样要排空/)).toBeInTheDocument();
+  });
+
+  it('发售选择器读失败显示重试，恢复后可以继续选发售', async () => {
+    mockFetch({
+      'GET /api/skin': { body: { skin: 'trendy-toy' } },
+      'GET /api/admin/drops': [problem(500, 'INTERNAL_ERROR', '读取发售失败'), { body: { items: [{ id: 12, title: '晴空' }] } }],
+    });
+    const user = userEvent.setup();
+    renderPage(<ReadinessPage />);
+    await screen.findByText('读取发售失败');
+    expect(screen.queryByText('先选一场发售')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /重试/ }));
+    await user.click(screen.getByRole('combobox', { name: '选择发售' }));
+    expect(await screen.findByText('#12 晴空')).toBeInTheDocument();
   });
 
   it('查不到的队列显示查询失败，不显示成 0', async () => {
