@@ -28,13 +28,17 @@ public class BackfillService {
         this.events = events;
     }
 
+    public boolean handled(BackfillEvent event) {
+        return backfill.round(event, event.nextRound()).isPresent() || backfill.released(event);
+    }
+
     @Transactional
     public void handle(BackfillEvent e) {
         long drop = e.dropId();
         String bucket = e.bucketKey();
         // 必须先取得排他锁，再建立一致性读快照和采样数据库时钟。
         var cursor = backfill.lock(drop, bucket);
-        if (backfill.round(e, e.nextRound()).isPresent() || backfill.released(e)) return;
+        if (handled(e)) return;
         var previous = backfill.round(e, e.nextRound() - 1).orElseThrow();
         if (previous.status() != OrderStatus.CLOSED) throw new IllegalStateException("上一轮订单仍然有效");
         String reason =
@@ -51,11 +55,12 @@ public class BackfillService {
                                 .findFirst()
                                 .orElseThrow();
                 for (int attempt = 1; ; attempt++) {
+                    String orderNo = OrderNumbers.order();
                     try {
                         orders.insert(
                                 List.of(
                                         new NewOrder(
-                                                OrderNumbers.order(),
+                                                orderNo,
                                                 drop,
                                                 user,
                                                 sku.id(),
@@ -68,7 +73,7 @@ public class BackfillService {
                                                 snapshot.paymentWindowMinutes())));
                         break;
                     } catch (DuplicateKeyException collision) {
-                        if (attempt == 3) throw collision;
+                        if (attempt == 3 || orders.byNo(orderNo, true).isEmpty()) throw collision;
                     }
                 }
                 if (rank == cursor.lastRank()) backfill.exhaust(drop, bucket, "WAITLIST_EXHAUSTED");

@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.TransientDataAccessException;
 import org.springframework.stereotype.Component;
 
@@ -31,6 +32,10 @@ public class BackfillListener {
                 try {
                     backfill.handle(event);
                     return;
+                } catch (DuplicateKeyException e) {
+                    // 已回滚游标推进，再按提交后的名额轮次判断能否确认。
+                    if (backfill.handled(event)) return;
+                    throw e;
                 } catch (TransientDataAccessException e) {
                     if (retry == 3) throw e;
                     Thread.sleep(200L << retry);

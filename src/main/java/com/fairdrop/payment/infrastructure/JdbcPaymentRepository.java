@@ -159,7 +159,7 @@ WHERE id=? AND status='PENDING'
         return db.sql(
                         """
 SELECT COUNT(IF(r.status='PENDING',1,NULL)) pending,COUNT(IF(r.status='SUCCEEDED',1,NULL)) succeeded,
-COUNT(IF(r.status='PENDING' AND r.attempts>10,1,NULL)) stuck
+COUNT(IF(r.attempts>10,1,NULL)) stuck
 FROM fd_refund r JOIN fd_order o ON o.id=r.order_id WHERE o.drop_id=?
 """)
                 .param(dropId)
