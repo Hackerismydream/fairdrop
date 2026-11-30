@@ -85,10 +85,7 @@ public class RegistrationBrokerConfig {
                 public Message postProcessMessage(Message message, Correlation correlation, String exchange,
                                                   String routingKey) {
                     if (correlation instanceof GuardedCorrelationData guarded) {
-                        String reason = guarded.abortReason();
-                        if (reason != null) {
-                            throw new PublishAbortedException(reason);
-                        }
+                        guarded.checkBeforePublish();
                     }
                     return message;
                 }

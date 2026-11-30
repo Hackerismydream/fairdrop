@@ -11,6 +11,8 @@ import org.springframework.http.HttpStatus;
  */
 public class BizException extends RuntimeException {
 
+    public static final String BUSY_DETAIL = "服务繁忙，请稍后重试";
+
     private final HttpStatus status;
     private final String code;
     private final Long retryAfterSeconds;
@@ -55,6 +57,10 @@ public class BizException extends RuntimeException {
         return new BizException(HttpStatus.SERVICE_UNAVAILABLE, code, message);
     }
 
+    public static BizException serviceBusy() {
+        return new BizException(HttpStatus.SERVICE_UNAVAILABLE, ErrorCodes.SERVICE_BUSY, BUSY_DETAIL, 1L);
+    }
+
     public HttpStatus status() {
         return status;
     }
@@ -78,7 +84,7 @@ public class BizException extends RuntimeException {
         return Collections.unmodifiableMap(properties);
     }
 
-    /** 429 时告诉客户端多少秒后再试，其他情况为 null。 */
+    /** 有重试提示时返回等待秒数。 */
     public Long retryAfterSeconds() {
         return retryAfterSeconds;
     }
