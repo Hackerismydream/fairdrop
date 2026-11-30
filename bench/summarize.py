@@ -204,12 +204,23 @@ def window_index(root):
     manifest = root / "window.json"
     window = json.loads(manifest.read_text()) if manifest.exists() else {}
     planned = set(window.get("planned", []))
-    known = planned | {str(p.parent.relative_to(root)) for p in root.glob("*/*/DONE")}
+    known = set(planned)
+    errors = []
+    exceeded = []
+    for receipt in sorted(root.glob("*/*/DONE")):
+        name = str(receipt.parent.relative_to(root))
+        known.add(name)
+        try:
+            if json.loads(receipt.read_text()).get("clockExceeded"):
+                exceeded.append(f"[{name}]({name}/DONE)")
+        except (OSError, ValueError, AttributeError) as e:
+            errors.append(f"{name}/DONE 读取失败（{e}）")
     lines = [f"# {root.name} 指标索引", ""]
     if root.name.startswith("local-"):
         lines.extend(["冒烟，不上简历。", ""])
+    if exceeded:
+        lines.extend(["时钟超限，不作数。涉及运行：" + "、".join(exceeded), ""])
     lines.extend(["| 条目 | 运行组 | 指标 | 聚合 | 结果 | 原始文件与字段 |", "|---|---|---|---|---|---|"])
-    errors = []
     for receipt in sorted(root.glob("*/.group-*.json")):
         if not json.loads(receipt.read_text())["complete"]:
             errors.append(f"{receipt.parent.name}/{receipt.name} 的配对尚未完成")

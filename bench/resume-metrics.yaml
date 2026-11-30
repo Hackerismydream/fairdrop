@@ -34,7 +34,7 @@
       "glob": "modes/{mode}-c{c}-r*/db-cost.json",
       "dimensions": {"mode": ["SYNC_DB", "BROKER_CONFIRM", "REDIS_STREAM"], "c": [50, 200, 500]},
       "metrics": {
-        "每千次登记提交数": ["commitsPer1000", "range"],
+        "每千次登记显式 COMMIT 语句数": ["commitsPer1000", "range"],
         "每千次登记插入语句数": ["insertsPer1000", "range"],
         "每千次登记 fsync": ["fsyncsPer1000", "range"],
         "每千次登记 MySQL CPU 秒": ["mysqlCpuSecondsPer1000", "range"],

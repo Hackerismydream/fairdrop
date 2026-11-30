@@ -60,12 +60,12 @@ class ScaffoldTest(unittest.TestCase):
     def test_missing_round_and_failed_invariant_leave_a_traceable_index(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)
-            root = base / "results/w"
+            root = base / "results/local-fixture"
             paths = ["drill/mode-r1", "drill/mode-r2"]
             for name in paths:
                 p = root / name
                 p.mkdir(parents=True)
-                (p / "DONE").touch()
+                (p / "DONE").write_text(json.dumps({"clockExceeded": name == paths[1]}))
                 (p / "summary.json").write_text('{"reconcile":{"lost":0}}')
             (root / "window.json").write_text(json.dumps(dict(planned=paths, end="done")))
             spec = {"confirm": [{"glob": "drill/mode-r*/summary.json",
@@ -73,6 +73,7 @@ class ScaffoldTest(unittest.TestCase):
             (base / "resume-metrics.yaml").write_text(json.dumps(spec))
             with patch.object(summarize, "RESULTS", base / "results"), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(summarize.window_index(root), 0)
+                self.assertIn("时钟超限，不作数。涉及运行：[drill/mode-r2]", (root / "INDEX.md").read_text())
                 (root / paths[0] / "summary.json").write_text('{"reconcile":{"lost":1}}')
                 self.assertEqual(summarize.window_index(root), 1)
                 self.assertIn("all-zero 未成立", (root / "INDEX.md").read_text())

@@ -178,7 +178,7 @@ BENCH_WINDOW=w1 bench/run-mode-matrix.sh --mysql-cpus 0.5 --modes SYNC_DB,BROKER
 
 顺序为轮、并发、模式。三轮依次从 SYNC_DB、BROKER_CONFIRM、REDIS_STREAM 开始，其余模式按相同顺序轮转。A/A 的每组是同模式连续两次。每次都重新准备、启动 `dev,bench`、预热 2 万人，主轮 N 人各登一次，截止、等 ready、查名单。相邻运行默认冷却 60 秒。`--profile bench` 是当前支持的配置。窗口先跑并发 200 的 A/A，再跑三模式矩阵和半核组。
 
-`db-cost.json` 的 before、after 和 delta 保存 MySQL 全局 Com_commit、Com_insert、可用的 InnoDB fsync 计数器，以及 MySQL 容器 cgroup v2 的 usage_usec。采样从主轮第一批请求之前，到首次查到本场 N 行；每隔约 250 ms 查一次。计数包含此期间同一 MySQL 实例的后台开销及探针开销。分母是 N 个主轮请求，归一化为每千次登记；应用 CPU 是主轮 JVM 累计 CPU 毫秒增量除以 N。限核组在开始前记录原始 `cpu.max`，退出时恢复并与原值比较，结果在 host-after.txt。
+`db-cost.json` 的 before、after 和 delta 保存 MySQL 全局 Com_commit、Com_insert、可用的 InnoDB fsync 计数器，以及 MySQL 容器 cgroup v2 的 usage_usec。采样从主轮第一批请求之前，到首次查到本场 N 行；每隔约 250 ms 查一次。Com_commit 只统计执行的 COMMIT 语句次数，自动提交的 INSERT 可在该计数为零时正常落库；fsync 也可能合并多次事务。计数包含此期间同一 MySQL 实例的后台开销及探针开销。分母是 N 个主轮请求，归一化为每千次登记；应用 CPU 是主轮 JVM 累计 CPU 毫秒增量除以 N。限核组在开始前记录原始 `cpu.max`，退出时恢复并与原值比较，结果在 host-after.txt。
 
 普通演练和换款式演练分别按 BROKER_CONFIRM、REDIS_STREAM 交替三轮，另有 SYNC_DB 的三轮普通演练。默认延迟 1000 ms、第 20 秒切主、并发 200、10 万人。每场的 `drill-summary.json` 给出主轮 200、202、提示成功却没有库行的人数、补登后库行数、最后一个人首次得到 200 距主轮结束的秒数，另记隔离时刻和主轮时长。最后一项在主轮内全部成功时记 0，还有人没拿到 200 时为空。主轮与补登按用户去重，换款式响应另外核对 sku。每个请求的延迟保存在本机 `requests.csv`。
 
@@ -191,7 +191,7 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 
 ### 结果、续跑与指标索引
 
-`BENCH_WINDOW` 把每项放在 `bench/results/<窗口>/<块>/<名字>/`，单独跑老入口时仍可用扁平目录。写入期间名字以 `.partial` 结尾。结束后将 DONE 与结果目录一同发布。DONE 记录开始、结束 epoch 秒、用时和运行中其他 CPU 平均值。下次清理未完成的 .partial，已有 DONE 的整组跳过。遇到只有一部分完成的配对，或运行前被判忙、运行中其他 CPU 平均值过高，整组重新测；被替换的数据归档在块下的 `.rejected/`。旧版无 DONE 的历史目录保留，请另取名字。改变构建或测量条件也请另取窗口名。
+`BENCH_WINDOW` 把每项放在 `bench/results/<窗口>/<块>/<名字>/`，单独跑老入口时仍可用扁平目录。写入期间名字以 `.partial` 结尾。结束后将 DONE 与结果目录一同发布。DONE 记录开始、结束 epoch 秒、用时、运行中其他 CPU 平均值和时钟是否超限。下次清理未完成的 .partial，已有 DONE 的整组跳过。遇到只有一部分完成的配对，或运行前被判忙、运行中其他 CPU 平均值过高，整组重新测；被替换的数据归档在块下的 `.rejected/`。每组最多尝试三次；连续受干扰就退出，等空闲后用同一窗口续跑。旧版无 DONE 的历史目录保留，请另取名字。改变构建或测量条件也请另取窗口名。
 
 | 文件 | 记录内容 |
 |---|---|
@@ -201,4 +201,4 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 | host-before.txt、host-after.txt | 开跑前空闲判定及运行前后机器快照 |
 | host-cpu.csv | 每五秒一次的非压测进程 CPU 合计 |
 
-指标在 `bench/resume-metrics.yaml` 登记，采用标准库可读的 JSON 语法（YAML 的子集）。最外层键是条目 id；每组给出文件 glob、可选的 dimensions 和指标名对应的「点分 JSON 字段路径、聚合方式」。索引按模式、并发和场景分别取值。可选聚合为 range、all-zero、all-true、sum。`python3 -I bench/summarize.py --window w1` 生成该窗口的 `INDEX.md`，每行可回到源文件和字段；文件缺失、窗口未完成或断言不成立时返回非零并列出原因。只跑一个块时，尚未运行的指标也会被列出。无参数保留原汇总表。
+指标在 `bench/resume-metrics.yaml` 登记，采用标准库可读的 JSON 语法（YAML 的子集）。最外层键是条目 id；每组给出文件 glob、可选的 dimensions 和指标名对应的「点分 JSON 字段路径、聚合方式」。索引按模式、并发和场景分别取值。可选聚合为 range、all-zero、all-true、sum。`python3 -I bench/summarize.py --window w1` 生成该窗口的 `INDEX.md`，每行可回到源文件和字段；文件缺失、窗口未完成或断言不成立时返回非零并列出原因。冒烟时钟超限的运行在索引顶端逐项标出「时钟超限，不作数」，可从 DONE 对照同目录的偏差记录。只跑一个块时，尚未运行的指标也会被列出。无参数保留原汇总表。
