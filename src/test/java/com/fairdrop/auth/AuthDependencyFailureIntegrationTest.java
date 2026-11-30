@@ -3,6 +3,7 @@ package com.fairdrop.auth;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -70,9 +71,12 @@ class AuthDependencyFailureIntegrationTest extends IntegrationTestBase {
     @Test
     void successfulLookupSurvivesExpiryTimeout() throws Exception {
         String token = login(TestData.randomPhone());
-        doThrow(timeout()).when(redisTemplate).expire(RedisKeys.loginToken(token), tokens.ttl());
+        var ttl = tokens.ttl();
+        String key = RedisKeys.loginToken(token);
+        doThrow(timeout()).when(redisTemplate).expire(key, ttl);
         mvc.perform(bearer(get("/api/users/me"), token)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("USER"));
+        verify(redisTemplate).expire(key, ttl);
     }
 
     @Test
