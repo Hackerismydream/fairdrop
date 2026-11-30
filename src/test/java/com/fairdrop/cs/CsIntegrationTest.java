@@ -348,7 +348,7 @@ data: {"type":"message_stop"}
                 .contains("[]", "event:done");
         assertThat(db.queryForObject("SELECT COUNT(*) FROM fd_order", Integer.class))
                 .isEqualTo(count);
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM fd_cs_action", Integer.class)).isZero();
+        assertThat(json.readTree(call(session, owner, null).body).path("actions").size()).isZero();
     }
 
     private static Map<String, String> bodyWithId(String id) {

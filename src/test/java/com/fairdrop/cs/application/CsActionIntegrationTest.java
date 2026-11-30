@@ -51,11 +51,17 @@ class CsActionIntegrationTest extends IntegrationTestBase {
     @BeforeEach
     void open() {
         actions = new CsActionService(repo, config, orders, payment);
-        repo.create(USER, "cs-confirm", null);
-        repo.claim(repo.session("cs-confirm").orElseThrow().id(), 20);
-        session = repo.session("cs-confirm").orElseThrow();
+        String no = CsIds.number("CS");
+        repo.create(USER, no, null);
+        repo.claim(repo.session(no).orElseThrow().id(), 20);
+        session = repo.session(no).orElseThrow();
         when(orders.myOrder(USER, ORDER)).thenReturn(order(OrderStatus.PENDING_PAYMENT, null));
         card = actions.request(session, ORDER).actionNo();
+    }
+
+    @AfterEach
+    void removeSession() {
+        if (session != null) repo.purge(session);
     }
 
     void stale() {
