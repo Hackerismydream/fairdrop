@@ -212,7 +212,8 @@ drop 也照第三节的过渡规则改（23.2）：在 `com.fairdrop.drop` 包�
 /** CANCELLED 只出现在公示文件里（承诺以后取消的发售，23.5）；/draw/me 对已取消的发售回 404，MyDraw.drawStatus 不会是它 */
 type DrawStatus = 'PENDING' | 'FROZEN' | 'COMMITTED' | 'SEEDED' | 'DRAWN' | 'PUBLISHED' | 'CANCELLED';
 type MyEntry = 'NOT_FROZEN' | 'NOT_ENTERED' | 'ENTERED' | 'EXCLUDED';
-type ExclusionReason = 'MULTI_ACCOUNT' | 'RATE_ABUSE' | 'MANUAL';
+/** SCALPER_LEAD 由 ai-moderation 加（build/ai-moderation.md 16.3），只能经黄牛线索复核写入 */
+type ExclusionReason = 'MULTI_ACCOUNT' | 'RATE_ABUSE' | 'MANUAL' | 'SCALPER_LEAD';
 
 /** 本人在一场抽签里的结果。/draw/me 和「我的登记」用同一个形状。 */
 interface DrawResult {
@@ -344,7 +345,7 @@ WHERE x.drop_id = :dropId AND x.round_no = 1
 | `ENTERED`，还没有 `drawResult` | 「已进入抽签名单，你的编号 {entryRef}，等待公布」 |
 | `WON` | 「中签」和款式名；付款入口等 payment |
 | `WAITLIST` | 「候补第 {waitlistPosition} 位」 |
-| `EXCLUDED` | 「未进入抽签名单」和原因：MULTI_ACCOUNT 多账号，RATE_ABUSE 异常频繁请求，MANUAL 人工审核 |
+| `EXCLUDED` | 「未进入抽签名单」和原因：MULTI_ACCOUNT 多账号，RATE_ABUSE 异常频繁请求，MANUAL 人工审核，SCALPER_LEAD 关联到黄牛帖、经人工复核（ai-moderation 加） |
 | `LOST` | 「候补没有轮到」，下面一行小字「名额已转先到先得」（和 payment 第 23 节同一句） |
 
 有 `entryRef` 时加一句：「在 results.csv 里找你的编号，可以自己核对」。
