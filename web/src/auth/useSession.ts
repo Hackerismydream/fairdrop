@@ -48,6 +48,7 @@ export function useSession(): Session {
     queryClient.removeQueries({ queryKey: queryKeys.myRegistrations });
     queryClient.removeQueries({ queryKey: ['eligibility'] });
     queryClient.removeQueries({ queryKey: ['admin'] });
+    queryClient.removeQueries({ queryKey: ['cs'] });
   };
 
   return {

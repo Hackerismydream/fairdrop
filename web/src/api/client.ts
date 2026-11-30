@@ -47,6 +47,11 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
   unauthorizedHandler = handler;
 }
 
+export function handleUnauthorized() {
+  clearToken();
+  unauthorizedHandler?.();
+}
+
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   body?: unknown;
@@ -97,10 +102,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     skuId: problem?.skuId,
     skuName: problem?.skuName,
   });
-  if (response.status === 401) {
-    clearToken();
-    unauthorizedHandler?.();
-  }
+  if (response.status === 401) handleUnauthorized();
   throw error;
 }
 
@@ -150,7 +152,7 @@ function asProblem(body: unknown): Problem | undefined {
   };
 }
 
-function parseRetryAfter(value: string | null): number | undefined {
+export function parseRetryAfter(value: string | null): number | undefined {
   if (!value) {
     return undefined;
   }
