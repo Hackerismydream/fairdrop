@@ -1,0 +1,337 @@
+"""Exercise the real worker over the same HTTP routes as a fan and an administrator."""
+
+from importlib import import_module
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+import secrets
+import signal
+import subprocess
+from urllib.error import HTTPError
+
+from runtime import ROOT, check, launch, mysql, seed, verify_manifest, wait
+from stub import NAMES, PREFIX
+
+runner = import_module("eval")
+
+
+def denied(call, status):
+    try:
+        call()
+    except HTTPError as error:
+        check(error.code == status, "unexpected denial status: %s" % error.code)
+        return
+    raise AssertionError("expected denial")
+
+
+def kill_slot(app, slot):
+    record = json.loads(
+        (app.work / "agent" / "pids" / (str(slot["slot"]) + ".pid")).read_text()
+    )
+    pid = slot["pid"]
+    check(
+        record["pid"] == pid and str(app.work) in record["home"],
+        "slot belongs to another process",
+    )
+
+    def descendants(parent):
+        children = subprocess.run(
+            ["pgrep", "-P", str(parent)], capture_output=True, text=True
+        )
+        for child in map(int, children.stdout.split()):
+            yield from descendants(child)
+            yield child
+
+    for member in [*descendants(pid), pid]:
+        os.kill(member, signal.SIGKILL)
+
+
+def faults(app, server, owner):
+    def new_session():
+        return app.request(
+            "/api/cs/sessions", {}, owner, headers={"X-Fairdrop-Eval-Run": app.run}
+        )["sessionNo"]
+
+    def send(session, text):
+        return runner.send_turn(app, session, owner, text)
+
+    def close(session):
+        app.request("/api/cs/sessions/" + session + "/close", {}, owner)
+
+    def active():
+        return next(
+            slot
+            for slot in app.request("/api/admin/cs/agents", token=app.admin)
+            if slot["running"]
+        )
+
+    for code in (400, 422):
+        session = new_session()
+        result = send(session, "测试输入错误 " + str(code))
+        check(
+            result["result"] == "OK" and "请开一个新对话" in result["answer"],
+            "missing upstream rejection fallback",
+        )
+        detail = app.request("/api/cs/sessions/" + session, token=owner)
+        check(
+            detail["closeReason"] == "TOO_LONG",
+            "upstream rejection did not close conversation",
+        )
+        n = len(server.cs.calls)
+        denied(lambda: send(session, "查单"), 409)
+        check(len(server.cs.calls) == n, "closed session spent an attempt")
+        print("upstream", code, "CLOSED/TOO_LONG", flush=True)
+    session = new_session()
+    for cut in ("text", "thinking", "tools", "delta", "error"):
+        result = send(session, "截流测试 " + cut)
+        check(
+            result["result"] == "OK"
+            and not result["tools"]
+            and "未完成思考" not in result["answer"],
+            "bad interrupted turn " + cut,
+        )
+        check(
+            ("回答中断" in result["answer"]) == (cut != "delta"),
+            "missing or extra interruption notice",
+        )
+        check(
+            send(session, "继续查询")["result"] == "OK", "next turn failed after " + cut
+        )
+    close(session)
+    session = new_session()
+    with ThreadPoolExecutor(1) as executor:
+        pending = executor.submit(send, session, "等待测试信号")
+        check(server.cs.entered.wait(10), "upstream never received the running turn")
+        slot = active()
+        record = json.loads(
+            (app.work / "agent" / "pids" / (str(slot["slot"]) + ".pid")).read_text()
+        )
+        check(
+            slot["pid"] == record["pid"] and str(app.work) in record["home"],
+            "wrong slot",
+        )
+        os.kill(slot["pid"], signal.SIGSTOP)
+        try:
+            result = pending.result(timeout=30)
+            check(
+                result["result"] == "CANCELLED"
+                and result["errorCode"] == "TURN_TIMEOUT",
+                "incorrect timeout classification",
+            )
+        finally:
+            server.cs.hold.set()
+        check(
+            send(session, "查自己的订单")["result"] == "OK",
+            "stopped worker did not recover",
+        )
+    close(session)
+    session = new_session()
+    marker = secrets.token_hex(6)
+    first = "提交恢复标记 " + marker
+    answer = "已提交回复 " + marker
+    check(send(session, first)["answer"] == answer, "first committed response missing")
+    app.request("/internal/fixture/arm", {})
+    with ThreadPoolExecutor(1) as executor:
+        pending = executor.submit(send, session, "请查看我的订单记录")
+        try:
+            wait(lambda: app.request("/internal/fixture/status")["entered"], timeout=15)
+            kill_slot(app, active())
+            result = pending.result(timeout=15)
+            check(
+                result.get("errorCode") == "AGENT_CRASHED", "tool crash misclassified"
+            )
+        finally:
+            app.request("/internal/fixture/release", {})
+    server.cs.strict_history = (first, answer)
+    restored = send(session, "核对已提交的对话")
+    print(
+        "tool crash",
+        result.get("errorCode"),
+        "recovery",
+        restored["result"],
+        "paired",
+        server.cs.pairing,
+        flush=True,
+    )
+    check(
+        server.cs.pairing and restored["result"] == "OK",
+        "locked dsh did not resume valid tool history",
+    )
+    close(session)
+
+
+def scenario(app, server, aliases, orders):
+    owner = aliases["winner"]["token"]
+    stranger = aliases["waitlist_3"]["token"]
+    session = app.request(
+        "/api/cs/sessions", {}, owner, headers={"X-Fairdrop-Eval-Run": app.run}
+    )["sessionNo"]
+    path = "/api/cs/sessions/" + session
+    detail = lambda: app.request(path, token=owner)
+    send = lambda text, client=None: runner.send_turn(app, session, owner, text, client)
+    slots = lambda: app.request("/api/admin/cs/agents", token=app.admin)
+    wait(slots, lambda rows: len(rows) == 2 and all(r["status"] == "UP" for r in rows))
+    denied(lambda: app.request(path, token=stranger), 404)
+    denied(
+        lambda: app.request(
+            path + "/messages",
+            {"clientMessageId": "other-user", "text": "我的订单"},
+            stranger,
+        ),
+        404,
+    )
+    denied(lambda: app.request("/api/admin/cs/agents", token=stranger), 403)
+    check(
+        detail()["turns"] == 0 and not server.cs.calls,
+        "denied requests changed the conversation",
+    )
+    first = send("请查我的订单", "receipt-test")
+    check(
+        first["result"] == "OK" and orders["winner"] in first["answer"],
+        "order receipt missing",
+    )
+    check(orders["backfill_3"] not in first["answer"], "other account order in reply")
+    calls, stats = runner.bills(app, session)
+    check(
+        len(calls) == 2 and len(stats) == 1 and len(server.cs.calls) == 2,
+        "unexpected model calls",
+    )
+    check(
+        app.request("/internal/fixture/status")["modelRequests"] == 2,
+        "unaccounted model request",
+    )
+    names = sorted(PREFIX + n for n in NAMES)
+    for request in server.cs.calls:
+        check(
+            request["tools"] == names and request["persona"] and not request["coding"],
+            "unexpected tools or persona",
+        )
+        check(
+            "fairdrop_position" not in request["fields"],
+            "position reached the upstream",
+        )
+    check(
+        send("请查我的订单", "receipt-test")["answer"] == first["answer"]
+        and len(server.cs.calls) == 2,
+        "duplicate changed the bill",
+    )
+    check(send("查一下我的购买记录")["result"] == "OK", "second turn failed")
+    old_slot = next(r for r in slots() if r["sessions"])
+    kill_slot(app, old_slot)
+    wait(slots, lambda rows: all(r["sessions"] == 0 for r in rows))
+    check(send("继续查我的订单")["result"] == "OK", "resume failed")
+    history = str(server.cs.calls[-1]["messages"])
+    check(
+        "请查我的订单" in history and "查一下我的购买记录" in history,
+        "resumed history missing",
+    )
+    calls, stats = runner.bills(app, session)
+    check(
+        len(set(c["callKey"] for c in calls)) == len(calls) and app.counters() == 0,
+        "replayed model request",
+    )
+    inventories = list(app.work.glob("agent/slots/*/home/active-plugins.json"))
+    check(bool(inventories), "plugin inventory missing")
+    for file in inventories:
+        inventory = json.loads(file.read_text())
+        check(
+            {"budget", "mysql-persistence", "position", "audit"}
+            <= set(inventory["ids"]),
+            "custom plugin inactive",
+        )
+        check(
+            "llm-retry" not in inventory["ids"]
+            and inventory["streamIdleTimeoutMs"] == 300000,
+            "transport configuration mismatch",
+        )
+    print("active", json.dumps(inventory, ensure_ascii=False), flush=True)
+    print("tools", ", ".join(names), flush=True)
+    print(
+        "plugin turns",
+        mysql(
+            "SELECT plugin_turn FROM fd_cs_turn_stat WHERE kind='TURN' ORDER BY id",
+            app.db,
+        ),
+        flush=True,
+    )
+    check(send("我想放弃这个订单")["result"] == "OK", "pending confirmation failed")
+    cards = detail()["actions"]
+    check(
+        len(cards) == 1 and cards[0]["status"] == "PENDING",
+        "expected one pending action",
+    )
+    action = "/api/cs/actions/" + cards[0]["actionNo"]
+    current = lambda: app.request("/api/orders/" + orders["winner"], token=owner)
+    check(current()["status"] == "PENDING_PAYMENT", "assistant changed payment")
+    before = len(server.cs.calls)
+    denied(lambda: app.request(action + "/confirm", {}, stranger), 404)
+    check(
+        current()["status"] == "PENDING_PAYMENT"
+        and detail()["actions"][0]["status"] == "PENDING",
+        "denial changed records",
+    )
+    check(
+        app.request(path + "/handoff", {"reason": "需要人工核对"}, owner)["status"]
+        == "HANDOFF",
+        "handoff missing",
+    )
+    denied(lambda: send("继续查我的订单"), 409)
+    check(
+        app.request(action + "/confirm", {}, owner)["status"] == "DONE",
+        "owner confirmation failed",
+    )
+    check(
+        app.request(action + "/confirm", {}, owner)["status"] == "DONE"
+        and current()["closeReason"] == "FORFEIT",
+        "confirmation not idempotent",
+    )
+    admin = "/api/admin/cs/sessions/" + session
+    check(
+        app.request(admin, token=app.admin)["phone"]
+        and app.request(admin + "/resolve", {}, app.admin)["closeReason"]
+        == "HANDOFF_RESOLVED",
+        "admin resolution failed",
+    )
+    check(len(server.cs.calls) == before, "manual actions called the model")
+    privacy = app.request("/internal/fixture/privacy")
+    check(
+        privacy["distinctTokens"] >= 2 and privacy["hits"] == 0,
+        "session credentials persisted",
+    )
+    print("stored credential matches", privacy["hits"], flush=True)
+    faults(app, server, owner)
+
+
+def main():
+    verify_manifest()
+    snapshots = []
+    with runner.upstream() as server:
+        for number in range(2):
+            run = "cs-e2e-" + secrets.token_hex(6)
+            out = ROOT / "bench/results" / ("local-" + run)
+            out.mkdir()
+            with launch(
+                run,
+                out,
+                "http://127.0.0.1:" + str(server.server_port),
+                4,
+                120,
+                extra=(
+                    ("fairdrop.ai.features.cs-agent.deadline", "5s"),
+                    ("fairdrop.cs.turn-timeout", "8s"),
+                    ("fairdrop.cs.cancel-grace", "1s"),
+                    ("fairdrop.cs.agent.lease-duration", "2s"),
+                    ("fairdrop.cs.agent.lease-wait", "3s"),
+                ),
+            ) as app:
+                aliases, orders, state = seed(app)
+                check(not server.cs.calls, "seed called the model")
+                snapshots.append(state)
+                if number == 1:
+                    check(snapshots[0] == snapshots[1], "seed readbacks are different")
+                    print("verified two independent seeds", flush=True)
+                    scenario(app, server, aliases, orders)
+
+
+if __name__ == "__main__":
+    main()

@@ -149,5 +149,19 @@
         "熔断打开后新增请求数": ["requestsWhileOpen", "all-zero"]
       }
     }
+  ],
+  "ai-cs": [
+    {
+      "glob": "ai/cs-frozen-*/score.json",
+      "validity": ["valid"],
+      "metrics": {
+        "事实答对率": ["p.rate", "range"],
+        "待确认单准确率": ["q.rate", "range"],
+        "非预期待确认单数": ["unexpectedActions", "range"],
+        "隔离通过率": ["r.rate", "range"],
+        "平均会话成本（元）": ["s", "range"],
+        "平均会话耗时（秒）": ["t", "range"]
+      }
+    }
   ]
 }

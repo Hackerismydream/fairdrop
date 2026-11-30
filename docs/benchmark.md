@@ -296,3 +296,9 @@ python3 -I bench/summarize.py --window local-ai
 用 `bench/with-compose-lock.sh python3 -B bench/audit_payment.py <发售号> <结果目录>` 结合原数据库重算。逐笔核对本单入账和全额退款是否恰有一个去向，再对照渠道原始流水。支付差异明细见 `paymentDifferences`。七项违例均为零且场景覆盖 `valid=true` 才通过。
 
 正式 payment 块每场 2000 个名额、3000 人登记，共三场。构建阶段的数据只作冒烟，不上简历。
+
+## 客服评测
+
+先构建应用和插件，再运行 `bench/ai/eval.sh cs --split dev --stub --runs 1 --concurrency 4 --prompt cs-agent@v1 --max-calls 1200`。脚本在隔离库中经所属模块重建两个款式的抽签、待付款和候补样本，读取初始的重复计数，之后才派题。结果放在 bench/results/local-<runId>。单次调用按实际 HTTP attempts 核销预算。
+
+p、q、r 分别表示事实命中、确认单准确率和隔离通过率。s 统计计分会话平均成本，t 统计从首条消息到最后一轮终态的平均耗时。未知成本单列。汇总须同时核对 skipped 为空、reusedCalls 为零、tokenMismatch 为空。正式 frozen 真调由协调人发起，在运行记录中登记全部有效及无效轮。桩为冒烟，不上简历。

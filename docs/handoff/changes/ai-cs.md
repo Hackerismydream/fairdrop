@@ -29,3 +29,38 @@
 ## 提交
 
 `6ab19be` 合入 main，`3a57287` 修订 FCFS 补偿边界，`d6834c6` 修订客服和网关说明。实现与课程数字的验收位置见 [ai-cs 说明第 18 至 20 节](../build/ai-cs.md#18-测试)。
+
+## 实现交接
+
+## 课程中的业务入口
+
+粉丝在 `/cs` 查询发售规则和本人的登记、抽签及付款状态。候补位次是抽签时的位置，是否收到递补订单由 payment 查询。获得后续名额和付款是两个不同事件。门店只返回地址和营业时间，各款式有独立名额。
+
+模型可建放弃确认单。卡片金额、款式和付款截止取订单，只有粉丝在页面确认才会进入 payment 的 forfeit。模型不得付款、改抽签、查询其他账号或代替粉丝确认。重复点击按确认单和订单状态读回。工作人员在 `/admin/cs` 查看待人工会话，在站外联系粉丝，再在管理页标记已处理。
+
+迁移 0009 的六张表见数据库文档。聊天和工具原文在会话表内按最近活跃保留 30 天，网关步骤账仅记哈希、模型、状态、用量和费用。未报告的 token 桶及未定价的费用保持可空。工具令牌每次挂载重新签发，库中只存摘要。
+
+## 用到的模式
+
+| 模式 | 位置 | 作用 |
+|---|---|---|
+| 依赖倒置 | CsCallContextResolver、CsCallContextProvider | ai 在不接触客服表的前提下取得 Java 认领的轮次和会话号，避免模块环 |
+| 端口与适配器 | AgentGateway、AgentPool、AcpConnection | 轮次用例可独立测试，ACP 请求编号和进程通信留在适配器内 |
+| 状态迁移 | CsSession、CsAction、JdbcCsRepository | 入口判断给出稳定错误，条件更新确保同一轮和卡片只能被认领一次 |
+| 两步确认 | CsTools、CsActionService、ActionCard | 模型建卡和本人确认分开，粉丝在产生不可逆效果前能核对订单 |
+| 幂等键 | CsTurnService、CsActionService | clientMessageId 关联已落库的一轮，确认单号防止重复执行 |
+| 租约与 fence | mysql-persistence | 每批事件跟当前写权在同一事务内校验，租约过期后旧进程不能覆盖新进程 |
+| 进程池与闲置淘汰 | AgentPool、SessionPlacement | 优先最少挂载的 UP 槽位，容量用尽时断开最久未用的闲置会话 |
+| 监督和退避 | AgentPool | 握手失败和子进程退出后按上限退避重启，恢复后可再次服务 |
+
+## 插件与模型预算
+
+最终补丁在 [cordis.patch.yml](../../../cs-agent/cordis.patch.yml)。它关闭默认编程工具、自动模型请求、供应商重试、遥测、文件会话存储，装入 mysql-persistence、position、budget、audit 和 session-stats。运行时从每个槽位的实际 loader 采集已激活 ID 和模型接收超时。锁定版 dsh-llm-deepseek 的 streamIdleTimeoutMs 默认 300000 毫秒，网关总 deadline 为 120 秒。
+
+预算统计未命中输入、缓存写入和输出，加上缓存读取乘 0.1，再加 tokenMeter 的当前上下文估算。每轮最多六步。Java 网关独立检查并发、当日预算和单次预留。CS:<会话号>:<Java轮次>:<步骤> 对应一次逻辑调用。协议和 七个工具 的完整列表见 [客服规格](../build/ai-cs.md)。
+
+## 评测顺序与兼容说明
+
+`5c8fd91` 先冻结 200 题及种子清单，`224e6f5` 随后加入提示词 v1。提示词没有使用 frozen 上的运行结果。正式真调归协调人，结果以 RUNS.md 为准。
+
+payment 合入后的 OrderSummary 已提供 dropTitle 和 skuName，卡片与工具直接使用它。payment 的 bench 只读订单窗口接口按发售返回 MySQL 实际 createdAt 和 expireAt，便于核对完整 1440 分钟。TestStateReset 负责 Redis 和测试队列，客服的 SQL 表重建沿用 test-drop-tables.sql。构建和本地桩的所有数字均为冒烟，不上简历。

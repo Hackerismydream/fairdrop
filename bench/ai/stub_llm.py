@@ -94,6 +94,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/__config":
                 self.server.state.configure(data)
                 self.send_json(200, self.server.state.stats())
+            elif self.path == "/v1/messages":
+                self.server.cs.reply(self, data)
             elif self.path == "/chat/completions":
                 self.completion(data)
             else:
@@ -145,6 +147,8 @@ def main():
     params = vars(parser.parse_args())
     server = ThreadingHTTPServer(("127.0.0.1", params.pop("port")), Handler)
     server.state = State(params, params.pop("seed"))
+    from cs.stub import Messages
+    server.cs = Messages()
     server.serve_forever()
 
 
