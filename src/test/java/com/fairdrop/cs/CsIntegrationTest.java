@@ -577,7 +577,13 @@ data: {"type":"message_stop"}
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(
-            strings = {"first-retry", "first-timeout", "thinking-resumed", "idle-timeout"})
+            strings = {
+                "first-retry",
+                "first-disconnect",
+                "first-timeout",
+                "thinking-resumed",
+                "idle-timeout"
+            })
     void relayTimesFirstByteAndIdleGapsIndependentlyOfDownstreamKeepalives(String mode)
             throws Exception {
         String user = login("139" + randomDigits()),
@@ -586,6 +592,7 @@ data: {"type":"message_stop"}
         var held = pending(path, user, "timing-hold", "#hang");
         var release = new CountDownLatch(1);
         var seen = new java.util.concurrent.atomic.AtomicInteger();
+        var firstBill = new java.util.concurrent.atomic.AtomicReference<Map<String, Object>>();
         try {
             await().atMost(Duration.ofSeconds(4))
                     .until(
@@ -603,6 +610,16 @@ data: {"type":"message_stop"}
                     exchange -> {
                         int request = seen.incrementAndGet();
                         try {
+                            if (mode.equals("first-disconnect")) {
+                                if (request == 1)
+                                    return; // The handler has read the full request before
+                                // dispatching here.
+                                firstBill.set(
+                                        db.queryForMap(
+                                                "SELECT attempts,cost_micro_yuan,cost_estimated"
+                                                    + " FROM fd_ai_call WHERE call_key=?",
+                                                "CS:" + no + ":1:1"));
+                            }
                             if (mode.equals("first-timeout")
                                     || (mode.equals("first-retry") && request == 1)) {
                                 release.await(4, TimeUnit.SECONDS);
@@ -652,12 +669,28 @@ data: {"type":"message_stop"}
             assertThat(response).contains("message_stop");
             var bill =
                     db.queryForMap(
-                            "SELECT attempts,status,error_code,cost_estimated FROM fd_ai_call WHERE"
-                                    + " call_key=?",
+                            "SELECT"
+                                + " attempts,status,error_code,cost_estimated,cost_micro_yuan,uncached_input_tokens,output_tokens"
+                                + " FROM fd_ai_call WHERE call_key=?",
                             "CS:" + no + ":1:1");
             assertThat(seen.get()).isEqualTo(mode.startsWith("first-") ? 2 : 1);
             assertThat(bill.get("attempts")).isEqualTo(seen.get());
-            if (mode.equals("first-retry") || mode.equals("thinking-resumed")) {
+            if (mode.equals("first-disconnect")) {
+                assertThat(bill.get("cost_estimated")).isEqualTo(true);
+                assertThat(firstBill.get().get("attempts")).isEqualTo(1);
+                assertThat(firstBill.get().get("cost_estimated")).isEqualTo(true);
+                long firstCharge = ((Number) firstBill.get().get("cost_micro_yuan")).longValue();
+                assertThat(firstCharge).isEqualTo(96_000L);
+                assertThat(((Number) bill.get("cost_micro_yuan")).longValue())
+                        .isEqualTo(firstCharge + 34);
+                System.out.println("断线首笔 CS:" + no + ":1:1 " + firstBill.get());
+                assertThat(bill.get("uncached_input_tokens")).isEqualTo(5);
+                assertThat(bill.get("output_tokens")).isEqualTo(3);
+                System.out.println("断线重试账本 CS:" + no + ":1:1 " + bill);
+            }
+            if (mode.equals("first-retry")
+                    || mode.equals("first-disconnect")
+                    || mode.equals("thinking-resumed")) {
                 assertThat(response).contains("收到").doesNotContain("回答中断");
                 assertThat(bill.get("status")).isEqualTo("OK");
             } else if (mode.equals("idle-timeout")) {

@@ -59,9 +59,11 @@ class DeepSeekMessagesClient implements MessagesClient {
                         .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                         .build();
         var response = client.sendAsync(req, HttpResponse.BodyHandlers.ofInputStream());
+        boolean receivedHeaders = false;
         try {
             var headers =
                     response.get(Math.max(1, firstEnd - System.nanoTime()), TimeUnit.NANOSECONDS);
+            receivedHeaders = true;
             try (var in = headers.body()) {
                 if (headers.statusCode() != 200)
                     return new Reply(
@@ -109,9 +111,14 @@ class DeepSeekMessagesClient implements MessagesClient {
             return new Reply(AttemptOutcome.TIMEOUT);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return new Reply(AttemptOutcome.CONNECT);
+            return new Reply(AttemptOutcome.TIMEOUT);
+        } catch (ExecutionException e) {
+            return new Reply(
+                    receivedHeaders
+                            ? AttemptOutcome.TIMEOUT
+                            : DeepSeekModelClient.beforeHeadersFailure(e.getCause()));
         } catch (Exception e) {
-            return new Reply(AttemptOutcome.CONNECT);
+            return new Reply(AttemptOutcome.TIMEOUT);
         } finally {
             response.cancel(true);
         }
