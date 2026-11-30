@@ -2,6 +2,7 @@ package com.fairdrop.auth;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -73,6 +74,8 @@ class AuthDependencyFailureIntegrationTest extends IntegrationTestBase {
         String token = login(TestData.randomPhone());
         var ttl = tokens.ttl();
         String key = RedisKeys.loginToken(token);
+        // 签发 token 时也会 EXPIRE；这里只核对本次请求里的续期。
+        clearInvocations(redisTemplate);
         doThrow(timeout()).when(redisTemplate).expire(key, ttl);
         mvc.perform(bearer(get("/api/users/me"), token)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("USER"));
