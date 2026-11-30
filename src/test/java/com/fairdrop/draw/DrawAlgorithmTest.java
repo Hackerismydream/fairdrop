@@ -50,7 +50,7 @@ class DrawAlgorithmTest {
     void unavailableOrReconfiguredBeaconCannotSubstituteForPromisedRound() {
         var props =
                 new DrawProperties(
-                        "vector-pepper", "seed-a", 100, 3, java.time.Duration.ofSeconds(5));
+                        "vector-pepper", "seed-a", 100, 3, java.time.Duration.ofSeconds(5), java.time.Duration.ofSeconds(2));
         var t = java.time.Clock.fixed(Instant.ofEpochMilli(102999), java.time.ZoneOffset.UTC);
         var before = new FixedBeacon(props, t);
         assertThat(before.read(before.chain(), 2)).isEmpty();
@@ -60,7 +60,7 @@ class DrawAlgorithmTest {
                 .hasValue(new BeaconSource.Value(DrawAlgorithm.hash("fixed:seed-a:2"), null));
         var replacement =
                 new FixedBeacon(
-                        new DrawProperties("vector-pepper", "seed-b", 100, 3, props.commitLead()),
+                        new DrawProperties("vector-pepper", "seed-b", 100, 3, props.commitLead(), props.freezeMargin()),
                         boundary);
         assertThat(replacement.read(before.chain(), 2)).isEmpty();
     }

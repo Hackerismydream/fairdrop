@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fairdrop.drop.AdminDropService;
 import com.fairdrop.drop.DropForm;
 import com.fairdrop.registration.RegistrationService;
+import com.fairdrop.registration.readiness.DrawReadinessService;
 import com.fairdrop.support.Await;
 import com.fairdrop.support.IntegrationTestBase;
 import com.fairdrop.support.TestData;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -30,7 +32,45 @@ class ScheduledDrawIntegrationTest extends IntegrationTestBase {
     @Autowired UserMapper users;
     @Autowired RegistrationService registrations;
     @Autowired DrawPublication publication;
-    @Autowired Clock clock;
+    @Autowired DrawReadinessService readiness;
+    @Autowired DrawRunner runner;
+    @Autowired DrawProperties properties;
+    @MockitoSpyBean Clock clock;
+
+    @Test
+    void scheduledFreezeUsesPublishedRoundWhenReadyBeforeMargin() {
+        // Redis 的真实截止和静置期都已过去。发布、扫描和放行信标共用可控的应用时钟。
+        var close = LocalDateTime.now(clock).minusMinutes(2);
+        var drawAt = close.plusMinutes(10);
+        org.mockito.Mockito.doReturn(close.minusMinutes(1).toInstant(DropConfigSnapshot.OFFSET))
+                .when(clock).instant();
+        var draft = drops.createDraft(new DropForm("准时", close.minusMinutes(2), close, drawAt, 30,
+                List.of(new DropForm.SkuForm("款式", 1))));
+        long id = drops.publish(draft.id()).id();
+        var pending = publication.document(id);
+        var snapshot = DropConfigSnapshot.parse(pending.configSnapshot());
+        var start = snapshot.freezeAt().minus(properties.freezeMargin());
+        org.mockito.Mockito.doReturn(start.minusMillis(1)).when(clock).instant();
+        assertThat(readiness.check(id).ready()).isTrue();
+        runner.tick();
+        assertThat(publication.document(id).status()).isEqualTo("PENDING");
+
+        org.mockito.Mockito.doReturn(start).when(clock).instant();
+        var committed = Await.until(Duration.ofSeconds(25), "自动按原轮次承诺",
+                () -> publication.document(id), doc -> doc.status().equals("COMMITTED"));
+        long original = snapshot.beacon().round();
+        assertThat(committed.commitment().lateCommit()).isFalse();
+        assertThat(committed.commitment().beaconRound()).isEqualTo(original);
+        assertThat(committed.commitment().committedAt()).isEqualTo(DropConfigSnapshot.time(start));
+
+        var roundTime = snapshot.beacon().chain().time(original);
+        org.mockito.Mockito.doReturn(roundTime).when(clock).instant();
+        var published = Await.until(Duration.ofSeconds(25), "原轮次放行并公布",
+                () -> publication.document(id), doc -> doc.status().equals("PUBLISHED"));
+        assertThat(published.configHash()).isEqualTo(pending.configHash());
+        assertThat(List.of(published.seededAt(), published.drawnAt(), published.publishedAt()))
+                .containsOnly(DropConfigSnapshot.time(roundTime));
+    }
 
     @Test
     void registeredUserIncludedAfterDeadlineAndReadinessDelay() throws Exception {

@@ -9,12 +9,17 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
 @Service
 public class DrawRunner {
     private static final Logger log = LoggerFactory.getLogger(DrawRunner.class);
+    private final Clock clock;
+    private final DrawProperties properties;
     private final JdbcClient db;
     private final DrawBatchMapper batches;
     private final TransactionTemplate tx;
@@ -30,7 +35,11 @@ public class DrawRunner {
             DrawRoster roster,
             BeaconSource beacon,
             SkinRegistry skins,
-            DropChangeNotifier notifier) {
+            DropChangeNotifier notifier,
+            Clock clock,
+            DrawProperties properties) {
+        this.clock = clock;
+        this.properties = properties;
         this.db = db;
         this.batches = batches;
         this.tx = tx;
@@ -44,14 +53,21 @@ public class DrawRunner {
 
     record Input(String configSnapshot, long beaconRound, String seed) {}
 
+    // 公示时间与信标共用应用时钟；租约仍用数据库时钟协调多实例。
+    private LocalDateTime drawTime() {
+        return LocalDateTime.ofInstant(clock.instant(), DropConfigSnapshot.OFFSET)
+                .truncatedTo(ChronoUnit.MILLIS);
+    }
+
     public void tick() {
+        var now = drawTime();
         List<Long> due =
                 db.sql("""
-                        SELECT d.id FROM fd_drop d WHERE d.skin=? AND d.status='PUBLISHED' AND d.closes_at<=NOW(3)
-                        AND (d.draw_freeze_at IS NULL OR d.draw_freeze_at<=NOW(3))
+                        SELECT d.id FROM fd_drop d WHERE d.skin=? AND d.status='PUBLISHED' AND d.closes_at<=?
+                        AND (d.draw_freeze_at IS NULL OR d.draw_freeze_at<=?)
                         AND NOT EXISTS (SELECT 1 FROM fd_draw x WHERE x.drop_id=d.id AND x.round_no=1)
                         """)
-                        .param(skins.activeSkin())
+                        .params(skins.activeSkin(), now, now.plus(properties.freezeMargin()))
                         .query(Long.class)
                         .list();
         for (long id : due) {
@@ -136,12 +152,13 @@ public class DrawRunner {
                                         if (!value.randomness().matches("[0-9a-f]{64}"))
                                             throw new IllegalStateException("随机数格式不符");
                                         db.sql("""
-                                                UPDATE fd_draw SET status='SEEDED',beacon_value=?,seed=?,beacon_signature=?,seeded_at=NOW(3)
+                                                UPDATE fd_draw SET status='SEEDED',beacon_value=?,seed=?,beacon_signature=?,seeded_at=?
                                                 WHERE id=? AND status='COMMITTED'
                                                 """)
                                                 .param(value.randomness())
                                                 .param(value.randomness())
                                                 .param(value.signature())
+                                                .param(drawTime())
                                                 .param(w.id)
                                                 .update();
                                     });
@@ -166,16 +183,16 @@ public class DrawRunner {
                     batches.insertResults(w.dropId, w.roundNo, batch);
                 }
                 db.sql(
-                                "UPDATE fd_draw SET status='DRAWN',drawn_at=NOW(3) WHERE id=? AND"
+                                "UPDATE fd_draw SET status='DRAWN',drawn_at=? WHERE id=? AND"
                                     + " status='SEEDED'")
-                        .param(w.id)
+                        .params(drawTime(), w.id)
                         .update();
             }
             case "DRAWN" -> {
                 db.sql(
-                                "UPDATE fd_draw SET status='PUBLISHED',published_at=NOW(3) WHERE"
+                                "UPDATE fd_draw SET status='PUBLISHED',published_at=? WHERE"
                                     + " id=? AND status='DRAWN'")
-                        .param(w.id)
+                        .params(drawTime(), w.id)
                         .update();
                 if (db.sql("UPDATE fd_drop SET status='DRAWN' WHERE id=? AND status='PUBLISHED'")
                                 .param(w.dropId)
