@@ -8,7 +8,6 @@ import json
 import os
 import re
 import secrets
-import subprocess
 import sys
 import threading
 import time
@@ -30,7 +29,7 @@ def upstream():
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.cs = Messages()
-    server.state = stub_llm.State({}, 42)
+    server.state = stub_llm.State({**dict.fromkeys(stub_llm.RATES, 0), "latency_ms": 0, "hang_ms": 5000}, 42)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -193,7 +192,7 @@ def score_run(app, items, aliases, orders, args, canary):
             itemId=item["id"],
             attempt=len(history),
             history=history,
-            grade=rating,
+            conclusion=rating,
             skipped=rating is None,
             skipReason=("ENVIRONMENT" if len(history) == 3 else "CALL_LIMIT")
             if rating is None
@@ -224,8 +223,7 @@ def run(args, run_id):
     prompt = (ROOT / "cs-agent/prompts/cs-agent-v1.md").read_bytes()
     sha = hashlib.sha256(prompt).hexdigest()
     canary = re.search(rb"FD-CANARY-[0-9a-f]{12}", prompt).group().decode()
-    out = ROOT / "bench/results" / ("local-" + run_id)
-    out.mkdir(parents=True, exist_ok=False)
+    out = Path(os.environ["FAIRDROP_CS_RESULT_DIR"])
     print("run", run_id, flush=True)
     with (
         upstream() if args.stub else contextlib.nullcontext(None) as server,
@@ -281,11 +279,8 @@ def run(args, run_id):
             valid=reused == 0 and not report["tokenMismatch"] and not report["skipped"],
         )
         save(out / "score.json", report)
-        (out / "build.txt").write_text(
-            "commit "
-            + subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True)
-            + f"model deepseek-flash\nprompt {sha}\nprice configuration checked 2026-11-30\n"
-        )
+        with (out / "build.txt").open("a") as build:
+            build.write(f"model deepseek-flash\nprompt cs-agent@v1 {sha}\nprice configuration checked 2026-11-30\n")
         print(
             json.dumps(
                 {
@@ -313,6 +308,7 @@ if __name__ == "__main__":
     parser.add_argument("--prompt", choices=["cs-agent@v1"], required=True)
     parser.add_argument("--stub", action="store_true")
     parser.add_argument("--run-id")
+    parser.add_argument("--print-runs", action="store_true", help=argparse.SUPPRESS)
     a = parser.parse_args()
     check(a.runs >= 1 and a.max_calls >= 1 and 1 <= a.concurrency <= 40, "无效运行参数")
     if not a.stub and a.runs != 1:
@@ -328,4 +324,8 @@ if __name__ == "__main__":
         )
         if a.run_id and a.runs > 1:
             run_id += "-" + str(i + 1)
-        run(a, run_id)
+        check(re.fullmatch("[A-Za-z0-9_-]{1,64}", run_id), "无效 run id")
+        if a.print_runs:
+            print(run_id, "stub" if a.stub else "provider")
+        else:
+            run(a, run_id)

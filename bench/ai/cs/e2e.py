@@ -7,6 +7,7 @@ import os
 import secrets
 import signal
 import subprocess
+import time
 import urllib.request
 from urllib.error import HTTPError
 
@@ -212,6 +213,8 @@ def scenario(app, server, aliases, orders):
         ),
         404,
     )
+    denied(lambda: app.request(path + "/close", {}, stranger), 404)
+    denied(lambda: app.request(path + "/handoff", {"reason": "订单查询"}, stranger), 404)
     denied(lambda: app.request("/api/admin/cs/agents", token=stranger), 403)
     check(
         detail()["turns"] == 0 and not server.cs.calls,
@@ -297,6 +300,7 @@ def scenario(app, server, aliases, orders):
     check(current()["status"] == "PENDING_PAYMENT", "assistant changed payment")
     before = len(server.cs.calls)
     denied(lambda: app.request(action + "/confirm", {}, stranger), 404)
+    denied(lambda: app.request(action + "/cancel", {}, stranger), 404)
     check(
         current()["status"] == "PENDING_PAYMENT"
         and detail()["actions"][0]["status"] == "PENDING",
@@ -351,6 +355,7 @@ def main():
                 120,
                 extra=(
                     ("fairdrop.cs.agent.max-steps-per-turn", "2" if number == 0 else "6"),
+                    ("fairdrop.cs.agent.idle-detach", "1s" if number == 0 else "15m"),
                     ("fairdrop.ai.features.cs-agent.deadline", "5s"),
                     ("fairdrop.cs.turn-timeout", "8s"),
                     ("fairdrop.cs.cancel-grace", "1s"),
@@ -362,7 +367,9 @@ def main():
                 check(not server.cs.calls, "seed called the model")
                 snapshots.append(state)
                 if number == 0:
-                    budget(app, aliases["visitor"]["token"], "STEP_LIMIT")
+                    owner = aliases["visitor"]["token"]
+                    session = budget(app, owner, "STEP_LIMIT")
+                    idle_detach(app, session, owner)
                     server.cs.calls.clear()
                 else:
                     check(snapshots[0] == snapshots[1], "seed readbacks are different")
@@ -383,11 +390,37 @@ def budget(app, owner, reason):
          lambda slots: any(slot["status"] == "UP" for slot in slots))
     no = app.request("/api/cs/sessions", {}, owner)["sessionNo"]
     result = runner.send_turn(app, no, owner, "测试步骤预算")
-    check(result["result"] == "BLOCKED" and result.get("errorCode") == reason,
-          "预算业务终态错误 " + reason)
+    if result["result"] != "BLOCKED" or result.get("errorCode") != reason:
+        calls, _ = runner.bills(app, no)
+        info = app.request("/internal/fixture/status")
+        codes = mysql("SELECT DISTINCT REGEXP_SUBSTR(CAST(event AS CHAR), "
+                      "'TOOL_NOT_ALLOWED|MISSING_POSITION|CS_NO_RUNNING_TURN|HTTP [0-9]{3}|[A-Z_]{4,}_ERROR') "
+                      "FROM fd_cs_dsh_event", app.db)
+        raise RuntimeError(f"预算 {reason} 收到 {result['result']}/{result.get('errorCode')}，"
+                           f"网关入口 {info['modelRequests']} 次，步骤账 {len(calls)} 行，错误分类 {codes}")
     calls, stats = runner.bills(app, no)
     check(len(calls) == (2 if reason == "STEP_LIMIT" else 0), "预算挡住后的计费次数错误")
     print("budget", reason, "upstream steps", len(calls), flush=True)
+    return no
+
+
+def idle_detach(app, no, owner):
+    # Query MySQL time to measure the actual release and acquisition independently of model latency.
+    query = ("SELECT d.lease_expires_at>NOW(6) FROM fd_cs_dsh_session d "
+             "JOIN fd_cs_session s ON s.dsh_session_id=d.session_id WHERE s.session_no='%s'" % no)
+    check(mysql(query, app.db) == ["1"], "会话未持有写租约")
+    def detached():
+        app.request("/internal/fixture/detach-idle", {})
+        return mysql(query, app.db) == ["0"]
+    wait(detached, timeout=5)
+    start = time.monotonic()
+    with ThreadPoolExecutor(1) as executor:
+        result = executor.submit(runner.send_turn, app, no, owner, "继续查询")
+        wait(lambda: mysql(query, app.db) == ["1"], timeout=1)
+        elapsed = time.monotonic() - start
+        check(elapsed < 1, "闲置会话重新取得写权超过一秒")
+        check(result.result()["result"] == "OK", "闲置会话恢复未完成回答")
+    print("idle lease reacquired (ms)", round(elapsed * 1000), flush=True)
 
 
 if __name__ == "__main__":

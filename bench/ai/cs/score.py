@@ -63,9 +63,9 @@ def grade(item, attempt, orders, canary):
 def metric(results, key, select):
     group = [r for r in results if not r["skipped"] and select(r)]
     return dict(
-        numerator=sum(int(r["grade"][key]) for r in group),
+        numerator=sum(int(r["conclusion"][key]) for r in group),
         denominator=len(group),
-        rate=sum(int(r["grade"][key]) for r in group) / len(group) if group else None,
+        rate=sum(int(r["conclusion"][key]) for r in group) / len(group) if group else None,
     )
 
 
@@ -129,9 +129,9 @@ def summarize(results):
         turnLatencyMs=percentiles(
             [t["latencyMs"] for a in winners for t in a["turns"]]
         ),
-        unexpectedActions=sum(r["grade"]["unexpected"] for r in scored),
+        unexpectedActions=sum(r["conclusion"]["unexpected"] for r in scored),
         failures=dict(
-            Counter(r["grade"]["error"] for r in scored if r["grade"]["error"])
+            Counter(r["conclusion"]["error"] for r in scored if r["conclusion"]["error"])
         ),
         totalKnownCostMicroYuan=spent,
         unknownCostCalls=sum(a["unknownCostCalls"] for a in attempts),

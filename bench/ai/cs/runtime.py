@@ -107,8 +107,7 @@ class App:
                 code = json.loads(error.read()).get("code", "")
             except (ValueError, TypeError):
                 code = ""
-            error.reason = str(error.reason) + " " + str(code) + " " + path
-            raise
+            raise urllib.error.HTTPError(req.full_url, error.code, str(code) + " " + path, None, None) from None
         with response:
             if stream:
                 return response.read().decode()
@@ -127,6 +126,10 @@ class App:
 @contextlib.contextmanager
 def launch(run, out, stub, concurrency, max_calls, extra=()):
     check(os.environ.get("FAIRDROP_COMPOSE_LOCK_HELD"), "缺少 compose 锁")
+    model_key = os.environ.pop("DEEPSEEK_API_KEY", None)
+    if stub:
+        model_key = "local-stub"
+    check(model_key, "需要提供评测凭据")
     app = App(run, secrets.token_urlsafe(32))
     mysql(
         "CREATE DATABASE "
@@ -145,9 +148,8 @@ def launch(run, out, stub, concurrency, max_calls, extra=()):
                     for line in (ROOT / ".env.example").read_text().splitlines()
                     if line.startswith("FAIRDROP_REAL_NAME_PEPPER=")
                 )
-            if stub:
-                env["DEEPSEEK_API_KEY"] = "local-stub"
-            check(env.get("DEEPSEEK_API_KEY"), "需要提供评测凭据")
+            env["DEEPSEEK_API_KEY"] = model_key
+            del model_key
             cfg = {
                 "server.address": "127.0.0.1",
                 "server.port": app.public,
@@ -205,7 +207,6 @@ def launch(run, out, stub, concurrency, max_calls, extra=()):
                     stderr=subprocess.STDOUT,
                 )
                 env.pop("DEEPSEEK_API_KEY", None)
-                os.environ.pop("DEEPSEEK_API_KEY", None)
                 try:
 
                     def ready():
@@ -282,7 +283,7 @@ def seed(app):
         lambda: api(manage + "/draw", token=app.admin),
         lambda d: d["status"] == "PUBLISHED",
     )
-    view = api(root, token=app.admin)
+    view = api(manage, token=app.admin)
     for field in ("opensAt", "closesAt", "drawAt"):
         check(
             dt.datetime.fromisoformat(view[field]).replace(tzinfo=None)

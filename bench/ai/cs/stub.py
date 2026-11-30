@@ -37,7 +37,10 @@ class Messages:
                 self.scripts[fingerprint(text)] = item["tags"][0]
 
     def reply(self, handler, body):
-        messages = body["messages"]
+        messages = [
+            {**m, "content": [{"type": "text", "text": m["content"]}]}
+            if isinstance(m["content"], str) else m for m in body["messages"]
+        ]
         texts = [
             block["text"]
             for msg in messages
