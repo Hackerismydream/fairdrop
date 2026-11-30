@@ -14,7 +14,8 @@ import java.util.*;
 class JdbcOrderRepository implements OrderRepository {
     private final JdbcClient db;
     private static final String FILTER =
-            "WHERE drop_id IN (:drops) AND (:user IS NULL OR user_id=:user) AND (:status IS NULL OR status=:status)";
+            "WHERE drop_id IN (:drops) AND (:user IS NULL OR user_id=:user) AND (:status IS NULL OR"
+                + " status=:status)";
 
     private record SkuCount(long skuId, int count) {}
 
@@ -148,11 +149,30 @@ VALUES (:no,:drop,:user,:sku,:source,:bucket,:slot,:round,:rank,:amount,:status,
     }
 
     @Override
+    public Set<String> persistedNumbers(long userId, Collection<String> numbers) {
+        if (numbers.isEmpty()) return Set.of();
+        return Set.copyOf(
+                db.sql(
+                                "SELECT order_no FROM fd_order WHERE user_id=:user AND order_no IN"
+                                    + " (:numbers)")
+                        .param("user", userId)
+                        .param("numbers", numbers)
+                        .query(String.class)
+                        .list());
+    }
+
+    @Override
     public List<Order> page(Collection<Long> dropIds, Long userId, String status, long offset, int limit) {
         if (dropIds.isEmpty()) return List.of();
-        return db.sql("SELECT * FROM fd_order " + FILTER + " ORDER BY created_at DESC,id DESC LIMIT :limit OFFSET :offset")
-                .param("drops", dropIds).param("user", userId).param("status", status)
-                .param("limit", limit).param("offset", offset)
+        return db.sql(
+                        "SELECT * FROM fd_order "
+                                + FILTER
+                                + " ORDER BY created_at DESC,id DESC LIMIT :limit OFFSET :offset")
+                .param("drops", dropIds)
+                .param("user", userId)
+                .param("status", status)
+                .param("limit", limit)
+                .param("offset", offset)
                 .query(Order.class)
                 .list();
     }

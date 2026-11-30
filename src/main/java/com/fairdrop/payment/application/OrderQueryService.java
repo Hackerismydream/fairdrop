@@ -68,9 +68,16 @@ public class OrderQueryService {
         var scope = dropId == null ? drops.listedIdsInActiveSkin()
                 : drops.statusesInActiveSkin(List.of(dropId)).keySet();
         var list = orders.page(scope, userId, null, PageResult.offsetOf(page, size), size);
-        var pending =
+        var reservations =
                 pendingSource.map(s -> s.pending(userId)).orElseGet(List::of).stream()
                         .filter(p -> scope.contains(p.dropId()))
+                        .toList();
+        var persisted =
+                orders.persistedNumbers(
+                        userId, reservations.stream().map(PendingOrder::orderNo).toList());
+        var pending =
+                reservations.stream()
+                        .filter(p -> !persisted.contains(p.orderNo()))
                         .map(
                                 p -> {
                                     var display = lookup.display(p.dropId());

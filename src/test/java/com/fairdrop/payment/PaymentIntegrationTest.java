@@ -631,13 +631,41 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                 .andExpect(jsonPath("$.pending").isArray())
                 .andExpect(jsonPath("$.page.items[0].skuName").value("甲"))
                 .andReturn();
+        var otherDrop = fixture(1, 1, 230);
+        String anotherNo = fcfs.newOrderNo();
+        tx.executeWithoutResult(
+                st -> fcfs.create(anotherNo, otherDrop.drop(), o.userId(), otherDrop.sku()));
         when(pending.pending(o.userId()))
-                .thenReturn(List.of(new PendingOrder("pending", f.drop(), f.sku(), Instant.now())));
-        mvc.perform(
-                        get("/api/orders/me?dropId=" + f.drop())
-                                .header("Authorization", "Bearer " + token))
-                .andExpect(jsonPath("$.pending[0].orderNo").value("pending"))
+                .thenReturn(
+                        List.of(
+                                new PendingOrder(o.orderNo(), f.drop(), f.sku(), Instant.now()),
+                                new PendingOrder(
+                                        anotherNo,
+                                        otherDrop.drop(),
+                                        otherDrop.sku(),
+                                        Instant.now()),
+                                new PendingOrder("pending", f.drop(), f.sku(), Instant.now()),
+                                new PendingOrder(
+                                        "otherPending",
+                                        otherDrop.drop(),
+                                        otherDrop.sku(),
+                                        Instant.now())));
+        for (int page = 1; page <= 2; page++) {
+            mvc.perform(bearer(get("/api/orders/me?page=" + page + "&size=1"), token))
+                    .andExpect(
+                            jsonPath("$.page.items[0].orderNo")
+                                    .value(page == 1 ? anotherNo : o.orderNo()))
+                    .andExpect(jsonPath("$.pending.length()").value(2))
+                    .andExpect(jsonPath("$.pending[0].orderNo").value("pending"))
+                    .andExpect(jsonPath("$.pending[1].orderNo").value("otherPending"));
+        }
+        mvc.perform(bearer(get("/api/orders/me?dropId=" + f.drop()), token))
+                .andExpect(jsonPath("$.pending.length()").value(1))
                 .andExpect(jsonPath("$.pending[0].status").value("CREATING"));
+        update("UPDATE fd_drop SET skin='another' WHERE id=?", otherDrop.drop());
+        mvc.perform(bearer(get("/api/orders/me"), token))
+                .andExpect(jsonPath("$.pending.length()").value(1))
+                .andExpect(jsonPath("$.pending[0].orderNo").value("pending"));
         assertThat(queries.admin(f.drop(), "PAID", 1, 5).refunds().pending()).isZero();
         assertThat(queries.backfill(f.drop()).buckets()).hasSize(2);
         var other = fixture(1, 1, 230);

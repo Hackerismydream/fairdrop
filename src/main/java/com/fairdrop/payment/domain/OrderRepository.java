@@ -8,6 +8,8 @@ public interface OrderRepository {
 
     Optional<Order> byNo(String orderNo, boolean latest);
 
+    Set<String> persistedNumbers(long userId, Collection<String> numbers);
+
     Order byId(long id);
 
     Optional<Order> byUser(long dropId, long userId, boolean latest);

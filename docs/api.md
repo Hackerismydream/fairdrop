@@ -217,7 +217,7 @@ bench profile 另提供管理员探针 `POST /api/admin/bench/ai/probe`，请求
 
 | 方法与路径 | 响应 |
 |---|---|
-| GET `/api/orders/me?dropId=&page=&size=` | 本人订单的 `page:{items,total,page,size}` 与生成中的 `pending`。page 从 1 开始，size 最大 50，dropId 可省略 |
+| GET `/api/orders/me?dropId=&page=&size=` | 本人订单的 `page:{items,total,page,size}` 与生成中的 `pending`。所有页都只返回本人在当前发售范围内尚未落库的预留。page 从 1 开始，size 最大 50，dropId 可省略 |
 | GET `/api/orders/{orderNo}` | 单号、发售和款式、来源和轮次、金额、状态、付款截止、递补截止及数据库当前时间 |
 | POST `/api/orders/{orderNo}/payments` | 201，支付号、金额、截止时间与 cashierPath。已到期或已进入终态返回 409 ORDER_NOT_PAYABLE |
 | POST `/api/orders/{orderNo}/forfeit` | 放弃后返回最新订单。已关单可重试，已付款返回 409 ORDER_ALREADY_PAID |
