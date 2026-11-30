@@ -93,11 +93,14 @@ it('模拟渠道的 202 不代表已入账，到账以重新读取的订单为�
   expect(await screen.findByText('已付款')).toBeVisible();
 });
 
-it('只带支付号的开发深链由渠道校验到期及所有权，拒付时可回本人订单', async () => {
-  responses({ 'POST /api/mock-channel/payments/PY1/succeed': problem(409, 'MOCK_EXPIRED', '支付已过期') });
+it.each([
+  { status: 409, code: 'MOCK_EXPIRED', message: '支付已过期' },
+  { status: 404, code: 'PAYMENT_NOT_FOUND', message: '支付不存在' },
+])('收银台深链回 $code 时停止支付并提供本人订单入口', async ({ status, code, message }) => {
+  responses({ 'POST /api/mock-channel/payments/PY1/succeed': problem(status, code, message) });
   renderPage(<CashierPage />, { path: '/mock-cashier/:paymentNo', url: '/mock-cashier/PY1' });
   fireEvent.click(screen.getByRole('button', { name: '模拟支付成功' }));
-  expect(await screen.findByText('支付已过期')).toBeVisible();
+  expect(await screen.findByText(message)).toBeVisible();
   expect(screen.queryByRole('button', { name: '模拟支付成功' })).toBeNull();
   expect(screen.queryByText('已付款')).toBeNull();
   expect(screen.getByRole('link', { name: '我的订单' })).toHaveAttribute('href', '/me/orders');

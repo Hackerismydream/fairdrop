@@ -743,8 +743,8 @@ interface BucketBackfill {
   exhaustedReason?: 'WAITLIST_EXHAUSTED' | 'DEADLINE_PASSED';
   /** 已释放给先到先得的名额数 */
   released: number;
-  /** 每个名额现在是第几轮、什么状态 */
-  slots: { slotNo: number; round: number; status: OrderStatus | 'RELEASED' }[];
+  /** slotNo 是区间起点，slotCount 是连续名额数；单个名额为 1。 */
+  slots: { slotNo: number; slotCount: number; round: number; status: OrderStatus | 'RELEASED' }[];
 }
 ```
 
@@ -1052,7 +1052,7 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
 前端由 Claude 照这一节和第 16 节做，Codex 不用做。
 
 1. **我的订单** `/me/orders`：列表，状态标签；`pending` 里的排在最前面，标「订单生成中」，几秒刷新一次；待付款的显示倒计时（用 `serverTime` 校准），到期以后按钮不可用。
-2. **订单详情和付款**：
+2. **订单详情和付款** `/orders/:orderNo`：
    - 金额、款式、付款截止；
    - 「去付款」调建支付，跳到模拟收银台；
    - 「放弃这个名额」要二次确认，文案写明「放弃以后名额马上给下一位候补，不能撤回」；

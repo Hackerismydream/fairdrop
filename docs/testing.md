@@ -108,7 +108,7 @@ slow 测试会改变 Redis 的 uptime，重启以后开发库里开着的发售�
 | `npm test` | Vitest + Testing Library，单元测试和组件测试，不需要后端 |
 | `npm run e2e` | Playwright 在真浏览器里走一遍用户端和管理端，同时截图。要先起 compose 和后端，见 [frontend.md 的「走查和截图」](frontend.md#走查和截图) |
 
-根目录的 `make web-test` 依次跑前三个。
+根目录的 `make web-test` 依次跑前三个。支付专项浏览器走查用真实的 dev、bench 后端发单，断言付款、放弃后的递补、释放区间和草稿保存分价。启动命令见[支付浏览器走查](frontend.md#支付浏览器走查)。
 
 ## 测试怎么模拟故障
 

@@ -18,7 +18,7 @@
 |---|---|
 | <img src="docs/screenshots/08-register-processing-done-375.png" alt="用户端：登记后处理完成" width="260"> | <img src="docs/screenshots/17-admin-readiness-after-1280.png" alt="管理端：开抽前检查" width="560"> |
 
-截图由前端的 Playwright 走查脚本生成，46 张都在 [docs/screenshots/](docs/screenshots/)，每张截的是什么见 [docs/frontend.md](docs/frontend.md#走查和截图)。页面上的发售、门店和用户都是演示数据。
+截图由前端的 Playwright 走查脚本生成，保存在 [docs/screenshots/](docs/screenshots/)，每张截的是什么见 [docs/frontend.md](docs/frontend.md#走查和截图)。页面上的发售、门店和用户都是演示数据。
 
 ## 功能
 
@@ -40,7 +40,7 @@
 - **压测和切主演练**：压测客户端、Toxiproxy 注入复制延迟和切主的脚本、原始结果，都在 `bench/`。
 - **可复算抽签后端**：截止后承诺名单，取得指定轮次的 drand 随机数并公布排名，提供本人结果、取消记录和 Python 复算脚本。
 - **中签支付与递补**：按发布快照发单，模拟渠道回调与主动查询共用入账流程。放弃或到期触发候补，关单后到账自动退款。
-- **演示前端**：用户端（发售列表、详情和登记、验证码登录、实名、我的登记）和管理端（门店、发售、开抽前检查面板）。
+- **演示前端**：用户端（发售列表、详情和登记、验证码登录、实名、我的登记、我的订单及模拟付款）和管理端（门店、发售、开抽前检查、订单退款和递补释放明细）。
 - **模型调用网关**已实现，按功能限并发和每日预算，记录提示词版本、耗时、四个 token 桶和成本。规则检查、黄牛帖识别、粉丝客服计划中。
 
 ### 计划中
