@@ -139,6 +139,7 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
     if (controller.current) return;
     const attempt = new AbortController();
     controller.current = attempt;
+    const submittedPath = window.location.pathname;
     const { signal } = attempt;
     let auto = false;
     setSubmission('submitting');
@@ -153,7 +154,8 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
         setPollingSince(null);
         setSlow(false);
         await waitForRetry(seconds, signal, setSubmission);
-        if (signal.aborted) return;
+        // 浏览器地址可能已经切换，React 尚未卸载上一场的面板。
+        if (signal.aborted || window.location.pathname !== submittedPath) return;
         auto = true;
         setSubmission('retrying');
         result = await register(drop.id, selectedSku, signal);

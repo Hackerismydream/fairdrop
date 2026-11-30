@@ -294,9 +294,9 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
     await shot(admin, '12-admin-store-form');
     await dialog.getByRole('button', { name: /^新\s?建$/ }).click();
     await expect(admin.getByText(`已新建「${storeName}」`)).toBeVisible();
-    await admin.getByLabel('按门店名搜索').fill('五角场');
+    await admin.getByLabel('按门店名搜索').fill(storeName);
     await admin.getByRole('button', { name: /搜\s?索/ }).click();
-    await expect(admin.getByText(storeName).first()).toBeVisible();
+    await expect(admin.locator('tr', { hasText: storeName })).toBeVisible();
     // 再打开编辑：表单要带上这家店的数据；取消后再点新建，表单是空的
     await admin.locator('tr', { hasText: storeName }).getByRole('button', { name: /编\s?辑/ }).click();
     await expect(admin.getByRole('dialog').getByLabel('门店名称')).toHaveValue(storeName);

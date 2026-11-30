@@ -33,13 +33,13 @@ function PublicationLog({ draw }: { draw: Draw }) {
 }
 
 export function DrawSection({ query, full = false }: { query: UseQueryResult<Draw>; full?: boolean }) {
-  const { me } = useSession();
+  const { me, meError } = useSession();
   if (query.isPending) return <Skeleton active />;
   if (query.isError) return <DrawError error={query.error} retry={() => void query.refetch()} />;
   const draw = query.data;
   const ann = draw.announcement;
   return <>
-    {!full && me && draw.status !== 'CANCELLED' && <PersonalDraw id={draw.config.dropId} userId={me.id} status={draw.status} />}
+    {!full && me && !meError && draw.status !== 'CANCELLED' && <PersonalDraw id={draw.config.dropId} userId={me.id} status={draw.status} />}
     <DrawSummary draw={draw} detailLink={!full} />
     {full && <>
       <DrawTimeline draw={draw} />
