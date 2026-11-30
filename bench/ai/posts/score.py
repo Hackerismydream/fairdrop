@@ -86,22 +86,59 @@ def save(folder, records, meta):
     (folder / "score.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2) + "\n"
     )
-    lines = [
-        "# 帖子审核评测",
-        "",
-        "转人审在召回和误伤里都算。黄牛帖被拦下或转人审算识别出来，正常帖被拦下或转人审算误伤。a 是同一条审核链不调模型、走关键词降级。",
-        "评测超时 10 秒、总期限 20 秒，生产是 3 秒、5 秒。",
-        "",
-    ]
+
+    def metric(name):
+        value = result[name]
+        return "无可评分样本" if value is None else f"{value:.2%}"
+
+    definition = "转人审在召回和误伤里都算：黄牛帖结论是拦下或转人审算识别出来，正常帖结论是拦下或转人审算误伤；a 是同一条审核链不调模型、走关键词降级。"
+    lines = ["# 帖子审核评测", ""]
+    for label, field in (
+        ("a 仅规则召回", "recallRuleOnly"),
+        ("b 完整链召回", "recallFull"),
+        ("c 完整链误伤", "falsePositiveFull"),
+    ):
+        lines.extend([f"**{label}　{metric(field)}**", "", definition, ""])
+    lines.extend(["| 口径 | 仅规则 | 完整链 |", "|---|---:|---:|"])
+    for title, left, right in (
+        ("严格召回", "recallStrictRuleOnly", "recallStrictFull"),
+        ("严格误伤", "falseBlockRuleOnly", "falseBlockFull"),
+        ("黄牛帖送人审", "scalperReviewRateRuleOnly", "scalperReviewRateFull"),
+        ("正常帖送人审", "normalReviewRateRuleOnly", "normalReviewRateFull"),
+        ("含人审的误伤", "falsePositiveRuleOnly", "falsePositiveFull"),
+    ):
+        lines.append(f"| {title} | {metric(left)} | {metric(right)} |")
+    lines.extend(
+        [
+            "",
+            f"b − a 是净差。模型多抓 {result['caughtByFullMissedByRuleOnly']} 条，放走 {result['caughtByRuleOnlyMissedByFull']} 条。",
+            "",
+        ]
+    )
     if meta["timeouts"]["profile"] == "prod":
+        lines.append("照生产超时运行。valid 为 false 时也保留跳过和首次发送的分布。")
+    else:
+        lines.append("评测超时 10 秒、总期限 20 秒，生产是 3 秒、5 秒。")
+    lines.append("")
+    for name in (
+        "valid",
+        "skippedRate",
+        "firstSendTimeoutRate",
+        "firstSendStatus",
+        "skippedByStatus",
+        "notSentMaxCalls",
+        "reusedCalls",
+        "modelParseFailed",
+        "latencyP50Ms",
+        "latencyP95Ms",
+        "costPer1000Yuan",
+        "phoneRestore",
+    ):
+        lines.append(f"- {name}　{json.dumps(result[name], ensure_ascii=False)}")
+    if meta["split"] == "frozen":
         lines.append(
-            "照生产超时运行。valid=false（照生产超时，预期）。"
-            if not result["valid"]
-            else "照生产超时运行。"
+            f"- lockedBeforeFrozen　{json.dumps(result['lockedBeforeFrozen'])}"
         )
-    for k, v in result.items():
-        if k not in ("byTag", "byTemplate"):
-            lines.append(f"- {k}　{json.dumps(v, ensure_ascii=False)}")
     (folder / "report.md").write_text("\n".join(lines) + "\n")
     return result
 

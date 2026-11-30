@@ -120,6 +120,10 @@ class Drill:
         token.unlink(missing_ok=True)
         settings = {
             "spring.profiles.active": "dev,bench",
+            "fairdrop.registration.ack-mode": "BROKER_CONFIRM",
+            "fairdrop.ratelimit.registration-enabled": "false",
+            "fairdrop.cache.enabled": "false",
+            "fairdrop.draw.scheduled": str(stage == "5").lower(),
             "server.address": "127.0.0.1",
             "server.port": self.port,
             "fairdrop.bench.seed-users": 6000,
