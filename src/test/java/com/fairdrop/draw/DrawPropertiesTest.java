@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 
 class DrawPropertiesTest {
     private DrawProperties withMargin(Duration margin) {
-        return new DrawProperties("fixture", "s1", 100, 3, Duration.ofSeconds(5), margin);
+        return new DrawProperties("fixture", "s1", 100, 3, Duration.ofSeconds(5), margin, "fixed", Duration.ofSeconds(1));
     }
 
     @Test

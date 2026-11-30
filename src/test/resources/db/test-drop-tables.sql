@@ -3,6 +3,7 @@ DROP TABLE IF EXISTS fd_scalper_lead;
 DROP TABLE IF EXISTS fd_scalper_link;
 DROP TABLE IF EXISTS fd_post_review;
 DROP TABLE IF EXISTS fd_post;
+DROP TABLE IF EXISTS fd_draw_cancellation;
 DROP TABLE IF EXISTS fd_ai_budget;
 DROP TABLE IF EXISTS fd_ai_call;
 DROP TABLE IF EXISTS fd_draw_commit_log;

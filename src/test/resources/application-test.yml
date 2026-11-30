@@ -33,6 +33,8 @@ fairdrop:
     relay: { interval: 1h }
     lead: { sync-interval: 1h }
   draw:
+    beacon: fixed
+    cancel-guard: 1s
     entry-pepper: test-only-draw-entry-pepper
     commit-lead: 5s
     freeze-margin: 2s

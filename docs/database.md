@@ -4,7 +4,7 @@
 
 **状态标注**：
 
-- 第 2 节的 5 张业务表、第 4.2 节的 6 张抽签表和第 4.8 节的 2 张网关表**已实现**，唯一的表结构文件是 [`src/main/resources/db/schema.sql`](../src/main/resources/db/schema.sql)，本文和它不一致时以它为准；
+- 第 2 节的 5 张业务表、第 4.2 节的 7 张抽签表和第 4.8 节的 2 张网关表**已实现**，唯一的表结构文件是 [`src/main/resources/db/schema.sql`](../src/main/resources/db/schema.sql)，本文和它不一致时以它为准；
 - 第 3 节对现有表的变更和第 4 节其余的表均为**计划中**，`schema.sql` 里没有。字段、索引是现在的设计意图，实现到对应章节时可能会改。
 
 ---
@@ -166,7 +166,7 @@
 - **为什么不用 MyBatis-Plus 的 `saveBatch`**：它是逐条 INSERT，一条重复整批失败。
 - **唯一索引的最左前缀 `drop_id`** 同时服务三个按发售的查询：`existsByDrop`（预热时判断库里有没有这场的登记）、`countByDrop`（开抽前检查的库里行数）、`findAllByDrop`（退出核对模式时按库重建，不分页，10 万行没有问题，更大的规模没测）。
 - **`(drop_id, sku_id)`**：给按款式统计和以后的按桶抽签用。
-- **`(user_id, created_at)`**：给「我的登记」列表 `GET /api/users/me/registrations` 用。这个接口固定三条 SQL：先查当前外壳下 `PUBLISHED`、`DRAWN`、`CANCELLED` 的发售（几十行），再查这一页的登记，最后按这一页的 `drop_id` 查款式。第二条是
+- **`(user_id, created_at)`**：给「我的登记」列表 `GET /api/users/me/registrations` 用。这个接口非空页四条 SQL：先查当前外壳下 `PUBLISHED`、`DRAWN`、`CANCELLED` 的发售（几十行），再查这一页的登记，按这一页的 `drop_id` 查款式，再批量查本人的抽签行。第二条是
 
   ```sql
   SELECT drop_id, sku_id, accepted_at, created_at FROM fd_registration
@@ -271,7 +271,7 @@
 
 ### 4.2 抽签
 
-下列六张表已实现，完整列定义见 schema.sql。迁移文件 0003-draw-core.sql 可重复执行。
+下列七张表已实现，完整列定义见 schema.sql。迁移 0003-draw-core.sql 和 0012-draw-api.sql 均可重复执行。
 
 | 表 | 用途及约束 |
 |---|---|
@@ -279,7 +279,8 @@
 | fd_draw_exclusion | (drop_id,user_id) 唯一。管理员留 reason_code、note、decided_by，冻结时固定对外的 entry_ref，提交后禁止增删 |
 | fd_draw_entry | 冻结时按 entry_ref 写入。分别以 (drop_id,round_no,entry_ref) 和 (drop_id,round_no,user_id) 保证唯一。保留 bucket_key、seats、weight |
 | fd_draw_result | 全量排名。每场每轮 user_id 唯一，(drop_id,round_no,bucket_key,bucket_rank) 唯一。score、won、entry_ref 可公开；user_id 供付款使用。v1 每条 seats=1，weight 留空 |
-| fd_draw_commit_log | 按 (skin,seq) 追加，每场每轮仅一条。含 SHA-256 承诺摘要、前行哈希、当前行哈希、承诺时间 |
+| fd_draw_commit_log | 按 (skin,seq) 追加，每场每轮仅一条。含原文摘要、前行哈希、当前行哈希、记录时间。轮号 0 为公告，1 为名单承诺，−1 为取消 |
+| fd_draw_cancellation | 按 drop_id 保存承诺后取消的 record_json 规范原文与 created_at，迁移为 `0012-draw-api.sql` |
 | fd_draw_log_head | 每个外壳一行，串行分配日志 seq 并保存末行哈希。首条序号 1 |
 
 付款模块可以扫描 PUBLISHED 轮次，按 won 读取首轮中签者，再按桶和名次取完整候补。抽签结果只插入一次，生成订单在付款模块进行。
@@ -988,7 +989,7 @@ erDiagram
 | REG-1～5、CLOSE-1～2 | `fd_registration`（加 Redis、RabbitMQ） | `uk_registration_drop_user` | **已实现** |
 | REG-6 | — | — | **不做** |
 | DRAW-1 | `fd_draw_exclusion` | `uk_draw_exclusion` | 人工剔除和黄牛线索复核剔除均已实现 |
-| DRAW-2、DRAW-3、DRAW-5 | `fd_draw` | `uk_draw_drop` | 承诺和 FixedBeacon 已实现，drand 待接入 |
+| DRAW-2、DRAW-3、DRAW-5 | `fd_draw` | `uk_draw_drop` | 承诺、FixedBeacon 和 drand 已实现 |
 | DRAW-4、DRAW-6 | `fd_draw_result`、款式配置快照 | `uk_draw_result_user`、`uk_draw_result_rank` | 后端排名与承诺已实现 |
 | PAY-1、PAY-3 | `fd_order`、`fd_outbox` | 条件更新；`idx_order_status_expire` | **计划中** |
 | PAY-2 | `fd_payment` | `uk_payment_channel_txn` | **计划中** |

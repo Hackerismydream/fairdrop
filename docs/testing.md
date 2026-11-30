@@ -129,7 +129,7 @@ slow 测试会改变 Redis 的 uptime，重启以后开发库里开着的发售�
 | 退出核对模式 | 停掉消费者，丢位后换款式，过了 7 秒静置期再检查；启动消费者、排空后再检查 | 没排空时不退出，首次受理记录还是 B；排空后退出，记录按库改回 A，窗口认下当前进程；之后 B 款 409、提示里是 A，新用户 200 |
 | 核对模式下没落库就换款式 | 窗口的 `runId` 改成另一个，停掉消费者登记 A 款（202），再提交 B 款 | 409、不点名款式、不带 `skuId` 和 `skuName`；落库以后再提交 B 款，409 点名 A |
 | 重启豁免（开关开、关） | 三场发售：已截止、开放时间早于当前 Redis 进程启动（`openedBeforeRedisStart()`）、晚于启动（`openedAfterRedisStart()`），预热后把窗口的 `runId` 改成另一个 | 已截止的 409 截止、不进核对模式；早于启动的 202、进核对模式；晚于启动的开关打开时 200、不进，关掉时 202、进 |
-| 我的登记列表 | 直接往库里插几行，`created_at` 依次错开；一场取消、一场改成别的外壳；用 MyBatis 拦截器（`SqlRecorder`）记下请求线程发出的 SQL | 新的在前；别的外壳不列、取消的列出来（`phase` 是 `UNAVAILABLE`）；`hasMore` 和翻页对得上；同一毫秒落库的按 id 倒序、翻页不重叠；固定 3 条 SQL、没有 COUNT，空页 2 条；`size=51`、`size=0`、`page=0` 是 400，不登录 401 |
+| 我的登记列表 | 直接往库里插几行，`created_at` 依次错开；一场取消、一场改成别的外壳；用 MyBatis 拦截器（`SqlRecorder`）记下请求线程发出的 SQL | 新的在前；别的外壳不列、取消的列出来（`phase` 是 `UNAVAILABLE`）；`hasMore` 和翻页对得上；同一毫秒落库的按 id 倒序、翻页不重叠；非空页 4 条 SQL、没有 COUNT，空页 2 条，外壳没有发售时 1 条；`size=51`、`size=0`、`page=0` 是 400，不登录 401 |
 | 窗口不在、库里有登记 | 登记一人落库后删掉登记窗口，再来一个新用户 | 预热直接进核对模式，新用户 202；落过库的人再提交 200「已登记」 |
 | 退出脚本的核对 | 进核对模式后把窗口的 `runId` 再改成另一个进程 | 拿当前进程退出被拒；下一次登记把 `verifySince` 重记成更晚的时间；拿旧的 `verifySince`、或者换了进程都退不出 |
 | 冷却期内重试 | 停掉消费者登记一次，冷却期内再提交 | 202，主队列只有 1 条（改之前回 200，又发了一条）；冷却过后再提交重发 1 条，200 |
@@ -204,6 +204,8 @@ Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带
 ## 模型网关
 
 `make test` 包含 AiArchitectureTest、DeepSeekModelClientTest 和 GatewayIntegrationTest。HTTP 适配器用本机 HttpServer 核对报文、鉴权头、usage 和超时；守卫测试使用真实 MySQL、可控 Clock 和进程内桩，检查并发同键、预算竞争、熔断探测、逐请求结账、跨天和调用方回滚。test profile 选择 stub，各功能启用。六段端到端演练另见 [benchmark.md](benchmark.md)。
+
+draw-api 的 Java 与 Python 测试使用本地 HTTP 中继和录制的 quicknet 数据。MyDrawIntegrationTest 对照结果 CSV、本人接口与混合登记页，并记录四条 SQL。取消测试覆盖关窗前后 1 毫秒、日志头锁等待、原文与时间核对和跨事务回滚。公告及取消文件由 Python 脚本复算。真实中继只用于手动冒烟，可对持锁运行的短窗口 dev 后端执行 `python3 tools/draw-verify/smoke_drand.py`。
 
 ## 审核与线索
 

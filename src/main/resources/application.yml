@@ -67,8 +67,23 @@ management:
 fairdrop:
   draw:
     entry-pepper: ${FAIRDROP_DRAW_ENTRY_PEPPER:}
-    commit-lead: 10m
-    freeze-margin: 2m
+    beacon: ${FAIRDROP_DRAW_BEACON:fixed}
+    commit-lead: ${FAIRDROP_DRAW_COMMIT_LEAD:10m}
+    freeze-margin: ${FAIRDROP_DRAW_FREEZE_MARGIN:2m}
+    cancel-guard: ${FAIRDROP_DRAW_CANCEL_GUARD:30s}
+    drand:
+      chain-hash: 52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971
+      genesis: 1692803367
+      period: 3
+      base-urls:
+        - https://api.drand.sh
+        - https://api2.drand.sh
+        - https://api3.drand.sh
+        - https://drand.cloudflare.com
+      connect-timeout: 2s
+      read-timeout: 3s
+      retry-backoff: 2s
+      retry-max-backoff: 60s
     fixed-seed: local-draw-demo
     genesis: 1704067200
     period: 30

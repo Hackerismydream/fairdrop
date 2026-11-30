@@ -42,8 +42,11 @@ public class AdminDropService {
     private final Clock clock;
     private final List<PublishHook> hooks;
 
+    private final List<CancelHook> cancelHooks;
+
     public AdminDropService(DropMapper dropMapper, DropSkuMapper skuMapper, SkinRegistry skins,
-                            RegistrationGate gate, TransactionTemplate tx, Clock clock, List<PublishHook> hooks) {
+                            RegistrationGate gate, TransactionTemplate tx, Clock clock, List<PublishHook> hooks, List<CancelHook> cancelHooks) {
+        this.cancelHooks = cancelHooks;
         this.hooks = hooks;
         this.dropMapper = dropMapper;
         this.skuMapper = skuMapper;
@@ -116,18 +119,23 @@ public class AdminDropService {
         return detail(dropId);
     }
 
-    /**
-     * 取消：草稿和已发布的都能取消。只有一条 UPDATE，一条语句本身是原子的，不需要事务。
-     *
-     * <p>不用动 Redis 里的登记窗口：登记接口每次都先按库里的状态判断发售是否可见
-     * （{@link DropQueryService#requireVisible}），取消之后直接 404，走不到 Redis。窗口留着，到期自己过期。
-     */
     public DropView cancel(long dropId) {
-        if (dropMapper.cancel(dropId) == 0) {
-            Drop drop = requireExists(dropId);
-            throw BizException.conflict("DROP_NOT_CANCELLABLE",
-                    "只有草稿和已发布的发售能取消，这场发售现在是 " + drop.getStatus());
-        }
+        return cancel(dropId, null);
+    }
+
+    public DropView cancel(long dropId, String reason) {
+        tx.executeWithoutResult(s -> {
+            Drop drop = dropMapper.lockById(dropId);
+            if (drop == null) throw BizException.notFound("DROP_NOT_FOUND", "发售不存在");
+            if (drop.getStatus() != DropStatus.DRAFT && drop.getStatus() != DropStatus.PUBLISHED) {
+                throw BizException.conflict("DROP_NOT_CANCELLABLE",
+                        "只有草稿和已发布的发售能取消，这场发售现在是 " + drop.getStatus());
+            }
+            var view = new CancellingDrop(dropId, drop.getSkin(), drop.getStatus(),
+                    reason == null || reason.isBlank() ? null : reason.strip());
+            for (CancelHook hook : cancelHooks) hook.onCancelling(view);
+            if (dropMapper.cancel(dropId) != 1) throw new IllegalStateException("取消时发售状态已变");
+        });
         return detail(dropId);
     }
 

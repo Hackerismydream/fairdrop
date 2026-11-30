@@ -1,6 +1,7 @@
 package com.fairdrop.draw;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fairdrop.drop.Drop;
 import com.fairdrop.drop.DropSku;
@@ -51,7 +52,7 @@ class DrawAlgorithmTest {
     void unavailableOrReconfiguredBeaconCannotSubstituteForPromisedRound() {
         var props =
                 new DrawProperties(
-                        "vector-pepper", "seed-a", 100, 3, java.time.Duration.ofSeconds(5), java.time.Duration.ofSeconds(2));
+                        "vector-pepper", "seed-a", 100, 3, java.time.Duration.ofSeconds(5), java.time.Duration.ofSeconds(2), "fixed", java.time.Duration.ofSeconds(1));
         var t = java.time.Clock.fixed(Instant.ofEpochMilli(102999), java.time.ZoneOffset.UTC);
         var before = new FixedBeacon(props, t);
         assertThat(before.read(before.chain(), 2)).isEmpty();
@@ -61,7 +62,7 @@ class DrawAlgorithmTest {
                 .hasValue(new BeaconSource.Value(DrawAlgorithm.hash("fixed:seed-a:2"), null));
         var replacement =
                 new FixedBeacon(
-                        new DrawProperties("vector-pepper", "seed-b", 100, 3, props.commitLead(), props.freezeMargin()),
+                        new DrawProperties("vector-pepper", "seed-b", 100, 3, props.commitLead(), props.freezeMargin(), "fixed", props.cancelGuard()),
                         boundary);
         assertThat(replacement.read(before.chain(), 2)).isEmpty();
     }
@@ -93,6 +94,9 @@ class DrawAlgorithmTest {
         assertThat(json).isEqualTo(expected);
         assertThat(DrawAlgorithm.hash(json)).isEqualTo("43e7daeddb46a0b0c4412dd7382d55764c613b576e7aeb6fb59ab67a1c590384");
         assertThat(DropConfigSnapshot.parse(json)).isEqualTo(snapshot);
+        assertThatThrownBy(() -> DropConfigSnapshot.parse("{"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("发售的配置快照损坏");
 
         var unordered = new PublishingDrop(view.id(), view.skin(), view.opensAt(), view.closesAt(),
                 view.drawAt(), view.paymentWindowMinutes(), List.of(view.skus().get(1), view.skus().get(0)));

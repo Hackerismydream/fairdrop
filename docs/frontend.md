@@ -122,7 +122,7 @@ npm run dev                            # http://127.0.0.1:5173
 
 准备工作：
 
-- 起好 compose 和后端（dev profile）。起后端、跑走查之前先拿 compose 锁：`make lock-shell` 里 `make run`，`make e2e` 自己会拿锁（已经在 `lock-shell` 里时不再拿）。
+- 起好 compose 和后端（dev profile）。起后端、跑走查之前先拿 compose 锁：`make lock-shell` 里 `make run-e2e`（固定信标，承诺提前 5 秒、冻结余量 2 秒、取消余量 1 秒），`make e2e` 自己会拿锁（已经在 `lock-shell` 里时不再拿）。
 - 种子数据里那场发售不能正在核对模式：走查的第一次登记要拿到 200。上一次走查最后重启过 Redis，或者别的测试重启过 Redis，这场发售会在下一次有人登记时进核对模式；退出检查只在窗口记的是当前 Redis 进程时才退出，所以要先有一次登记（随便哪个已实名的账号在这场发售登记一次），再开着开发后端等它退掉（静置期 15 秒、队列排空）再跑。`redis-cli -n 0 HEXISTS 'reg:{1}:window' verifySince` 是 0 就可以。
 - 第一次跑之前执行 `npx playwright install chromium`。
 - Vite 没起的话，Playwright 会自己起一个。已经起了的话，设 `FAIRDROP_WEB=http://127.0.0.1:5173`。
