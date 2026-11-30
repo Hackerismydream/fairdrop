@@ -105,8 +105,10 @@ public class MybatisAiCallRepository implements AiCallRepository {
 
     @Override
     public boolean hasTerminalError(String callKeyPrefix, List<String> errorCodes) {
-        return mapper.exists(new QueryWrapper<AiCall>().likeRight("call_key", callKeyPrefix)
-                .notIn("status", LlmStatus.PENDING, LlmStatus.IN_FLIGHT)
-                .in("error_code", errorCodes));
+        return mapper.exists(
+                new QueryWrapper<AiCall>()
+                        .likeRight("call_key", callKeyPrefix)
+                        .notIn("status", LlmStatus.PENDING, LlmStatus.IN_FLIGHT)
+                        .in("error_code", errorCodes));
     }
 }

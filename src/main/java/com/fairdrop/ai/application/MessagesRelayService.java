@@ -143,7 +143,10 @@ public class MessagesRelayService {
                     stream.terminal(RETRY);
                     return;
                 }
-                if (stream.started()) {
+                // A timeout after an upstream event is an idle interruption even if the
+                // only content so far is a reasoning block still buffered for atomic delivery.
+                if (stream.started()
+                        || (outcome == AttemptOutcome.TIMEOUT && stream.receivedEvent())) {
                     call.endAttempt(ticket, AttemptOutcome.OK, null);
                     call.finish(LlmStatus.ERROR, "STREAM_INTERRUPTED", null);
                     stream.terminal("回答中断了，请再发一次");

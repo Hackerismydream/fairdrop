@@ -16,7 +16,7 @@ final class MessagesStream {
     private final String model;
     private JsonNode start;
     private List<JsonNode> held = new ArrayList<>();
-    private boolean thinking, tools, started, delta, textOpen, stopped;
+    private boolean receivedEvent, thinking, tools, started, delta, textOpen, stopped;
     private int index = -1;
     private final Map<String, Integer> counts = new HashMap<>();
 
@@ -30,6 +30,10 @@ final class MessagesStream {
         return started;
     }
 
+    boolean receivedEvent() {
+        return receivedEvent;
+    }
+
     Usage usage() {
         return new Usage(
                 counts.get("input_tokens"),
@@ -39,6 +43,7 @@ final class MessagesStream {
     }
 
     void accept(JsonNode e) throws IOException {
+        receivedEvent = true;
         String type = e.path("type").asText();
         switch (type) {
             case "ping" -> {
