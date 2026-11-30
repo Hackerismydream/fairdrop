@@ -35,7 +35,13 @@ public class ThrottleService {
     }
 
     public State state() {
-        return current == null ? sensitive(null) : current;
+        State known = current;
+        return known != null ? known : config.throttle().enabled() ? sensitive(null) : normal();
+    }
+
+    private State normal() {
+        return new State(
+                "NORMAL", config.consumer().concurrency(), config.consumer().maxPerSecond(), null);
     }
 
     private State sensitive(SensitiveWindowPolicy.Period window) {
@@ -47,12 +53,7 @@ public class ThrottleService {
     }
 
     public synchronized void refresh() {
-        State next =
-                new State(
-                        "NORMAL",
-                        config.consumer().concurrency(),
-                        config.consumer().maxPerSecond(),
-                        null);
+        State next = normal();
         if (config.throttle().enabled()) {
             try {
                 var now = LocalDateTime.now(clock);
