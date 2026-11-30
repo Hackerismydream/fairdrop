@@ -32,6 +32,8 @@ if [[ $timeouts == prod ]]; then attempt=3 deadline=5 max_calls=${max_calls:-150
 for number in "$runs" "$concurrency" "$max_calls"; do [[ "$number" =~ ^[1-9][0-9]*$ ]] || exit 2; done
 if (( stub )); then model_credential=local-stub-only; else [[ -n "$model_credential" ]] || { log "请在终端设置 DEEPSEEK_API_KEY"; exit 2; }; fi
 python3 -I bench/ai/posts/check_leak.py
+# dev 是锁定提示词前的质量检查。独立本地运行记录 VM 时钟偏差，正式窗口保留严格检查。
+if [[ -z "${BENCH_WINDOW:-}" && "$split" == dev ]]; then smoke_args=(--smoke); fi
 export BENCH_WINDOW="${BENCH_WINDOW:-local-ai-$(date +%Y%m%d-%H%M%S)-$$}"
 compose_lock_hold "bench/ai/eval.sh $suite"
 work=$(mktemp -d "$OUT_DIR/eval.XXXXXX")
@@ -57,6 +59,9 @@ if [[ -z "$(mysql_root -e "SHOW DATABASES LIKE 'fairdrop_bench'")" ]]; then
 elif [[ -n "$(mysql_bench -e "SHOW TABLES LIKE 'fd_drop'")" ]]; then
   "$REPO_DIR/db/migrate.sh" fairdrop_bench
 fi
+# 后台 JVM 仍会从嵌套 jar 延迟加载类。当前分支可在运行期间继续构建。
+cp "$JAR" "$work/application.jar"
+JAR="$work/application.jar"
 port=${AI_EVAL_PORT:-18090}
 stub_port=${AI_STUB_PORT:-18091}
 extra=()

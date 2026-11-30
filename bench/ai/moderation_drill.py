@@ -6,6 +6,7 @@ import csv
 import json
 import os
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,7 @@ import uuid
 from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import Request, urlopen, build_opener, install_opener, ProxyHandler
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "posts")]
@@ -58,7 +59,6 @@ def stop(proc):
 class Drill:
     def __init__(self, stack, jar, result, mysql, port, stub_port):
         self.stack = stack
-        self.jar = jar
         self.result = Path(result)
         self.mysql = mysql
         self.port, self.stub_port = port, stub_port
@@ -66,6 +66,8 @@ class Drill:
         self.tmp = Path(
             stack.enter_context(tempfile.TemporaryDirectory(dir="bench/out"))
         )
+        self.jar = str(self.tmp / "application.jar")
+        shutil.copyfile(jar, self.jar)
         self.run_id = uuid.uuid4().hex[:16]
         self.dev = [
             json.loads(l)["content"]
@@ -536,6 +538,7 @@ class Drill:
 
 
 if __name__ == "__main__":
+    install_opener(build_opener(ProxyHandler({})))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     with ExitStack() as stack:
         drill = Drill(stack, *sys.argv[1:])

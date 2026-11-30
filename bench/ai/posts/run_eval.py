@@ -3,7 +3,7 @@ from collections import deque
 import json
 from pathlib import Path
 import sys
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener, ProxyHandler
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gen_posts import ROOT, digest
@@ -56,6 +56,8 @@ def run(
     (folder / "metadata.json").write_text(json.dumps(meta))
     token = token_path.read_text().strip()
 
+    local_http = build_opener(ProxyHandler({}))
+
     def send(item, attempt):
         payload = dict(
             runId=run_id,
@@ -72,7 +74,7 @@ def run(
                 "Content-Type": "application/json",
             },
         )
-        with urlopen(req, timeout=165) as response:
+        with local_http.open(req, timeout=165) as response:
             return json.load(response)
 
     items = rows(dataset)
