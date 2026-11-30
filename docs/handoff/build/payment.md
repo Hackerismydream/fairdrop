@@ -792,8 +792,8 @@ public interface FcfsOrders {   // com.fairdrop.payment.application
      */
     CreateResult create(String orderNo, long dropId, long userId, long skuId);
 
-    /** 本人在这场的订单。 */
-    Optional<OrderView> orderOf(long userId, long dropId);
+    /** 本人在这场的订单。OrderSummary 是 application 的查询结果，见下。 */
+    Optional<OrderSummary> orderOf(long userId, long dropId);
 
     sealed interface CreateResult {
         record Created(long orderId) implements CreateResult {}
@@ -805,17 +805,18 @@ public interface FcfsOrders {   // com.fairdrop.payment.application
 }
 ```
 
+- **放哪一层**：`OrderSummary`、`PendingOrder` 是 application 的查询结果（record），给 fcfs、ai-cs 和本模块的接口层共用；16.1 的 `OrderView`、`PendingOrderView` 是 interfaces 的响应 DTO，由接口层从它们转出来，发售名、款式名也在这一步补上。application 不放响应 DTO（#25 审查的结论）。
 - `create` 先按 (drop_id, user_id) 查：有订单，单号相同是 `AlreadyCreated`，不同是 `UserHasOtherOrder`；没有就插。两个消费者同时处理同一条消息、插入撞了唯一键，就再查一次，按上面判。重复键的异常在方法里接住，不让它穿过事务代理，免得把调用方的事务标成只能回滚。
 - 领域事件 `OrderClosed`：先到先得的订单关单时，fcfs 要把库存还回去，用 `BEFORE_COMMIT` 在关单的事务里记它自己的一行。
 - 领域事件 `SlotReleased`：在释放的事务里发。fcfs 不靠它（开卖时按 `releasedBySku` 算），留给以后要即时提醒的功能。
-- 扩展点 `PendingOrderSource`：本模块定义，fcfs 实现。`List<PendingOrderView> pending(long userId)` 返回 Redis 里已经预留、还没落库的先到先得订单。`GET /api/orders/me` 带上它（16.1），这就是 FCFS-4 的「订单生成中」。没有实现时返回空。
+- 扩展点 `PendingOrderSource`：本模块定义，fcfs 实现。`List<PendingOrder> pending(long userId)`（`PendingOrder` 是 application 的 record：单号、发售 id、款式 id、受理时间）返回 Redis 里已经预留、还没落库的先到先得订单。`GET /api/orders/me` 带上它（16.1），这就是 FCFS-4 的「订单生成中」。没有实现时返回空。
 - 审计第 5 项（第 21 节）只管名额订单和释放的名额；先到先得卖掉的，fcfs 自己对账。
 
 ### 17.3 ai-cs
 
 ai-cs 的工具只能操作本人的订单（D11），本模块给：
 
-- `OrderLookup.myOrders(userId)`、`OrderLookup.myOrder(userId, orderNo)`：和 16.1 的返回一样；
+- `OrderLookup.myOrders(userId)`、`OrderLookup.myOrder(userId, orderNo)`：返回 `OrderSummary`，字段和 16.1 的 `OrderView` 一样；
 - `ForfeitService.forfeit(userId, orderNo)`：和 16.1 的放弃是同一个方法，按状态幂等：重复调，订单已经是 `CLOSED` 就回当前订单。简历第 7 条说的「写操作带幂等键」在 ai-cs 那一层记（同一个键只调一次），本方法不收幂等键；
 - 查候补位次用 draw-api 的 `MyDrawQuery`，不在本模块。
 
