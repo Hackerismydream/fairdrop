@@ -101,9 +101,10 @@ class PublisherFaultIntegrationTest extends RegistrationTestBase {
         Await.until(Duration.ofSeconds(60), "登记消费者重连", this::mainQueueConsumers, n -> n >= 1);
         awaitMainQueueEmpty();
         assertThat(registrationMapper.findOne(drop.id(), user.id())).isNull();
-        assertThat(output.getAll().lines()).anyMatch(line -> line.contains("登记确认超时 dropId=" + drop.id()
-                + " userId=" + user.id() + " messageId=") && line.matches(".* queueWaitMs=[0-9]+ channelMs=[0-9]+"
-                + " publishMs=- confirmWaitMs=- stage=channel"));
+        assertThat(output.getAll().lines().filter(line -> line.contains("登记确认超时 dropId=" + drop.id()
+                + " userId=" + user.id() + " messageId="))).singleElement().asString()
+                .matches(".* messageId=[0-9a-f-]+ queueWaitMs=[0-9]+ channelMs=[0-9]+"
+                        + " publishMs=- confirmWaitMs=- stage=channel");
 
         Response retry = register(user, drop);
         assertThat(retry.status()).as("%s", retry).isEqualTo(200);
