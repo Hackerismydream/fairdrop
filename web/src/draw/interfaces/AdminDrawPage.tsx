@@ -6,7 +6,7 @@ import { ApiError } from '../../api/client';
 import { fetchDrops, fetchReadiness, queryKeys } from '../../api/endpoints';
 import { ErrorState } from '../../components/PageStates';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
-import { reasonLabels, type Draw, type ExclusionForm } from '../domain/draw';
+import { reasonLabels, statusLabels, type Draw, type ExclusionForm } from '../domain/draw';
 import { add, drawDocument, exclusions, freeze, remove } from '../queries';
 import { DrawError } from './PublicDraw';
 import { DrawTimeline, FreezeDeadline, WaitingForBeacon } from './DrawSummary';
@@ -26,16 +26,20 @@ function Console({ draw }: { draw: Draw }) {
   const [adding, setAdding] = useState(false);
   const ready = useQuery({
     queryKey: queryKeys.readiness(id), queryFn: ({ signal }) => fetchReadiness(id, signal),
+    enabled: editable,
     refetchInterval: editable ? 3000 : false,
   });
   const key = ['admin', 'draw-exclusions', id, draw.status];
   const list = useQuery({ queryKey: key, queryFn: ({ signal }) => exclusions(id, signal) });
   const refresh = async () => {
+    const documentKey = drawDocument(id, true).queryKey;
     await Promise.all([
-      client.invalidateQueries({ queryKey: drawDocument(id, true).queryKey }),
+      client.invalidateQueries({ queryKey: documentKey }),
       client.invalidateQueries({ queryKey: key }),
-      client.invalidateQueries({ queryKey: queryKeys.readiness(id) }),
     ]);
+    if (client.getQueryData<Draw>(documentKey)?.status === 'PENDING') {
+      await client.invalidateQueries({ queryKey: queryKeys.readiness(id) });
+    }
   };
   const start = useMutation({
     mutationFn: () => freeze(id),
@@ -56,21 +60,23 @@ function Console({ draw }: { draw: Draw }) {
   const busy = start.isPending || change.isPending;
   return <>
     <section className="fd-card fd-section fd-draw">
-      <h2 className="fd-section-title">开抽前检查</h2>
-      {ready.isPending ? <Skeleton active /> : ready.isError ? <ErrorState error={ready.error} onRetry={() => void ready.refetch()} /> :
-        <Alert showIcon type={ready.data.ready ? 'success' : 'warning'} title={ready.data.ready ? '可以开抽' : '还不能开抽'}
-          description={ready.data.reasons.length > 0 && <ul>{ready.data.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>} />}
-      <Link to={`/admin/drops/${id}/readiness`}>查看检查明细</Link>
-      {editable && <><FreezeDeadline draw={draw} />
+      {editable ? <>
+        <h2 className="fd-section-title">开抽前检查</h2>
+        {ready.isPending ? <Skeleton active /> : ready.isError ? <ErrorState error={ready.error} onRetry={() => void ready.refetch()} /> :
+          <Alert showIcon type={ready.data.ready ? 'success' : 'warning'} title={ready.data.ready ? '可以开抽' : '还不能开抽'}
+            description={ready.data.reasons.length > 0 && <ul>{ready.data.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>} />}
+        <Link to={`/admin/drops/${id}/readiness`}>查看检查明细</Link>
+        <FreezeDeadline draw={draw} />
         <div><Popconfirm title="冻结名单后不能再修改剔除记录，确认冻结？" onConfirm={() => start.mutate()}
           okText="确认冻结" cancelText="返回">
           <Button type="primary" loading={start.isPending} disabled={busy || ready.isError || !ready.data?.ready}>立即冻结</Button>
-        </Popconfirm></div></>}
-      <ActionError error={start.error} />
-      <WaitingForBeacon draw={draw} admin />
-      {(draw.status === 'CANCELLED' || draw.status === 'PUBLISHED') && <Link to={`/drops/${id}/draw`}>
-        {draw.status === 'CANCELLED' ? '已取消 · 查看取消记录' : '结果已公布 · 查看公示'}
-      </Link>}
+        </Popconfirm></div>
+        <ActionError error={start.error} />
+      </> : <>
+        <h2 className="fd-section-title">{statusLabels[draw.status]}</h2>
+        <WaitingForBeacon draw={draw} admin />
+        <Link to={`/drops/${id}/draw`}>{draw.status === 'CANCELLED' ? '查看取消记录' : '查看抽签公示'}</Link>
+      </>}
     </section>
     <section className="fd-card fd-section fd-draw">
       <h2 className="fd-section-title">剔除名单</h2>

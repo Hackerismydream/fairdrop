@@ -1,5 +1,10 @@
 export type DrawStatus = 'PENDING' | 'FROZEN' | 'COMMITTED' | 'SEEDED' | 'DRAWN' | 'PUBLISHED' | 'CANCELLED';
 
+export const statusLabels = {
+  PENDING: '等待冻结', FROZEN: '名单已冻结', COMMITTED: '名单已承诺', SEEDED: '已取得随机数',
+  DRAWN: '排名已生成', PUBLISHED: '结果已公布', CANCELLED: '已取消',
+};
+
 export const reasonLabels = {
   MULTI_ACCOUNT: '多账号',
   RATE_ABUSE: '异常频繁请求',

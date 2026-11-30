@@ -216,15 +216,15 @@ export function StoresPage() {
         </>
       )}
 
-      <StoreModal
+      {editing !== null && <StoreModal
+        key={editing === 'new' ? 'new' : editing.id}
         store={editing}
         onClose={() => setEditing(null)}
         onSaved={(s, created) => {
-          setEditing(null);
           void message.success(created ? `已新建「${s.name}」` : `已保存「${s.name}」`);
           void queryClient.invalidateQueries({ queryKey: queryKeys.adminStoresAll });
         }}
-      />
+      />}
     </div>
   );
 }
@@ -238,10 +238,11 @@ function StoreModal({
   onClose,
   onSaved,
 }: {
-  store: Store | 'new' | null;
+  store: Store | 'new';
   onClose: () => void;
   onSaved: (s: Store, created: boolean) => void;
 }) {
+  const [open, setOpen] = useState(true);
   const [form] = Form.useForm<FormValues>();
   const creating = store === 'new';
   const mutation = useMutation({
@@ -254,9 +255,12 @@ function StoreModal({
         openTime: v.openTime.format('HH:mm'),
         closeTime: v.closeTime.format('HH:mm'),
       };
-      return store === 'new' || store === null ? createStore(body) : updateStore(store.id, body);
+      return creating ? createStore(body) : updateStore(store.id, body);
     },
-    onSuccess: (s) => onSaved(s, creating),
+    onSuccess: (s) => {
+      onSaved(s, creating);
+      setOpen(false);
+    },
     onError: (e) => {
       applyServerErrors(form, e, { openTimeBeforeCloseTime: 'closeTime' });
       if (e instanceof ApiError && e.code === 'STORE_NAME_TAKEN') {
@@ -265,8 +269,8 @@ function StoreModal({
     },
   });
 
-  const initial: Partial<FormValues> | undefined =
-    store && store !== 'new'
+  const initial: Partial<FormValues> =
+    !creating
       ? {
           name: store.name,
           address: store.address,
@@ -284,19 +288,14 @@ function StoreModal({
 
   return (
     <Modal
-      open={store !== null}
+      open={open}
       title={creating ? '新建门店' : '编辑门店'}
       okText={creating ? '新建' : '保存'}
       cancelText="取消"
-      onCancel={onClose}
+      onCancel={() => setOpen(false)}
+      afterClose={onClose}
       onOk={() => form.submit()}
       confirmLoading={mutation.isPending}
-      destroyOnHidden
-      // 关上以后再清：要是在打开动画结束时清，手快的人已经填的字会被清掉。
-      // 弹窗销毁表单时清空外层 useForm 的缓存，下次编辑从目标门店初始化。
-      afterOpenChange={(open) => {
-        if (!open) mutation.reset();
-      }}
     >
       {generalError ? <Alert type="error" showIcon title={generalError} className="fd-gap" /> : null}
       <Form<FormValues>
@@ -305,8 +304,6 @@ function StoreModal({
         requiredMark={false}
         initialValues={initial}
         onFinish={(v) => mutation.mutate(v)}
-        clearOnDestroy
-        preserve={false}
       >
         <Form.Item
           label="门店名称"

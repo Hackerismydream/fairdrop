@@ -26,6 +26,7 @@ it.each<DrawStatus>(['PENDING', 'COMMITTED', 'SEEDED', 'DRAWN'])('%s 没有公�
   expect(screen.getByRole('link', { name: 'draw.json' })).toHaveAttribute('download', 'draw.json');
   expect(!!screen.queryByRole('link', { name: 'entries.csv' })).toBe(status !== 'PENDING');
   expect(screen.queryByRole('link', { name: 'results.csv' })).toBeNull();
+  expect(screen.queryByText('git clone <仓库地址>')).toBeNull();
   expect(screen.queryByText(/verify_draw\.py/)).toBeNull();
 });
 
@@ -38,6 +39,7 @@ it('承诺后取消保留名单，按实际轮次计算时间差，支持取消�
   expect(screen.getByText(/原定第 10 轮，顺延到第 12 轮/)).toBeVisible();
   expect(screen.getByRole('link', { name: 'exclusions.csv' })).toBeVisible();
   expect(screen.queryByRole('link', { name: 'results.csv' })).toBeNull();
+  expect(screen.getByText('git clone <仓库地址>')).toBeVisible();
   expect(screen.getByText(/verify_draw\.py/)).not.toHaveTextContent('--check-drand');
 });
 
@@ -47,13 +49,16 @@ it('公布结果、仅核对公告和联网核对的条件分别取自公示文�
   show(published);
   expect(screen.getByText('星夜 · 1 人')).toBeVisible();
   expect(screen.getByRole('link', { name: 'results.csv' })).toHaveAttribute('href', '/api/drops/7/draw/results.csv');
+  expect(screen.getByText('git clone <仓库地址>')).toBeVisible();
   expect(screen.getByText(/verify_draw\.py/)).toHaveTextContent('--log --check-drand');
   cleanup();
   show({ ...published, config: { ...config, beacon: { ...config.beacon, chain: { ...config.beacon.chain, source: 'fixed' } } } });
+  expect(screen.getByText('git clone <仓库地址>')).toBeVisible();
   expect(screen.getByText(/verify_draw\.py/)).not.toHaveTextContent('--check-drand');
   cleanup();
   show({ ...doc, announcement: { title: '公告', body: '内容', anchor: { verdict: 'CONSISTENT', configHash: 'h', checkId: 2 } } });
   expect(screen.getByText('核对公告')).toBeVisible();
+  expect(screen.getByText('git clone <仓库地址>')).toBeVisible();
   expect(screen.getByText(/verify_draw\.py/)).not.toHaveTextContent('--check-drand');
 });
 

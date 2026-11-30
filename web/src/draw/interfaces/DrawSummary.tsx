@@ -4,12 +4,7 @@ import type { DescriptionsProps } from 'antd';
 import { Link } from 'react-router';
 import { isCalibrated, useServerNow } from '../../lib/serverClock';
 import { formatBusinessTime, formatCountdown, toBusinessTimeString } from '../../lib/time';
-import { beaconTime, verificationCommand, type Draw } from '../domain/draw';
-
-const statusLabels = {
-  PENDING: '等待冻结', FROZEN: '名单已冻结', COMMITTED: '名单已承诺', SEEDED: '已取得随机数',
-  DRAWN: '排名已生成', PUBLISHED: '结果已公布', CANCELLED: '已取消',
-};
+import { beaconTime, statusLabels, verificationCommand, type Draw } from '../domain/draw';
 
 function time(value: number | string) {
   return formatBusinessTime(toBusinessTimeString(typeof value === 'number' ? value : Date.parse(value)), true);
@@ -73,7 +68,7 @@ export function DrawSummary({ draw, detailLink = false }: { draw: Draw; detailLi
   );
   if (draw.randomness) items.push({ key: 'randomness', label: '随机数', children: <code>{draw.randomness}</code> });
   if (draw.winnersByBucket) items.push({ key: 'winners', label: '各款中签人数', children:
-    config.skus.map(sku => <div key={sku.id}>{sku.name} · {draw.winnersByBucket?.[`sku:${sku.id}`]} 人</div>) });
+    <ul className="fd-winners">{config.skus.map(sku => <li key={sku.id}>{sku.name} · {draw.winnersByBucket?.[`sku:${sku.id}`]} 人</li>)}</ul> });
   return <section className="fd-card fd-section fd-draw" aria-label="抽签公示">
     <div className="fd-page-head">
       <h2 className="fd-section-title">抽签公示 <Tag>{statusLabels[status]}</Tag></h2>
@@ -90,7 +85,7 @@ export function DrawSummary({ draw, detailLink = false }: { draw: Draw; detailLi
     {command && <div>
       <h3>{status === 'PUBLISHED' ? '复算抽签结果' : status === 'CANCELLED' ? '核对取消记录' : '核对公告'}</h3>
       <pre className="fd-draw-command">{command}</pre>
-      <p className="fd-small fd-muted">脚本位于项目仓库的 <code>tools/draw-verify/</code>。</p>
+      <p className="fd-small fd-muted">运行 <code>{'git clone <仓库地址>'}</code> 获取仓库。脚本位于 <code>tools/draw-verify/</code>。</p>
     </div>}
   </section>;
 }
