@@ -83,6 +83,21 @@ public class DropQueryService {
         return drop;
     }
 
+    public List<Long> publishedIds() {
+        return dropMapper.selectList(new LambdaQueryWrapper<Drop>().select(Drop::getId)
+            .eq(Drop::getSkin,skins.activeSkin()).eq(Drop::getStatus,DropStatus.PUBLISHED))
+            .stream().map(Drop::getId).toList();
+    }
+
+    public List<DropTimes> timesBetween(LocalDateTime from, LocalDateTime to) {
+        return dropMapper.selectList(new LambdaQueryWrapper<Drop>()
+            .select(Drop::getId,Drop::getOpensAt,Drop::getClosesAt,Drop::getDrawAt)
+            .eq(Drop::getSkin,skins.activeSkin()).in(Drop::getStatus,DropStatus.PUBLISHED,DropStatus.DRAWN)
+            .and(q->q.between(Drop::getOpensAt,from,to).or().between(Drop::getClosesAt,from,to)
+                .or().between(Drop::getDrawAt,from,to))).stream()
+            .map(d->new DropTimes(d.getId(),d.getOpensAt(),d.getClosesAt(),d.getDrawAt())).toList();
+    }
+
     public LocalDateTime now() {
         return LocalDateTime.now(clock);
     }

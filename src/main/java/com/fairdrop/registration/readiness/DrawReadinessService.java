@@ -27,10 +27,12 @@ public class DrawReadinessService {
     private final StreamBacklogProbe stream;
     private final RegistrationProperties properties;
     private final Clock clock;
+    private final List<DrawReadinessContributor> contributors;
 
     public DrawReadinessService(DropMapper dropMapper, RegistrationMapper registrationMapper, RegistrationGate gate,
                                 RabbitQueueProbe rabbit, StreamBacklogProbe stream,
-                                RegistrationProperties properties, Clock clock) {
+                                RegistrationProperties properties, Clock clock, List<DrawReadinessContributor> contributors) {
+        this.contributors=List.copyOf(contributors);
         this.dropMapper = dropMapper;
         this.registrationMapper = registrationMapper;
         this.gate = gate;
@@ -61,11 +63,20 @@ public class DrawReadinessService {
         DrawReadinessRules.Verdict verdict = properties.ackMode() == AckMode.SYNC_DB
                 ? DrawReadinessRules.evaluateSyncDb(appNow, closesAt, settleMs, main, dead, backlog)
                 : DrawReadinessRules.evaluate(redisNow, closesAt, settleMs, main, dead, backlog);
+        var reasons=new java.util.ArrayList<>(verdict.reasons());
+        for(var contributor:contributors) {
+            try { reasons.addAll(contributor.check(dropId)); }
+            catch(RuntimeException failure) {
+                String reason=contributor.getClass().getSimpleName()+" 检查失败："+failure.getClass().getSimpleName();
+                org.slf4j.LoggerFactory.getLogger(getClass()).warn("发售 {} {}",dropId,reason);
+                reasons.add(reason);
+            }
+        }
         return new DrawReadinessView(dropId, properties.ackMode(), gate.toBusinessTime(redisNow),
                 drop.getClosesAt(), verdict.deadlinePassed(), settleMs, verdict.settled(),
                 main, dead, backlog, dbCount, bitCount,
                 properties.ackMode() == AckMode.SYNC_DB ? SYNC_DB_BITCOUNT_NOTE : BITCOUNT_NOTE,
-                verdict.ready(), verdict.reasons());
+                verdict.ready() && reasons.isEmpty(), List.copyOf(reasons));
     }
 
     /**

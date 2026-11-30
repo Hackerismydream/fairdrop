@@ -1,4 +1,8 @@
 -- 只在 fairdrop_test 库上执行（见 application-test.yml），先于 schema.sql。
+DROP TABLE IF EXISTS fd_scalper_lead;
+DROP TABLE IF EXISTS fd_scalper_link;
+DROP TABLE IF EXISTS fd_post_review;
+DROP TABLE IF EXISTS fd_post;
 DROP TABLE IF EXISTS fd_ai_budget;
 DROP TABLE IF EXISTS fd_ai_call;
 DROP TABLE IF EXISTS fd_draw_commit_log;
