@@ -88,7 +88,7 @@ def payment_runs(a):
 
 def fcfs_runs(a):
     for i in range(1, (1 if a.smoke else 3) + 1):
-        yield [Run("fcfs", "kill", f"run-{i}", 4, 10000 if a.smoke else 100000)]
+        yield [Run("fcfs", "kill", f"run-{i}", 200, 10000 if a.smoke else 100000)]
 
 
 def gateway_drills(a):
