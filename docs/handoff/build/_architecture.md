@@ -230,9 +230,9 @@ draw-core 写在这份约定之前，正在审，这次不要求它改。合进�
    - 其他读 drop 的地方（第 1 处）改成调 drop 的 `DropQueryService`、`AdminDropService`，缺的方法在 drop 里加。
 3. `RegistrationCursor` 搬进 registration，由 registration 提供「按发售流式读登记」的方法，draw 的 `EntrySource` 适配它（第 6 处）。10 万条用游标流式读的做法不变，只是 SQL 归 registration。
 4. `DrawRunner` 里 JOIN `fd_drop` 的三条 SQL（第 4 处）：改成调 drop 的方法，或者只用 draw 自己的列（`fd_drop` 上 draw 加的三列、`fd_draw`）。
-5. `benchClose` 拆成两半（第 8 处）：drop 只改 `closes_at`，draw 在名单没冻结时置空 `config_hash`，bench 在一个事务里先后调。整条搬到哪边，都会让一个模块写另一个模块的列。
-6. bench 和 dev 的种子数据：`BenchController.create`、`DevDataInitializer` 直接插已发布的发售，改成调 draw 给出的固定快照方法（收发售 id 或 `PublishingDrop`），不调 `pin`，也不绕开钩子去写 `fd_drop`。
-7. 加一个架构测试：drop、skin、registration 都不 import draw，防止环回来。
+5. `benchClose` 拆成两半（第 8 处）：drop 只改 `closes_at`，draw 只置空 `config_hash`。draw 的 `closeForBench` 在一个事务里锁发售行、查冻结、调 drop 改截止时间、置空哈希，bench 只调它，测试也能直接测到。整条搬到哪边，都会让一个模块写另一个模块的列。
+6. bench 和 dev 的种子数据：`BenchController.create`、`DevDataInitializer` 直接插已发布的发售，改成调 draw 给出的固定快照方法 `pinPublished(dropId)`。不走钩子链（种子没有公告，ai-rule 的门槛会拒），也不绕开 draw 直接写那三列。
+7. 加一个架构测试：draw 直接和间接依赖的模块（drop、registration、skin、auth、common、config、user）都不 import draw，防止环回来。
 8. `skin.QuotaBucketing.quotaOf` 改收 skin 自己的「款式 id → 名额」类型，draw 从快照转过去（第 9 处）。
 
 每一条落到哪个类、哪个方法，见 `build/draw-layering.md`。
@@ -249,6 +249,8 @@ public interface PublishHook {
      * 事务提交之前。提交以后才预热登记窗口（现状）。
      * 抛 BizException 就回滚整个发布，错误码原样回给前端。
      * 不能调模型、不能发外部 HTTP（第四节）。
+     * 必须加入发布事务，不能 REQUIRES_NEW：新事务改 fd_drop 或锁发售行，会等外层持有的锁到超时。
+     * 要锁自己的表时，发售行在前、自己的行在后；别的事务同时锁两者也照这个顺序，免得和发布事务成环。
      */
     void onPublishing(PublishingDrop drop);
 }
