@@ -37,9 +37,14 @@ compose_lock_hold "bench/ai/eval.sh $suite"
 work=$(mktemp -d "$OUT_DIR/eval.XXXXXX")
 app_pid="" stub_pid=""
 cleanup() {
+  local rc=$?
   if [[ -n "$app_pid" ]]; then kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true; fi
   if [[ -n "$stub_pid" ]]; then kill "$stub_pid" 2>/dev/null || true; wait "$stub_pid" 2>/dev/null || true; fi
   bench_stop_monitor
+  if (( rc != 0 && stub )) && [[ -f "$work/app.log" ]]; then
+    cp "$work/app.log" "$OUT_DIR/last-post-eval-stub.log"
+    log "桩应用的诊断日志见 bench/out/last-post-eval-stub.log"
+  fi
   rm -rf "$work"
   compose_lock_release
 }
@@ -66,7 +71,7 @@ if (( stub )); then
 fi
 feature=--fairdrop.ai.features.post-moderation
 DEEPSEEK_API_KEY="$model_credential" FAIRDROP_REAL_NAME_PEPPER=dev-only-pepper-do-not-use-outside-local-machine java -Xmx600m -jar "$JAR" \
-  --spring.profiles.active=dev,bench --server.address=127.0.0.1 --server.port="$port" \
+  --spring.profiles.active=dev,bench --fairdrop.moderation.workers-enabled=false --server.address=127.0.0.1 --server.port="$port" \
   --fairdrop.bench.seed-users=1 --fairdrop.bench.token-file="$work/users.csv" --fairdrop.bench.admin-token-file="$work/admin.token" \
   --fairdrop.ai.prompts.post-moderation="${prompt#*@}" "$feature.attempt-timeout=${attempt}s" "$feature.deadline=${deadline}s" \
   "$feature.acquire-timeout=120s" "$feature.max-concurrency=$concurrency" "$feature.daily-call-cap=2000" "$feature.daily-cost-cap-yuan=25" \
