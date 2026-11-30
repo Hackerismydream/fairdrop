@@ -52,9 +52,37 @@ class ScaffoldTest(unittest.TestCase):
                     row = next(l for l in (root / "INDEX.md").read_text().splitlines() if "| range |" in l)
                     self.assertIn("失败" if rc else "5.383–5.383", row)
 
+    def test_posts_window_rounds_and_scoped_credential(self):
+        for smoke in (False, True):
+            options = SimpleNamespace(smoke=smoke, rounds=1, warmup=20, cooldown=0)
+            groups = list(schedule.BLOCKS["ai"].plan(options))
+            expected = ["gateway-drill-1"] + [f"posts-frozen-{i}" for i in range(1, 2 if smoke else 4)]
+            self.assertEqual([r.name for r, in groups], expected + ["posts-prodtimeout-frozen-1"])
+            marker = "synthetic-window-only"
+            with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, BENCH_WINDOW="w"):
+                root = pathlib.Path(tmp)
+                for group in groups:
+                    run, = group
+                    def invoke(argv, **kwargs):
+                        env = kwargs.get("env", os.environ)
+                        expected_key = marker if run.mode == "posts" and not smoke and argv[0].name == "eval.sh" else None
+                        self.assertEqual(env.get("DEEPSEEK_API_KEY"), expected_key)
+                        self.assertNotIn(marker, str(argv))
+                        if argv[0].name != "hostcheck.sh":
+                            folder = root / "ai" / run.name
+                            folder.mkdir()
+                            (folder / "DONE").write_text('{"otherCpuMean":0}')
+                        if argv[0].name == "eval.sh":
+                            self.assertEqual(argv[1], "posts")
+                            self.assertEqual("--stub" in argv, smoke)
+                            self.assertEqual(argv[argv.index("--round")+1], run.name.split("-")[-1])
+                        return subprocess.CompletedProcess(argv, 0)
+                    with patch.object(subprocess, "run", side_effect=invoke):
+                        schedule.execute(group, root, options, {}, credential=marker)
+
     def test_gateway_rounds_audit_each_receipt_and_keep_archived_overruns(self):
         options = SimpleNamespace(rounds=3)
-        groups = list(schedule.BLOCKS["ai"].plan(options))
+        groups = list(schedule.gateway_drills(options))
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)
             root = base / "results/local-ai"

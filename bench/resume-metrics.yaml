@@ -113,6 +113,8 @@
   "ai-moderation": [
     {
       "glob": "ai/posts-frozen-*/score.json",
+      "formalPostsRounds": true,
+      "validity": ["valid", "reusedCalls"],
       "metrics": {
         "recallRuleOnly": ["recallRuleOnly", "range"],
         "recallFull": ["recallFull", "range"],

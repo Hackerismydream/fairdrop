@@ -54,7 +54,10 @@ def compare(old, new):
     before, a = load(old)
     after, b = load(new)
     if a.keys() != b.keys() or any(
-        before.get(k) != after.get(k) for k in ("set", "split", "stub", "timeouts")
+        a[key].get(field) != b[key].get(field)
+        for key in a.keys() & b.keys() for field in ("label", "tags", "source", "expectedContacts")
+    ) or any(
+        before.get(k) != after.get(k) for k in ("set", "split", "stub", "timeouts", "datasetSha256")
     ):
         raise ValueError("评测集或运行条件不一致")
     lines = [

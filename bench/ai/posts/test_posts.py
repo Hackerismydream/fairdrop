@@ -25,7 +25,6 @@ class Dataset(unittest.TestCase):
                 )
         check_leak.validate()
 
-    @unittest.skipUnless((ROOT / "frozen.jsonl").exists(), "frozen 还没生成")
     def test_frozen(self):
         manifest = json.loads((ROOT / "MANIFEST.json").read_text())
         for key in ("rulesCommit", "frozenCommit"):
@@ -252,6 +251,7 @@ compose_lock_release() { :; }
 mysql_root() { echo fairdrop_bench; }
 mysql_bench() { :; }
 bench_stop_monitor() { :; }
+bench_path() { echo "$OUT_DIR/$2"; }
 bench_begin() { dir=$OUT_DIR; result=$dir; bench_skipped=0; }
 bench_end() { :; }
 log() { echo "$*"; }
@@ -259,12 +259,18 @@ log() { echo "$*"; }
             (posts / "check_leak.py").write_text(
                 "import os; assert 'DEEPSEEK_API_KEY' not in os.environ and 'model_credential' not in os.environ"
             )
+            (posts / "receipt.py").write_text(
+                "import json, pathlib, sys, os\n"
+                "assert 'DEEPSEEK_API_KEY' not in os.environ\n"
+                "if sys.argv[1] == 'identity': print(json.dumps({'profile': sys.argv[6]}))\n"
+                "else: pathlib.Path(sys.argv[-1]).write_bytes(pathlib.Path(sys.argv[3]).read_bytes())\n"
+            )
             (posts / "run_eval.py").write_text(
                 "import json, os, sys, pathlib\n"
                 "assert 'DEEPSEEK_API_KEY' not in os.environ\n"
-                "folder = pathlib.Path(sys.argv[-2])\n"
+                "folder = pathlib.Path(sys.argv[-1])\n"
                 "(folder / 'build.txt').write_text('key：已设置')\n"
-                "(folder / 'score.json').write_text(json.dumps({'valid': sys.argv[6] == 'eval'}))\n"
+                "(folder / 'score.json').write_text(json.dumps({'valid': json.load(open(sys.argv[1]))['profile'] == 'eval'}))\n"
             )
             java = repo / "java"
             java.write_text("""#!/usr/bin/env python3

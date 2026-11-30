@@ -6,45 +6,15 @@ import sys
 from urllib.request import Request, build_opener, ProxyHandler
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gen_posts import ROOT, digest
-from check_leak import REPO, rows, locked_before_frozen
-from score import save
+from check_leak import rows
+from score import phone_counts, save
 
 
-def run(
-    split, run_id, concurrency, cap, prompt, timeouts, port, token_path, folder, stub
-):
-    dataset = ROOT / (split + ".jsonl")
-    version = prompt.split("@")[1]
-    files = [
-        "src/main/resources/moderation/rules/v1.yaml",
-        f"src/main/resources/ai/prompts/post-moderation/{version}.md",
-        f"src/main/resources/ai/schemas/post-moderation-{version}.schema.json",
-    ]
-    locked = None
-    if split == "frozen":
-        manifest = json.loads((ROOT / "MANIFEST.json").read_text())
-        if manifest["files"]["frozen.jsonl"]["sha256"] != digest(dataset.read_bytes()):
-            raise ValueError("frozen 哈希不一致")
-        locked = locked_before_frozen(REPO, files)
-    meta = dict(
-        set="posts",
-        split=split,
-        runId=run_id,
-        promptId="post-moderation",
-        promptVersion=version,
-        promptSha256=digest((REPO / files[1]).read_bytes()),
-        rulesVersion="v1",
-        model="deepseek-flash",
-        stub=stub == "1",
-        priceChecked="2026-11-30",
-        lockedBeforeFrozen=locked,
-        timeouts=dict(
-            profile=timeouts,
-            attemptTimeoutMs=3000 if timeouts == "prod" else 10000,
-            deadlineMs=5000 if timeouts == "prod" else 20000,
-        ),
-    )
+def run(meta, dataset, port, token_path, folder):
+    run_id = meta["runId"]
+    cap = meta["maxCalls"]
+    concurrency = meta["concurrency"]
+    version = meta["promptVersion"]
     with (folder / "build.txt").open("a") as build:
         print(
             json.dumps(meta, ensure_ascii=False),
@@ -130,30 +100,23 @@ def run(
                 r["skipped"] = status not in ("OK", "RULE", "PARSE_FAILED")
                 if r["skipped"] and r["attempt"] < 3:
                     pending.append(i)
+    if meta["split"] == "human":
+        # 联系方式只在内存中参与还原率计分，失败归档也只保存脱敏后的逐条记录。
+        for record in records:
+            record["phoneCounts"] = phone_counts(record)
+            record.pop("expectedContacts", None)
+            record.pop("contacts", None)
+    result = save(folder, records, meta)
     (folder / "results.jsonl").write_text(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
     )
-    score = save(folder, records, meta)
-    return 0 if score["valid"] or timeouts == "prod" else 1
+    return 0 if result["valid"] or meta["timeouts"]["profile"] == "prod" else 1
 
 
 if __name__ == "__main__":
-    _, split, run_id, c, cap, prompt, t, port, token, folder, stub = sys.argv
+    _, request, data, port, token, folder = sys.argv
     try:
-        sys.exit(
-            run(
-                split,
-                run_id,
-                int(c),
-                int(cap),
-                prompt,
-                t,
-                port,
-                Path(token),
-                Path(folder),
-                stub,
-            )
-        )
+        sys.exit(run(json.loads(Path(request).read_text()), Path(data), port, Path(token), Path(folder)))
     except Exception as exc:
-        print("评测失败", type(exc).__name__, str(exc), file=sys.stderr)
+        print("评测失败", type(exc).__name__, file=sys.stderr)
         sys.exit(2)

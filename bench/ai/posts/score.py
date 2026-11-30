@@ -26,6 +26,13 @@ def rates(rows):
     return result
 
 
+def phone_counts(row):
+    expected = {c["value"] for c in row.get("expectedContacts", []) if c["type"] == "PHONE"}
+    actual = {c["value"] for c in row.get("contacts", []) if c["type"] == "PHONE"}
+    return dict(items=int(bool(expected)), restored=int(bool(expected) and expected <= actual),
+                extra=int(bool(actual - expected)))
+
+
 def score(records, meta):
     valid = [r for r in records if not r["skipped"]]
     score = dict(meta, **rates(valid))
@@ -72,11 +79,9 @@ def score(records, meta):
         }
     phone = {"items": 0, "restored": 0, "extra": 0}
     for r in valid:
-        expected = {c["value"] for c in r["expectedContacts"] if c["type"] == "PHONE"}
-        actual = {c["value"] for c in r["contacts"] if c["type"] == "PHONE"}
-        phone["items"] += bool(expected)
-        phone["restored"] += bool(expected) and expected <= actual
-        phone["extra"] += bool(actual - expected)
+        counts = r.get("phoneCounts") or phone_counts(r)
+        for key in phone:
+            phone[key] += counts[key]
     score["phoneRestore"] = phone
     return score
 

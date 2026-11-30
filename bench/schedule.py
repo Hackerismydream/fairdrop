@@ -91,6 +91,21 @@ def gateway_drills(a):
         yield [Run("ai", "gateway-drill", f"gateway-drill-{round_number}", 20, 225)]
 
 
+def ai_runs(a):
+    yield from gateway_drills(a)
+    for n in range(1, (a.rounds if a.smoke else 3) + 1):
+        yield [Run("ai", "posts", f"posts-frozen-{n}", 4, 350)]
+    yield [Run("ai", "posts", "posts-prodtimeout-frozen-1", 4, 350)]
+
+
+def ai_command(run, a):
+    if run.mode == "gateway-drill":
+        return ["ai/gateway-drill.sh"]
+    profile = "prod" if "prodtimeout" in run.name else "eval"
+    return ["ai/eval.sh", "posts", "--round", run.name.rsplit("-", 1)[1], "--timeouts", profile,
+            "--concurrency", str(run.concurrency)] + (["--stub"] if a.smoke else [])
+
+
 def drill_command(run, a):
     return ["drill.sh", run.mode, "1000", str(a.failover_at), str(run.concurrency),
             str(run.users), run.name] + (["--sku-switch"] if run.switch else [])
@@ -111,7 +126,7 @@ BLOCKS = {
     "modes": Block(window_modes, mode_command),
     "draw": Block(window_draws, lambda run, a: ["draw-bench.sh", "--seed", run.mode, "--users", str(run.users)]),
     "payment": Block(payment_runs, lambda run, a: ["payment-race.sh"]),
-    "ai": Block(gateway_drills, lambda run, a: ["ai/gateway-drill.sh"]),
+    "ai": Block(ai_runs, ai_command),
 }
 
 
@@ -179,22 +194,26 @@ def estimate(run):
     return f"约 {max(candidates)[1]:.0f} 秒" if candidates else "未测"
 
 
-def execute(group, root, a, identity, block_clock=""):
+def execute(group, root, a, identity, block_clock="", credential=""):
     paths = [run_path(root, run) for run in group]
     base = paths[0].parent
     base.mkdir(parents=True, exist_ok=True)
     receipt = base / (".group-" + paths[0].name + ".json")
     spec = dict(build=identity, runs=[asdict(run) for run in group], smoke=a.smoke,
                 warmup=a.warmup, failover=a.failover_at if group[0].block == "drill" else None)
+    eval_round = group[0].mode == "posts"
+    completed = False
     if receipt.exists():
         previous = read(receipt)
         if previous["spec"] != spec:
             sys.exit(f"{receipt.name} 的配置或构建已经变化，请换窗口")
-        if previous["complete"] and all((p / "DONE").is_file() for p in paths):
+        completed = previous["complete"] and all((p / "DONE").is_file() for p in paths)
+        if completed and not eval_round:
             return
-    elif any(p.exists() for p in paths):
+    elif not eval_round and any(p.exists() for p in paths):
         sys.exit(f"{base} 下已有同名结果，无法确认来自同一配对，请换窗口")
-    write(receipt, dict(spec=spec, complete=False))
+    if not completed:
+        write(receipt, dict(spec=spec, complete=False))
 
     def restart():
         # 同轮已发布的成员整组移走，仍参与窗口不变量检查。
@@ -208,7 +227,8 @@ def execute(group, root, a, identity, block_clock=""):
                 p.rename(dest / p.name)
 
     for attempt in range(3):
-        restart()
+        if not eval_round:
+            restart()
         for run, path in zip(group, paths):
             check_stop()
             with tempfile.NamedTemporaryFile(mode="w+", dir=base) as snapshot:
@@ -218,7 +238,8 @@ def execute(group, root, a, identity, block_clock=""):
                 gate = subprocess.run([HERE / "hostcheck.sh", "--sample", *flags], stdout=snapshot)
                 snapshot.flush()
                 if gate.returncode == 2 and not a.smoke:
-                    restart()
+                    if not eval_round:
+                        restart()
                     subprocess.run([HERE / "hostcheck.sh"], check=True)
                     break
                 if gate.returncode != 2 or not a.smoke:
@@ -227,7 +248,10 @@ def execute(group, root, a, identity, block_clock=""):
                            BENCH_WARMUP_USERS=str(a.warmup))
                 args = BLOCKS[run.block].command(run, a)
                 try:
-                    subprocess.run([HERE / args[0], *flags, *args[1:]], env=env, check=True)
+                    if eval_round and not a.smoke:
+                        env["DEEPSEEK_API_KEY"] = credential
+                    command = [HERE / args[0], *args[1:], *flags] if eval_round else [HERE / args[0], *flags, *args[1:]]
+                    subprocess.run(command, env=env, check=True)
                 except subprocess.CalledProcessError as exc:
                     if exc.returncode == 3:
                         restart()
@@ -253,6 +277,7 @@ def main():
     entry = sys.argv[1]
     p = argparse.ArgumentParser(prog="bench/window.sh" if entry == "window" else "bench/run-mode-matrix.sh")
     if entry == "window":
+        p.add_argument("--credential-fd", type=int, help=argparse.SUPPRESS)
         p.add_argument("--window", required=True)
         p.add_argument("--segment", type=int, choices=SEGMENTS)
         choice = p.add_mutually_exclusive_group()
@@ -274,6 +299,10 @@ def main():
     p.add_argument("--warmup", type=int, default=20000)
     p.add_argument("--cooldown", type=int, default=60)
     a = p.parse_args(sys.argv[2:])
+    credential = ""
+    if entry == "window" and a.credential_fd is not None:
+        with os.fdopen(a.credential_fd) as pipe:
+            credential = pipe.read()
     if a.window and (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.window) or a.window.endswith(".partial")):
         p.error("无效的窗口名")
     if a.smoke and not (a.window or "").startswith("local-"):
@@ -313,6 +342,8 @@ def main():
                 unit = "次探针 峰值并发" if run.block == "ai" else "人 并发"
                 print(f"{run.block}/{run.name}  {run.users} {unit} {run.concurrency}  {estimate(run)} + 冷却 {a.cooldown} 秒")
         return
+    if not a.smoke and any(r.mode == "posts" for group in groups for r in group) and not credential:
+        p.error("正式帖子评测需要 DEEPSEEK_API_KEY")
     root.mkdir(exist_ok=True)
     identity = build()
     manifest = root / "window.json"
@@ -338,7 +369,7 @@ def main():
             probe.check_returncode()
             block_clock = "blockClock " + probe.stdout
             previous = g[0].block
-        execute(g, root, a, identity, block_clock)
+        execute(g, root, a, identity, block_clock, credential)
     check_stop()
     if entry == "window":
         complete = all((root / name / "DONE").is_file() for name in data["planned"])
