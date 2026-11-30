@@ -544,6 +544,6 @@ FixedBeacon 的 randomness 是 UTF-8 字符串 `fixed:<种子>:<轮次>` 的 SHA
 
 审核链按规则、模型、关键词、人工的顺序处理。一条明确违规的帖子可由规则直接收起。模型只返回枚举。模型不可用时可疑或关键词命中转人工，其他放行。原文与候选号码留在业务侧。人工纠正会更新证据和回流数据。
 
-Spring AMQP 3.2 的 SimpleMessageListenerContainer 支持运行时 setConcurrentConsumers。窗口内设为 1 个消费者，全局速率门每秒 2 条。设置 0 时停止容器，以队列保存积压。窗口结束恢复，代价是敏感时段审核延迟增加。参考 [Spring AMQP 并发说明](https://docs.spring.io/spring-amqp/reference/3.2/amqp/listener-concurrency.html)。
+Spring AMQP 3.2.12 的 `setConcurrentConsumers` 在运行中增加订阅，或对多余消费者发出取消订阅。已投递的消息仍可能在处理，因此实际并发收敛还取决于当前处理的耗时。这里每个消费者只预取一条。敏感窗口每次检查最多间隔 5 秒，进入时设为 1 个消费者、全局每秒 2 条。并发设为 0 时停止容器，尚未投递的消息留在队列。窗口结束恢复到 4 个消费者。代价是窗口内的审核延迟增加，演练从 broker 读取实际消费者数来核对。见 [并发设置](https://docs.spring.io/spring-amqp/reference/3.2/amqp/listener-concurrency.html) 和 [3.2.12 容器实现](https://github.com/spring-projects/spring-amqp/blob/v3.2.12/spring-rabbit/src/main/java/org/springframework/amqp/rabbit/listener/SimpleMessageListenerContainer.java)。
 
 账号须已登记。回看期默认 90 天，PHONE 依据帖子创建时间在截止前关联，AUTHOR 可在截止后关联。放过以后新证据使线索重新待复核。冻结时在发售行锁内重算候选、未复核记录和证据撤销的剔除。冻结后的新证据记 LATE，已冻结的名单按原快照复算。
