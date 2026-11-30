@@ -271,7 +271,12 @@ public record AttemptTicket(
 
 `error_code` 写具体原因：`HTTP_400`、`HTTP_401`、`HTTP_403`、`HTTP_422`、`HTTP_429`、`HTTP_5XX`、`CONNECT`、`ATTEMPT_TIMEOUT`、`DEADLINE`、`JSON_INVALID`、`SCHEMA_INVALID`、`NO_API_KEY`、`FEATURE_DISABLED`、`DAILY_CALLS`、`DAILY_COST`、`STALE_PENDING`、`INTERNAL`。
 
-**重试被熔断挡住时**：调用已经发过请求，熔断在退避期间打开了，不再发下一次。终态取最后一次请求的结果（`TIMEOUT` 或 `ERROR`，`error_code` 照旧），不写 `CIRCUIT_OPEN`。所以 `CIRCUIT_OPEN` 一定是「一次请求都没发」。
+**重试或再问一次被熔断挡住时**：调用已经发过请求，熔断在退避期间或再问之前打开了，不再发下一次。终态取最后一次请求的结果，不写 `CIRCUIT_OPEN`：
+
+- 最后一次超时或出错：`TIMEOUT` 或 `ERROR`，`error_code` 照旧；
+- 最后一次是 2xx、但输出不是合法 JSON 或不符合 Schema（本来要再问一次）：`PARSE_FAILED`（`JSON_INVALID` 或 `SCHEMA_INVALID`）。不能写 `OK`，`OK` 只表示拿到了合格的输出。
+
+所以 `CIRCUIT_OPEN` 一定是「一次请求都没发」。
 
 **失败路径**。网关不替调用方降级，只返回明确的状态；降级由调用方做。
 
@@ -573,7 +578,7 @@ fairdrop:
 - 按请求头 `X-Fairdrop-Prompt` 分派：`gateway-probe@*` 回 `{"ok": true, "echo": "<token>"}`；不认识的提示词回 400，错误信息写明是哪个提示词，免得配置错了还以为跑通了。
   - 调用方模块往这里加自己的回答方式（比如 ai-rule 的 `--oracle`），按同一个头分派，不改上面这些参数的行为。
 - 回带 `usage` 的响应。
-- `GET /__stats` 返回收到的请求数、按结果分的计数、同时在处理的最大请求数、当前在途的请求数；`POST /__config` 运行中改各种比例，带 `{"reset": true}` 时清零计数和最大并发。演练按段统计，每段开始前清零。
+- `GET /__stats` 返回收到的请求数、按结果分的计数、同时在处理的最大请求数、当前在途的请求数；`POST /__config` 运行中改各种比例和延迟，带 `{"reset": true}` 时清零请求数、按结果分的计数和最大并发。「当前在途」是实时的数，清零不动它。演练按段统计，每段开始前清零。
 
 **演练 `bench/ai/gateway-drill.sh`**：
 
@@ -590,17 +595,19 @@ fairdrop:
   | 1 正常 | 50 次探针，并发 2，桩延迟 0 | 全部 OK |
   | 2 部分 500 | `--error-rate 0.2`，50 次，并发 2 | 有重试；最终 OK 和 ERROR 的比例。错误率低于熔断的 `failure-rate`（0.5），这一段一般不会打开熔断 |
   | 3 全部超时 | `--timeout-rate 1`，30 次，并发 2 | 熔断打开以后桩的请求数不再增加，后面的调用都是 `CIRCUIT_OPEN` |
-  | 4 恢复 | 桩恢复正常，等 `open-for`；10 次同时出发，然后串行 5 次 | 同时出发时桩的请求数只加 1，其余 9 个 `CIRCUIT_OPEN`；串行 5 次全部 OK，熔断回到 CLOSED |
+  | 4 恢复 | 桩恢复正常、延迟设成 500 毫秒，等 `open-for`；10 次同时出发；桩延迟改回 0，串行 5 次 | 同时出发时桩的请求数只加 1，其余 9 个 `CIRCUIT_OPEN`；串行 5 次全部 OK，熔断回到 CLOSED。延迟 500 毫秒（比 `attempt-timeout` 1 秒短）是为了让半开的那次探测还在途时，另外 9 个已经到了；延迟是 0 的话，探测几毫秒就回来、熔断先关上，后到的调用会被放行，结果时过时不过 |
   | 5 预算 | 用 `POST_MODERATION` 串行打 60 次（当天上限 30） | 正好 30 次 HTTP 请求，其余 `BUDGET_EXCEEDED`。串行是因为这个功能的 `max-concurrency` 是 4、`acquire-timeout` 是 0，并发打会混进 `CONCURRENCY_LIMITED` |
   | 6 并发 | 桩延迟 600 毫秒（比 `acquire-timeout` 200 毫秒长、比 `attempt-timeout` 1 秒短），`max-concurrency` 2，同时打 20 次 | 桩看到同时在处理的请求最多 2 个，其余 `CONCURRENCY_LIMITED` |
 
-- 每段开始前：
-  - `POST /__config {"reset": true}`，清零桩的计数；
-  - 等桩的在途请求数回到 0（第 3 段挂住的请求要等 `--hang-ms` 才断开，不等的话会算进第 6 段的并发）；
-  - 第 4 段以外，查 `GET /api/admin/ai/features`，确认这个功能的熔断是 CLOSED。不是的话，把桩调回正常，等 `open-for`，串行发探针直到 CLOSED，这些探针不算进任何一段。
+- 每段开始前，按这个顺序：
+  1. 等桩的在途请求数回到 0。第 3 段挂住的请求要等 `--hang-ms` 才断开，不等的话会算进下一段的计数和并发。
+  2. 第 4 段以外，查 `GET /api/admin/ai/features`，确认这个功能的熔断是 CLOSED。不是的话，把桩调回正常，等 `open-for`，串行发恢复用的探针直到 CLOSED。恢复用的探针用另一个 runId（`<runId>-recover`），桩的计数和 `fd_ai_call` 两边都不算。
+  3. `POST /__config {"reset": true}`，清零桩的计数，再把桩设成这一段的参数。
+
+  清零放在最后：先清零的话，恢复用的探针会记进这一段的桩计数，`unrecordedRequests` 两边的口径就对不上。
 
 - 输出 `drill-summary.json`，四个不变量都要成立：
-  - `unrecordedRequests` = 桩每段收到的请求数加起来 − 这次演练所有调用的 `fd_ai_call.attempts` 之和，要是 0；
+  - `unrecordedRequests` = 桩每段收到的请求数加起来 − 六段调用（callKey 以 `PROBE:<runId>:` 开头）的 `fd_ai_call.attempts` 之和，要是 0；
   - `maxInFlightOverLimit` = 第 6 段桩看到的最大并发 − 2，要 ≤ 0；
   - `budgetOverrun` = 第 5 段 HTTP 请求数 − 30，要是 0；
   - `requestsWhileOpen`：第 3 段里，演练脚本第一次拿到 `CIRCUIT_OPEN` 时读桩的请求数 N1，第 3 段最后一个调用返回时（还没到 `open-for`）读 N2，`requestsWhileOpen = N2 − N1`，要是 0。这个量法以「每次请求前都查熔断」（第 10 节）为前提。
@@ -704,6 +711,7 @@ fairdrop:
   - 过了 `open-for` → HALF_OPEN，只放一个；
   - 探测成功 → CLOSED，探测失败 → 重新 OPEN；
   - 熔断打开时，正在退避的调用不再发第二次请求，终态是它最后一次请求的结果（不是 `CIRCUIT_OPEN`）；
+  - 第一次请求 2xx 但不符合 Schema，再问之前熔断被别的调用打开：不再发请求，终态 `PARSE_FAILED`（`SCHEMA_INVALID`），不是 `OK` 也不是 `CIRCUIT_OPEN`；
   - HALF_OPEN 的探测调用失败以后不重试：桩只收到 1 个请求（`max-retries` 是 1 也一样）；
   - Schema 不合格不计入失败。
 - **守卫层单独用**（模拟 ai-cs 那种自己发请求的调用方，不经过结构化层）：
