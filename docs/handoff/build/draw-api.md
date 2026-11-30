@@ -122,8 +122,9 @@ registration 是还没分层的现有模块，照 `_architecture.md` 第三节�
   - 抽签公示的那份 JSON（`GET /api/drops/{id}/draw` 和管理端同一份）里的时间带时区、到毫秒，比如 `2026-12-01T20:00:00.000+08:00`；`configSnapshot` 里的时间也是这样；
   - 其他接口（`/api/drops`、「我的登记」）的时间不带时区，按业务时区 Asia/Shanghai 理解（现状）；
   - 本模块新加的字段里没有时间。
+- **不是 JSON 的响应**：`/api/draws/log` 是 NDJSON，三个 CSV 是纯文本。前端的 `api` 客户端要按文本取，不能当 JSON 解析。
 - **倒计时**用 `web/src/lib/serverClock.ts` 的服务端时钟（用 `GET /api/drops` 的 `serverTime` 校准），不用本机时钟。
-- **发售可见性**：草稿、已取消、不是当前外壳的发售，所有抽签接口都回 404 `DROP_NOT_FOUND`（公示、管理端状态、`/draw/me` 一样）。「我的登记」里已取消的发售照样列出（现状）。
+- **发售可见性**：草稿、已取消、不是当前外壳的发售，公示接口、管理端状态接口（`GET /api/admin/drops/{id}/draw`）、`/draw/me` 回 404 `DROP_NOT_FOUND`。管理端其他抽签接口对草稿、已取消各回什么，按 10.2 的表，不一样。「我的登记」里已取消的发售照样列出（现状）。
 - **抽签状态** `DrawStatus`：`PENDING`（还没冻结，库里没有这一轮的 `fd_draw` 行）→ `FROZEN` → `COMMITTED` → `SEEDED` → `DRAWN` → `PUBLISHED`。
   - FROZEN 和承诺在同一个事务里提交，正常看不到；前端按 COMMITTED 处理。
   - 发售在公布前取消的，抽签停在原状态，接口回 404。
@@ -153,7 +154,7 @@ registration 是还没分层的现有模块，照 `_architecture.md` 第三节�
 - 7.1 的全部内容；
 - 承诺时间线：`commitment.frozenAt`、`commitment.committedAt`、`seededAt`、`drawnAt`、`publishedAt`；
 - 公示日志里这一场的行：`GET /api/draws/log?dropId={id}`（10.3），最多两行：公告锚定行（`roundNo` 0，ai-rule 合了以后才有）和承诺行（`roundNo` 1）。并说明「完整日志从 `after=0` 开始翻页存档」；
-- 公告（ai-rule 合了以后才有）：`announcement` 一节的标题、正文，有人工放行时显示放行原因（16.4）。
+- 公告（ai-rule 合了以后才有）：`announcement` 一节的标题、正文。校验结论、配置哈希从 `anchor` 原文解析；有人工放行时，放行原因和放行项从 `overrideRecord` 原文解析（16.4）。页面上显示的只来自这几个原文，不用别的字段。
 
 ### 7.3 「我的结果」（发售详情页，登录后）
 
@@ -282,7 +283,7 @@ WHERE x.drop_id = :dropId AND x.round_no = 1
 |---|---|---|
 | 401 | `UNAUTHENTICATED` | 没登录、token 过期 |
 | 404 | `DROP_NOT_FOUND` | 发售不存在、草稿、已取消、不是当前外壳 |
-| 400 | Spring 默认的参数错误，可能没有 `code` | `id` 不是数字 |
+| 400 | Spring 默认的参数错误，没有 `code` | `id` 不是数字（`GlobalExceptionHandler` 只改写了请求体读不出来那一种） |
 
 ### 8.6 例子
 
@@ -350,7 +351,7 @@ interface MyRegistrationItem {
 }
 ```
 
-同一场发售，列表里的 `drawResult` 和 `/draw/me` 的 `drawResult` 序列化出来要一模一样，测试里断言。
+同一场发售，列表里的 `drawResult` 和 `/draw/me` 的 `drawResult` 序列化出来要一模一样，测试里断言。这只对用户看得到的发售成立：已取消的发售在列表里照样带抽签字段，`/draw/me` 却回 404。前端按 9.1 的表，已取消的一律显示「已取消」。
 
 前端可以这样显示：
 
@@ -545,12 +546,23 @@ interface ExclusionForm {
 | 400 | `INVALID_REQUEST` | 参数越界、请求体字段校验失败 |
 | 400 | `INVALID_REQUEST_BODY` | JSON 或字段类型错、`reasonCode` 不认识 |
 | 401、403 | `UNAUTHENTICATED`、`FORBIDDEN` | 没登录、不是 ADMIN |
-| 404 | `DROP_NOT_FOUND` | 发售不存在、外壳不对、草稿、已取消 |
+| 404 | `DROP_NOT_FOUND` | 发售不存在、外壳不对；`GET …/draw` 对草稿、已取消也回 404（下表） |
 | 409 | `DRAW_NOT_READY` | 立即冻结时开抽前检查没过；扩展字段 `reasons` 是中文原因数组，原样显示 |
-| 409 | `DRAW_NOT_OPEN` | 发售状态不能改剔除名单 |
+| 409 | `DRAW_NOT_OPEN` | 两种情况：立即冻结时发售不是已发布，文案「只有已发布的发售可以开抽」；增删剔除时发售已取消或已抽签 |
 | 409 | `DRAW_FROZEN` | 已经冻结，不能再增删剔除 |
 | 409 | `DRAW_ALREADY_EXCLUDED` | 重复剔除同一个人 |
 | 409 | `DRAW_REF_COLLISION` | 冻结时匿名编号冲突，整次冻结回滚（极少见，提示重试） |
+
+草稿和已取消的发售，各接口实际回什么（按 `257b94a` 核对，draw-layering 不改这些行为）：
+
+| 接口 | 草稿 | 已取消 |
+|---|---|---|
+| `GET /api/admin/drops/{id}/draw` | 404 `DROP_NOT_FOUND` | 404 `DROP_NOT_FOUND` |
+| `POST /api/admin/drops/{id}/draw`（立即冻结） | 409 `DRAW_NOT_OPEN` | 409 `DRAW_NOT_OPEN` |
+| `GET …/draw/exclusions` | 200（只查存在和外壳） | 200 |
+| `POST`、`DELETE …/draw/exclusions` | 能改，回 204（只拦已取消和已抽签） | 409 `DRAW_NOT_OPEN` |
+
+草稿也能增删剔除名单是现状，这里如实写，要不要改另说。管理端控制台（7.5）先调 `GET …/draw` 加载，草稿和已取消回 404，控制台打不开，所以前端碰不到对草稿增删剔除的情况。
 
 ### 10.3 本模块加的：日志按发售过滤
 
@@ -618,6 +630,7 @@ HTTP 客户端用 JDK 的 `java.net.http.HttpClient`，不加依赖。
 - 每次全部失败记一条 warn：轮次，每个 base 的失败原因摘要。退避到上限以后就是一分钟一条。
 - 成功记一条 info：轮次、用的哪个 base、从这一轮产生到取到等了多久。
 - 总耗时有上限：base 的个数 ×（`connect-timeout` + `read-timeout`）必须小于 `DrawRunner` 的租约（30 秒）减 5 秒。启动时校验，不满足就启动失败。默认 4 ×（2 + 3）= 20 秒。
+- **按链退避，不让一个 tick 卡太久。** `DrawSchedule` 是单线程，取数在这个线程上串行做。网络丢包、连接不立刻被拒时，一次取数最多 20 秒；同时有 K 场在等随机数，一个 tick 就会卡 K × 20 秒，别的发售的冻结、出结果、公布都跟着往后拖。所以除了按轮次记的退避，再按链记一个：一条链全部 base 都失败以后，到这条链的退避期结束前，不管哪一轮都不再发请求。一个 tick 里最多只有一次全部失败的取数。
 
 ### 11.6 dev 断网
 
@@ -648,7 +661,7 @@ public interface Beacons {
 
 ## 13. 取随机数挪到事务外
 
-这是本模块唯一改 draw-core 行为的地方。draw-layering 不改行为，所以由本模块改。
+这是本模块唯一改已有流程的地方（第 12 节「新发布的发售按配置选链」也算改了行为，但不动已有的流程）。draw-layering 不改行为，所以由本模块改。
 
 **现状**：`advance` 认领租约以后，`tx.execute(step)`。`step` 先锁发售行，再 `FOR UPDATE` 抽签行，状态是 COMMITTED 时在里面调 `beacon.read`。
 
@@ -739,7 +752,7 @@ python3 tools/draw-verify/verify_draw.py <目录> --check-drand --drand-url http
 python3 tools/draw-verify/verify_draw.py --base-url {站点地址} --drop {id} --log
 ```
 
-`chain.source` 是 drand 的，命令末尾加 ` --check-drand`。
+`chain.source` 是 drand 的，命令末尾加 ` --check-drand`。命令下面加一句「脚本在仓库的 `tools/draw-verify/` 下：`git clone <仓库地址>`」，`<仓库地址>` 由 draw-web 换成公开仓库的地址。
 
 ## 16. 公告锚定行（R-1，主人 11-30 定）
 
@@ -797,7 +810,7 @@ python3 tools/draw-verify/verify_draw.py --base-url {站点地址} --drop {id} -
 
 ### 16.4 公示文件里要有什么、复算脚本怎么核对
 
-公示文件的 `announcement` 一节由 ai-rule 的 `PublicationSection` 提供。复算脚本要读的是下面四个字段，其他字段由 ai-rule 定：
+公示文件的 `announcement` 一节由 ai-rule 的 `PublicationSection` 提供，**只有下面四个字段**，ai-rule 不另加字段：
 
 ```ts
 /** JSON.parse(DrawAnnouncementSection.overrideRecord) 的结果 */
@@ -821,7 +834,22 @@ interface DrawAnnouncementSection {
 
 `anchor`、`overrideRecord` 都给原文字符串，和 `configSnapshot` 的做法一样：Java 和 Python 的 JSON 序列化在转义上只要有一点不同（放行原因是自由文本，最容易出这种事），重新序列化算出的哈希就对不上。
 
-`verify_draw.py` 的核对。公示文件有 `announcement` 时：
+**页面上显示的，只从这四个字段来。** 校验结论、校验 id、配置哈希从 `anchor` 解析，放行原因、放行项、两个时间从 `overrideRecord` 解析。如果另给一个 `verdict` 或 `reason` 字段，库里改了它，页面显示改过的内容，锚定对象没变，脚本照样通过；R-1 要查的「校验结论、放行记录事后被改」就在显示这一层漏掉了。模型名、提示词版本这类不进锚定对象的信息，不放进公示文件，要看的去 ai-rule 的公开接口。
+
+`bodySha256` 用换行连标题和正文。标题如果能带换行，就能把文字在标题和正文之间挪动、哈希不变，所以 ai-rule 的标题不许有换行（接口校验）。
+
+`verify_draw.py` 的核对分两种模式，按 `draw.json` 的 `status` 选：
+
+- **结果已公布（`PUBLISHED`）**：完整核对，抽签那部分照旧，公告做下面的 1–5。
+- **结果还没公布**：只核对公告。粉丝最需要核对公告的是登记期间，那时 `results.csv` 还拿不到，原来的脚本一开头就要求 `PUBLISHED`，跑不起来。这种模式下：
+  - 不读三个 CSV（`--base-url` 模式先取 `draw.json`，看了状态再决定取不取）；
+  - 先核对 SHA-256（`configSnapshot`）等于顶层的 `configHash`；
+  - 做 1、2、4；第 3 条换成 `anchor.configHash` 等于顶层的 `configHash`（发售发布以后就有）；
+  - 带 `--log` 时第 5 条只要求锚定行存在、哈希和时间对得上；如果这场已经有承诺行（`COMMITTED` 起），再查锚定行的 `seq` 更小；
+  - 没有 `announcement` 时报「结果尚未公布」，和原来一样；
+  - 通过时打印「抽签结果还没公布，只核对了公告」。
+
+公示文件有 `announcement` 时：
 
 1. `anchor` 解析出来：`type` 是 `announcement`，`anchorVersion` 是 1，`dropId` 等于承诺的 `dropId`；
 2. SHA-256（UTF-8（`title + "\n" + body`））等于 `anchor.bodySha256`，否则报「公告正文和锚定的哈希不符」；
@@ -840,6 +868,15 @@ interface DrawAnnouncementSection {
 
 不带 `--log` 时只做 1–4，最后打印一行「没有核对公示日志，公告是否在发布时锚定没有查」。
 
+**和存档比对**（`--log-archive <文件>`）。`verify_log` 只查链本身连不连贯：平台重写了整条链，`--log` 照样通过。16.6 的前提是「有人存过日志」，脚本要能用上这份存档：
+
+- 参数是之前存下的 NDJSON（从 `after=0` 翻页存的，格式和 `/api/draws/log` 一样）；
+- 存档里的每一行，在当前日志里同一个 `seq` 上的 `entryHash` 必须一样，否则报「日志第 N 行和存档不一致」；
+- 存档比当前日志长也报错（当前日志不能变短）；
+- 要配 `--log` 一起用，两种模式都能用。
+
+README 写一段：怎么存日志（`curl` 翻页存成 `log.ndjson`），以后怎么用 `--log-archive` 比。
+
 ### 16.5 分工
 
 **本模块做：**
@@ -849,11 +886,25 @@ interface DrawAnnouncementSection {
   - `String time(Instant instant)`：`+08:00`、到毫秒的时间字符串。
   - `DropConfigSnapshot.json`、`time` 改成调它。快照和承诺都是 record，没有 `Map` 字段，多开的那个开关不影响它们；draw-layering 守着的金样 JSON 和哈希照样不变。
 - `CommitLog.appendAnchor(String skin, long dropId, String anchorJson, Instant at)`：
-  - public，`@Transactional(propagation = MANDATORY)`，必须在调用方的事务里；
-  - `at` 截到毫秒；解析 `anchorJson`，`dropId` 必须等于参数，`publishedAt` 必须等于 `DrawJson.time(at)`，否则抛 `IllegalArgumentException`。行的 `createdAt` 和锚定对象里的 `publishedAt` 由这一步保证是同一个字符串；
+  - ### 16.6 能查出什么、查不出什么
+
+- **能查出：**
+  - 发布以后改了公告正文，不管有没有同时改库里的 `body_sha256`；
+  - 改了校验结论；
+  - 改了或删了放行记录，包括把人工放行改成「一致」。
+
+  这些都在发布时进了哈希链，改了以后对不上。登记期间用「只核对公告」的模式（16.4）就能查，不用等结果公布。
+- **查不出的：**
+  - 某段时间里改了、之后又改回来的。只有在改动期间跑过脚本、或者那时存过公示文件和日志的人能发现。
+  - 平台重写整条链。前提和现有的日志一样：有人在事后改动之前存过日志（从 `after=0` 翻页存档），再用 `--log-archive` 比；没人留档时查不出。`docs/design.md` 抽签一节已经这么写。
+- **锚的是发布时的那一版。** 规矩上发布以后不能再发新一版公告（`ai-rule.md` 第 3 节；新建一版要求发售还是草稿，否则 409 `DROP_NOT_DRAFT`）。这条规矩挡不住直接改库；直接改库的，靠上面的核对查出来。
+- **bench 提前截止的边角：** dev 加 bench 下对有公告的发售用 bench 的提前截止，配置会重新固定，第 3 条核对会失败。这只是 bench 工具的边角（`build/draw-layering.md` 4.7）。
+
+ 是 null 时 `verdict` 是 `CONSISTENT`，不是 null 时不是 `CONSISTENT`（16.4 第 4 条）；
+    - `configHash` 等于这场 `fd_drop.config_hash` 现在的值。同一个发布事务里 `DrawPinHook`（100）已经写好了这一列，它是 draw 自己的列，draw 自己查不算越界。
   - 照冻结的做法：先 `lock(skin)` 锁日志头，再写 `round_no = 0` 这一行（`draw_json_sha256` = SHA-256（`anchorJson` 原文）），更新日志头；
   - 同一场发售写第二次会撞唯一键，异常照常抛出，那是程序错误。
-- draw 不定义锚定对象的 Java 类型，只收原文、只看 `dropId` 和 `publishedAt` 两个字段，不认识公告的其他字段。
+- draw 不定义锚定对象的 Java 类型，只收原文，解析成 `JsonNode` 查上面那几个字段，不认识公告的其他字段。
 - `verify_draw.py` 照 16.4 核对。
 - `/api/draws/log` 不改：锚定行照常返回，`roundNo` 是 0。前端按 `roundNo` 区分两种行（10.1）。
 
@@ -864,7 +915,8 @@ interface DrawAnnouncementSection {
   2. 用 `DrawJson.canonical` 生成锚定对象原文，`publishedAt` 是 `DrawJson.time(at)`；
   3. 把两段原文存进自己的表，列由 ai-rule 定；
   4. 调 `appendAnchor(skin, dropId, anchorJson, at)`。
-- `PublicationSection` 给出 16.4 的四个字段，`anchor`、`overrideRecord` 原样取存下的原文。
+- `PublicationSection` 只给出 16.4 的四个字段，`anchor`、`overrideRecord` 原样取存下的原文。
+- 标题不许有换行，创建公告时校验（16.4）。
 - **ai-rule 因此要依赖 draw-api**：`appendAnchor`、`DrawJson` 和复算脚本的核对都是本模块加的。计划和 `_deps.json` 里 ai-rule 的依赖要加上 draw-api。
 - 只在公告被改成 `PUBLISHED` 的那次写。`fairdrop.announcement.required=false` 时，这次发布没有公告被发布就不写。
 - 锁的顺序：发布事务先锁发售行（`publishDraft` 的条件更新），再锁日志头。冻结也是先锁发售行，再锁日志头。两边顺序一致，不会死锁。
@@ -897,10 +949,11 @@ interface DrawAnnouncementSection {
    - `promised` 是别的链：不发请求；
    - 启动校验：base 个数 × 两个超时之和不小于 25 秒时启动失败。
 2. `ConfiguredBeacons` 单元测试：`current()` 按配置；`forChain` 按相等找；找不到返回 empty。
-3. 抽签集成测试（test profile 里改成 drand，`base-urls` 指向桩；桩对任何轮次现生成 48 字节随机签名，`randomness` = 它的 SHA-256）：
+3. 抽签集成测试（test profile 里改成 drand，`base-urls` 指向桩；桩对任何轮次现生成 48 字节随机签名，`randomness` = 它的 SHA-256）。换了配置，这个类用自己的 Spring 上下文，要加 `@DirtiesContext`，跑完就关掉，免得它的登记消费者留在后台抢测试队列（`IntegrationTestBase` 的约定）：
    - 桩全部失败：到点后停在 COMMITTED，`GET /draw` 的 `waitingForRandomness=true`；桩恢复以后自动走到 PUBLISHED，复算脚本（目录模式）通过；
    - **取数时不锁发售行**：桩每个请求停 3 秒；这期间另一个连接执行 `SELECT … FROM fd_drop WHERE id=? FOR UPDATE NOWAIT` 能拿到锁；
    - 快照里是 fixed 链的发售，在 `current` 换成 drand 以后照样用 FixedBeacon 抽完（怎么换 `current` 不限：测试配置、测试里替换 bean 都行）。
+   - 同一个用例里，另一场按 fixed 发布、还没冻结的发售，在 `current` 换成 drand 以后走一次 bench 提前截止（`closeForBench`）再读公示：快照里的链还是 fixed。现有的 `DrawIntegrationTest` 跑的时候配置没变，守不住这一条。
 4. `/draw/me` 集成测试：8.3 的每一行一个用例，另外：
    - 没登录 401；草稿、已取消、别的外壳 404；
    - **DRAWN 不泄露**：推进到 DRAWN（结果行已经写了、还没公布），响应里没有 `drawResult`、没有 `bucketRank`；
@@ -916,6 +969,7 @@ interface DrawAnnouncementSection {
 8. 公告锚定行（`CommitLog.appendAnchor`）：
    - 在事务外调用抛 `IllegalTransactionStateException`；
    - `publishedAt` 和 `at` 对不上、`dropId` 对不上：抛 `IllegalArgumentException`，不写行；
+   - `type`、`anchorVersion` 不对，`overrideSha256` 不是 null 也不是 64 位十六进制，有放行却是 `CONSISTENT`、没放行却不是 `CONSISTENT`，`configHash` 和 `fd_drop.config_hash` 不同：都抛 `IllegalArgumentException`，不写行、日志头不变；
    - `DrawJson.canonical` 对 `Map` 和 record 都按键排序；含引号、反斜杠、换行和中文的字符串照 JSON 规则转义；
    - 写进去的行 `roundNo` 是 0，`drawJsonSha256` 是原文的 SHA-256，`entryHash` 按 16.2 算得出来，日志头的 `last_seq`、`last_hash` 跟着更新；
    - 同一场写第二次抛唯一键冲突，日志头不变（事务回滚）；
@@ -941,6 +995,19 @@ interface DrawAnnouncementSection {
 - 锚定行的 `seq` 比承诺行大：报错；
 - 不带 `--log`：做 1–4，打印「没有核对公示日志」那一行。
 
+只核对公告的模式（`status` 不是 `PUBLISHED`）：
+
+- 有公告、一致：通过，打印「抽签结果还没公布，只核对了公告」；`--base-url` 模式下桩没收到取 CSV 的请求；
+- 改正文一个字、改 `overrideRecord`：报错；`anchor.configHash` 和顶层 `configHash` 不同：报错；
+- 带 `--log`：没有承诺行时只查锚定行；已经有承诺行的（`COMMITTED`），锚定行 `seq` 更大时报错；
+- 没有公告：报「结果尚未公布」。
+
+和存档比对（`--log-archive`）：
+
+- 存档是当前日志的前缀：通过；
+- 存档里某一行的 `entryHash` 和当前日志同一个 `seq` 的不同（模拟重写整条链）：报「和存档不一致」；
+- 存档比当前日志长：报错。
+
 ## 18. 验收
 
 - `make test` 全过，PR 里列出比基线多的用例；`make web-test` 过；`npm run e2e` 用 `make run-e2e` 起的后端跑过；`python3 -m unittest` 跑 `tools/draw-verify/test_verify.py` 过。
@@ -954,6 +1021,7 @@ interface DrawAnnouncementSection {
 - 手动冒烟（dev、联网，只做一次）：`make run`（默认 drand），建一场短周期发售跑到公布，`verify_draw.py --base-url … --drop … --log --check-drand` 通过，输出贴进 PR。
 - 第 6–10 节写的接口和实现一致；有出入的在 PR「说明里的缺口」里列出。
 - `CommitLog.appendAnchor` 和复算脚本的公告核对照第 16 节做了，有测试；ai-rule 还没合，用手写的公示文件测。
+- 复算脚本在结果公布前能只核对公告；`--log-archive` 能和存档比对。README 写了两种用法。
 
 ## 19. 要改的文档
 
@@ -964,7 +1032,7 @@ interface DrawAnnouncementSection {
 - `docs/architecture.md`：draw 实现 registration 扩展点这条边。
 - `docs/testing.md`：新测试。
 - `docs/frontend.md`：走查先 `make run-e2e`。
-- `README.md`：「复算一场抽签」加 `--check-drand`；dev 默认 drand、断网时怎么办。
+- `README.md`：「复算一场抽签」加 `--check-drand`、只核对公告的模式、怎么存日志和 `--log-archive`；dev 默认 drand、断网时怎么办。
 - `docs/requirements.md`：DRAW-3 改成后端已实现（drand），DRAW-6 改成后端已实现。
 - `CHANGELOG.md`。
 - `docs/handoff/changes/draw-api.md`，含「用到的模式」。
@@ -993,10 +1061,11 @@ interface DrawAnnouncementSection {
 - 服务端不验 BLS，怎么知道随机数是真的？——服务端只查轮次对得上、randomness 是 signature 的 SHA-256，挡住中继出错。真假由任何人用 `--check-drand` 去几个中继核对。BLS 验签要 pairing 库，Python 标准库做不到，照实说。
 - 换了随机数源，已经发布的发售怎么办？——链写进了配置快照和配置哈希，取数按快照里的链找实现；配置只影响以后发布的。
 - 用户怎么确认自己的结果？——`/draw/me` 给出自己的 entry_ref，在 `results.csv` 里找到这一行，再用脚本复算整份名单。
-- 公告事后被改能查出来吗？——发布时把公告正文的哈希、校验结论、放行记录的哈希作为一行写进公示日志，和抽签承诺在同一条哈希链上；事后改了，复算脚本对不上。前提是有人存过日志：控制整个库的平台能重写整条链，没人留档就查不出，照实说。
+- 公告事后被改能查出来吗？——发布时把公告正文的哈希、校验结论、放行记录的哈希作为一行写进公示日志，和抽签承诺在同一条哈希链上；事后改了，复算脚本对不上，登记期间就能查，不用等结果公布。查不出的照实说：改了又改回来的，只有当时核对过或存过档的人能发现；控制整个库的平台能重写整条链，要有人存过日志、用 `--log-archive` 比才查得出。
 
 ## 22. 说明里的默认做法（主人可以改）
 
-- **被剔除的用户能看到自己被剔除，以及原因代码（不含备注）。** 理由：`exclusions.csv` 本来就公开了 entry_ref 和原因代码，用户拿到自己的 entry_ref 就能查到。不想让用户看到原因的话，去掉 `reasonCode`，只留 `outcome=EXCLUDED`。
+- **被剔除的用户能看到自己被剔除，以及原因代码（不含备注）。** 理由：`exclusions.csv` 本来就公开了 entry_ref 和原因代码，用户拿到自己的 entry_ref 就能查到。不想让用户看到原因的话，要同时去掉 `reasonCode` 和剔除时的 `entryRef`，只留 `outcome=EXCLUDED`：只去掉 `reasonCode`，用户拿 `entryRef` 去 `exclusions.csv` 照样查得到。`entry_ref` 是用保密的 pepper 算的 HMAC，用户自己算不出来。
 - **`LOST` 本模块不返回，留给 payment。** 理由见 8.3。
+- **dev 默认用 drand**（11.6）。理由：演示的就是真的公开随机数。代价是 dev 断网时，到点的发售会一直停在 COMMITTED，要用 `FAIRDROP_DRAW_BEACON=fixed make run` 起。想让 dev 默认 fixed、联网演示时再切 drand，改 `application-dev.yml` 一行。
 - **锚进公示日志的放行记录只有五个键，不含管理员 id**（16.3）：和 ai-rule 公开接口「不公开管理员 id」一致。代价是两人确认没法由复算脚本核对，只能信库里的约束。想让外人也能核对两人确认，可以加两个管理员 id 的哈希，但同一个管理员在不同发售里的哈希相同，等于公开了「是不是同一个人」，所以默认不加。
