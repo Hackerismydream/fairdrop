@@ -4,6 +4,7 @@ import com.fairdrop.ai.domain.LlmStatus;
 import com.fairdrop.announcement.application.AnnouncementEvalService;
 import com.fairdrop.announcement.domain.*;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -45,7 +46,7 @@ class BenchAnnouncementEvalController {
             VerdictPolicy.Verdict verdict,
             String reasonCode,
             List<FieldRule.Field> fields,
-            Extraction extraction,
+            JsonNode extraction,
             Call aiCall) {}
 
     @PostMapping("/api/admin/bench/ai/announcement-eval")
@@ -64,7 +65,7 @@ class BenchAnnouncementEvalController {
                 e.comparison().verdict(),
                 e.comparison().reasonCode(),
                 e.comparison().fields(),
-                e.extraction(),
+                c.output(),
                 new Call(
                         c.callId(),
                         c.status(),

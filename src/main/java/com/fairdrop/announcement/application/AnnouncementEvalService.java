@@ -13,8 +13,7 @@ import java.util.Map;
 
 @Service
 public class AnnouncementEvalService {
-    public record Evaluation(
-            VerdictPolicy.Result comparison, Extraction extraction, LlmResult call) {}
+    public record Evaluation(VerdictPolicy.Result comparison, LlmResult call) {}
 
     private final LlmGateway gateway;
     private final ObjectMapper json;
@@ -56,18 +55,15 @@ public class AnnouncementEvalService {
                     case PARSE_FAILED -> "MODEL_OUTPUT_INVALID";
                     case ERROR, ABANDONED, IN_FLIGHT, PENDING -> "MODEL_ERROR";
                 };
-        if (reason != null)
-            return new Evaluation(VerdictPolicy.Result.undetermined(reason), null, call);
+        if (reason != null) return new Evaluation(VerdictPolicy.Result.undetermined(reason), call);
         try {
             var extraction = json.treeToValue(call.output(), Extraction.class);
             return new Evaluation(
                     VerdictPolicy.check(
                             extraction, config, body, today, properties.requiredFields()),
-                    extraction,
                     call);
         } catch (JsonProcessingException | DateTimeException invalidValue) {
-            return new Evaluation(
-                    VerdictPolicy.Result.undetermined("MODEL_OUTPUT_INVALID"), null, call);
+            return new Evaluation(VerdictPolicy.Result.undetermined("MODEL_OUTPUT_INVALID"), call);
         }
     }
 }

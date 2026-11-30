@@ -32,13 +32,15 @@ public final class VerdictPolicy {
             return new Result(Verdict.INCONSISTENT, null, fields);
         if (fields.stream().anyMatch(f -> f.status() == UNVERIFIED))
             return new Result(Verdict.UNDETERMINED, "QUOTE_NOT_FOUND", fields);
-        if (required.stream()
-                .anyMatch(
-                        key ->
-                                fields.stream()
-                                        .noneMatch(
-                                                f -> f.field().equals(key) && f.status() == MATCH)))
-            return new Result(Verdict.UNDETERMINED, "REQUIRED_MISSING", fields);
+        for (String key : required) {
+            var items = fields.stream().filter(f -> f.field().equals(key)).toList();
+            boolean missing =
+                    key.equals("skuName")
+                            ? items.stream().noneMatch(f -> f.status() == MATCH)
+                            : items.isEmpty()
+                                    || items.stream().anyMatch(f -> f.status() == MISSING);
+            if (missing) return new Result(Verdict.UNDETERMINED, "REQUIRED_MISSING", fields);
+        }
         return new Result(Verdict.CONSISTENT, null, fields);
     }
 

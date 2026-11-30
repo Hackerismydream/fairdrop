@@ -73,6 +73,40 @@ class VerdictPolicyTest {
     }
 
     @Test
+    void configurableQuantityRequirementAppliesToEveryNamedSku() {
+        var at = OffsetDateTime.parse("2027-01-01T09:00:00+08:00");
+        var config =
+                new RuleConfig(
+                        at,
+                        at.plusDays(1),
+                        at.plusDays(2),
+                        30,
+                        List.of(
+                                new RuleConfig.Sku("甲", 20, null),
+                                new RuleConfig.Sku("乙", 10, null)));
+        var extracted =
+                new Extraction(
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        List.of(
+                                new Extraction.Sku(
+                                        new Value<>("甲", "甲"), new Value<>(20, "20份"), null),
+                                new Extraction.Sku(new Value<>("乙", "乙"), null, null)));
+        assertThat(
+                        VerdictPolicy.check(
+                                        extracted, config, "甲20份，乙。", TODAY, Set.of("skuQuantity"))
+                                .reasonCode())
+                .isEqualTo("REQUIRED_MISSING");
+        assertThat(
+                        VerdictPolicy.check(extracted, config, "甲20份，乙。", TODAY, Set.of("skuPrice"))
+                                .verdict())
+                .isEqualTo(CONSISTENT);
+    }
+
+    @Test
     void resolvesLeapDayAndRejectsImpossibleDate() {
         assertThat(YearResolver.resolve("02-29T09:00", LocalDate.of(2023, 12, 27)).getYear())
                 .isEqualTo(2024);
