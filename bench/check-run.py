@@ -5,6 +5,9 @@ import json
 import pathlib
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from http_invariants import http_checks
+
 
 def read(directory, name):
     return json.loads((directory / name).read_text())
@@ -82,6 +85,7 @@ def main():
     a = p.parse_args()
     d = a.directory
     checks = [("validity", a.load_exit == 0, f"负载进程退出码 {a.load_exit}")]
+    checks.extend(http_checks(d, drill=a.block == "drill", sku_switch=a.sku_switch))
     try:
         s = read(d, "summary.json")
         checks.extend([("validity", s["ackMode"] == a.mode, "实际模式与计划相符"),

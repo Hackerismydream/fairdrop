@@ -5,16 +5,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fairdrop.registration.broker.RegistrationBrokerConfig;
 import com.fairdrop.support.Await;
 import com.fairdrop.support.Toxiproxy;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.core.Binding;
+import org.springframework.amqp.core.MessagePostProcessor;
 import org.springframework.amqp.core.MessageBuilder;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +29,9 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
 
     @Autowired
     private RabbitTemplate rabbitTemplate;
+
+    @Autowired
+    private ObjectMapper mapper;
 
     // ---------- 一人一签 ----------
 
@@ -44,11 +50,26 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
         TestDrop drop = openDrop();
         TestUser user = verifiedUser();
 
-        List<Callable<Response>> tasks = new ArrayList<>();
-        for (int i = 0; i < concurrency; i++) {
-            tasks.add(() -> register(user, drop));
+        AtomicLong published = new AtomicLong();
+        MessagePostProcessor counter = message -> {
+            try {
+                if (mapper.readTree(message.getBody()).path("dropId").asLong() == drop.id()) {
+                    published.incrementAndGet();
+                }
+            } catch (IOException e) {
+                throw new AmqpException("无法读取登记消息", e);
+            }
+            return message;
+        };
+        rabbitTemplate.addBeforePublishPostProcessors(counter);
+        List<RetryTrace> traces;
+        try {
+            traces = submitConcurrently(java.util.Collections.nCopies(concurrency, user), drop, concurrency);
+        } finally {
+            rabbitTemplate.removeBeforePublishPostProcessor(counter);
         }
-        List<Response> responses = concurrently(concurrency, tasks);
+        assertPublishedWithinCooldown(traces, published.get());
+        List<Response> responses = traces.stream().map(RetryTrace::last).toList();
 
         Map<String, Long> byStatus = countByStatus(responses);
         // 只有一个请求拿到「新登记」。其余的去重位已存在：库里有行就是「已登记」；没有行时，
@@ -72,29 +93,20 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
     @Test
     @Tag("stress")
     void thousandDistinctUsers_registerConcurrently_exactlyThousandRows() throws Exception {
-        assertDistinctUsersRegistered(1000, 200);
+        assertFirstBusyRate(assertDistinctUsersRegistered(1000, 200));
     }
 
-    private void assertDistinctUsersRegistered(int userCount, int concurrency) throws Exception {
+    private List<RetryTrace> assertDistinctUsersRegistered(int userCount, int concurrency) throws Exception {
         TestDrop drop = openDrop();
         List<TestUser> users = verifiedUsers(userCount);
 
-        List<Callable<Response>> tasks = new ArrayList<>();
-        for (TestUser u : users) {
-            tasks.add(() -> register(u, drop));
-        }
-        List<Response> responses = concurrently(concurrency, tasks);
-
-        assertThat(responses).as("%s", countByStatus(responses))
-                .allMatch(r -> r.status() == 200 && "REGISTERED".equals(r.text("status")));
+        List<RetryTrace> traces = submitConcurrently(users, drop, concurrency);
+        assertThat(traces.stream().map(RetryTrace::last)).allMatch(r -> r.status() == 200);
         awaitDbCount(drop, userCount);
         awaitMainQueueEmpty();
-        assertThat(dbCount(drop)).isEqualTo(userCount);
         assertThat(gate.bitCount(drop.id())).isEqualTo(userCount);
-
-        // 落库的受理时间就是 Redis 受理时的时间（接口返回的 acceptedAt），不是落库时间
-        Registration row = registrationMapper.findOne(drop.id(), users.get(0).id());
-        assertThat(row.getAcceptedAt()).isEqualTo(LocalDateTime.parse(responses.get(0).text("acceptedAt")));
+        assertDistinctRegistrations(drop, traces);
+        return traces;
     }
 
     // ---------- 登记窗口（Redis 时钟） ----------

@@ -203,11 +203,11 @@ fairdrop/
 make unit-test      # 只跑普通单元测试，不需要中间件
 make test           # 默认的单元和集成测试（不含 slow 和 stress），先拿 compose 锁、起中间件：docker compose up -d --wait && mvn test
 make stress-test    # 单独跑 4 个登记压力用例，包括 200 并发提交 1000 个不同用户
-make test-slow      # 真的重启 Redis 主节点、真的提升从节点的 slow 测试，单独跑
+make test-slow      # 重启 Redis 主节点、提升从节点、写入只读副本的 slow 测试，单独跑
 make web-test       # 前端：lint、类型检查、Vitest
 ```
 
-后端默认运行 226 个测试：53 个单元测试，173 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个），另有 4 个登记压力测试（`make stress-test`）和 2 个真实 Redis 重启、切换测试（`make test-slow`）。集成测试连 compose 起的真实 MySQL、Redis 和 RabbitMQ，用单独的测试库、Redis db 和队列，不碰开发数据；故障注入的测试经 Toxiproxy 断开 broker、加延迟，或者把库改成只读。前端有 60 个 Vitest 测试，另有一个 Playwright 走查脚本。
+后端默认、stress 和 slow 各套件的用例数见[测试说明](docs/testing.md)。集成测试连 compose 起的真实 MySQL、Redis 和 RabbitMQ，用单独的测试库、Redis db 和队列，不碰开发数据；故障注入的测试经 Toxiproxy 断开 broker、加延迟，或者把库改成只读。前端用 Vitest 跑单元和组件测试，用 Playwright 走查页面。
 
 推到 main 和每个 pull request 都会跑 [CI](.github/workflows/ci.yml)：后端先跑单元测试，再起中间件跑集成测试；前端跑 lint、类型检查、测试和打包；另外构建两个镜像。
 

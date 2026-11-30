@@ -40,6 +40,10 @@
 
 加一个外壳的做法：新建 `skin/<外壳>/` 包，为三个接口各写一个 `@Component` 实现，然后改配置 `fairdrop.skin=<外壳 id>`。
 
+### 依赖暂时不可用
+
+Redis 命令超时、连不上、只读和加载中，以及 MySQL 取连接失败，统一由 `DependencyFailures` 从异常链识别。全局异常处理器回 503 `SERVICE_BUSY`，让客户端按 `Retry-After` 等待后重试。WARN 记录路由模板、匹配的异常、底层原因和第一个业务栈帧，供压测后分辨故障位置。死锁、语句超时、脚本出错等仍走 500 和完整堆栈。登记等待 broker 确认到期仍回 202，日志按排队、取通道、发送、等确认记录各段耗时。如果 MVC 异步请求本身超时，单独回 503 `ASYNC_TIMEOUT` 并记 ERROR。
+
 ### 登录和鉴权
 
 - **验证码**：
@@ -52,11 +56,11 @@
   - 32 字节随机数，base64url 编码。
   - 在 Redis 里存成 Hash，记录用户 id、昵称、角色。
   - HSET 和 EXPIRE 放在同一个 MULTI 里，不会留下没有过期时间的 token。
-  - 有效期 30 分钟，每次带 token 访问都会续满。
+  - 有效期 30 分钟。读到身份后尝试续期，续期命令遇到暂时故障时仍使用已读到的身份。如果只是 EXPIRE 的回复晚到，Redis 可能已经续期。
 - **双拦截器**：
   - 第一层 `TokenRefreshInterceptor` 拦所有请求，从不拦截。带了有效 token 就续期，并把用户放进 ThreadLocal；`afterCompletion` 里清理 ThreadLocal。
   - 登记接口是异步的（返回 `CompletableFuture`）。请求线程交出去时 `afterCompletion` 不会被调用，所以在 `afterConcurrentHandlingStarted` 里也清一次。异步结果回来后的二次分派（ASYNC）不再查 token、不再判登录：第一次分派已经判过了。
-  - 第二层 `LoginRequiredInterceptor` 默认要求登录，只有标了 `@PublicApi` 的接口放行。
+  - 读取 token 遇到暂时故障时，第一层给当前请求标记 `AUTH_UNAVAILABLE`。公开页照常按匿名返回，第二层对受保护和管理接口回 503。401 会让客户端清理登录态，只有能确定未登录时才适用。
 - **管理接口**：
   - 路由在 `/api/admin` 下的接口一律要求 ADMIN，不看 `@PublicApi`。
   - 判断依据是 Spring 匹配上的路由模板，不是原始 URL。`/api;x=1/admin/drops`、`/api//admin/drops` 这类写法照样会路由到管理接口，按字符串前缀判断就会被绕过；测试里专门覆盖了这几种写法。

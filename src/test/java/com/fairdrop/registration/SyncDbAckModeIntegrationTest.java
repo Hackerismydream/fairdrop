@@ -99,24 +99,16 @@ class SyncDbAckModeIntegrationTest extends RegistrationTestBase {
     @Test
     @Tag("stress")
     void manyUsersConcurrently_allRegistered_andTheAcceptedTimeIsTheRow() throws Exception {
-        assertUsersRegisteredWithStoredTime(200, 50);
+        assertFirstBusyRate(assertUsersRegisteredWithStoredTime(200, 50));
     }
 
-    private void assertUsersRegisteredWithStoredTime(int userCount, int concurrency) throws Exception {
+    private List<RetryTrace> assertUsersRegisteredWithStoredTime(int userCount, int concurrency) throws Exception {
         TestDrop drop = openDrop();
         List<TestUser> users = verifiedUsers(userCount);
-        List<Callable<Response>> tasks = new ArrayList<>();
-        for (TestUser u : users) {
-            tasks.add(() -> register(u, drop));
-        }
-
-        List<Response> responses = concurrently(concurrency, tasks);
-
-        assertThat(countByStatus(responses)).isEqualTo(Map.of("200 REGISTERED", (long) userCount));
-        assertThat(dbCount(drop)).isEqualTo(userCount);
-        Registration row = registrationMapper.findOne(drop.id(), users.get(7).id());
-        assertThat(row.getAcceptedAt()).isEqualTo(LocalDateTime.parse(responses.get(7).text("acceptedAt")));
-        assertThat(row.getSkuId()).isEqualTo(drop.skuId());
+        List<RetryTrace> traces = submitConcurrently(users, drop, concurrency);
+        assertThat(traces.stream().map(RetryTrace::last)).allMatch(r -> r.status() == 200);
+        assertDistinctRegistrations(drop, traces);
+        return traces;
     }
 
     @Test

@@ -4,10 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fairdrop.registration.broker.RegistrationBrokerConfig;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Callable;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Binding;
@@ -148,38 +146,29 @@ class RegistrationResendIntegrationTest extends RegistrationTestBase {
     private void assertBurstRespectsCooldown(int concurrency) throws Exception {
         TestDrop drop = openDrop();
         TestUser user = verifiedUser();
-        long cooldownMs = properties.confirmTimeout().toMillis();
 
         stopConsumer();
-        List<Response> responses;
+        List<RetryTrace> traces;
         long published;
-        long elapsedMs;
         try {
             long before = mainQueueReady();
-            List<Callable<Response>> tasks = new ArrayList<>();
-            for (int i = 0; i < concurrency; i++) {
-                tasks.add(() -> register(user, drop));
-            }
-            long start = System.nanoTime();
-            responses = concurrently(concurrency, tasks);
-            elapsedMs = (System.nanoTime() - start) / 1_000_000;
+            traces = submitConcurrently(java.util.Collections.nCopies(concurrency, user), drop, concurrency);
             published = mainQueueReady() - before;
         } finally {
             startConsumer();
         }
 
+        List<Response> responses = traces.stream().map(RetryTrace::last).toList();
         Map<String, Long> byStatus = countByStatus(responses);
         assertThat(responses).as("%s", byStatus).allMatch(r ->
                 (r.status() == 200 && "REGISTERED".equals(r.text("status")))
                         || (r.status() == 202 && "PROCESSING".equals(r.text("status"))));
         assertThat(byStatus.getOrDefault("200 REGISTERED", 0L)).as("%s", byStatus).isGreaterThanOrEqualTo(1);
-        // 这一波持续了几个冷却期，最多就发几条（第一次登记本身也占一个冷却期）
-        long cooldownWindows = elapsedMs / cooldownMs + 1;
-        assertThat(published).as("%d 个请求用时 %dms，冷却期 %dms，%s", concurrency, elapsedMs, cooldownMs, byStatus)
-                .isBetween(1L, cooldownWindows);
+        assertPublishedWithinCooldown(traces, published);
 
         awaitDbCount(drop, 1);
         awaitMainQueueEmpty();
+        assertThat(gate.bitCount(drop.id())).isEqualTo(1);
         assertThat(dbCount(drop)).isEqualTo(1);
     }
 }
