@@ -294,11 +294,13 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
     await shot(admin, '12-admin-store-form');
     await dialog.getByRole('button', { name: /^新\s?建$/ }).click();
     await expect(admin.getByText(`已新建「${storeName}」`)).toBeVisible();
-    await admin.getByLabel('按门店名搜索').fill('五角场');
+    // 多次走查会留下历史门店，用本次名称的一部分查询，确保新店在第一页。
+    await admin.getByLabel('按门店名搜索').fill(`示例 ${suffix}`);
     await admin.getByRole('button', { name: /搜\s?索/ }).click();
-    await expect(admin.getByText(storeName).first()).toBeVisible();
+    const createdRow = admin.getByRole('row').filter({ hasText: storeName });
+    await expect(createdRow).toBeVisible();
     // 再打开编辑：表单要带上这家店的数据；取消后再点新建，表单是空的
-    await admin.locator('tr', { hasText: storeName }).getByRole('button', { name: /编\s?辑/ }).click();
+    await createdRow.getByRole('button', { name: /编\s?辑/ }).click();
     await expect(admin.getByRole('dialog').getByLabel('门店名称')).toHaveValue(storeName);
     await admin.getByRole('dialog').getByRole('button', { name: /^取\s?消$/ }).click();
     await expect(admin.getByRole('dialog')).toBeHidden();
