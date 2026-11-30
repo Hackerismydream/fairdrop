@@ -8,7 +8,7 @@
 
 | 数字 | 章里哪一节 | 出处 |
 |---|---|---|
-| 对照组切主丢 20、113、23 人；BROKER_CONFIRM 0、0、0 | 1.2 问题1；2.4 优化项比较；4.3 切主演练；六、面试追问；七、简历怎么写 | `{broker-confirm,redis-stream}-drill-run{1,2,3}/summary.json` 的 `reconcile.toldSuccessButNotInDb`；汇总表「切主演练」 |
+| 对照组切主丢 20、113、23 人；BROKER_CONFIRM 0、0、0 | 1.2 问题1；2.2 什么时候告诉用户登记成功（图的替代文字）；2.4 优化项比较；4.3 切主演练；六、面试追问；七、简历怎么写（写成 20–113） | `{broker-confirm,redis-stream}-drill-run{1,2,3}/summary.json` 的 `reconcile.toldSuccessButNotInDb`；汇总表「切主演练」 |
 | 演练条件：10 万人、并发 200、复制链路 1000ms、第 20 秒切主、各 3 次 | 同上 | `bench/drill.sh <模式> 1000 20 200 100000 runN`；`summary.json` 的 `users`、`concurrency` |
 | BitMap 10 万人 16,448 字节；首次受理 Hash 10 万人 7,172,984 字节（章里只用了 BitMap 那个） | 3.1 用 Lua 脚本判截止和去重 | 根目录 README「首次受理记录」那一条（2026-11-28，Redis 7.4.12，`MEMORY USAGE <key> SAMPLES 0`，字段是用户 id 1..N），原始记录不在 `bench/results` 里 |
 | 1000 万用户约 1.25MB | 同上 | 按一位一个用户算：10^7 / 8 = 1,250,000 字节，没有实测 |
