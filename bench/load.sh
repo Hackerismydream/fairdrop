@@ -26,7 +26,11 @@ else
   dir="$BENCH_LOAD_DIR"
   mkdir -p "$dir"
 fi
-grep -m1 'Bench config ' "$(cat "$OUT_DIR/app.log.path")" | sed 's/.*Bench config /Bench config /' >>"$dir/build.txt"
+app_log=$(cat "$OUT_DIR/app.log.path")
+grep -m1 '^registration JVM: ' "$app_log" >>"$dir/build.txt" || {
+  log "应用日志缺少 JVM 启动参数，请用当前 bench/app.sh 重新启动登记压测应用"; exit 1;
+}
+grep -m1 'Bench config ' "$app_log" | sed 's/.*Bench config /Bench config /' >>"$dir/build.txt"
 (
   echo "epochMs,container,cpuPercent,memUsage"
   while true; do

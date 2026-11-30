@@ -35,7 +35,35 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 [[ -f "$JAR" ]] || { log "请先运行 make package 构建当前 jar"; exit 1; }
-bench_begin draw "${BENCH_RUN_NAME:-seed-$seed}" ${smoke_args[@]+"${smoke_args[@]}"}
+run_name="${BENCH_RUN_NAME:-seed-$seed}"
+result=$(bench_path draw "$run_name")
+# 固定本次 JVM 的余量，让库里的候选检查和自动冻结使用同一个值。
+freeze_margin_seconds=120
+if [[ ! -f "$result/DONE" ]]; then
+  assert_replica_linked
+  database=$(mysql_root -e "SELECT schema_name FROM information_schema.schemata WHERE schema_name='fairdrop_bench'")
+  if [[ -z "$database" ]]; then
+    mysql_root -e "CREATE DATABASE fairdrop_bench CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+                   GRANT ALL PRIVILEGES ON fairdrop_bench.* TO 'fairdrop'@'%';"
+  else
+    drop_table=$(mysql_bench -e "SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='fd_drop'")
+    if [[ -n "$drop_table" ]]; then
+      "$REPO_DIR/db/migrate.sh" fairdrop_bench
+      # 初始化和两场发售的固定等待预留十分钟，按人数为造数、冻结和复算另留时间。
+      run_minutes=$((10 + 2 * ((users + 9999) / 10000)))
+      run_end=$(mysql_bench -e "SELECT UTC_TIMESTAMP(3) + INTERVAL 8 HOUR + INTERVAL $run_minutes MINUTE")
+      preflight_sql=$(cat "$BENCH_DIR/draw-preflight.sql")
+      conflicts=$(mysql_bench -e "SET @run_end='$run_end', @freeze_margin_seconds=$freeze_margin_seconds; $preflight_sql")
+      if [[ -n "$conflicts" ]]; then
+        log "以下发售可能在本次运行结束前（$run_end，UTC+8）自动冻结："
+        printf 'id\tcloses_at\tdraw_freeze_at\tdraw_at\n%s\n' "$conflicts" >&2
+        log "确认可以清空共享压测数据后，手动执行 bench/prepare.sh（重建 fairdrop_bench、清 Redis db 2 和 .bench 队列），再重跑同一窗口。"
+        exit 1
+      fi
+    fi
+  fi
+fi
+bench_begin draw "$run_name" ${smoke_args[@]+"${smoke_args[@]}"}
 if ((bench_skipped)); then
   python3 -I - "$result/summary.json" "$seed" "$users" <<'PYTHON'
 import json, sys
@@ -49,20 +77,13 @@ PYTHON
   exit 0
 fi
 printf '%s\n' "draw JVM: ${BENCH_JVM_ARGS[*]}" >>"$dir/build.txt"
-assert_replica_linked
-# 保留既有压测数据。旧库只跑幂等迁移，新库由 bench profile 的 schema.sql 建表。
-if [[ -z "$(mysql_root -e "SHOW DATABASES LIKE 'fairdrop_bench'")" ]]; then
-  mysql_root -e "CREATE DATABASE fairdrop_bench CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-                 GRANT ALL PRIVILEGES ON fairdrop_bench.* TO 'fairdrop'@'%';"
-elif [[ -n "$(mysql_bench -e "SHOW TABLES LIKE 'fd_drop'")" ]]; then
-  "$REPO_DIR/db/migrate.sh" fairdrop_bench
-fi
 work=$(mktemp -d "$OUT_DIR/draw.XXXXXX")
 app_log="$OUT_DIR/draw-app-$(date +%Y%m%d-%H%M%S)-$$.log"
 port=${DRAW_BENCH_PORT:-18092}
 export FAIRDROP_REAL_NAME_PEPPER="${FAIRDROP_REAL_NAME_PEPPER:-$(sed -n 's/^FAIRDROP_REAL_NAME_PEPPER=//p' "$REPO_DIR/.env.example")}"
 cd "$REPO_DIR"
 java "${BENCH_JVM_ARGS[@]}" -jar "$JAR" --spring.profiles.active=dev,bench \
+  --fairdrop.draw.freeze-margin="${freeze_margin_seconds}s" \
   --server.address=127.0.0.1 --server.port="$port" --fairdrop.draw.fixed-seed="$seed" \
   --fairdrop.bench.seed-users="$users" --fairdrop.bench.token-file="$work/users.csv" \
   --fairdrop.bench.admin-token-file="$work/admin.token" --logging.level.com.fairdrop.draw.timing=DEBUG \
