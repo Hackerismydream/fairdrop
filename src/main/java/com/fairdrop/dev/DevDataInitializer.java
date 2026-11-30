@@ -2,6 +2,7 @@ package com.fairdrop.dev;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fairdrop.config.FairdropProperties;
+import com.fairdrop.draw.DrawConfiguration;
 import com.fairdrop.drop.Drop;
 import com.fairdrop.drop.DropMapper;
 import com.fairdrop.drop.DropSku;
@@ -46,6 +47,7 @@ public class DevDataInitializer implements ApplicationRunner {
     private final StoreMapper storeMapper;
     private final UserMapper userMapper;
     private final DropMapper dropMapper;
+    private final DrawConfiguration drawConfiguration;
     private final DropSkuMapper skuMapper;
     private final SkinRegistry skins;
     private final TransactionTemplate tx;
@@ -54,10 +56,11 @@ public class DevDataInitializer implements ApplicationRunner {
 
     public DevDataInitializer(StoreMapper storeMapper, UserMapper userMapper, DropMapper dropMapper,
                               DropSkuMapper skuMapper, SkinRegistry skins, TransactionTemplate tx, Clock clock,
-                              FairdropProperties properties) {
+                              FairdropProperties properties, DrawConfiguration drawConfiguration) {
         this.storeMapper = storeMapper;
         this.userMapper = userMapper;
         this.dropMapper = dropMapper;
+        this.drawConfiguration = drawConfiguration;
         this.skuMapper = skuMapper;
         this.skins = skins;
         this.tx = tx;
@@ -137,6 +140,7 @@ public class DevDataInitializer implements ApplicationRunner {
             dropMapper.insert(drop);
             skuMapper.insert(DropSku.of(drop.getId(), "晴空·常规款", 300));
             skuMapper.insert(DropSku.of(drop.getId(), "晴空·限定金色款", 30));
+            drawConfiguration.pin(dropMapper.selectById(drop.getId()), skuMapper.selectByDropId(drop.getId()));
             return drop.getId();
         });
     }

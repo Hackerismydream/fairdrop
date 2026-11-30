@@ -109,5 +109,16 @@
         "主轮错误数": ["main.errors", "range"]
       }
     }
+  ],
+  "ai-gateway": [
+    {
+      "glob": "ai/gateway-drill-*/drill-summary.json",
+      "metrics": {
+        "桩请求数与入账尝试数之差": ["unrecordedRequests", "all-zero"],
+        "并发超出上限数": ["excessInFlight", "all-zero"],
+        "预算场景请求数与额度之差": ["budgetOverrun", "all-zero"],
+        "熔断打开后新增请求数": ["requestsWhileOpen", "all-zero"]
+      }
+    }
   ]
 }

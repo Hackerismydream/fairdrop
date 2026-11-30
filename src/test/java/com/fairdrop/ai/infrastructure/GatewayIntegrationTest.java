@@ -308,6 +308,56 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                 .isEqualTo(2);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void waitingCallsSurviveInsertRollback(boolean sameKey) throws Exception {
+        String prefix = "rollback-" + UUID.randomUUID() + "-";
+        var keys = List.of(prefix + "2", prefix + (sameKey ? "2" : "4"));
+        var distinctKeys = Set.copyOf(keys);
+        insertPendingFixture(prefix + "5"); // 固定相邻键的后继，复现同一唯一索引间隙。
+        distinctKeys.forEach(key -> stub.enqueue(() -> reply(AttemptOutcome.OK, valid)));
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var waiting = new ArrayList<Future<LlmResult>>();
+            new TransactionTemplate(transactions).executeWithoutResult(owner -> {
+                distinctKeys.forEach(this::insertPendingFixture);
+                for (String key : keys) {
+                    waiting.add(pool.submit(() -> gateway.call(request(key))));
+                }
+                // 业务账号可查看自己的语句，等两个真实 INSERT 都到达 MySQL 后才回滚。
+                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(8))
+                        .until(() -> pendingInserts(prefix) == 2);
+                owner.setRollbackOnly();
+            });
+            var results = List.of(waiting.get(0).get(10, TimeUnit.SECONDS),
+                                  waiting.get(1).get(10, TimeUnit.SECONDS));
+            assertThat(results).filteredOn(r -> !r.reused()).hasSize(distinctKeys.size())
+                    .allMatch(r -> r.status() == OK);
+            assertThat(results.stream().map(LlmResult::callId).distinct()).hasSize(distinctKeys.size());
+            distinctKeys.forEach(key -> assertThat(calls.byKey(key).attempts).isOne());
+            assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day).callsUsed()).isEqualTo(distinctKeys.size());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private void insertPendingFixture(String key) {
+        jdbc.update("""
+                INSERT INTO fd_ai_call
+                  (call_key, feature, ref_type, ref_key, provider, model, prompt_id, prompt_version,
+                   prompt_sha256, input_sha256, status, started_at)
+                VALUES (?, 'ANNOUNCEMENT_CHECK', 'PROBE', 'scope', 'stub', 'stub', 'probe', 'v1',
+                        REPEAT('1',64), REPEAT('2',64), 'PENDING', NOW(3))
+                """, key);
+    }
+
+    private int pendingInserts(String prefix) {
+        return jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.PROCESSLIST
+                WHERE DB=DATABASE() AND INFO LIKE 'INSERT INTO fd_ai_call%' AND INFO LIKE ?
+                """, Integer.class, "%" + prefix + "%");
+    }
+
     @Test
     void simultaneousSameKeyOnlySendsOnce() throws Exception {
         var sends = new AtomicInteger();
@@ -718,10 +768,11 @@ class GatewayIntegrationTest extends AdminApiTestBase {
             int count, java.util.function.Function<String, LlmResult> run) throws Exception {
         var pool = Executors.newFixedThreadPool(count);
         var start = new CyclicBarrier(count);
+        String prefix = "race-" + UUID.randomUUID() + "-";
         try {
             var futures = new ArrayList<Future<LlmResult>>();
             for (int i = 0; i < count; i++) {
-                String key = "race-" + i;
+                String key = prefix + i;
                 futures.add(
                         pool.submit(
                                 () -> {
