@@ -31,7 +31,7 @@ public class ActiveSales {
 
     @org.springframework.context.event.EventListener(
             org.springframework.boot.context.event.ApplicationReadyEvent.class)
-    public void refresh() {
+    public synchronized void refresh() {
         var rows = sales.active();
         var scope = drops.statusesInActiveSkin(rows.stream().map(Sale::dropId).toList());
         byDrop =
