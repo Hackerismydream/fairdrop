@@ -549,7 +549,7 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
 
 `BackfillListener` 收到消息，调 `BackfillService.handle(event)`，一个事务：
 
-1. `SELECT … FROM fd_backfill_cursor WHERE drop_id=? AND bucket_key=? FOR UPDATE`，锁住这个桶的游标。同一个桶的递补在这里串行。**这必须是事务的第一条语句**：之后第 2 步、第 5.4 步的普通读用的快照，要在拿到锁以后才建，才看得到另一个消费者刚提交的订单。先调 `DrawOutcomes` 或先读 `fd_order_issue` 再锁，快照就旧了，第 2 步会漏看。
+1. `SELECT … FROM fd_backfill_cursor WHERE drop_id=? AND bucket_key=? FOR UPDATE`，锁住这个桶的游标。同一个桶的递补在这里串行。**这必须是事务的第一条语句**：之后第 2 步、第 5.4 步的普通读用的快照，要在拿到锁以后才建，才看得到另一个消费者刚提交的订单。先调 `DrawOutcomes` 或先读 `fd_order_issue` 再锁，快照就旧了，第 2 步会漏看。第 3 步判截止也要另起一条语句，不和这条 `FOR UPDATE` 写在一起（比如 JOIN `fd_order_issue`）：`NOW(3)` 是语句开始的时间，等锁等了一阵的事务会拿锁前的时间判截止，截止以后还可能建单，fcfs 的门槛（17.2）就挡不住了。
 2. 判断是不是处理过：
    - 这个名额已经有 `slot_round = nextRound` 的订单，或者已经在 `fd_slot_release` 里：处理过了，提交，ack；
    - 上一轮（`nextRound − 1`）的订单不是 `CLOSED`：不该出现，抛异常，消息进死信，记 error。这是审计第 4 项要防的 bug。
