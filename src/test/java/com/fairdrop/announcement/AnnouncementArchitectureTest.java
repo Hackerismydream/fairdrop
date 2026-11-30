@@ -29,6 +29,15 @@ class AnnouncementArchitectureTest {
                                                                     .class)));
 
     @ArchTest
+    static final ArchRule announcementDoesNotReadGatewayEntities =
+            noClasses()
+                    .that()
+                    .resideInAPackage("com.fairdrop.announcement..")
+                    .should()
+                    .dependOnClassesThat()
+                    .haveFullyQualifiedName("com.fairdrop.ai.domain.AiCall");
+
+    @ArchTest
     static final ArchRule infrastructureIsPrivate =
             noClasses()
                     .that()

@@ -142,6 +142,19 @@ public class AiCallQueryService {
         return new PageResult<>(rows, calls.count(filter), query.page(), query.size());
     }
 
+    public record CallInfo(
+            long id,
+            LlmStatus status,
+            String model,
+            String promptVersion,
+            Integer latencyMs,
+            Long costMicroYuan) {}
+
+    public CallInfo callInfo(long id) {
+        var c = detail(id);
+        return new CallInfo(c.id, c.status, c.model, c.promptVersion, c.latencyMs, c.costMicroYuan);
+    }
+
     public AiCall detail(long id) {
         var row = calls.byId(id);
         if (row == null) throw BizException.notFound("AI_CALL_NOT_FOUND", "找不到这次模型调用");

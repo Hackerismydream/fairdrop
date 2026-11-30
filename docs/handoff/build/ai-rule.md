@@ -122,7 +122,7 @@ com.fairdrop.announcement/
 
 | 模块 | 用什么 | 现状 |
 |---|---|---|
-| ai-gateway | `ai.application.LlmGateway.call` | ai-gateway 提供 |
+| ai-gateway | `ai.application.LlmGateway.call`；`AiCallQueryService.callInfo(id)` 读取检查详情需要的调用编号、状态、模型、提示词版本、耗时和费用 | ai-gateway 提供 application 只读投影 `CallInfo` |
 | drop | 读草稿和款式：`DropQueryService`（或 `AdminDropService`）的方法，缺的加一个只读方法 | drop 还没分层，它的 Service 当 application 接口用 |
 | drop | 发布事务里的扩展点 `PublishHook`，签名、调用位置和顺序见 `_architecture.md` 第七节 | draw-layering 建（计划 D14，排在本模块之前），本模块只实现，`@Order(200)` |
 | draw | 只算不写的快照 `DrawConfiguration.preview`（第 4 节） | draw-layering 加 |

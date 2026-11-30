@@ -1,7 +1,7 @@
 package com.fairdrop.announcement.application;
 
 import com.fairdrop.ai.application.AiCallQueryService;
-import com.fairdrop.ai.domain.AiCall;
+import com.fairdrop.ai.application.AiCallQueryService.CallInfo;
 import com.fairdrop.announcement.domain.*;
 import com.fairdrop.common.BizException;
 import com.fairdrop.draw.*;
@@ -21,13 +21,17 @@ public class AnnouncementQueryService {
             int version,
             boolean current,
             JsonNode fields,
-            AiCall call,
+            CallInfo call,
             AnnouncementOverride override) {}
 
     public record Version(Announcement row, Check latest) {}
 
     public record Published(
-            Announcement row, JsonNode anchor, JsonNode override, String checkedAt, AiCall call) {}
+            Announcement row,
+            JsonNode anchor,
+            JsonNode override,
+            String checkedAt,
+            CallInfo call) {}
 
     private final AnnouncementRepository repo;
     private final DropQueryService drops;
@@ -66,7 +70,7 @@ public class AnnouncementQueryService {
                         version,
                         row.configHash.equals(hash),
                         json.read(row.fields),
-                        row.aiCallId == null ? null : calls.detail(row.aiCallId),
+                        row.aiCallId == null ? null : calls.callInfo(row.aiCallId),
                         repo.override(row.id));
     }
 
@@ -106,6 +110,6 @@ public class AnnouncementQueryService {
                 anchor,
                 json.read(row.overrideRecordJson),
                 check == null ? null : AnnouncementJson.time(check.finishedAt),
-                check == null || check.aiCallId == null ? null : calls.detail(check.aiCallId));
+                check == null || check.aiCallId == null ? null : calls.callInfo(check.aiCallId));
     }
 }

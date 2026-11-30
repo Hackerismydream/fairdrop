@@ -1,6 +1,7 @@
 package com.fairdrop.announcement.interfaces;
 
-import com.fairdrop.ai.domain.*;
+import com.fairdrop.ai.application.AiCallQueryService.CallInfo;
+import com.fairdrop.ai.domain.LlmStatus;
 import com.fairdrop.announcement.application.AnnouncementQueryService.*;
 import com.fairdrop.announcement.domain.*;
 import com.fairdrop.draw.DrawJson;
@@ -48,18 +49,18 @@ final class AnnouncementViews {
             String promptVersion,
             Integer latencyMs,
             String costYuan) {
-        static CallView of(AiCall c) {
+        static CallView of(CallInfo c) {
             return c == null
                     ? null
                     : new CallView(
-                            c.id,
-                            c.status,
-                            c.model,
-                            c.promptVersion,
-                            c.latencyMs,
-                            c.costMicroYuan == null
+                            c.id(),
+                            c.status(),
+                            c.model(),
+                            c.promptVersion(),
+                            c.latencyMs(),
+                            c.costMicroYuan() == null
                                     ? null
-                                    : BigDecimal.valueOf(c.costMicroYuan, 6).toPlainString());
+                                    : BigDecimal.valueOf(c.costMicroYuan(), 6).toPlainString());
         }
     }
 
@@ -173,8 +174,8 @@ final class AnnouncementViews {
                     new Verification(
                             a.get("verdict").asText(),
                             p.checkedAt(),
-                            p.call() == null ? null : p.call().model,
-                            p.call() == null ? null : p.call().promptVersion,
+                            p.call() == null ? null : p.call().model(),
+                            p.call() == null ? null : p.call().promptVersion(),
                             override));
         }
     }

@@ -133,6 +133,10 @@ class AnnouncementPublishIntegrationTest extends DrawApiTestBase {
                         .andReturn()
                         .getResponse();
         var check = json.readTree(response.getContentAsByteArray());
+        assertThat(check.required("aiCall").properties())
+                .extracting(Map.Entry::getKey)
+                .containsExactlyInAnyOrder(
+                        "id", "status", "model", "promptVersion", "latencyMs", "costYuan");
         long checkId = check.get("id").asLong();
         String override = url() + "/1/checks/" + checkId + "/override";
         if (manual) {
@@ -188,6 +192,10 @@ class AnnouncementPublishIntegrationTest extends DrawApiTestBase {
                     .update();
         }
         var view = json.readTree(download(publicUrl + "/announcement"));
+        assertThat(view.required("verification").properties())
+                .extracting(java.util.Map.Entry::getKey)
+                .containsExactlyInAnyOrder(
+                        "verdict", "checkedAt", "model", "promptVersion", "override");
         if (manual)
             assertThat(view.at("/verification/override/reason").asText())
                     .isEqualTo("线下已核实实际发售数量并公示原因");
