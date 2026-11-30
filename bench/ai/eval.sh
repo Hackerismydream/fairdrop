@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set +x
+set -euo pipefail
+# Keep credentials out of probes, Python workers and stub process environments.
+model_credential=${DEEPSEEK_API_KEY:-}
+unset DEEPSEEK_API_KEY
+source "$(dirname "$0")/../lib.sh"
+cd "$REPO_DIR"
+suite=${1:?指定评测集}
+shift
+[[ "$suite" == posts ]] || { log "未知评测集"; exit 2; }
+split=frozen runs=1 concurrency=4 max_calls="" prompt=post-moderation@v1 stub=0 timeouts=eval run_id="" timeout_rate=0
+while (( $# )); do
+  case "$1" in
+    --stub) stub=1; shift ;;
+    --smoke) smoke_args=(--smoke); shift ;;
+    --split) split=$2; shift 2 ;;
+    --runs) runs=$2; shift 2 ;;
+    --concurrency) concurrency=$2; shift 2 ;;
+    --max-calls) max_calls=$2; shift 2 ;;
+    --prompt) prompt=$2; shift 2 ;;
+    --run-id) run_id=$2; shift 2 ;;
+    --timeouts) timeouts=$2; shift 2 ;;
+    --timeout-rate) timeout_rate=$2; shift 2 ;;
+    *) log "未知参数"; exit 2 ;;
+  esac
+done
+[[ "$split" =~ ^(frozen|dev|human)$ && "$timeouts" =~ ^(eval|prod)$ && "$prompt" =~ ^post-moderation@v[0-9]+$ ]]
+[[ -s "bench/ai/posts/$split.jsonl" ]] || { log "$split 还没生成"; exit 2; }
+[[ -z "$run_id" || "$run_id" =~ ^[A-Za-z0-9_-]{1,40}$ ]]
+if [[ $timeouts == prod ]]; then attempt=3 deadline=5 max_calls=${max_calls:-1500}; else attempt=10 deadline=20 max_calls=${max_calls:-800}; fi
+for number in "$runs" "$concurrency" "$max_calls"; do [[ "$number" =~ ^[1-9][0-9]*$ ]] || exit 2; done
+if (( stub )); then model_credential=local-stub-only; else [[ -n "$model_credential" ]] || { log "请在终端设置 DEEPSEEK_API_KEY"; exit 2; }; fi
+python3 -I bench/ai/posts/check_leak.py
+export BENCH_WINDOW="${BENCH_WINDOW:-local-ai-$(date +%Y%m%d-%H%M%S)-$$}"
+compose_lock_hold "bench/ai/eval.sh $suite"
+work=$(mktemp -d "$OUT_DIR/eval.XXXXXX")
+app_pid="" stub_pid=""
+cleanup() {
+  if [[ -n "$app_pid" ]]; then kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true; fi
+  if [[ -n "$stub_pid" ]]; then kill "$stub_pid" 2>/dev/null || true; wait "$stub_pid" 2>/dev/null || true; fi
+  bench_stop_monitor
+  rm -rf "$work"
+  compose_lock_release
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+[[ -f "$JAR" ]] || { log "请先从本分支运行 make package"; exit 1; }
+port=${AI_EVAL_PORT:-18090}
+stub_port=${AI_STUB_PORT:-18091}
+extra=()
+if (( stub )); then
+  oracles=(bench/ai/posts/dev.jsonl)
+  [[ ! -f bench/ai/posts/frozen.jsonl ]] || oracles+=(bench/ai/posts/frozen.jsonl)
+  [[ $split != human ]] || oracles+=(bench/ai/posts/human.jsonl)
+  python3 -I bench/ai/stub_llm.py --port "$stub_port" --posts-oracle "${oracles[@]}" --timeout-rate "$timeout_rate" --hang-ms 15000 >"$work/stub.log" 2>&1 &
+  stub_pid=$!
+  for _ in {1..100}; do kill -0 "$stub_pid"; curl -fsS "http://127.0.0.1:$stub_port/__stats" >/dev/null 2>&1 && break; sleep .1; done
+  extra+=(--fairdrop.ai.deepseek.base-url="http://127.0.0.1:$stub_port" --fairdrop.ai.deepseek.prompt-header=true)
+fi
+feature=--fairdrop.ai.features.post-moderation
+DEEPSEEK_API_KEY="$model_credential" FAIRDROP_REAL_NAME_PEPPER=dev-only-pepper-do-not-use-outside-local-machine java -Xmx600m -jar "$JAR" \
+  --spring.profiles.active=dev,bench --server.address=127.0.0.1 --server.port="$port" \
+  --fairdrop.bench.seed-users=1 --fairdrop.bench.token-file="$work/users.csv" --fairdrop.bench.admin-token-file="$work/admin.token" \
+  --fairdrop.ai.prompts.post-moderation="${prompt#*@}" "$feature.attempt-timeout=${attempt}s" "$feature.deadline=${deadline}s" \
+  "$feature.acquire-timeout=120s" "$feature.max-concurrency=$concurrency" "$feature.daily-call-cap=2000" "$feature.daily-cost-cap-yuan=25" \
+  "${extra[@]+"${extra[@]}"}" >"$work/app.log" 2>&1 &
+app_pid=$!
+unset model_credential
+for _ in {1..240}; do kill -0 "$app_pid" || { log "评测应用启动失败"; exit 1; }; [[ -s "$work/admin.token" ]] && break; sleep .5; done
+[[ -s "$work/admin.token" ]]
+failed=0
+for ((n=1;n<=runs;n++)); do
+  name="posts-$split-$n"
+  [[ $timeouts == eval ]] || name="posts-prodtimeout-$split-$n"
+  bench_begin ai "$name" ${smoke_args[@]+"${smoke_args[@]}"}
+  (( bench_skipped == 0 )) || continue
+  id=${run_id:-"eval-$(date +%s)-$$"}
+  (( runs == 1 )) || id="$id-$n"
+  python3 -I bench/ai/posts/run_eval.py "$split" "$id" "$concurrency" "$max_calls" "$prompt" "$timeouts" "$port" "$work/admin.token" "$dir" "$stub" || failed=$?
+  (( failed < 2 )) || exit "$failed"
+  bench_end
+  log "结果 $result"
+done
+exit "$failed"

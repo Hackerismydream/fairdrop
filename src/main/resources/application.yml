@@ -85,6 +85,7 @@ fairdrop:
       deepseek-flash: { input-uncached: 2, cache-read: 0.04, output: 8 }
     prompts:
       gateway-probe: v1
+      post-moderation: v1
     features:
       announcement-check:
         enabled: true
@@ -101,7 +102,7 @@ fairdrop:
         reserve-per-attempt-yuan: 0.05
         breaker: { window: 20, min-calls: 10, failure-rate: 0.5, open-for: 30s }
       post-moderation:
-        enabled: false
+        enabled: true
         max-concurrency: 4
         acquire-timeout: 0s
         attempt-timeout: 3s
