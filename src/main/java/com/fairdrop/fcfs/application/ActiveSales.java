@@ -1,5 +1,7 @@
 package com.fairdrop.fcfs.application;
 
+import com.fairdrop.common.BizException;
+import com.fairdrop.common.DependencyFailures;
 import com.fairdrop.drop.DropQueryService;
 import com.fairdrop.fcfs.domain.*;
 import com.fairdrop.payment.application.*;
@@ -16,7 +18,8 @@ public class ActiveSales {
     private final DropQueryService drops;
     private final StockStore stock;
     private final FcfsOrders payment;
-    private volatile Map<Long, Sale> byDrop = Map.of();
+    private volatile Map<Long, Sale> byDrop;
+    private volatile Map<Long, Set<Long>> availableBySale = Map.of();
 
     ActiveSales(
             SaleRepository sales, DropQueryService drops, StockStore stock, FcfsOrders payment) {
@@ -37,12 +40,18 @@ public class ActiveSales {
                         .collect(Collectors.toUnmodifiableMap(Sale::dropId, s -> s));
         var available = new HashMap<Long, Set<Long>>();
         for (var sale : byDrop.values()) {
-            if (sale.warmedAt() != null) available.put(sale.id(), stock.availableSkus(sale));
+            if (sale.warmedAt() == null) continue;
+            try {
+                available.put(sale.id(), stock.availableSkus(sale));
+            } catch (RuntimeException e) {
+                if (DependencyFailures.classify(e).isEmpty()) throw e;
+                // 可售提示可沿用上一秒的快照。购买时仍由 Redis 脚本在本桶实时判断。
+                if (availableBySale.containsKey(sale.id()))
+                    available.put(sale.id(), availableBySale.get(sale.id()));
+            }
         }
         availableBySale = Map.copyOf(available);
     }
-
-    private volatile Map<Long, Set<Long>> availableBySale = Map.of();
 
     public boolean soldOut(Sale sale, long sku) {
         var available = availableBySale.get(sale.id());
@@ -50,11 +59,14 @@ public class ActiveSales {
     }
 
     public Collection<Sale> all() {
-        return byDrop.values();
+        var current = byDrop;
+        return current == null ? List.of() : current.values();
     }
 
     public Sale get(long drop) {
-        return byDrop.get(drop);
+        var current = byDrop;
+        if (current == null) throw BizException.serviceBusy();
+        return current.get(drop);
     }
 
     public void warmOnce() {

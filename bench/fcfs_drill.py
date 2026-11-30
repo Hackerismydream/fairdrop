@@ -113,14 +113,14 @@ def run(jar, directory, count, work):
             raise RuntimeError(f"{method} {path} {status} {data.get('code')}")
         return data
 
-    def wait_until(check, timeout):
+    def wait_until(check, timeout, interval=0.3):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if child.poll() is not None:
                 raise RuntimeError("演练 JVM 提前退出")
             if check():
                 return
-            time.sleep(0.3)
+            time.sleep(interval)
         raise TimeoutError("等待演练条件超时")
 
     try:
@@ -217,7 +217,7 @@ def run(jar, directory, count, work):
         )
         with concurrent.futures.ThreadPoolExecutor(200) as pool:
             jobs = [pool.submit(buy, u) for u in cohort]
-            wait_until(lambda: remaining(sid, sku) <= quantity * 0.6, 90)
+            wait_until(lambda: remaining(sid, sku) <= quantity * 0.6, 90, interval=0.2)
             kill_at = time.time()
             child.kill()
             child.wait()
