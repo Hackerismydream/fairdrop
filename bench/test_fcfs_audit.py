@@ -6,7 +6,8 @@ class AuditEvidenceTest(unittest.TestCase):
     def setUp(self):
         def attempt(user, start, end, status, result="", no=""):
             return dict(user=user, start=start, end=end, status=status, result=result,
-                        orderNo=no, visible=status == 200, observed=end + .5)
+                        orderNo=no, visible=status == 200, queryStatus=200, queryAttempts=1,
+                        queryStart=end, observed=end + .5)
         self.data = [attempt(1, 6, 7, 200, "PURCHASED", "a"), attempt(2, 9, 12, 0),
                      attempt(2, 16, 17, 200, "PURCHASED", "b"), attempt(3, 18, 19, 409, "SOLD_OUT")]
         self.owners = {"a": 1, "b": 2}
@@ -31,7 +32,7 @@ class AuditEvidenceTest(unittest.TestCase):
         self.assertFalse(self.checks()["soldOut"])
 
     def test_missing_or_late_visibility(self):
-        for field in ("visible", "observed"):
+        for field in ("visible", "observed", "queryStatus", "queryAttempts", "queryStart"):
             with self.subTest(field=field):
                 v = self.data[0].pop(field)
                 self.assertFalse(self.checks()["visible"])

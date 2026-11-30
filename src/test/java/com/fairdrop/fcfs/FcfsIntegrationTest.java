@@ -1434,6 +1434,19 @@ WHERE audit.scope_key=? AND audit.action='NONE'
     }
 
     @Test
+    void firstOrderQueryAfterRestartSeesConfirmedReservationBeforeReadyEvent() {
+        var f = open(2);
+        var r = reserve(f, 2 * users.incrementAndGet());
+        stock.transition(r, "confirm", 0);
+        org.springframework.test.util.ReflectionTestUtils.setField(active, "byDrop", null);
+        var page = query.myPage(r.userId(), r.dropId(), 1, 10);
+        assertThat(page.pending())
+                .extracting(item -> item.order().orderNo())
+                .containsExactly(r.orderNo());
+        assertThat(page.page().items()).isEmpty();
+    }
+
+    @Test
     void partialRedisScanDoesNotPublishIncompleteReservationTotals() throws Exception {
         var f = open(2);
         reserve(f, 2 * users.incrementAndGet());

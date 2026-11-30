@@ -229,6 +229,9 @@ def run(jar, directory, count, work):
                         result=row["result"],
                         orderNo=row["orderNo"],
                         visible=row.get("visible") == "true",
+                        queryStatus=int(row["queryStatus"]) if row.get("queryStatus") else None,
+                        queryAttempts=int(row["queryAttempts"]) if row.get("queryAttempts") else None,
+                        queryStart=int(row["queryStartMs"]) / 1000 if row.get("queryStartMs") else None,
                         observed=int(row["observedMs"]) / 1000 if row.get("observedMs") else None,
                     )
                 )

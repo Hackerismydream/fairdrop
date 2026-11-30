@@ -113,21 +113,33 @@ public class LoadGen {
             }
         }
 
-        boolean visible(String token, String orderNo) throws InterruptedException {
+        record Observation(boolean found, int status, int attempts, long startMs, long endMs) {
+            String csv() {
+                return found + "," + endMs + "," + status + "," + attempts + "," + startMs;
+            }
+        }
+
+        Observation observe(String token, String orderNo) throws InterruptedException {
             long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
-            while (System.nanoTime() < deadline) {
+            int attempts = 0;
+            Observation last;
+            do {
+                long start = System.currentTimeMillis();
                 var response = request("/api/orders/me?dropId=" + drop, token, null);
-                if (System.nanoTime() > deadline) return false;
+                long end = System.currentTimeMillis();
+                boolean onTime = System.nanoTime() <= deadline;
+                boolean found = false;
                 if (response.status() == 200) {
                     var page = Json.obj(response.data().get("page"));
-                    return java.util.stream.Stream.concat(Json.list(response.data().get("pending")).stream(),
+                    found = java.util.stream.Stream.concat(Json.list(response.data().get("pending")).stream(),
                             Json.list(page.get("items")).stream())
                             .anyMatch(row -> orderNo.equals(Json.obj(row).get("orderNo")));
                 }
-                if (response.status() != 0 && response.status() != 503) return false;
+                last = new Observation(onTime && found, response.status(), ++attempts, start, end);
+                if (!onTime || (response.status() != 0 && response.status() != 503)) return last;
                 Thread.sleep(response.retryMs());
-            }
-            return false;
+            } while (System.nanoTime() < deadline);
+            return last;
         }
 
         void buy(long user, String token, PrintWriter csv) throws InterruptedException {
@@ -141,10 +153,9 @@ public class LoadGen {
                 String result = (String) data.getOrDefault("result", data.getOrDefault("code", ""));
                 if ((response.status() == 200 || response.status() == 202) && no.isEmpty())
                     throw new IllegalStateException("抢购成功响应缺少单号");
-                String visible = response.status() == 200 ? Boolean.toString(visible(token, no)) : "";
-                String observedMs = response.status() == 200 ? Long.toString(System.currentTimeMillis()) : "";
+                String observation = response.status() == 200 ? observe(token, no).csv() : ",,,,";
                 synchronized (csv) {
-                    csv.println(user + "," + start + "," + end + "," + response.status() + "," + result + "," + no + "," + visible + "," + observedMs);
+                    csv.println(user + "," + start + "," + end + "," + response.status() + "," + result + "," + no + "," + observation);
                 }
                 if (response.status() != 0 && response.status() != 503) return;
                 if (response.status() == 0 && user % 10 == 3) return;
@@ -157,7 +168,7 @@ public class LoadGen {
         void execute() throws Exception {
             var executor = java.util.concurrent.Executors.newFixedThreadPool(concurrency);
             try (var csv = new PrintWriter(Files.newBufferedWriter(out.resolve("requests.csv")))) {
-                csv.println("user,startMs,endMs,status,result,orderNo,visible,observedMs");
+                csv.println("user,startMs,endMs,status,result,orderNo,visible,observedMs,queryStatus,queryAttempts,queryStartMs");
                 var jobs = new ArrayList<java.util.concurrent.Future<Void>>();
                 try (var lines = Files.lines(tokens)) {
                     lines.skip(1).forEach(line -> {

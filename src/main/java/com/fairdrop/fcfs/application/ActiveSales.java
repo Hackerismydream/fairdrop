@@ -32,12 +32,7 @@ public class ActiveSales {
     @org.springframework.context.event.EventListener(
             org.springframework.boot.context.event.ApplicationReadyEvent.class)
     public synchronized void refresh() {
-        var rows = sales.active();
-        var scope = drops.statusesInActiveSkin(rows.stream().map(Sale::dropId).toList());
-        byDrop =
-                rows.stream()
-                        .filter(s -> scope.containsKey(s.dropId()))
-                        .collect(Collectors.toUnmodifiableMap(Sale::dropId, s -> s));
+        byDrop = listedSales();
         var available = new HashMap<Long, Set<Long>>();
         for (var sale : byDrop.values()) {
             if (sale.warmedAt() == null) continue;
@@ -53,6 +48,20 @@ public class ActiveSales {
         availableBySale = Map.copyOf(available);
     }
 
+    private Map<Long, Sale> listedSales() {
+        var rows = sales.active();
+        var scope = drops.statusesInActiveSkin(rows.stream().map(Sale::dropId).toList());
+        return rows.stream()
+                .filter(s -> scope.containsKey(s.dropId()))
+                .collect(Collectors.toUnmodifiableMap(Sale::dropId, s -> s));
+    }
+
+    // HTTP 可能先于 ApplicationReadyEvent 到达。真实的已确认预留必须从在库场次查到。
+    private synchronized Map<Long, Sale> initialSales() {
+        if (byDrop == null) byDrop = listedSales();
+        return byDrop;
+    }
+
     public boolean soldOut(Sale sale, long sku) {
         var available = availableBySale.get(sale.id());
         return available != null && !available.contains(sku);
@@ -60,7 +69,7 @@ public class ActiveSales {
 
     public Collection<Sale> all() {
         var current = byDrop;
-        return current == null ? List.of() : current.values();
+        return (current == null ? initialSales() : current).values();
     }
 
     public Sale get(long drop) {

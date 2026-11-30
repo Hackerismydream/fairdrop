@@ -46,8 +46,9 @@ def check_requests(attempts, owners, kill_at, restart_at, expected_users):
             interrupted[user] = min(interrupted.get(user, a["end"]), a["end"])
     missing = sorted({a.get("orderNo", "") for a in ok if owners.get(a.get("orderNo")) != a["user"]})
     invisible = sum(
-        a.get("visible") is not True or a.get("observed") is None
-        or not a["end"] <= a["observed"] <= a["end"] + 30
+        a.get("visible") is not True or a.get("queryStatus") != 200 or not a.get("queryAttempts")
+        or a.get("queryStart") is None or a.get("observed") is None
+        or not a["end"] <= a["queryStart"] <= a["observed"] <= a["end"] + 30
         for a in ok
     )
     # 同毫秒结束的最后一批都必须售罄，不能从并列的响应中挑一个。
