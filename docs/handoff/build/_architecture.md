@@ -61,11 +61,15 @@ src/main/java/com/fairdrop/
 
 - domain 不依赖其他三层。
 - application 不 import infrastructure，通过 domain 的接口用它。
-- domain 可以用的框架只有：`com.baomidou.mybatisplus.annotation.*`（表映射注解），`org.springframework.stereotype.*`（让无状态的领域服务能注入）。其他一律不用。
+- domain 可以用的框架只有这几样，其他一律不用：
+  - `com.baomidou.mybatisplus.annotation.*`：表映射注解；
+  - `com.baomidou.mybatisplus.extension.handlers.*`：JSON 列在 `@TableField(typeHandler = …)` 里引用的类型处理器；
+  - `com.fasterxml.jackson.databind.JsonNode`：JSON 列的值（比如调用记录的 `output_summary`、校验的 `fields`），只当数据用；
+  - `org.springframework.stereotype.*`：让无状态的领域服务能注入。
 
 **架构测试**：每个新模块带一个 ArchUnit 测试（`com.tngtech.archunit:archunit-junit5`，test 范围；第一个用到的模块加依赖）。查三条：
 
-1. `<模块>.domain` 不依赖本模块的其他三层，不依赖上面没列的框架包；
+1. `<模块>.domain` 不依赖本模块的其他三层，不依赖上面列出的以外的框架包；
 2. `<模块>.application` 不依赖 `<模块>.infrastructure`；
 3. 别的模块只用 `<模块>.application` 和说明里列出的 domain 类型（枚举、值对象、事件）。
 
@@ -143,7 +147,7 @@ src/main/java/com/fairdrop/
 
 | 场景 | 用什么 | 哪个模块 |
 |---|---|---|
-| 发布前检查、公示文件加一节 | 扩展点（依赖倒置）：drop 定义 `PublishPrecondition`、draw 定义 `PublicationSection`，ai-rule 实现 | ai-rule；ai-moderation 的开抽前检查同理 |
+| 发布事务里的步骤、公示文件加一节 | 扩展点（依赖倒置）：drop 定义 `PublishHook`、draw 定义 `PublicationSection`，draw 和 ai-rule 实现 | draw-layering、ai-rule；ai-moderation 的开抽前检查同理 |
 | 公告的逐项比对 | 策略：每类字段一个比对规则 | ai-rule |
 
 各模块具体用哪些，以模块说明的「用到的模式」一节为准。
@@ -177,10 +181,11 @@ draw-core 写在这份约定之前，正在审，这次不要求它改。下面�
 **现状**（PR #11 的工作区，11-30 看的）：
 
 - `com.fairdrop.draw` 一个平铺的包，16 个类。
-- 有三处跨模块直接访问：
+- 有四处跨模块直接访问：
   1. `AdminDrawController`、`DrawConfiguration`、`DrawRoster` 直接用 drop 的 `DropMapper`、`DropSkuMapper`；`DrawConfiguration.pin` 直接写 `fd_drop` 的 `config_snapshot`、`config_hash`、`draw_freeze_at` 三列；`DrawRoster` 改 `fd_drop.status`；
   2. `RegistrationCursor` 在 draw 包里，直接流式读 registration 的表 `fd_registration`；
-  3. `DropConfigSnapshot.of(...)` 收的是 drop 的实体 `Drop`、`DropSku`。
+  3. `DropConfigSnapshot.of(...)` 收的是 drop 的实体 `Drop`、`DropSku`；
+  4. **drop 和 draw 互相依赖**：drop 的 `AdminDropService.publish` 在发布事务里直接调 draw 的 `DrawConfiguration.pin` 固定快照（`bench/BenchController`、`dev/DevDataInitializer` 也直接调），而 draw 又 import drop 的 Mapper 和实体。
 
 **目标：**
 
@@ -191,20 +196,21 @@ draw-core 写在这份约定之前，正在审，这次不要求它改。下面�
 | domain | `DrawAlgorithm`、`DrawCommitment`、`DropConfigSnapshot`、端口 `BeaconSource`、`EntrySource`、`CommitLog` 的接口、抽签状态和迁移规则 |
 | infrastructure | `DrawBatchMapper`、`CommitLog` 的实现、`FixedBeacon`、`DrawProperties` 和装配；`fd_drop` 上三列的写入（draw 加的列，归 draw 写） |
 
-**三处跨模块访问改成：**
+**四处跨模块访问改成：**
 
 1. drop 的数据和状态：
    - 读：调 drop 的 `DropQueryService`、`AdminDropService`，缺的方法在 drop 里加；
    - 改 `fd_drop.status`（发售归 drop）：调 drop 里新加的方法，比如 `AdminDropService.markDrawn(dropId)`，条件更新在 drop 里做。
 2. `RegistrationCursor` 搬进 registration，由 registration 提供「按发售流式读登记」的接口。draw 的 `EntrySource` 适配到这个接口。10 万条用游标流式读的做法不变，只是 SQL 归 registration。
 3. `DropConfigSnapshot.of` 改成收 draw 自己定义的输入，或者 drop 提供的只读视图，不收 drop 的实体。
+4. 打断 drop → draw 这条边：drop 定义扩展点 `PublishHook`（发布事务里、草稿条件更新成 PUBLISHED 以后依次调用，抛 `BizException` 就回滚整个发布），draw 实现它来固定快照，`AdminDropService` 不再 import draw。bench 和 dev 的种子数据走正常的发布方法，或者调 draw 的 application 方法，不直接调 `pin`。ai-rule 的发布门槛实现同一个扩展点（`ai-rule.md` 第 12 节）。
 
 **建议：单独一个小 PR（模块 id 暂定 draw-layering），不放进 draw-api。**
 
 - 时间：draw-core 合进来以后马上做，在 draw-api、payment、ai-rule 开工之前合。
 - 理由：
   1. 这三个模块都要 import draw 的类（`DropConfigSnapshot`、`BeaconSource`、`DrawConfiguration`）。先把位置定下来，三个 PR 就不用跟着改 import。
-  2. 只搬包加改三处访问，行为不变，测试数不变，审查只看「有没有改行为」。和 draw-api 的新功能混在一起，搬包的 diff 会盖住新功能的 diff。
+  2. 只搬包加改四处访问，行为不变，测试数不变，审查只看「有没有改行为」。和 draw-api 的新功能混在一起，搬包的 diff 会盖住新功能的 diff。
   3. 改动量估计一天以内。
 - 代价：draw-api、payment、ai-rule 要多等一个小 PR。
 - 不同意单独做的话，退而求其次：放进 draw-api 的第一个提交，draw-api 的 PR 里分开列出。
