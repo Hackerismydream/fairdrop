@@ -39,6 +39,8 @@
 
 `make web-test` 包含订单、到期、退款、释放区间以及换账号后旧请求迟到的回归。`bench/payment-web-smoke.sh` 用 dev、bench 后端、固定信标和本地模拟支付跑 Chromium。走查库为 `fairdrop_payment_web`，配套 Redis db 13 和专用队列，定时器只处理本走查的数据。截图路径为 `docs/screenshots/payment-*.png`。运行方式见 `docs/frontend.md`。
 
+截图轮的免费发售 3 显示 2–4 已释放，金额 0 分、状态 PAID。发售 2 实际付款为 PAID，放弃原因为 FORFEIT，递补轮次为 1。草稿 4 改名保存后仍为 230、1999 分。冒烟，不上简历。 同一源码通过 Vitest 117 项，后端基线通过 373 项。
+
 ## 提交
 
 分支 `feat/payment-web`，基线为 #49 的合并提交 `79babd9`。页面、HTTP 接线和浏览器走查在 `34a0a18`，待发单轮询和收银台状态在 `24292d9`。
