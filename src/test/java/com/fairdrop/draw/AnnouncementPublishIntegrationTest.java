@@ -209,6 +209,7 @@ class AnnouncementPublishIntegrationTest extends DrawApiTestBase {
                             assertThat(line.drawJsonSha256()).isEqualTo(DrawAlgorithm.hash(raw));
                         });
         var doc = json.readTree(download(publicUrl + "/draw"));
+        assertThat(doc.has("sections")).isFalse();
         assertThat(doc.at("/announcement/anchor").asText()).isEqualTo(raw);
         assertThat(doc.path("configHash")).isEqualTo(check.path("configHash"));
         var keys = new HashSet<String>();

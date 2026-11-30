@@ -81,6 +81,8 @@ for _ in {1..240}; do kill -0 "$app_pid" || { log "评测应用启动失败"; ex
 failed=0
 for ((n=1;n<=runs;n++)); do
   bench_begin ai "$suite-$split-$n" ${smoke_args[@]+"${smoke_args[@]}"}
+  expected_id=$run_id
+  if [[ -n "$expected_id" && "$runs" != 1 ]]; then expected_id="$expected_id-$n"; fi
   if (( ! bench_skipped )); then
     id=${run_id:-"eval-$(date +%s)-$$"}
     (( runs == 1 )) || id="$id-$n"
@@ -89,6 +91,17 @@ for ((n=1;n<=runs;n++)); do
     [[ -e "$dir/score.json" ]] || exit 2
     bench_end
     log "结果 $result"
+  else
+    python3 -I -c '
+import hashlib, json, sys
+from pathlib import Path
+path, dataset, prompt, stub, run_id = sys.argv[1:]
+score = json.loads(Path(path).read_text())
+if (score["stub"] != (stub == "1") or score["promptId"] + "@" + score["promptVersion"] != prompt
+        or hashlib.sha256(Path(dataset).read_bytes()).hexdigest() != score.get("datasetSha256")
+        or run_id and run_id != score["runId"]):
+    sys.exit("已完成的运行与此次评测条件不同，请使用新窗口")
+' "$result/score.json" "bench/ai/$suite/$split.jsonl" "$prompt" "$stub" "$expected_id"
   fi
   python3 -I -c 'import json,sys;sys.exit(0 if json.load(open(sys.argv[1]))["valid"] else 1)' "$result/score.json" || failed=1
 done

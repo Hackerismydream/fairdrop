@@ -175,7 +175,7 @@ def build(seed, dest):
     manifest = dict(
         seed=seed,
         method="gen_announcements.py + handwritten.jsonl",
-        frozenDate="2026-12-01",
+        frozenDate="2026-12-01" if seed == SEED else None,
         files={},
     )
     for split, size in [("dev", 30), ("frozen", 105)]:
@@ -206,7 +206,11 @@ def build(seed, dest):
             tags=Counter(t for r in rows for t in r["tags"]),
             injections=Counter(f["field"] for r in rows for f in r["injected"]),
         )
-    manifest["spotCheck"] = json.loads((ROOT / "audit.json").read_text())
+    manifest["spotCheck"] = (
+        json.loads((ROOT / "audit.json").read_text())
+        if seed == SEED
+        else {"ids": [], "review": "非冻结种子，样本尚未抽查"}
+    )
     (dest / "MANIFEST.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
     )
