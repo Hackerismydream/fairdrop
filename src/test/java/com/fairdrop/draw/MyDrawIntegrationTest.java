@@ -241,12 +241,12 @@ class MyDrawIntegrationTest extends DrawApiTestBase {
             return call.callRealMethod();
         }).doCallRealMethod().when(drawQuery).forUser(eq(ME), anyCollection());
 
-        var first = SqlRecorder.record(() -> getAs("/api/users/me/registrations", ME));
+        var first = SqlRecorder.record(() -> getAs("/api/users/me/registrations?size=1", ME));
         assertThat(first.sql()).hasSize(4);
         var old = first.result().at("/items/0");
         assertThat(old.path("dropStatus").asText()).isEqualTo("PUBLISHED");
         assertThat(old.has("drawResult")).isFalse();
-        var published = getAs("/api/users/me/registrations", ME).at("/items/0");
+        var published = getAs("/api/users/me/registrations?size=1", ME).at("/items/0");
         assertThat(published.path("dropStatus").asText()).isEqualTo("DRAWN");
         assertThat(published.at("/drawResult/outcome").asText()).isEqualTo("WON");
     }
