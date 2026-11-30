@@ -474,9 +474,11 @@ data: {"type":"message_stop"}
         assertThat(prompt(first, user, "after-restart", "已恢复").body).contains("已恢复", "event:done");
     }
 
-    @Test
-    void forcedTimeoutKeepsTheCompanionsCrashDistinctForReplayAndScoring(
-            @org.junit.jupiter.api.io.TempDir Path output) throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void retirementFreezesBothTurnResultsForReplayAndScoring(
+            boolean companionExpired, @org.junit.jupiter.api.io.TempDir Path output)
+            throws Exception {
         String user = login("139" + randomDigits()), first = create(user), second = create(user);
         var firstTimer = new CountDownLatch(1);
         var secondTimer = new CountDownLatch(1);
@@ -491,20 +493,20 @@ data: {"type":"message_stop"}
                                 return Duration.ofSeconds(2);
                             }
                             secondTimer.countDown();
-                            return Duration.ofSeconds(20);
+                            return Duration.ofMillis(companionExpired ? 2400 : 3500);
                         })
                 .when(csConfig)
                 .turnTimeout();
-        var timedOut = pending(first, user, "timed-out-owner", "#hang-hard");
+        var timedOut = pending(first, user, "timed-out-owner", "#slow-retirement");
         assertThat(firstTimer.await(5, TimeUnit.SECONDS)).isTrue();
-        var companion = pending(second, user, "companion-message", "#hang");
+        var companion = pending(second, user, "companion-message", "#hang-hard");
         await().atMost(Duration.ofSeconds(4)).until(() -> agents.slots().get(0).running() == 2);
         var snapshots = new ArrayList<com.fasterxml.jackson.databind.JsonNode>();
         var replies =
                 List.of(timedOut.get(10, TimeUnit.SECONDS), companion.get(4, TimeUnit.SECONDS));
         for (int i = 0; i < replies.size(); i++) {
-            String status = i == 0 ? "CANCELLED" : "FAILED";
-            String code = i == 0 ? "TURN_TIMEOUT" : "AGENT_CRASHED";
+            String status = i == 0 || companionExpired ? "CANCELLED" : "FAILED";
+            String code = i == 0 || companionExpired ? "TURN_TIMEOUT" : "AGENT_CRASHED";
             String path = i == 0 ? first : second;
             String body = replies.get(i).body;
             assertThat(body.lines().filter("event:done"::equals).count()).isOne();
@@ -727,6 +729,9 @@ data: {"type":"message_stop"}
         assertThat(agents.slots().get(0).sessions()).isEqualTo(before - 1);
         assertThat(sessions.byToken(hash)).isEmpty();
         assertThat(prompt(path, user, "repeat-close", "#close repeat").body).contains("已接收");
+        String nextHash = db.queryForObject(lookup, String.class, session.id());
+        sessions.revoke(session.id(), hash);
+        assertThat(sessions.byToken(nextHash)).isPresent();
         long pid = agents.slots().get(0).pid();
         for (int n = 0; n < 3; n++) agents.detach(session);
         await().atMost(Duration.ofSeconds(8))

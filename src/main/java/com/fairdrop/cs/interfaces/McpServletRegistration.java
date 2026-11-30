@@ -4,17 +4,14 @@ import com.fairdrop.common.*;
 import com.fairdrop.cs.application.CsTools;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.server.*;
-import io.modelcontextprotocol.server.transport.HttpServletStreamableServerTransportProvider;
 import io.modelcontextprotocol.spec.McpSchema;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
 import org.springframework.context.annotation.*;
 
-import java.time.Duration;
 import java.util.*;
 
 @Configuration
@@ -33,31 +30,20 @@ class McpServletRegistration {
                     "get_my_orders", "查询本账号的订单号、来源、金额、付款截止和实际状态。",
                     "request_forfeit", "粉丝明确要放弃本人待付款订单时生成确认单，由粉丝二次确认后执行。");
 
-    @Bean
-    HttpServletStreamableServerTransportProvider csTransport() {
-        return HttpServletStreamableServerTransportProvider.builder()
-                .mcpEndpoint(PATH)
-                .sessionSweepInterval(Duration.ofMinutes(5))
-                .contextExtractor(
-                        req ->
-                                McpTransportContext.create(
-                                        Map.of("hash", req.getAttribute("csTokenHash"))))
-                .build();
+    @Bean(destroyMethod = "destroy")
+    CsMcpTransport csTransport() {
+        return new CsMcpTransport(System::nanoTime);
     }
 
     @Bean
-    ServletRegistrationBean<HttpServletStreamableServerTransportProvider> csServlet(
-            HttpServletStreamableServerTransportProvider transport) {
+    ServletRegistrationBean<CsMcpTransport> csServlet(CsMcpTransport transport) {
         var registration = new ServletRegistrationBean<>(transport, PATH);
         registration.setAsyncSupported(true);
         return registration;
     }
 
     @Bean(destroyMethod = "close")
-    McpSyncServer csMcp(
-            HttpServletStreamableServerTransportProvider transport,
-            CsTools tools,
-            ObjectMapper json)
+    McpSyncServer csMcp(CsMcpTransport transport, CsTools tools, ObjectMapper json)
             throws Exception {
         var server = McpServer.sync(transport).serverInfo("fairdrop", "1");
         for (var entry : CsTools.LABELS.entrySet()) {

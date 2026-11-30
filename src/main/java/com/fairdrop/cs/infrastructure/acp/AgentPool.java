@@ -32,6 +32,7 @@ public class AgentPool implements AgentGateway {
     private final InternalPort port;
     private final InternalCredential credential;
     private final CsRepository repo;
+    private final ObjectProvider<MountTransports> transports;
     private final ObjectProvider<CsTurnService> turns;
     private final ObjectMapper json;
     private final DataSourceProperties db;
@@ -58,13 +59,16 @@ public class AgentPool implements AgentGateway {
         final ProcessSlot slot;
         final CsSession session;
         final String id;
+        final String hash;
+        Claim claim;
         boolean active;
         boolean cancelRequested;
         boolean turnWarning;
         long last = System.nanoTime();
         int closeFailures;
 
-        Attachment(ProcessSlot slot, CsSession session, String id) {
+        Attachment(ProcessSlot slot, CsSession session, String id, String hash) {
+            this.hash = hash;
             this.slot = slot;
             this.session = session;
             this.id = id;
@@ -73,6 +77,10 @@ public class AgentPool implements AgentGateway {
 
     private final List<ProcessSlot> slots = new ArrayList<>();
     private final Map<String, Attachment> routes = new HashMap<>();
+
+    private record Pending(ProcessSlot slot, Process generation) {}
+
+    private final Map<String, Pending> pending = new HashMap<>();
     private final Map<String, Integer> resumeErrors = new HashMap<>();
     private Path root, cwd;
     private FileChannel channel;
@@ -87,7 +95,9 @@ public class AgentPool implements AgentGateway {
             ObjectProvider<CsTurnService> turns,
             DataSourceProperties db,
             ObjectMapper json,
-            AiProperties ai) {
+            AiProperties ai,
+            ObjectProvider<MountTransports> transports) {
+        this.transports = transports;
         this.props = props;
         config = props.agent();
         this.port = port;
@@ -301,7 +311,7 @@ public class AgentPool implements AgentGateway {
                         synchronized (this) {
                             if (closing || slot.process != generation || !generation.isAlive())
                                 return;
-                            slot.status = "DOWN";
+                            retire(slot);
                         }
                         terminate(generation.toHandle());
                     },
@@ -336,15 +346,16 @@ public class AgentPool implements AgentGateway {
 
     private synchronized void down(ProcessSlot slot, Process process) {
         if (slot.process != process) return;
-        slot.status = "DOWN";
+        retire(slot);
         slot.process = null;
         slot.exit = Instant.now().toString();
         slot.code = process != null && !process.isAlive() ? process.exitValue() : null;
         if (slot.rpc != null) slot.rpc.close();
+        pending.values().removeIf(p -> p.slot == slot && p.generation == process);
         for (var a : new ArrayList<>(routes.values()))
             if (a.slot == slot) {
                 routes.remove(a.session.sessionNo());
-                repo.token(a.session.id(), null);
+                if (!closing) workers.execute(() -> revokeStored(a.session.id(), a.hash));
             }
         if (!closing)
             timer.schedule(
@@ -355,15 +366,74 @@ public class AgentPool implements AgentGateway {
                     TimeUnit.SECONDS);
     }
 
+    private void retire(ProcessSlot slot) {
+        slot.status = "DOWN";
+        var attachments = routes.values().stream().filter(a -> a.slot == slot).toList();
+        for (var a : attachments) if (a.active) a.claim.crash();
+        for (var a : attachments) transports.ifAvailable(t -> t.revoke(a.hash));
+    }
+
+    private void stopGeneration(ProcessSlot slot) {
+        if (!"UP".equals(slot.status)) return;
+        retire(slot);
+        Process generation = slot.process;
+        workers.execute(() -> terminate(generation.toHandle()));
+    }
+
+    private void revoke(long id, String hash) {
+        transports.ifAvailable(t -> t.revoke(hash));
+        revokeStored(id, hash);
+    }
+
+    private void revokeStored(long id, String hash) {
+        try {
+            repo.revoke(id, hash);
+        } catch (RuntimeException failure) {
+            LOG.warn("客服挂载令牌待撤销 sessionId={} type={}", id, failure.getClass().getSimpleName());
+            if (!closing)
+                timer.schedule(
+                        () -> workers.execute(() -> revokeStored(id, hash)), 1, TimeUnit.SECONDS);
+        }
+    }
+
+    // A late mount still owns capacity and its write lease until close or process exit.
+    private void closeLate(ProcessSlot slot, CsSession s, CompletableFuture<JsonNode> reply) {
+        var mount = new Pending(slot, slot.process);
+        pending.put(s.sessionNo(), mount);
+        var conn = slot.rpc;
+        reply.thenCompose(
+                        value ->
+                                conn.request(
+                                        "session/close",
+                                        Map.of(
+                                                "sessionId",
+                                                s.dshSessionId() == null
+                                                        ? value.required("sessionId").asText()
+                                                        : s.dshSessionId())))
+                .orTimeout(5, TimeUnit.SECONDS)
+                .whenCompleteAsync(
+                        (ignored, error) -> {
+                            synchronized (this) {
+                                if (pending.get(s.sessionNo()) != mount
+                                        || slot.process != mount.generation) return;
+                                if (error == null) pending.remove(s.sessionNo());
+                                else stopGeneration(slot);
+                            }
+                        },
+                        workers);
+    }
+
     @Override
-    public synchronized void attach(CsSession s) {
-        if (!ownsDirectory()) throw BizException.serviceBusy(2);
+    public synchronized Claim attach(CsSession s) {
+        if (!ownsDirectory() || pending.containsKey(s.sessionNo()))
+            throw BizException.serviceBusy(2);
         var old = routes.get(s.sessionNo());
-        if (old != null && old.slot.status.equals("UP")) {
+        if (old != null) {
+            if (!old.slot.status.equals("UP")) throw BizException.serviceBusy(2);
             if (old.active) throw BizException.conflict("CS_TURN_IN_PROGRESS", "正在回答");
             old.active = true;
             old.cancelRequested = false;
-            return;
+            return old.claim = new Claim(s.sessionNo());
         }
         var available =
                 SessionPlacement.select(
@@ -388,7 +458,9 @@ public class AgentPool implements AgentGateway {
             if (routes.containsKey(oldest.session.sessionNo())) throw BizException.serviceBusy(2);
         } else slot = slots.get(available.getAsInt());
         String token = CsIds.token();
-        repo.token(s.id(), CsIds.hash(token));
+        String hash = CsIds.hash(token);
+        repo.token(s.id(), hash);
+        transports.ifAvailable(t -> t.activate(hash));
         var mcp =
                 Map.of(
                         "type",
@@ -403,19 +475,19 @@ public class AgentPool implements AgentGateway {
                 new HashMap<>(Map.of("cwd", cwd.toString(), "mcpServers", List.of(mcp)));
         boolean resume = s.dshSessionId() != null;
         if (resume) params.put("sessionId", s.dshSessionId());
+        var request = slot.rpc.request(resume ? "session/resume" : "session/new", params);
         try {
-            var reply =
-                    slot.rpc
-                            .request(resume ? "session/resume" : "session/new", params)
-                            .get(config.resumeTimeout().toMillis(), TimeUnit.MILLISECONDS);
+            var reply = request.get(config.resumeTimeout().toMillis(), TimeUnit.MILLISECONDS);
             String id = resume ? s.dshSessionId() : reply.required("sessionId").asText();
             if (!repo.attached(s.id(), id)) throw new IOException("会话已关闭");
-            var a = new Attachment(slot, s, id);
+            var a = new Attachment(slot, s, id, hash);
             a.active = true;
             routes.put(s.sessionNo(), a);
             resumeErrors.remove(s.sessionNo());
+            return a.claim = new Claim(s.sessionNo());
         } catch (Exception e) {
-            repo.token(s.id(), null);
+            if (!(e instanceof ExecutionException)) closeLate(slot, s, request);
+            revoke(s.id(), hash);
             String cause = e.getCause() == null ? "" : e.getCause().getMessage();
             if (resume && e instanceof TimeoutException) {
                 LOG.warn("客服恢复超时 session={}", s.sessionNo());
@@ -432,7 +504,9 @@ public class AgentPool implements AgentGateway {
     }
 
     private int count(ProcessSlot s) {
-        return (int) routes.values().stream().filter(a -> a.slot == s).count();
+        return (int)
+                (routes.values().stream().filter(a -> a.slot == s).count()
+                        + pending.values().stream().filter(a -> a.slot == s).count());
     }
 
     @Override
@@ -445,9 +519,10 @@ public class AgentPool implements AgentGateway {
 
     @Override
     public synchronized CompletableFuture<String> prompt(
-            CsSession s, String text, Consumer<Event> listener) {
-        var a = routes.get(s.sessionNo());
-        if (a == null) return CompletableFuture.failedFuture(new EOFException());
+            Claim claim, String text, Consumer<Event> listener) {
+        var a = routes.get(claim.sessionNo);
+        if (a == null || a.claim != claim || !a.slot.status.equals("UP"))
+            return CompletableFuture.failedFuture(new EOFException());
         if (a.cancelRequested) {
             a.active = false;
             return CompletableFuture.completedFuture("cancelled");
@@ -494,18 +569,27 @@ public class AgentPool implements AgentGateway {
         try {
             a.slot.rpc.request("session/close", Map.of("sessionId", a.id)).get(5, TimeUnit.SECONDS);
             routes.remove(s.sessionNo());
-            repo.token(s.id(), null);
+            revoke(s.id(), a.hash);
         } catch (Exception e) {
-            if (++a.closeFailures >= 3) recycle(s);
+            if (++a.closeFailures >= 3) stopGeneration(a.slot);
         }
     }
 
-    public synchronized void recycle(CsSession s) {
-        var a = routes.get(s.sessionNo());
-        if (a != null && a.slot.process != null) {
-            a.slot.status = "DOWN";
-            terminate(a.slot.process.toHandle());
-        }
+    public synchronized boolean expire(Claim claim) {
+        var a = routes.get(claim.sessionNo);
+        if (a == null
+                || a.claim != claim
+                || !a.active
+                || !a.slot.status.equals("UP")
+                || !claim.expire()) return false;
+        cancel(a.session);
+        return true;
+    }
+
+    public synchronized void recycle(Claim claim) {
+        var a = routes.get(claim.sessionNo);
+        if (a != null && a.claim == claim && a.active && claim.end() == Claim.End.TIMEOUT)
+            stopGeneration(a.slot);
     }
 
     public synchronized void detachIdle() {
@@ -591,7 +675,7 @@ public class AgentPool implements AgentGateway {
             if (a.slot.rpc != null)
                 closes.add(a.slot.rpc.request("session/close", Map.of("sessionId", a.id)));
             try {
-                repo.token(a.session.id(), null);
+                revoke(a.session.id(), a.hash);
             } catch (RuntimeException e) {
                 LOG.warn(
                         "客服关闭时令牌撤销未完成 session={} type={}",

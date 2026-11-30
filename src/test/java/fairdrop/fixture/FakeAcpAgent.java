@@ -156,6 +156,20 @@ public class FakeAcpAgent {
             }
             case "session/prompt" -> {
                 String text = p.at("/prompt/0/text").asText();
+                if (text.equals("#slow-retirement")) {
+                    // Keep stdio open across the companion's deadline after TERM.
+                    Runtime.getRuntime()
+                            .addShutdownHook(
+                                    new Thread(
+                                            () -> {
+                                                try {
+                                                    Thread.sleep(1700);
+                                                } catch (InterruptedException ignored) {
+                                                    Thread.currentThread().interrupt();
+                                                }
+                                            }));
+                    return;
+                }
                 if (text.equals("#hang-hard")) return;
                 if (text.equals("#crash")) {
                     System.exit(31);

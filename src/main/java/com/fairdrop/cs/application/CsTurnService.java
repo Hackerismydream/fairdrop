@@ -61,7 +61,7 @@ public class CsTurnService {
         final Map<String, Object> tools = new LinkedHashMap<>();
         final Map<String, String> labels = new HashMap<>();
         final AtomicBoolean connected = new AtomicBoolean(true);
-        boolean timedOut;
+        AgentGateway.Claim claim;
         boolean finished;
 
         Turn(CsSession session, int no, Duration timeout) {
@@ -98,8 +98,8 @@ public class CsTurnService {
             Integer prior = repo.replay(s.id(), client);
             if (prior != null) return replay(s, prior, client);
             s.requireAvailable(config.maxTurnsPerSession());
-            agent.attach(s);
             var turn = new Turn(s, s.turns() + 1, config.turnTimeout());
+            turn.claim = agent.attach(s);
             try {
                 tx.executeWithoutResult(
                         st -> {
@@ -148,7 +148,7 @@ public class CsTurnService {
                         config.turnTimeout().toMillis(),
                         TimeUnit.MILLISECONDS);
         try {
-            String stop = agent.prompt(t.session, text, e -> update(t, e)).join();
+            String stop = agent.prompt(t.claim, text, e -> update(t, e)).join();
             String blocked = repo.blocked(t.session.id());
             if ("end_turn".equals(stop)) finish(t, blocked == null ? "OK" : "BLOCKED", blocked);
             else if ("cancelled".equals(stop)) finish(t, "CANCELLED", null);
@@ -166,10 +166,8 @@ public class CsTurnService {
 
     private void timeout(Turn t) {
         synchronized (t) {
-            if (t.finished) return;
-            t.timedOut = true;
+            if (t.finished || !agent.expire(t.claim)) return;
         }
-        agent.cancel(t.session);
         timer.schedule(
                 () ->
                         work.execute(
@@ -177,7 +175,7 @@ public class CsTurnService {
                                     synchronized (t) {
                                         if (t.finished) return;
                                     }
-                                    agent.recycle(t.session);
+                                    agent.recycle(t.claim);
                                 }),
                 config.cancelGrace().toMillis(),
                 TimeUnit.MILLISECONDS);
@@ -185,7 +183,7 @@ public class CsTurnService {
 
     private void update(Turn t, AgentGateway.Event e) {
         synchronized (t) {
-            if (t.finished || t.timedOut) return;
+            if (t.finished || t.claim.end() != AgentGateway.Claim.End.RUNNING) return;
             if ("delta".equals(e.type())) {
                 t.text.append(e.text());
                 t.event("delta", Map.of("text", e.text()));
@@ -219,8 +217,19 @@ public class CsTurnService {
         synchronized (t) {
             if (t.finished) return;
             t.finished = true;
-            final String status = t.timedOut ? "CANCELLED" : result;
-            final String error = t.timedOut ? "TURN_TIMEOUT" : code;
+            var end = t.claim.end();
+            final String status =
+                    switch (end) {
+                        case TIMEOUT -> "CANCELLED";
+                        case CRASH -> "FAILED";
+                        case RUNNING -> result;
+                    };
+            final String error =
+                    switch (end) {
+                        case TIMEOUT -> "TURN_TIMEOUT";
+                        case CRASH -> "AGENT_CRASHED";
+                        case RUNNING -> code;
+                    };
             try {
                 boolean close = bills.csMustClose(t.session.sessionNo(), t.no);
                 String tools = json.writeValueAsString(t.tools.values());

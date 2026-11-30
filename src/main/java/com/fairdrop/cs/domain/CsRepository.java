@@ -14,6 +14,8 @@ public interface CsRepository {
 
     void token(long id, String hash);
 
+    void revoke(long id, String expectedHash);
+
     boolean attached(long id, String agentId);
 
     void create(long user, String no, String run);

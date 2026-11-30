@@ -45,7 +45,8 @@ class AgentPoolOwnershipIntegrationTest extends IntegrationTestBase {
                                 "fairdrop.cs.agent.command[0]",
                                 dir.resolve("uninstalled-agent").toString());
         var cfg = Binder.get(env).bind("fairdrop.cs", CsProperties.class).get();
-        return new AgentPool(cfg, port, credential, repo, turns, database, json, ai);
+        return new AgentPool(
+                cfg, port, credential, repo, turns, database, json, ai, mock(ObjectProvider.class));
     }
 
     public static class IdleChild {

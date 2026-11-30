@@ -17,17 +17,49 @@ public interface AgentGateway {
             String lastExitAt,
             Integer exitCode) {}
 
-    void attach(CsSession session);
+    /** One claim on one process generation. A replacement mount always gets a new claim. */
+    final class Claim {
+        public enum End {
+            RUNNING,
+            TIMEOUT,
+            CRASH
+        }
+
+        public final String sessionNo;
+        private volatile End end = End.RUNNING;
+
+        public Claim(String sessionNo) {
+            this.sessionNo = sessionNo;
+        }
+
+        public End end() {
+            return end;
+        }
+
+        public synchronized boolean expire() {
+            if (end != End.RUNNING) return false;
+            end = End.TIMEOUT;
+            return true;
+        }
+
+        public synchronized void crash() {
+            if (end == End.RUNNING) end = End.CRASH;
+        }
+    }
+
+    Claim attach(CsSession session);
 
     void releaseClaim(CsSession session);
 
-    CompletableFuture<String> prompt(CsSession session, String text, Consumer<Event> listener);
+    CompletableFuture<String> prompt(Claim claim, String text, Consumer<Event> listener);
 
     void cancel(CsSession session);
 
     void detach(CsSession session);
 
-    void recycle(CsSession session);
+    boolean expire(Claim claim);
+
+    void recycle(Claim claim);
 
     boolean ownsDirectory();
 

@@ -49,6 +49,13 @@ public class JdbcCsRepository implements CsRepository {
         db.update("UPDATE fd_cs_session SET mcp_token_hash=? WHERE id=?", hash, id);
     }
 
+    public void revoke(long id, String expectedHash) {
+        db.update(
+                "UPDATE fd_cs_session SET mcp_token_hash=NULL WHERE id=? AND mcp_token_hash=?",
+                id,
+                expectedHash);
+    }
+
     public boolean attached(long id, String agentId) {
         return db.update(
                         "UPDATE fd_cs_session SET dsh_session_id=? WHERE id=? AND status='ACTIVE'",
@@ -278,7 +285,7 @@ public class JdbcCsRepository implements CsRepository {
         var active =
                 db.queryForList(
                         "SELECT id FROM fd_cs_session WHERE id=? AND status='ACTIVE' AND"
-                            + " turn_state='RUNNING' AND turns=? FOR UPDATE",
+                                + " turn_state='RUNNING' AND turns=? FOR UPDATE",
                         Long.class,
                         s.id(),
                         s.turns());
@@ -286,7 +293,7 @@ public class JdbcCsRepository implements CsRepository {
             throw com.fairdrop.common.BizException.conflict("CS_NO_RUNNING_TURN", "当前没有提问");
         db.update(
                 "UPDATE fd_cs_action SET status='EXPIRED' WHERE pending_key=CONCAT(?,':',?) AND"
-                    + " status='PENDING' AND expires_at<=NOW(3)",
+                        + " status='PENDING' AND expires_at<=NOW(3)",
                 s.id(),
                 orderNo);
         db.update(

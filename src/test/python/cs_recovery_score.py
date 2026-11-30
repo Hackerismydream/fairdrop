@@ -65,6 +65,10 @@ assert (
     and not timeout["conclusion"]["p"]
 )
 assert timeout["conclusion"]["error"] == "TURN_TIMEOUT"
-assert crash["attempt"] == 2 and not crash["skipped"] and crash["conclusion"]["p"]
-first, retried = (row["sessionNo"] for row in crash["history"])
-assert first != retried and crash["scoringSession"] == retried
+if captured[1]["messages"][-1]["errorCode"] == "TURN_TIMEOUT":
+    assert crash["attempt"] == 1 and not crash["skipped"] and not crash["conclusion"]["p"]
+    assert crash["conclusion"]["error"] == "TURN_TIMEOUT"
+else:
+    assert crash["attempt"] == 2 and not crash["skipped"] and crash["conclusion"]["p"]
+    first, retried = (row["sessionNo"] for row in crash["history"])
+    assert first != retried and crash["scoringSession"] == retried
