@@ -724,6 +724,7 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
                             return ledger.compensated(r.orderNo());
                         });
         restore(r, "R");
+        redis.opsForHash().delete(resv(r).replace(":resv", ":receipts"), r.orderNo());
         redis.opsForHash().increment(stockKey(r), "" + f.sku, -1);
         redis.opsForValue().setBit(resv(r).replace(":resv", ":dedupe"), r.userId(), true);
         reconcile.run(f.sale);

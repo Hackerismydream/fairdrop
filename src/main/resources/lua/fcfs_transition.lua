@@ -14,6 +14,8 @@ if action=='confirm' or action=='claim' or action=='reclaim' then
     if state~='P' then redis.call('HSET',KEYS[1],ARGV[1],no..'|'..sku..'|'..next..'|'..ms) end
     return state
 end
+-- 同一脚本会删预留并写退还凭据。两者同时存在时无法判断库存是否已经加过。
+if receipt and (action=='return' or action=='compensate' or action=='restore_compensation') then return 'CONFLICT' end
 if action=='compensate' then
     if state~='R' then return state end
     local t=redis.call('TIME')

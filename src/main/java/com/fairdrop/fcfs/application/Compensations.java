@@ -46,7 +46,8 @@ public class Compensations {
             return Decision.PROCEED;
         }
         if (status.equals("DONE")) {
-            stock.transition(r, "restore_compensation", 0);
+            String replay = stock.transition(r, "restore_compensation", 0);
+            if (replay.equals("CONFLICT")) recordUnknown(r);
             return Decision.ALREADY_REFUNDED;
         }
         String result = stock.transition(r, "compensate", grace);
@@ -54,12 +55,15 @@ public class Compensations {
             ledger.completeCompensation(r.orderNo());
             return Decision.REFUNDED;
         }
-        if (result.equals("MISSING")) {
-            ledger.audit(
-                    r.saleId(), r.skuId(), "MANUAL", "COMPENSATION_UNKNOWN", r.orderNo(), 1, 0);
-            return Decision.UNKNOWN;
+        if (result.equals("C") || result.equals("P") || result.equals("YOUNG")) {
+            ledger.forgetCompensation(r.orderNo());
+            return Decision.PROCEED;
         }
-        ledger.forgetCompensation(r.orderNo());
-        return Decision.PROCEED;
+        recordUnknown(r);
+        return Decision.UNKNOWN;
+    }
+
+    private void recordUnknown(Reservation r) {
+        ledger.audit(r.saleId(), r.skuId(), "MANUAL", "COMPENSATION_UNKNOWN", r.orderNo(), 1, 0);
     }
 }
