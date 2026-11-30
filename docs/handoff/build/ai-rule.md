@@ -359,7 +359,8 @@ com.fairdrop.announcement/
   - `application-dev.yml`、`application-bench.yml`、test 配置、e2e 用的配置都设成 false。dev 下没有 key 的读者照样能走通第 07 章的「建草稿 → 发布」。
 - 本模块的 `PublishGateService` 实现 drop 的扩展点 `PublishHook`。签名 `onPublishing(PublishingDrop)`、调用位置、顺序都在 `_architecture.md` 第七节定，这里不重复：`AdminDropService.publish` 在发布事务里、`checkPublishable` 通过以后依次调所有实现，任何一个抛 `BizException` 就回滚、回对应的错误码。本模块 `@Order(200)`，排在 draw 固定快照（100）之后。
   - 扩展点由 draw-layering 建（计划 D14，排在本模块之前），本模块不在 drop 里加接口和调用点。
-  - 下面说的「当前哈希」，本模块用 `DrawConfiguration.preview(PublishingDrop)`（第 4 节）在这个事务里算，不读 draw 写进 `fd_drop` 的值。同一个事务里发售已经不是草稿、款式不会再变，算出来的和 draw 写进 `fd_drop.config_hash` 的一样，所以本模块和 draw 固定快照那一步谁先谁后都行。测试里断言两者相等。
+  - 下面说的「当前哈希」，本模块用 `DrawConfiguration.preview(PublishingDrop)`（第 4 节）在这个事务里算，不读 draw 写进 `fd_drop` 的值。同一个事务里发售已经不是草稿、款式不会再变，算出来的和 draw 写进 `fd_drop.config_hash` 的一样。测试里断言两者相等。
+  - 但本模块必须排在 draw 固定快照（100）之后：写锚定行时，draw-api 的 `appendAnchor` 要核对锚定对象里的 `configHash` 等于 `fd_drop.config_hash` 已经写好的值（`build/draw-api.md` 16.5）。`@Order(200)` 保证这个顺序，测试里覆盖。
 - 本模块的实现在开关为 true 时按顺序判断：
   1. 这场发售没有公告 → 409 `ANNOUNCEMENT_REQUIRED`；
   2. 取最新一版公告，它没有 `DONE` 的校验 → 409 `ANNOUNCEMENT_NOT_CHECKED`；
