@@ -61,7 +61,7 @@ export function ReadinessPage() {
           onChange={(v: number) => void navigate(`/admin/drops/${v}/readiness`)}
           options={(drops.data?.items ?? []).map((d) => ({ value: d.id, label: `#${d.id} ${d.title}` }))}
           showSearch={{ optionFilterProp: 'label' }}
-          notFoundContent="没有已发布的发售"
+          notFoundContent={drops.isSuccess ? '没有已发布的发售' : null}
         />
         {id !== undefined ? (
           <span className="fd-refresh">
@@ -82,8 +82,13 @@ export function ReadinessPage() {
         ) : null}
       </div>
 
+      {drops.isError ? (
+        <ErrorState title="发售列表没加载出来" error={drops.error} onRetry={() => void drops.refetch()} />
+      ) : null}
       {id === undefined ? (
-        <EmptyState title="先选一场发售" description="从上面的下拉框选，或者在发售管理里点「开抽检查」。" />
+        !drops.isError && (
+          <EmptyState title="先选一场发售" description="从上面的下拉框选，或者在发售管理里点「开抽检查」。" />
+        )
       ) : readiness.isPending ? (
         <Skeleton active paragraph={{ rows: 8 }} />
       ) : readiness.isError && !readiness.data ? (

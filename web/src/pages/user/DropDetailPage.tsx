@@ -113,7 +113,7 @@ export function DropDetailPage() {
           </section>
         </div>
         <aside className="fd-detail-side" aria-label="登记">
-          <RegisterPanel drop={drop} phase={phase} />
+          <RegisterPanel key={drop.id} drop={drop} phase={phase} />
         </aside>
       </div>
     </div>
