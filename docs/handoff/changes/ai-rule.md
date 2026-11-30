@@ -71,3 +71,9 @@
 后端两次均运行 `make test COMPOSE=docker-compose COMPOSE_DIR="$HOME/code/fairdrop" MVN_ARGS="-s $HOME/.cache/fairdrop-maven/settings.xml"`，使用 test profile 和共享 Compose。浏览器通过 `npm run e2e` 顺序执行原仓库的四项 Playwright 测试，使用 dev 后端、Vite、固定信标（承诺提前 5 秒、冻结余量 2 秒、取消余量 1 秒）。应用 JAR 的 SHA-256 为 `23d106e2fad37d0046e93b2a73c2a52f59d8ee882bd7470881b36fdb9b32d9a2`。全程未提供真模型凭据。
 
 首跑 7 个错误均在 `MyDrawIntegrationTest` 的冻结步骤，异常原文为「开抽前检查未通过」。该轮日志没有记录具体未就绪项，根因未查明。同提交复跑该测试类 9/9 通过，全量 66 份 Surefire XML 合计 406 项。批次外层保留首次失败并退出 1，持锁回执在 `compose-window.log`。较早两次浏览器运行分别保存在 `browser-dev-first.log` 和 `browser-preview.log`。
+
+### 合入抽签公示前端
+
+`800fbf82f7de3b546c32c8b33de0b74e817f5379` 合入 #51 的主线提交 `d1dbf781db256a1d0250b9c4a278d94a8efbc581`。走查等待旧门店表单卸载，按本轮名称搜索，等目标行出现再点编辑。随后仍核对发售就绪、冻结、本人结果、公示与取消。相对 #51，走查文件只多一行说明历史门店分页的注释。后端源码、测试、数据库和评测脚本与前述 406 项实跑头逐文件相同。
+
+#51 增加了门店六字段回填的浏览器用例；此前生产预览的 3/4 记录属于合并前。合并后 `make web-test` 通过 lint、类型检查及 21 个文件的 130 项组件测试（49.25 秒），`make web-build` 成功。原件位于上述目录的 `merged-web.log` 和 `merged-build.log`。合并后的 dev 走查与生产预览使用独立日志 `merged-browser-dev.log`、`merged-browser-preview.log`，运行条件和结果列在 PR #50 及该目录的 `report.md`。
