@@ -522,6 +522,7 @@ Redis 出错时 `pending` 返回空列表并记 warn，不让「我的订单」�
       - 回「没有这条预留」，或者 Redis 超时不知道结果：留着这一行。多半是上一轮已经补过、回复丢了。留着最多让一条本来要算「Redis 丢了」的消息被当成「补偿过」丢掉，不会建出多余的订单。
 
    **Redis 刚恢复的一个宽限期内，第 4 条不补偿。** 消费者或者对账碰到 Redis 出错（`DependencyFailures.classify` 认得出的）时，记下这一刻（内存里，单实例；放在一个两边共用的小类里，比如 `RedisOutageClock`）。离上一次出错不到 `reserve-grace` 的，第 4 条整条跳过，计数 `fcfs.reconcile.compensate_deferred`；第 1、2、3 条和第 2 步以外的步骤照做。应用重启不算出错。
+   - **上限：连续推迟最多两个宽限期**，之后照常补偿，计数照记。这是滑动窗口，Redis 一直零星出错的话，没有上限就会一直推下去。从第一次推迟算起（记下这一刻，补偿照常做了一轮就清掉），过了 2 × `reserve-grace` 就不再跳过第 4 条，哪怕刚又出过错。
    - 为什么：消费者碰到 Redis 出错放回队列（第 13 节），只在「切主用的时间加上积压的时间」短于宽限期时管用。切主本身超过 60 秒的话，Redis 一回来，那些「只丢了确认」的 `R` 早就过了宽限期，对账和消费者同时开始，被对账先抢到的就补偿掉了（第 18 节「只丢了确认」那一行）。停一个宽限期，消费者就有一整个宽限期去认领。
    - 代价：真没告诉成功的 `R`，晚一个宽限期补回，那段时间少卖几件；结算跟着晚（`settle-after` 本来就比宽限期长，结算器每 10 秒再看一次）。
 
@@ -813,7 +814,7 @@ interface ReconcileResult {
 9. Redis 超时（故障注入）：回 503 带 `Retry-After`，不是 500；超时那次脚本其实执行了的，重试拿到同一个单号。
 10. 落库：同一条消息投递 3 次只有一张订单，`sold` 只加一次；`UserHasOtherOrder` 记 `HAS_ORDER`、那一件退回 Redis、消息确认，不进死信；暂时的数据库错误重试以后成功。
     - Redis 出错：故障注入让认领脚本连续 5 秒轮流抛命令超时、连接异常和 `RedisReadOnlyException`，消息放回队列、不进死信；Redis 恢复以后建出订单，死信条数是 0。故障注入让脚本回 `ERR` 开头的错误（message 里不带 `READONLY`、`LOADING`，比如 `ERR user_script:1: …`）：进死信。故障注入让脚本抛 message 是 `ERR Error running script … READONLY You can't write against a read only replica.` 的 `RedisCommandExecutionException`：放回队列、不进死信（先 `classify` 再判 `ERR` 的顺序）。
-    - Redis 刚恢复：故障注入让对账碰到一次 Redis 出错，接着的 `reserve-grace` 内（测试里调成 1 秒）再跑对账，过了宽限期的 `R` 不补偿，`compensate_deferred` 加一；过了这段时间再跑，补偿。消费者碰到的 Redis 出错也算：消费者放回一条消息以后的宽限期内，对账同样不补偿。
+    - Redis 刚恢复：故障注入让对账碰到一次 Redis 出错，接着的 `reserve-grace` 内（测试里调成 1 秒）再跑对账，过了宽限期的 `R` 不补偿，`compensate_deferred` 加一；过了这段时间再跑，补偿。消费者碰到的 Redis 出错也算：消费者放回一条消息以后的宽限期内，对账同样不补偿。上限：每隔不到一个宽限期就注入一次 Redis 出错，从第一次推迟算起过了两个宽限期，对账照常补偿，`compensate_deferred` 照样在加。
     - 第 13 节第 4 步做到一半：`fd_fcfs_rejection` 有行、`fcfs_reject.lua` 没执行、消息进了死信。对账第 4 步重做脚本，预留删掉，不记 `PERSIST_MISSING`，场次能结算。
 11. 订单生成中：消费者停着的时候，`GET /api/orders/me` 的 `pending` 里有这一条；消费者跑完以后它在订单列表里，`pending` 里没有；Redis 出错时 `pending` 是空的，接口照样 200。
 12. 关单退库存：先到先得的订单超时关单、放弃，库存回到原来的桶，只回一次（`OrderClosed` 来两次也一样）；关单的事务回滚时 `fd_fcfs_return` 也没有；场次结算以后关单的标 `SKIPPED`。
