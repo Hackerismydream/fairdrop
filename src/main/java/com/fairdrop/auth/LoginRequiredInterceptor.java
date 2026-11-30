@@ -1,5 +1,6 @@
 package com.fairdrop.auth;
 
+import com.fairdrop.common.BizException;
 import com.fairdrop.common.ErrorCodes;
 import com.fairdrop.common.GlobalExceptionHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -53,19 +54,21 @@ public class LoginRequiredInterceptor implements HandlerInterceptor {
             return true;
         }
         LoginUser user = UserContext.get();
-        if (isAdminRoute(request)) {
-            if (user == null) {
-                return reject(response, HttpStatus.UNAUTHORIZED, ErrorCodes.UNAUTHENTICATED, "请先登录");
-            }
-            if (!user.isAdmin()) {
-                return reject(response, HttpStatus.FORBIDDEN, ErrorCodes.FORBIDDEN, "需要管理员权限");
-            }
+        boolean adminRoute = isAdminRoute(request);
+        if (!adminRoute && isPublic(method)) {
             return true;
         }
-        if (isPublic(method) || user != null) {
-            return true;
+        if (user == null) {
+            if (Boolean.TRUE.equals(request.getAttribute(TokenRefreshInterceptor.AUTH_UNAVAILABLE))) {
+                response.setHeader("Retry-After", "1");
+                return reject(response, HttpStatus.SERVICE_UNAVAILABLE, ErrorCodes.SERVICE_BUSY, BizException.BUSY_DETAIL);
+            }
+            return reject(response, HttpStatus.UNAUTHORIZED, ErrorCodes.UNAUTHENTICATED, "请先登录");
         }
-        return reject(response, HttpStatus.UNAUTHORIZED, ErrorCodes.UNAUTHENTICATED, "请先登录");
+        if (adminRoute && !user.isAdmin()) {
+            return reject(response, HttpStatus.FORBIDDEN, ErrorCodes.FORBIDDEN, "需要管理员权限");
+        }
+        return true;
     }
 
     private static boolean isAdminRoute(HttpServletRequest request) {

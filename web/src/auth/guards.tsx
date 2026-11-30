@@ -3,6 +3,7 @@ import { Navigate, useLocation } from 'react-router';
 import { Button, Result, Spin } from 'antd';
 import { useSession } from './useSession';
 import { loginPath } from '../lib/redirect';
+import { ErrorState } from '../components/PageStates';
 
 /** 没登录就去登录页，登录后回到这里。 */
 export function RequireLogin({ children }: { children: ReactNode }) {
@@ -25,6 +26,14 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
     return (
       <div className="fd-center">
         <Spin size="large" description="正在确认账号权限" />
+      </div>
+    );
+  }
+  if (session.meError) {
+    // 取用户信息失败（比如 503）：不知道是不是管理员，不能显示「需要管理员权限」
+    return (
+      <div className="fd-center">
+        <ErrorState title="服务繁忙，稍后再试" error={session.meError} onRetry={session.retryMe} />
       </div>
     );
   }

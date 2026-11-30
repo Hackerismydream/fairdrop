@@ -21,7 +21,6 @@ export function AppTheme({ children }: { children: ReactNode }) {
     queryKey: queryKeys.skin,
     queryFn: ({ signal }) => fetchSkin(signal),
     staleTime: Infinity,
-    retry: 1,
   });
   const backendSkin = skinQuery.data?.skin;
 

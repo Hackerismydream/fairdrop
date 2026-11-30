@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { App, Button, Grid, Input, Modal, Pagination, Popconfirm, Segmented, Table, type TableColumnsType } from 'antd';
 import { DashboardOutlined, EditOutlined, PlusOutlined, RocketOutlined, StopOutlined } from '@ant-design/icons';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { retryLaterSeconds } from '../../api/client';
 import { cancelDrop, fetchAdminDrops, publishDrop, queryKeys } from '../../api/endpoints';
 import type { Drop, DropStatus } from '../../api/types';
 import { EmptyState, ErrorState } from '../../components/PageStates';
@@ -174,7 +175,7 @@ function DropActions({ drop }: { drop: Drop }) {
       refresh();
     },
     onError: (e) => {
-      modal.error({ title: '发布没成功', content: e.message });
+      modal.error({ title: retryLaterSeconds(e) === undefined ? '发布没成功' : '发布结果待确认', content: e.message });
       refresh();
     },
   });
@@ -189,7 +190,7 @@ function DropActions({ drop }: { drop: Drop }) {
       refresh();
     },
     onError: (e) => {
-      modal.error({ title: '取消没成功', content: e.message });
+      modal.error({ title: retryLaterSeconds(e) === undefined ? '取消没成功' : '取消结果待确认', content: e.message });
       refresh();
     },
   });

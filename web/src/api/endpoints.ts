@@ -64,8 +64,8 @@ export const fetchEligibility = (dropId: number, signal?: AbortSignal) =>
   api.get<Eligibility>(`/api/drops/${dropId}/eligibility`, signal);
 
 /** 200 和 202 都算请求成功，要靠 status 区分：调用方拿到的是 HTTP 状态码和响应体。 */
-export const register = (dropId: number, skuId: number): Promise<ApiResult<RegisterResponse>> =>
-  apiRequest<RegisterResponse>(`/api/drops/${dropId}/registrations`, { method: 'POST', body: { skuId } });
+export const register = (dropId: number, skuId: number, signal?: AbortSignal): Promise<ApiResult<RegisterResponse>> =>
+  apiRequest<RegisterResponse>(`/api/drops/${dropId}/registrations`, { method: 'POST', body: { skuId }, signal });
 
 export const fetchMyRegistration = (dropId: number, signal?: AbortSignal) =>
   api.get<MyRegistration>(`/api/drops/${dropId}/registrations/me`, signal);

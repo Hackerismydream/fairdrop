@@ -30,7 +30,7 @@ export const MINE_PAGE_SIZE = 20;
 export function MinePage() {
   const { skin } = useSkin();
   useDocumentTitle(skin.copy.mineTitle);
-  const { me } = useSession();
+  const { me, meError, isAdmin } = useSession();
   const queryClient = useQueryClient();
   const now = useServerNow(5000);
 
@@ -57,6 +57,10 @@ export function MinePage() {
     .map((drop, i) => ({ drop, mine: mines[i]?.data }))
     .filter((x): x is { drop: Drop; mine: MyRegistration } => x.mine !== undefined && isInFlight(x.mine));
 
+  const processingCount = drops.isSuccess && mines.every((query) => query.isSuccess)
+    ? inFlight.filter((x) => x.mine.status === 'PROCESSING').length
+    : '—';
+
   // 处理中的写进了名单：列表重新查一次，它就出现在列表里
   const processingIds = useRef(new Set<number>());
   const statusKey = openDrops.map((d, i) => `${d.id}:${mines[i]?.data?.status ?? ''}`).join(',');
@@ -76,7 +80,8 @@ export function MinePage() {
           <h1 className="fd-profile-name">{me?.nickname ?? '…'}</h1>
           <p className="fd-muted">{me?.phone}</p>
           <div className="fd-profile-tags">
-            {me?.realNameVerified ? (
+            {/* 用户信息还没取到（加载中，或者 503 之类的错误，页头有重试）时不知道实没实名，两个都不显示 */}
+            {me === undefined || meError ? null : me.realNameVerified ? (
               <Tag color="success" variant="filled" icon={<SafetyCertificateOutlined />}>
                 已实名
               </Tag>
@@ -85,7 +90,7 @@ export function MinePage() {
                 去实名
               </LinkButton>
             )}
-            {me?.role === 'ADMIN' ? (
+            {isAdmin ? (
               <LinkButton to="/admin" size="small">
                 管理后台
               </LinkButton>
@@ -101,7 +106,7 @@ export function MinePage() {
           <div>
             <dt>处理中</dt>
             {/* 只数处理中的；核对模式下「名单里暂时没有」的不一定提交过，不算 */}
-            <dd>{inFlight.filter((x) => x.mine.status === 'PROCESSING').length}</dd>
+            <dd>{processingCount}</dd>
           </div>
         </dl>
       </section>
