@@ -2,6 +2,15 @@
   config:
     personaPrefix: FAIRDROP_PERSONA
 
+# The MCP client installs three resource discovery tools when this optional service is active.
+- id: mcp-resources
+  disabled: true
+- id: tool-executor-ptc
+  disabled: true
+- id: ptc-runtime
+  disabled: true
+- id: workflow-ptc
+  disabled: true
 - id: tool-bash
   disabled: true
 - id: tool-pwsh
