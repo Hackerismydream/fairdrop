@@ -7,7 +7,7 @@
 计划 D14（11-30 定）。范围以 `_architecture.md` 第七节为准，这份说明把那一节落到类和方法。
 
 - **只调跨模块的部分，不改行为。** 改完以后，draw-core 的测试除了第 8 节点名的两处调用，断言一条都不改，全部通过。
-- **draw-core 合并时带上了 M2 和时钟的改动**（#11 已合，`dbc549f`）：自动冻结从 `freeze_at` 前一个余量开始，到期扫描改用应用时钟。4.4 搬到期扫描时照 main 上的条件和时钟原样搬，下文按 `257b94a` 写的 `NOW(3)` 以 main 为准。
+- **draw-core 合并时带上了 M2 和时钟的改动**（#11 已合，`dbc549f`）：自动冻结从 `freeze_at` 前一个余量开始，到期扫描改用应用时钟。4.4 搬到期扫描时照 main 上的条件和时钟原样搬，租约继续用数据库时钟。
 - **draw 内部不分四层。** draw 照 `_architecture.md` 第三节「还没分层的现有模块」对待，和 D13 一起搬。draw-api、payment、ai-rule 照旧 import `com.fairdrop.draw.X`。
 - **对照的代码是 PR #11 的 `257b94a`。** 动手前在 main 上重新 grep 第 3 节列的每一处；对不上的写进 PR 描述「说明里的缺口」。
 
@@ -27,7 +27,7 @@ draw-core 写在 `_architecture.md` 之前，留下了九处跨模块访问。�
 - 搬包、改包名：D13 一起做。
 - 现有的两个环 drop ↔ registration、drop ↔ skin：D13 一起打断。这次只保证 draw 不在任何环上。
 - 改表、加迁移、改接口路径和响应、改错误码。
-- 改 draw-core 的时间来源：凡是原来用数据库 `NOW(3)` 的比较，改完还用 `NOW(3)`。
+- 改 draw-core 的时间来源。到期扫描用应用时钟，租约检查用数据库时钟（4.4）。
 
 ## 3. 现状（`257b94a`）
 
@@ -154,22 +154,20 @@ public static DropConfigSnapshot of(PublishingDrop drop, BeaconSource.Chain chai
 
 **到期扫描**（`tick` 第一条）。原来一条 SQL 同时看 drop 的列、draw 的列和 `fd_draw`。拆成两步：
 
-1. `ids = drops.publishedClosedIds(now)`。外壳、状态、截止时间归 drop 判断；`now` 是 `DrawRunner` 的应用时钟（见本节最后一段）。
+1. `ids = drops.publishedClosedIds(now)`。外壳、状态、截止时间归 drop 判断；`now` 是 `DrawRunner` 的应用时钟。
 2. `ids` 为空就跳过；不空时 draw 只用自己的列再筛：
    ```sql
    SELECT d.id FROM fd_drop d
    WHERE d.id IN (:ids)
-     AND (d.draw_freeze_at IS NULL OR d.draw_freeze_at <= NOW(3))
+     AND (d.draw_freeze_at IS NULL OR d.draw_freeze_at <= :freezeCutoff)
      AND NOT EXISTS (SELECT 1 FROM fd_draw x WHERE x.drop_id = d.id AND x.round_no = 1)
    ```
 
 结果和原来一样，后面逐个 `roster.freeze(id, true)` 不变。
 
-**main 上合并后的到期条件（#11 审查 M2、S2）。** 上面的 SQL 是 `257b94a` 的样子。main 上 `DrawRunner.tick` 的到期扫描已经改成 `d.closes_at <= :now AND (d.draw_freeze_at IS NULL OR d.draw_freeze_at <= :now + freezeMargin)`，`:now` 是 `drawTime()` 给的应用时钟（和信标同一个钟），不再是 `NOW(3)`；`DrawRoster.freeze` 里自动冻结也是到 `freezeAt − freezeMargin` 才开始。拆的时候照 main 原样搬：
-  - `publishedClosedIds` 收调用方给的时间（`publishedClosedIds(LocalDateTime now)`），用它比 `closes_at`，不自己用 `NOW(3)`；
-  - 第 2 步的 SQL 用 `:now + freezeMargin` 比 `draw_freeze_at`。
+**到期扫描的两个时间参数（#11 审查 M2、S2）。** `DrawRunner.tick` 调一次 `drawTime()`，取和信标共用的应用时钟。第 1 步用这个 `now` 比 `closes_at`。第 2 步把 `:now + freezeMargin` 在 Java 中算好（`now.plus(properties.freezeMargin())`），绑定到 SQL 的 `:freezeCutoff`。`DrawRoster.freeze` 也从 `freezeAt − freezeMargin` 开始尝试自动冻结。
 
-  余量丢了，自动冻结又回到每场都迟到；换回 `NOW(3)`，就改了 #11 审查 S2 刚统一的时钟。两样都算改行为。这两步提成 `DrawRunner` 的包内方法 `List<Long> dueIds()`，测试直接断言它返回的列表（第 8 节）。
+余量丢了，自动冻结又回到每场都迟到；换回 `NOW(3)`，就改了 #11 审查 S2 刚统一的时钟。两样都算改行为。这两步提成 `DrawRunner` 的包内方法 `List<Long> dueIds()`，测试直接断言它返回的列表（第 8 节）。
 
 **待办扫描**（`tick` 第二条）。原来 JOIN `fd_drop` 看外壳和发售状态。改成先从 `fd_draw` 取候选，再问 drop：
 
