@@ -93,7 +93,7 @@ def announcement(doc, cfg, lines):
     section = doc.get("announcement")
     if section is None:
         require(lines is None or 0 not in lines, "日志里有公告锚定行，公示文件没有公告")
-        return
+        return False
     raw = section["anchor"]
     a = json.loads(raw)
     require(a["type"] == "announcement" and a["anchorVersion"] == 1 and a["dropId"] == cfg["dropId"],
@@ -116,6 +116,7 @@ def announcement(doc, cfg, lines):
         require(1 not in lines or seq < lines[1]["seq"], "公告锚定行晚于承诺行")
     else:
         print("没有核对公示日志，公告是否在发布时锚定没有查")
+    return True
 
 
 def verify_cancelled(doc, c, produced, lines):
@@ -147,9 +148,9 @@ def verify(doc, files, log=None, drop_id=None, archive=()):
     lines = None if log is None else verify_log(log, cfg["skin"], cfg["dropId"], iter(archive))
     if status != "CANCELLED":
         require(lines is None or -1 not in lines, "日志里有取消行，公示文件不是已取消")
-    announcement(doc, cfg, lines)
+    checked_announcement = announcement(doc, cfg, lines)
     if status not in ("PUBLISHED", "CANCELLED"):
-        require("announcement" in doc, "结果尚未公布")
+        require(checked_announcement, "结果尚未公布")
         print("抽签结果还没公布，只核对了公告")
         return
     c = doc["commitment"]

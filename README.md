@@ -272,7 +272,7 @@ dev（`make run`）发布的发售使用 drand quicknet。断网时已承诺的�
 python3 tools/draw-verify/verify_draw.py --base-url http://127.0.0.1:8080 --drop 1 --log
 ```
 
-drand 发售公示了随机数和签名后，可在命令末加 `--check-drand`，核对链参数、公开轮次、随机数与签名。`--drand-url` 可重复指定。退出码 1 表示核对失败，2 表示所有 drand 中继均无法访问。签名核对采用 SHA-256 自洽检查。
+已公布的发售可复算结果，承诺后取消的发售可核对取消记录。其余状态只有在公示含公告对象时才能运行复算；即使已到 SEEDED 或 DRAWN，没有公告时仍提示「结果尚未公布」。在这些可复算的状态下，drand 发售还提供了随机数和签名时，可在命令末加 `--check-drand`，核对链参数、公开轮次、随机数与签名。`--drand-url` 可重复指定。退出码 1 表示核对失败，2 表示所有 drand 中继均无法访问。签名核对采用 SHA-256 自洽检查。
 
 公告由发布扩展写入后，登记期间即可用同一条命令核对公告。承诺后取消的场次会核对承诺、两份名单和取消记录，报告原因及记录时间距本轮出数的秒数。目录模式下这两种状态分别只需要 draw.json、或 draw.json 加 entries.csv 和 exclusions.csv，核对日志时再提供 log.ndjson。
 

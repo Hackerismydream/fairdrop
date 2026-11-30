@@ -271,6 +271,17 @@ class PublicationTest(unittest.TestCase):
         self.cli("--log", code=1, message="公示文件没有公告")
         self.cli(code=1, message="结果尚未公布")
 
+    def test_unpublished_requires_an_actual_announcement(self):
+        self.doc["status"] = "SEEDED"
+        self.lines.clear()
+        self.doc.pop("announcement")
+        for value in ("missing", None):
+            if value is None:
+                self.doc["announcement"] = None
+            for args in ((), ("--log",)):
+                with self.subTest(announcement=value, args=args):
+                    self.cli(*args, code=1, message="结果尚未公布")
+
     def test_announcement_title_must_be_single_line(self):
         self.doc["announcement"]["title"] = "标题\n副标题"
         self.cli("--log", code=1, message="公告标题不能有换行")

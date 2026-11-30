@@ -40,7 +40,7 @@
 - main 的发售锁为 `DrawRoster.lock → DropStateService.lockForUpdate → DropMapper.lockById`。drop 自己的取消使用同一个 Mapper；发售可见性仍用 `DropQueryService`。draw 延续平铺包，沿用 `DrawLayeringArchitectureTest`。
 - 第 8.4、9.3 节的单场及批量读复用一个 MyBatis 查询。单场也在一条 SQL 取快照，`SqlRecorder` 可以直接数到列表第 4 条。`/draw/me` 不触发旧发售的快照补写。
 - 第 10.2 节的已取消发售立即冻结应返回 `DRAW_NOT_OPEN`；旧实现先判断是否冻结，在新的取消公示可读后会误报成功。按说明收紧了这个分支，保留已抽完发售的重复调用行为。
-- 第 15.3 节的命令按链源追加 `--check-drand`，但公告期和已取消公示可能没有随机数。显式要求核对缺失的随机数时退出 1，前端对这两种状态可使用普通 `--log` 命令。由架构师确认展示条件。
+- 第 15.3 节的命令按链源追加 `--check-drand`，但公告期和已取消公示可能没有随机数。显式要求核对缺失的随机数时退出 1，draw-web 可在 PUBLISHED、CANCELLED 或有公告对象时展示复算命令，仅在可复算且有 drand 随机数与签名时追加联网核对。无公告的 SEEDED、DRAWN 仍须等待公布。
 - 第 16.4 节要求公告标题不含换行，以唯一确定标题与正文的分界。离线脚本同样检查该约束，原文及哈希算法与说明一致。
 
 ## 测试与提交
