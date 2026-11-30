@@ -3,7 +3,7 @@
 
 - id: 01-roadmap
   goal: 全书五个部分按顺序往下走：前两部分是入门章，从需求一直写到第一版登记；第三、四部分是进阶章；第五部分把前面各章的话术和数字汇总成简历和面试准备
-  alt: 五个框从左到右排成一行，依次是 01–05 先弄清楚要做什么、06–10 写出第一批业务接口、11–21 高并发核心、22–23 换外壳、24–26 面试准备，框之间有箭头；前两个框下面标「入门章」，中间两个标「进阶章」，最后一个标「面试章」。
+  alt: 五个框从左到右排成一行，依次是 01–05 先弄清楚要做什么、06–10 写出第一批业务接口、11–21 高并发核心、22–26 场景包装、27–29 面试准备，框之间有箭头；前两个框下面标「入门章」，中间两个标「进阶章」，最后一个标「面试章」。
   layout: |
     One horizontal row of five boxes, evenly spaced, left to right in the order given in Content, vertically centered.
     Arrows ① ② ③ ④ connect each box to the next one, left to right, short horizontal arrows between boxes.
@@ -23,8 +23,8 @@
     Box 1 "01–05 先弄清楚要做什么", gray subtitle "需求、库表、架构、环境".
     Box 2 "06–10 写出第一批业务接口", gray subtitle "门店、发售、登录、实名、登记".
     Box 3 "11–21 高并发核心", gray subtitle "压测、登记洪峰、抽签、支付".
-    Box 4 "22–23 换外壳", gray subtitle "演唱会、校园".
-    Box 5 "24–26 面试准备", gray subtitle "简历、话术、追问".
+    Box 4 "22–26 场景包装", gray subtitle "博物馆、马拉松、演唱会、选课".
+    Box 5 "27–29 面试准备", gray subtitle "简历、话术、追问".
     Arrows between consecutive boxes, each with only a circled number and no other words: "①", "②", "③", "④".
     Bracket labels (gray): first bracket "入门章", second bracket "进阶章", third bracket "面试章".
     Small label above box 1: "从这里开始".
