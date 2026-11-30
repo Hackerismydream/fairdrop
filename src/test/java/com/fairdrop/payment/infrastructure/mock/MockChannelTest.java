@@ -48,9 +48,9 @@ class MockChannelTest {
             var channel = new MockPaymentChannel(sender, clock, Optional.empty());
             channel.create("p", 1, 2, 500, Instant.now().plusSeconds(20));
             String txn = channel.succeed("p", 2, false, 100, 1, null, false);
-            assertThat(channel.query("p")).isEmpty();
+            assertThat(channel.query("p")).isEqualTo(PaymentChannel.Unpaid.PENDING);
             assertThat(delivered.await(8, TimeUnit.SECONDS)).isTrue();
-            assertThat(channel.query("p").orElseThrow().channelTxnId()).isEqualTo(txn);
+            assertThat(((PaymentChannel.Receipt) channel.query("p")).channelTxnId()).isEqualTo(txn);
             var r = new Refund(1, "r", "p", txn, 500, 0);
             assertThat(channel.refund(r)).isTrue();
             assertThat(channel.refund(r)).isTrue();
@@ -58,7 +58,7 @@ class MockChannelTest {
                     .isEqualTo(List.of(new MockPaymentChannel.RefundEntry("r", "p", 500, 2, 0)));
             assertThat(channel.ledger(1).get("callbackRetries")).isEqualTo(1);
             channel.reset();
-            assertThat(channel.query("p")).isEmpty();
+            assertThat(channel.query("p")).isEqualTo(PaymentChannel.Unpaid.UNKNOWN);
         } finally {
             server.stop(0);
             sender.stop();

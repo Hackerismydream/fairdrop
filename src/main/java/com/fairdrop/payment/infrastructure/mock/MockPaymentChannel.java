@@ -52,9 +52,10 @@ public class MockPaymentChannel implements PaymentChannel {
         attempts.putIfAbsent(no, new Attempt(no, dropId, userId, amount, expires));
     }
 
-    public Optional<Receipt> query(String no) {
+    public QueryResult query(String no) {
         var a = attempts.get(no);
-        return a == null ? Optional.empty() : Optional.ofNullable(a.succeeded);
+        if (a == null) return Unpaid.UNKNOWN;
+        return a.succeeded == null ? Unpaid.PENDING : a.succeeded;
     }
 
     String succeed(

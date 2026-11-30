@@ -1,14 +1,21 @@
 package com.fairdrop.payment.domain;
 
 import java.time.Instant;
-import java.util.Optional;
 
 public interface PaymentChannel {
-    record Receipt(String paymentNo, String channelTxnId, int amountCents, Instant paidAt) {}
+    sealed interface QueryResult permits Receipt, Unpaid {}
+
+    enum Unpaid implements QueryResult {
+        PENDING,
+        UNKNOWN
+    }
+
+    record Receipt(String paymentNo, String channelTxnId, int amountCents, Instant paidAt)
+            implements QueryResult {}
 
     void create(String paymentNo, long dropId, long userId, int amountCents, Instant expireAt);
 
-    Optional<Receipt> query(String paymentNo);
+    QueryResult query(String paymentNo);
 
     boolean refund(Refund refund);
 }

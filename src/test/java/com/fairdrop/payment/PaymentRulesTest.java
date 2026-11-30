@@ -13,11 +13,11 @@ class PaymentRulesTest {
     void onlyPendingMovesAndTimeoutRequiresExpiry() {
         for (var status : OrderStatus.values())
             for (boolean expired : new boolean[] {false, true}) {
-                assertThat(status.canPay(expired))
+                assertThat(OrderStatus.Transition.CREDIT.permits(status, expired))
                         .isEqualTo(status == OrderStatus.PENDING_PAYMENT && !expired);
-                assertThat(status.canClose(expired, false))
+                assertThat(OrderStatus.Transition.TIMEOUT.permits(status, expired))
                         .isEqualTo(status == OrderStatus.PENDING_PAYMENT && expired);
-                assertThat(status.canClose(expired, true))
+                assertThat(OrderStatus.Transition.FORFEIT.permits(status, expired))
                         .isEqualTo(status == OrderStatus.PENDING_PAYMENT);
             }
         assertThat(OrderStatus.initial(0)).isEqualTo(OrderStatus.PAID);

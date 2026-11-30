@@ -126,6 +126,7 @@
   "payment": [
     {
       "glob": "payment/run-*/audit.json",
+      "validity": ["valid"],
       "metrics": {
         "支付对账第 1 项违例": ["violations.lateCredit", "all-zero"],
         "支付对账第 2 项违例": ["violations.unallocated", "all-zero"],

@@ -63,7 +63,7 @@ public class FcfsOrderService implements FcfsOrders {
         var snapshot = draw.pinnedSnapshot(dropId);
         var sku = snapshot.skus().stream().filter(s -> s.id() == skuId).findFirst().orElseThrow();
         if (sku.priceCents() == null)
-            throw com.fairdrop.common.BizException.conflict("ORDER_PRICE_UNAVAILABLE", "发布快照没有价格");
+            throw com.fairdrop.common.BizException.conflict("DROP_HAS_NO_PRICE", "发布快照没有价格");
         try {
             orders.insert(
                     List.of(

@@ -157,7 +157,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         assertThat(
                         number(
                                 "SELECT COUNT(*) FROM fd_slot_release WHERE drop_id=? AND"
-                                    + " last_round IS NULL",
+                                        + " last_round IS NULL",
                                 f.drop()))
                 .isEqualTo(4);
         assertThat(backfill.cursors(f.drop()))
@@ -224,7 +224,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         assertThat(
                         number(
                                 "SELECT COUNT(*) FROM fd_refund WHERE order_id=? AND"
-                                    + " reason='DUPLICATE_PAYMENT'",
+                                        + " reason='DUPLICATE_PAYMENT'",
                                 o.id()))
                 .isOne();
         channel.failNextRefunds(2);
@@ -233,7 +233,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
             assertThat(
                             number(
                                     "SELECT attempts FROM fd_refund WHERE order_id=? AND"
-                                        + " next_attempt_at>NOW(3)",
+                                            + " next_attempt_at>NOW(3)",
                                     o.id()))
                     .isEqualTo(i);
             update("UPDATE fd_refund SET next_attempt_at=NOW(3) WHERE order_id=?", o.id());
@@ -242,7 +242,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         assertThat(
                         number(
                                 "SELECT COUNT(*) FROM fd_refund WHERE order_id=? AND"
-                                    + " status='SUCCEEDED'",
+                                        + " status='SUCCEEDED'",
                                 o.id()))
                 .isOne();
         assertCode(() -> closing.forfeit(o.userId(), o.orderNo()), "ORDER_ALREADY_PAID");
@@ -257,7 +257,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         assertThat(
                         number(
                                 "SELECT COUNT(*) FROM fd_refund WHERE order_id=? AND"
-                                    + " reason='PAID_AFTER_EXPIRE'",
+                                        + " reason='PAID_AFTER_EXPIRE'",
                                 expired.id()))
                 .isOne();
         assertThat(closing.closeOne(expired.id())).isTrue();
@@ -293,7 +293,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         assertThat(
                         number(
                                 "SELECT COUNT(*) FROM fd_outbox WHERE status='NEW' AND event_key"
-                                    + " LIKE ?",
+                                        + " LIKE ?",
                                 f.drop() + ":%"))
                 .isOne();
         doNothing().when(faults).afterRelayConfirm();
@@ -326,7 +326,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         var ranks =
                 db.sql(
                                 "SELECT bucket_rank FROM fd_order WHERE drop_id=? AND"
-                                    + " source='BACKFILL' ORDER BY id")
+                                        + " source='BACKFILL' ORDER BY id")
                         .param(f.drop())
                         .query(Integer.class)
                         .list();
@@ -337,7 +337,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         assertThat(waitlist.lost(List.of(key))).isEmpty();
         update(
                 "UPDATE fd_order_issue SET backfill_deadline=NOW(3)-INTERVAL 15 SECOND WHERE"
-                    + " drop_id=?",
+                        + " drop_id=?",
                 f.drop());
         assertThat(waitlist.lost(List.of(key))).containsExactly(key);
         for (int rank : List.of(4, 5)) {
@@ -348,7 +348,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         assertThat(
                         number(
                                 "SELECT COUNT(*) FROM fd_slot_release WHERE drop_id=? AND"
-                                    + " reason='DEADLINE_PASSED'",
+                                        + " reason='DEADLINE_PASSED'",
                                 f.drop()))
                 .isEqualTo(2);
     }
@@ -390,7 +390,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                         };
                 update(
                         "UPDATE fd_order SET expire_at=TIMESTAMPADD(MICROSECOND,?,NOW(3)) WHERE"
-                            + " id=?",
+                                + " id=?",
                         delay * 1000,
                         order.id());
                 if (group == 3)
@@ -421,7 +421,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                                     group == 3
                                             || number(
                                                             "SELECT COUNT(*) FROM fd_refund WHERE"
-                                                                + " order_id=?",
+                                                                    + " order_id=?",
                                                             order.id())
                                                     == 1)
                             .isTrue();
@@ -473,7 +473,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         assertThat(
                         number(
                                 "SELECT COUNT(*) FROM fd_refund WHERE order_id=? AND"
-                                    + " reason='PAID_AFTER_CLOSE'",
+                                        + " reason='PAID_AFTER_CLOSE'",
                                 o.id()))
                 .isOne();
         assertThat(closing.forfeit(o.userId(), o.orderNo()).status()).isEqualTo(OrderStatus.CLOSED);
@@ -578,7 +578,8 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         String path = "/api/mock-channel/payments/" + no + "/succeed";
         mvc.perform(bearer(post(path), absent)).andExpect(status().isNotFound());
         mvc.perform(bearer(post(path + "?repeat=0"), token)).andExpect(status().isAccepted());
-        org.awaitility.Awaitility.await().until(() -> channel.query(no).isPresent());
+        org.awaitility.Awaitility.await()
+                .until(() -> channel.query(no) instanceof PaymentChannel.Receipt);
         update("UPDATE fd_payment SET next_query_at=NOW(3) WHERE payment_no=?", no);
         recovery.queryOnce();
         assertThat(orders.byId(o.id()).status()).isEqualTo(OrderStatus.PAID);
@@ -604,13 +605,13 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         var unknown = payments.create(uncharged.userId(), uncharged.orderNo()).paymentNo();
         update(
                 "UPDATE fd_payment SET created_at=NOW(3)-INTERVAL 25 HOUR,next_query_at=NOW(3)"
-                    + " WHERE payment_no=?",
+                        + " WHERE payment_no=?",
                 unknown);
         recovery.queryOnce();
         assertThat(
                         number(
                                 "SELECT COUNT(*) FROM fd_payment WHERE payment_no=? AND"
-                                    + " next_query_at IS NULL AND status='CREATED'",
+                                        + " next_query_at IS NULL AND status='CREATED'",
                                 unknown))
                 .isOne();
     }

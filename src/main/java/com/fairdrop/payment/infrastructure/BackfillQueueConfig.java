@@ -8,6 +8,7 @@ import org.springframework.context.annotation.*;
 
 @Configuration
 public class BackfillQueueConfig {
+    private static final String DEFAULT_QUEUE = "fairdrop.backfill";
     private final String queue;
 
     public BackfillQueueConfig(
@@ -20,11 +21,11 @@ public class BackfillQueueConfig {
     }
 
     public String dlq() {
-        return queue.replace("backfill", "backfill.dlq");
+        return queue.startsWith(DEFAULT_QUEUE) ? DEFAULT_QUEUE + ".dlq" + queue.substring(DEFAULT_QUEUE.length()) : queue + ".dlq";
     }
 
     public String exchange() {
-        return queue.replace("backfill", "payment");
+        return queue.startsWith(DEFAULT_QUEUE) ? "fairdrop.payment" + queue.substring(DEFAULT_QUEUE.length()) : queue + ".exchange";
     }
 
     @Bean

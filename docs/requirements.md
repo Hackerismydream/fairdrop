@@ -427,8 +427,6 @@ flowchart TD
     NEXT -->|有| NEW["给他生成订单，轮次加 1，重新计时"]
     NEXT -->|没有| VOID["不再递补，名额转先到先得"]
 
-    classDef planned stroke-dasharray: 5 5
-
 ```
 
 - 付款页在到期时间之后不再发起新的支付；到期之前发起、关单之后才到账的，走自动退款；

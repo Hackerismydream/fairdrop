@@ -88,8 +88,8 @@ CREATE TABLE IF NOT EXISTS fd_drop_sku (
     total_quota INT             NOT NULL COMMENT '总名额',
     created_at  DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at  DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-    PRIMARY KEY (id),
     price_cents INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (id),
     UNIQUE KEY uk_drop_sku_name (drop_id, name),
     CONSTRAINT chk_drop_sku_quota CHECK (total_quota > 0),
     CONSTRAINT chk_drop_sku_price CHECK (price_cents >= 0)

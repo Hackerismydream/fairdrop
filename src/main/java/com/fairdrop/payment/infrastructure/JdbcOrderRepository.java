@@ -15,7 +15,7 @@ class JdbcOrderRepository implements OrderRepository {
     private final JdbcClient db;
     private static final String FILTER =
             "WHERE (? IS NULL OR drop_id=?) AND (? IS NULL OR user_id=?) AND (? IS NULL OR"
-                + " status=?)";
+                    + " status=?)";
 
     private record SkuCount(long skuId, int count) {}
 
@@ -87,36 +87,53 @@ VALUES (:no,:drop,:user,:sku,:source,:bucket,:slot,:round,:rank,:amount,:status,
 
     @Override
     public boolean credit(long id, long paymentId) {
-        return db.sql(
-                                """
-UPDATE fd_order SET status='PAID', paid_at=NOW(3), paid_payment_id=?
-WHERE id=? AND status='PENDING_PAYMENT' AND expire_at>NOW(3)
-""")
-                        .params(paymentId, id)
-                        .update()
-                == 1;
+        return transition(
+                OrderStatus.Transition.CREDIT,
+                "paid_at=NOW(3),paid_payment_id=?",
+                "id=?",
+                paymentId,
+                id);
     }
 
     @Override
     public boolean timeout(long id) {
-        return db.sql(
-                                """
-UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='TIMEOUT'
-WHERE id=? AND status='PENDING_PAYMENT' AND expire_at<=NOW(3)
-""")
-                        .param(id)
-                        .update()
-                == 1;
+        return transition(
+                OrderStatus.Transition.TIMEOUT,
+                "closed_at=NOW(3),close_reason='TIMEOUT'",
+                "id=?",
+                id);
     }
 
     @Override
     public boolean forfeit(long userId, String orderNo) {
+        return transition(
+                OrderStatus.Transition.FORFEIT,
+                "closed_at=NOW(3),close_reason='FORFEIT'",
+                "order_no=? AND user_id=?",
+                orderNo,
+                userId);
+    }
+
+    private boolean transition(
+            OrderStatus.Transition rule, String columns, String identity, Object... keys) {
+        String deadline =
+                switch (rule.expiry) {
+                    case BEFORE -> " AND expire_at>NOW(3)";
+                    case AT_OR_AFTER -> " AND expire_at<=NOW(3)";
+                    case ANY -> "";
+                };
+        var args = new ArrayList<Object>();
+        args.add(rule.to.name());
+        Collections.addAll(args, keys);
+        args.add(rule.from.name());
         return db.sql(
-                                """
-UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
-WHERE order_no=? AND user_id=? AND status='PENDING_PAYMENT'
-""")
-                        .params(orderNo, userId)
+                                "UPDATE fd_order SET status=?, "
+                                        + columns
+                                        + " WHERE "
+                                        + identity
+                                        + " AND status=?"
+                                        + deadline)
+                        .params(args)
                         .update()
                 == 1;
     }
@@ -125,7 +142,7 @@ WHERE order_no=? AND user_id=? AND status='PENDING_PAYMENT'
     public List<Long> expired(int limit) {
         return db.sql(
                         "SELECT id FROM fd_order WHERE status='PENDING_PAYMENT' AND"
-                            + " expire_at<=NOW(3) ORDER BY expire_at LIMIT ?")
+                                + " expire_at<=NOW(3) ORDER BY expire_at LIMIT ?")
                 .param(limit)
                 .query(Long.class)
                 .list();
@@ -163,7 +180,7 @@ WHERE order_no=? AND user_id=? AND status='PENDING_PAYMENT'
         return db
                 .sql(
                         "SELECT sku_id,COUNT(*) AS count FROM fd_order WHERE drop_id=? AND"
-                            + " source='FCFS' AND status<>'CLOSED' GROUP BY sku_id")
+                                + " source='FCFS' AND status<>'CLOSED' GROUP BY sku_id")
                 .param(dropId)
                 .query(SkuCount.class)
                 .list()

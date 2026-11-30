@@ -87,7 +87,9 @@ def run(port, work, directory, quota):
                 save(directory/"faults.json",api("GET","/api/admin/bench/payment-faults"))
                 report=audit(did,directory)
                 print(json.dumps(report,ensure_ascii=False),flush=True)
-                if not report["valid"] or any(report["violations"].values()):
+                failed = [f"{k}={n}" for k, n in report["violations"].items() if n]
+                if failed or not report["valid"]:
+                    save(directory / "FAILED", dict(invariant=failed, validity=report["missing"]))
                     raise ValueError("演练有效性或对账未通过")
                 return
         time.sleep(2)
