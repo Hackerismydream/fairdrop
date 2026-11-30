@@ -1,6 +1,7 @@
 package com.fairdrop.draw;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -16,13 +17,17 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 @DirtiesContext
 class MyDrawIntegrationTest extends DrawApiTestBase {
     @Autowired TokenStore tokens;
     @Autowired DrawProperties properties;
+    @MockitoSpyBean MyDrawQuery drawQuery;
     private static final long ME = 123450, OTHER = 123451;
 
     private String token(long user) {
@@ -208,6 +213,32 @@ class MyDrawIntegrationTest extends DrawApiTestBase {
             assertThat(page.get(d.id()).get("drawResult")).isEqualTo(answer.get("drawResult"));
             assertThat(page.get(d.id()).get("entryRef")).isEqualTo(answer.get("entryRef"));
         }
+    }
+
+    @Test
+    void publicationBetweenListQueriesAppearsOnlyOnTheNextRead() {
+        var d = create(false);
+        enter(d, ME);
+        roster.freeze(d.id(), false);
+        at(produced(d.id()));
+        advance(d.id());
+        advance(d.id());
+        assertThat(publication.document(d.id()).status()).isEqualTo("DRAWN");
+
+        // 前三条 SQL 已读完。在独立连接提交公布后让第四条 SQL 继续。
+        doAnswer(call -> {
+            CompletableFuture.runAsync(() -> advance(d.id())).get(5, TimeUnit.SECONDS);
+            return call.callRealMethod();
+        }).doCallRealMethod().when(drawQuery).forUser(eq(ME), anyCollection());
+
+        var first = SqlRecorder.record(() -> getAs("/api/users/me/registrations", ME));
+        assertThat(first.sql()).hasSize(4);
+        var old = first.result().at("/items/0");
+        assertThat(old.path("dropStatus").asText()).isEqualTo("PUBLISHED");
+        assertThat(old.has("drawResult")).isFalse();
+        var published = getAs("/api/users/me/registrations", ME).at("/items/0");
+        assertThat(published.path("dropStatus").asText()).isEqualTo("DRAWN");
+        assertThat(published.at("/drawResult/outcome").asText()).isEqualTo("WON");
     }
 
     @Test

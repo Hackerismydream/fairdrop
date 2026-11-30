@@ -16,6 +16,8 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 「我的登记」列表：GET /api/users/me/registrations。只看库里的行，不查 Redis，三种确认模式都一样。
@@ -70,6 +72,8 @@ public class MyRegistrationListService {
     public record Page(List<Item> items, int page, int size, boolean hasMore) {
     }
 
+    // 公布同时修改发售状态和抽签结果；分页各条 SELECT 必须看到同一次提交。
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Page list(long userId, int page, int size) {
         Map<Long, Drop> drops = dropMapper.selectListedForUser(skins.activeSkin()).stream()
                 .collect(Collectors.toMap(Drop::getId, Function.identity()));
