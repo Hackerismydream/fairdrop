@@ -178,24 +178,16 @@ public class Reconciliation {
                     ledger.audit(s.id(), sku.skuId(), "MANUAL", "SETTLE_BLOCKED", blocked, 0, 0);
             return;
         }
-        var differences = new HashMap<Long, Set<String>>();
+        var differences = new HashMap<Long, OrderBalance>();
         for (var sku : snapshot.skus()) {
-            var live =
-                    snapshot.facts().stream()
-                            .filter(
-                                    f ->
-                                            f.skuId() == sku.skuId()
-                                                    && snapshot.live().contains(f.orderNo()))
-                            .map(Ledger.OrderFact::orderNo)
-                            .collect(Collectors.toSet());
-            var actual = persisting.getOrDefault(sku.skuId(), Set.of());
-            if (!live.equals(actual) || sku.sold() != live.size()) {
-                var diff = new HashSet<>(actual);
-                diff.removeAll(live);
-                live.removeAll(actual);
-                diff.addAll(live);
-                differences.put(sku.skuId(), diff);
-            }
+            var balance =
+                    OrderBalance.compare(
+                            sku.skuId(),
+                            sku.sold(),
+                            snapshot.facts(),
+                            snapshot.live(),
+                            persisting.getOrDefault(sku.skuId(), Set.of()));
+            if (!balance.matches()) differences.put(sku.skuId(), balance);
         }
         if (!differences.isEmpty() && diffLastRound.add(s.id())) return;
         var totals = new HashMap<Long, Long>();
@@ -213,12 +205,24 @@ public class Reconciliation {
                         long id = sku.skuId(), expected = sku.quantity(), actual = totals.get(id);
                         var diff = differences.get(id);
                         if (diff != null) {
-                            if (diff.isEmpty())
+                            if (diff.differentOrders().isEmpty())
                                 ledger.audit(
-                                        s.id(), id, "MANUAL", "ORDER_DIFF", "", expected, actual);
-                            for (var no : diff)
+                                        s.id(),
+                                        id,
+                                        "MANUAL",
+                                        "ORDER_DIFF",
+                                        "",
+                                        diff.expected(),
+                                        diff.actual());
+                            for (var no : diff.differentOrders())
                                 ledger.audit(
-                                        s.id(), id, "MANUAL", "ORDER_DIFF", no, expected, actual);
+                                        s.id(),
+                                        id,
+                                        "MANUAL",
+                                        "ORDER_DIFF",
+                                        no,
+                                        diff.expected(),
+                                        diff.actual());
                         }
                         if (expected != actual)
                             ledger.audit(s.id(), id, "MANUAL", "STOCK_DIFF", "", expected, actual);

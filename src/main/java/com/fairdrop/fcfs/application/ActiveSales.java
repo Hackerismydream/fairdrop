@@ -4,7 +4,6 @@ import com.fairdrop.drop.DropQueryService;
 import com.fairdrop.fcfs.domain.*;
 import com.fairdrop.payment.application.*;
 
-import org.slf4j.*;
 import org.springframework.stereotype.Service;
 
 import java.time.*;
@@ -36,6 +35,18 @@ public class ActiveSales {
                 rows.stream()
                         .filter(s -> scope.containsKey(s.dropId()))
                         .collect(Collectors.toUnmodifiableMap(Sale::dropId, s -> s));
+        var available = new HashMap<Long, Set<Long>>();
+        for (var sale : byDrop.values()) {
+            if (sale.warmedAt() != null) available.put(sale.id(), stock.availableSkus(sale));
+        }
+        availableBySale = Map.copyOf(available);
+    }
+
+    private volatile Map<Long, Set<Long>> availableBySale = Map.of();
+
+    public boolean soldOut(Sale sale, long sku) {
+        var available = availableBySale.get(sale.id());
+        return available != null && !available.contains(sku);
     }
 
     public Collection<Sale> all() {

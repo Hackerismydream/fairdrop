@@ -35,7 +35,7 @@ export function FcfsPanel({ id }: { id: number }) {
     queryKey: ['fcfs-orders', session.me?.id, id],
     enabled: session.loggedIn && session.me?.id !== undefined,
     queryFn: ({ signal }) => fcfs.orders(id, signal),
-    refetchInterval: polling ? 2000 : false,
+    refetchInterval: (q) => (polling || (!result && q.state.data?.pending.length) ? 2000 : false),
   });
   const mine = useQuery({
     queryKey: ['fcfs-me', session.me?.id, id],

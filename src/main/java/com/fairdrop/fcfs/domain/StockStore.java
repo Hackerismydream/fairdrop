@@ -8,6 +8,8 @@ public interface StockStore {
 
     BucketSnapshot snapshot(Sale sale, String bucket);
 
+    Set<Long> availableSkus(Sale sale);
+
     Instant now();
 
     void warm(Sale sale, String bucket, Map<Long, Long> quantities, List<Long> users);

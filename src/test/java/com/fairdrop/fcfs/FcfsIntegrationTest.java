@@ -36,7 +36,9 @@ class FcfsIntegrationTest extends IntegrationTestBase {
     @Autowired SaleService sales;
     @Autowired ActiveSales active;
     @Autowired SaleRepository repo;
-    @Autowired Ledger ledger;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean Ledger ledger;
+    @Autowired BackfillService backfill;
+    @Autowired com.fairdrop.draw.DrawOutcomes draw;
     @Autowired Purchases purchases;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean StockStore stock;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean OrderMessages messages;
@@ -512,7 +514,7 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
         var fault =
                 new io.lettuce.core.RedisCommandExecutionException(
                         "ERR Error running script READONLY You can't write against a read only"
-                            + " replica.");
+                                + " replica.");
         org.mockito.Mockito.doThrow(fault, fault, fault, fault)
                 .doCallRealMethod()
                 .when(stock)
@@ -573,5 +575,147 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
         assertThat(ledger.facts(f.sale.id()).get(0).returnState()).isEqualTo("COUNTED");
         writer.returnOnce();
         assertThat(left(f)).isEqualTo(8);
+    }
+
+    @Test
+    void releaseRangeInclusiveBoundariesAndWinnerDedupe() {
+        var d = drawn(4);
+        long winner = users.incrementAndGet();
+        String bucket = "sku:" + d[1];
+        db.sql(
+                        "INSERT INTO"
+                            + " fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entry_ref)"
+                            + " VALUES(?,?,?,1,1,'0',?)")
+                .params(d[0], winner, bucket, String.format("%016x", winner))
+                .update();
+        issuer.issueOnce();
+        for (int slot : new int[] {1, 2, 3, 4, 5})
+            assertThat(
+                            backfill.handled(
+                                    new com.fairdrop.payment.domain.BackfillEvent(
+                                            d[0], bucket, slot, 2)))
+                    .isEqualTo(slot >= 2 && slot <= 4);
+        var s = sales.require(create(d[0], d[1], 0));
+        assertThat(repo.skus(s.id()).get(0).quantity()).isEqualTo(3);
+        db.sql("UPDATE fd_fcfs_sale SET opens_at=NOW(3)-INTERVAL 1 SECOND WHERE id=?")
+                .param(s.id())
+                .update();
+        s = sales.require(s.id());
+        active.warm(s);
+        active.refresh();
+        assertThatThrownBy(() -> purchases.buy(d[0], winner, d[1]))
+                .isInstanceOfSatisfying(
+                        BizException.class,
+                        e -> assertThat(e.code()).isEqualTo("ALREADY_HAS_ORDER"));
+    }
+
+    @Test
+    void v1PriceIsRejectedWithoutAllocatingStock() {
+        var d = drawn(5);
+        String snapshot =
+                draw.pinnedSnapshot(d[0])
+                        .canonicalJson()
+                        .replace("\"schemaVersion\":2", "\"schemaVersion\":1")
+                        .replaceAll("\"priceCents\":[0-9]+,", "");
+        db.sql("UPDATE fd_drop SET config_snapshot=?, config_hash=SHA2(?,256) WHERE id=?")
+                .params(snapshot, snapshot, d[0])
+                .update();
+        assertThatThrownBy(() -> create(d[0], d[1], 0))
+                .isInstanceOfSatisfying(
+                        BizException.class,
+                        e -> assertThat(e.code()).isEqualTo("DROP_HAS_NO_PRICE"));
+        assertThat(repo.history(d[0])).isEmpty();
+    }
+
+    @Test
+    void repeatedWarmAndCancellationRepairKeepAlreadyAcceptedOrder() {
+        var f = open(8);
+        var r = reserve(f, users.incrementAndGet());
+        active.warm(f.sale);
+        assertThat(left(f)).isEqualTo(7);
+        org.mockito.Mockito.doThrow(new io.lettuce.core.RedisCommandTimeoutException("test"))
+                .doCallRealMethod()
+                .when(stock)
+                .cancel(org.mockito.ArgumentMatchers.any());
+        views.cancel(f.sale.id());
+        var cancelled = sales.require(f.sale.id());
+        assertThat(cancelled.cancelledAt()).isNotNull();
+        reconcile.run(cancelled);
+        assertThatThrownBy(() -> purchases.buy(f.sale.dropId(), users.incrementAndGet(), f.sku))
+                .isInstanceOfSatisfying(
+                        BizException.class, e -> assertThat(e.code()).isEqualTo("SALE_CANCELLED"));
+        writer.handle(r);
+        assertThat(ledger.purchased(r.orderNo())).isTrue();
+    }
+
+    @Test
+    void lostReturnPassesRedisConservationButLeavesOrderDiff() {
+        var f = open(8);
+        var order = reserve(f, users.incrementAndGet());
+        writer.handle(order);
+        forfeit.forfeit(order.userId(), order.orderNo());
+        writer.returnOnce();
+        restore(order, "P");
+        redis.opsForHash().increment(stockKey(order), "" + f.sku, -1);
+        settle(f);
+        settle(f);
+        assertThat(ledger.audits(f.sale.id()))
+                .anyMatch(a -> "ORDER_DIFF".equals(a.reason()))
+                .noneMatch(a -> "STOCK_DIFF".equals(a.reason()));
+        assertThat(repo.skus(create(order.dropId(), f.sku, 0)).get(0).quantity()).isEqualTo(8);
+    }
+
+    @Test
+    void lostCompensationReplaysSameReceiptAndRestoresConservation() {
+        var f = open(8);
+        var r = reserve(f, users.incrementAndGet());
+        restore(r, "R");
+        org.awaitility.Awaitility.await()
+                .atMost(Duration.ofSeconds(4))
+                .until(
+                        () -> {
+                            reconcile.run(f.sale);
+                            return ledger.compensated(r.orderNo());
+                        });
+        restore(r, "R");
+        redis.opsForHash().increment(stockKey(r), "" + f.sku, -1);
+        redis.opsForValue().setBit(resv(r).replace(":resv", ":dedupe"), r.userId(), true);
+        reconcile.run(f.sale);
+        assertThat(left(f)).isEqualTo(8);
+        assertThat(ledger.failures(r.userId(), r.dropId(), false)).hasSize(1);
+    }
+
+    @Test
+    void consumerWinsBetweenScanAndCompensationWithoutFalseManual() {
+        var f = open(8);
+        var r = reserve(f, users.incrementAndGet());
+        restore(r, "R");
+        org.mockito.Mockito.doAnswer(
+                        call -> {
+                            writer.handle(r);
+                            return call.callRealMethod();
+                        })
+                .when(ledger)
+                .purchased(r.orderNo());
+        reconcile.run(f.sale);
+        assertThat(repo.skus(f.sale.id()).get(0).sold()).isOne();
+        assertThat(ledger.audits(f.sale.id())).isEmpty();
+    }
+
+    @Test
+    void lostRedisPendingReadLeavesPaymentPageAvailable() {
+        var f = open(8);
+        var r = reserve(f, users.incrementAndGet());
+        writer.handle(r);
+        org.mockito.Mockito.doThrow(new io.lettuce.core.RedisCommandTimeoutException("test"))
+                .when(stock)
+                .pending(
+                        org.mockito.ArgumentMatchers.anyCollection(),
+                        org.mockito.ArgumentMatchers.eq(r.userId()));
+        var page = query.myPage(r.userId(), r.dropId(), 1, 1);
+        assertThat(page.pending()).isEmpty();
+        assertThat(page.page().items())
+                .extracting(OrderSummary::orderNo)
+                .containsExactly(r.orderNo());
     }
 }

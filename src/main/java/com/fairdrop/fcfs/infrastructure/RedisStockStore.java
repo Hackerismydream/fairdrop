@@ -147,6 +147,33 @@ class RedisStockStore implements StockStore {
         return List.copyOf(entries.values());
     }
 
+    public Set<Long> availableSkus(Sale sale) {
+        var reply =
+                redis.executePipelined(
+                        (RedisCallback<Object>)
+                                connection -> {
+                                    for (String bucket :
+                                            StockBuckets.distribute(0, sale.stockBuckets(), 0)
+                                                    .keySet()) {
+                                        connection
+                                                .hashCommands()
+                                                .hGetAll(
+                                                        (base(sale.id(), bucket) + "stock")
+                                                                .getBytes(UTF_8));
+                                    }
+                                    return null;
+                                });
+        Set<Long> available = new HashSet<>();
+        for (Object values : reply)
+            ((Map<?, ?>) values)
+                    .forEach(
+                            (sku, n) -> {
+                                if (Long.parseLong(n.toString()) > 0)
+                                    available.add(Long.valueOf(sku.toString()));
+                            });
+        return Set.copyOf(available);
+    }
+
     public List<Reservation> pending(Collection<Sale> sales, long user) {
         var list = List.copyOf(sales);
         if (list.isEmpty()) return List.of();

@@ -16,6 +16,7 @@ import java.util.stream.Collectors;
 @Service
 public class SaleViews {
     private final SaleService service;
+    private final ActiveSales active;
     private final SaleRepository sales;
     private final DropQueryService drops;
     private final DrawOutcomes draw;
@@ -26,6 +27,7 @@ public class SaleViews {
 
     SaleViews(
             SaleService service,
+            ActiveSales active,
             StockStore stock,
             Ledger ledger,
             OrderMessages messages,
@@ -34,6 +36,7 @@ public class SaleViews {
             DrawOutcomes draw,
             FcfsOrders orders) {
         this.service = service;
+        this.active = active;
         this.sales = sales;
         this.drops = drops;
         this.draw = draw;
@@ -59,7 +62,7 @@ public class SaleViews {
                 draw.pinnedSnapshot(drop).skus().stream()
                         .map(
                                 k -> {
-                                    boolean sold = s.warmedAt() != null && isEmpty(s, k.id());
+                                    boolean sold = active.soldOut(s, k.id());
                                     return Map.of(
                                             "skuId",
                                             k.id(),
@@ -87,14 +90,6 @@ public class SaleViews {
                         "skus",
                         items));
         return result;
-    }
-
-    private boolean isEmpty(Sale sale, long sku) {
-        for (String bucket : StockBuckets.distribute(0, sale.stockBuckets(), 0).keySet()) {
-            Long left = stock.remaining(sale.id(), bucket, sku);
-            if (left != null && left > 0) return false;
-        }
-        return true;
     }
 
     public Map<String, Object> me(long drop, long user) {
