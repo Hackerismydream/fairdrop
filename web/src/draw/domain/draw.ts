@@ -21,14 +21,16 @@ export interface MyDraw {
   drawStatus: Exclude<DrawStatus, 'CANCELLED'>;
   entry: 'NOT_FROZEN' | 'NOT_ENTERED' | 'ENTERED' | 'EXCLUDED';
   entryRef?: string;
+  skuId?: number;
   skuName?: string;
   quota?: number;
   drawResult?: DrawResult;
 }
 
 export interface DrawConfig {
+  schemaVersion: 1 | 2;
   dropId: number;
-  skus: { id: number; name: string; quota: number }[];
+  skus: { id: number; name: string; quota: number; priceCents?: number }[];
   beacon: { round: number; chain: { genesis: number; period: number; source: 'drand' | 'fixed' } };
 }
 

@@ -4,6 +4,7 @@ import { Spin } from 'antd';
 import { type QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { loginPath } from './lib/redirect';
 import { setUnauthorizedHandler } from './api/client';
+import { PaymentBoundary } from './payment/interfaces/PaymentBoundary';
 import { clearPrivateQueries } from './auth/useSession';
 import { RequireAdmin, RequireLogin } from './auth/guards';
 import { LinkButton } from './components/LinkButton';
@@ -16,6 +17,12 @@ import { MinePage } from './pages/user/MinePage';
 import { RealNamePage } from './pages/user/RealNamePage';
 import { PublicDrawPage } from './draw/interfaces/PublicDraw';
 import { AppTheme } from './theme/AppTheme';
+
+const OrdersPage = lazy(() => import('./payment/interfaces/OrderPages').then(m => ({ default: m.OrdersPage })));
+const OrderPage = lazy(() => import('./payment/interfaces/OrderPages').then(m => ({ default: m.OrderPage })));
+const CashierPage = lazy(() => import('./payment/interfaces/OrderPages').then(m => ({ default: m.CashierPage })));
+const AdminOrdersPage = lazy(() => import('./payment/interfaces/AdminPaymentPages').then(m => ({ default: m.AdminOrdersPage })));
+const AdminBackfillPage = lazy(() => import('./payment/interfaces/AdminPaymentPages').then(m => ({ default: m.AdminBackfillPage })));
 
 // 管理端单独打包，用户端首屏不用下载
 const AdminDrawPage = lazy(() => import('./draw/interfaces/AdminDrawPage').then(m => ({ default: m.AdminDrawPage })));
@@ -73,6 +80,9 @@ export function AppRoutes() {
           <Route element={<UserLayout />}>
             <Route index element={<DropListPage />} />
             <Route path="drops/:dropId" element={<DropDetailPage />} />
+            <Route path="me/orders" element={<RequireLogin><PaymentBoundary><OrdersPage /></PaymentBoundary></RequireLogin>} />
+            <Route path="orders/:orderNo" element={<RequireLogin><PaymentBoundary><OrderPage /></PaymentBoundary></RequireLogin>} />
+            {import.meta.env.DEV && <Route path="mock-cashier/:paymentNo" element={<RequireLogin><PaymentBoundary><CashierPage /></PaymentBoundary></RequireLogin>} />}
             <Route path="drops/:dropId/draw" element={<PublicDrawPage />} />
             <Route path="login" element={<LoginPage />} />
             <Route
@@ -103,6 +113,8 @@ export function AppRoutes() {
           >
             <Route index element={<Navigate to="drops" replace />} />
             <Route path="drops" element={<AdminDropsPage />} />
+            <Route path="drops/:dropId/orders" element={<PaymentBoundary><AdminOrdersPage /></PaymentBoundary>} />
+            <Route path="drops/:dropId/backfill" element={<PaymentBoundary><AdminBackfillPage /></PaymentBoundary>} />
             <Route path="drops/new" element={<DropEditPage />} />
             <Route path="drops/:dropId/draw" element={<AdminDrawPage />} />
             <Route path="drops/:dropId/edit" element={<DropEditPage />} />
