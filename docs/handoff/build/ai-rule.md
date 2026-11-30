@@ -156,7 +156,7 @@ com.fairdrop.announcement/
 | `id` | `BIGINT` | PK，自增 | |
 | `drop_id` | `BIGINT` | NOT NULL | |
 | `version` | `INT` | NOT NULL，CHECK `>= 1` | 这场发售的第几版，从 1 起 |
-| `title` | `VARCHAR(128)` | NOT NULL | |
+| `title` | `VARCHAR(128)` | NOT NULL | 不许有换行（接口校验，400 `INVALID_REQUEST`）：`body_sha256` 用换行连标题和正文，标题能带换行就能把文字在两边挪动、哈希不变 |
 | `body` | `TEXT` | NOT NULL | 接口限 1–10000 个字符 |
 | `body_sha256` | `CHAR(64)` | NOT NULL | 标题和正文的 SHA-256（`title + "\n" + body`，UTF-8） |
 | `status` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('DRAFT','PUBLISHED')` | |
@@ -517,14 +517,15 @@ com.fairdrop.announcement/
   "anchor": "{\"anchorVersion\":1,\"announcementId\":5,…}",
   "title": "小狸夜行系列 线上登记公告",
   "body": "…",
-  "overrideRecord": "{\"approvedAt\":\"…\",…}",
-  "check": { "id": 12, "verdict": "INCONSISTENT", "model": "deepseek-v4-flash", "promptId": "announcement-extract", "promptVersion": "v1", "finishedAt": "…" }
+  "overrideRecord": "{\"approvedAt\":\"…\",…}"
 }
 ```
 
 - `anchor`、`overrideRecord` 原样取 `anchor_json`、`override_record_json`，不重新序列化。
 - `overrideRecord` 只在有人工放行时出现；这场没有已发布的公告时，整个 `announcement` 不出现。
-- `title`、`body` 是发布的那一版；`check` 给页面显示用，复算脚本不读。
+- `title`、`body` 是发布的那一版。
+- **只有这四个字段**（`build/draw-api.md` 16.4）。公示页显示的校验结论、配置哈希从 `anchor` 解析，放行原因和放行项从 `overrideRecord` 解析，不另给 `check`、`verdict`、`reason` 这类字段：库里改了另给的字段，页面会显示改过的内容，锚定对象没变，脚本查不出。模型名、提示词版本不进公示文件，看公开接口（第 14 节）。
+- 用户端发售详情的「发售公告」一节（第 20 节）读公开接口，那是方便显示的现读值；要核对，以公示文件和复算脚本为准。
 - 复算脚本的核对由 draw-api 加（`build/draw-api.md` 16.4）：正文对得上锚定的哈希，配置哈希对得上承诺里的，放行记录对得上锚定的哈希，有没有放行和结论相符；带 `--log` 时核对日志里的公告锚定行。有放行时打印「本场公告未通过模型校验，由人工确认」和原因。
 
 **能查出什么、查不出什么**（写进 `docs/design.md`，面试照这个说）：
@@ -699,12 +700,14 @@ com.fairdrop.announcement/
 - 公示日志和公示文件：
   - 一场 `required=true` 的发售从写公告、校验、发布走到抽签公布：
     - 发布后公示日志多一行 `roundNo` 0，`drawJsonSha256` 等于 SHA-256（`anchor_json`），排在这场的承诺行前面；
-    - 公示文件的 `announcement.anchor` 等于 `anchor_json`；
+    - 公示文件的 `announcement.anchor` 等于 `anchor_json`，`announcement` 只有 `anchor`、`title`、`body`、`overrideRecord` 这几个键；
+    - 结果公布前，`verify_draw.py --log` 只核对公告并通过（`build/draw-api.md` 16.4）；
     - `verify_draw.py --log` 通过。
   - 有人工放行的：`overrideRecord` 有，里面没有管理员 id；`verify_draw.py --log` 通过，并打印「由人工确认」。
   - 发布后直接改库里的公告正文（连 `body_sha256` 一起改）：`verify_draw.py` 报正文哈希不符。
   - 发布事务因为别的原因回滚：没有公告锚定行，日志头不变，`anchor_json` 还是 null。
   - `required=false`、没有公告的发布：没有公告锚定行，公示文件没有 `announcement`，`verify_draw.py --log` 照样通过。
+  - 创建公告时标题带换行：400 `INVALID_REQUEST`。
 - 公开接口：
   - 草稿、已取消、别的外壳的发售 → 404 `DROP_NOT_FOUND`；
   - 没有已发布公告 → 404 `ANNOUNCEMENT_NOT_FOUND`。
