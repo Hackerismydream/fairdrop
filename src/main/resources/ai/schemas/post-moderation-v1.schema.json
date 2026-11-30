@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "categories", "evasion"],
+  "properties": {
+    "verdict": {"enum": ["SCALPER", "NORMAL", "UNSURE"]},
+    "categories": {"type": "array", "maxItems": 6, "uniqueItems": true,
+      "items": {"enum": ["PROXY_DRAW", "GUARANTEED_WIN", "ACCOUNT_TRADE", "RESALE", "CONTACT_DIVERSION", "OTHER"]}},
+    "evasion": {"type": "array", "maxItems": 7, "uniqueItems": true,
+      "items": {"enum": ["VARIANT_CHAR", "HOMOPHONE", "SPLIT_CHAR", "EMOJI", "DIGIT_WORDS", "EXTERNAL_LINK", "PROMPT_INJECTION"]}}
+  }
+}

@@ -74,7 +74,7 @@
 - fd_drop：加 config_hash CHAR(64) NULL。
 
 ## 接口和鉴权
-- 管理端（ADMIN）：GET/POST/DELETE /api/admin/drops/{id}/draw/exclusions（冻结前才能改，reason_code 取 MULTI_ACCOUNT、RATE_ABUSE、MANUAL，note 不写个人信息）；POST /api/admin/drops/{id}/draw（立即冻结：没 ready 回 409 并写原因）；GET /api/admin/drops/{id}/draw（状态、每一步时间、人数、freeze_at、是否迟到、是否在等随机数）。
+- 管理端（ADMIN）：GET/POST/DELETE /api/admin/drops/{id}/draw/exclusions（冻结前才能改，手工新增允许 MULTI_ACCOUNT、RATE_ABUSE、MANUAL，SCALPER_LEAD 由线索复核写入和撤销，note 不写个人信息）；POST /api/admin/drops/{id}/draw（立即冻结：没 ready 回 409 并写原因）；GET /api/admin/drops/{id}/draw（状态、每一步时间、人数、freeze_at、是否迟到、是否在等随机数）。
 - 公开（@PublicApi，发售对当前外壳可见）：GET /api/drops/{id}/draw（draw.json：承诺字段、配置快照原文、链参数和轮次、lateCommit；SEEDED 之后有 randomness、seed；PUBLISHED 之后有各桶中签人数）；GET /api/drops/{id}/draw/entries.csv、exclusions.csv（COMMITTED 之后）；GET /api/drops/{id}/draw/results.csv（PUBLISHED 之后，每行 bucket_key,bucket_rank,entry_ref,score,won）；GET /api/draws/log。
 
 ## 复算脚本 tools/draw-verify/verify_draw.py

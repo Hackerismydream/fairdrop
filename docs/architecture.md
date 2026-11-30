@@ -57,6 +57,7 @@
 | `skin.trendytoy` | 潮玩外壳的三个实现 | |
 | `config` | `FairdropProperties`、`ClockConfig`、`WebMvcConfig` | |
 | `common` | `BizException`、`ErrorCodes`、`GlobalExceptionHandler`、`PageResult` | |
+| `moderation` | 实名发帖和评论、审核队列、人审记录、证据与线索复核 | `/api/drops/{id}/posts`、`/api/admin/moderation/*`、`/api/admin/drops/{id}/scalper-leads` |
 | `draw` | 冻结名单、承诺、取公开随机数、按桶排序、导出公示文件 | `/api/drops/{id}/draw`、`/api/draws/log` |
 | `payment` | 发中签订单、模拟支付、退款、到期关单和按桶递补 | `/api/orders/*`、`/api/payments/callbacks/mock` |
 | `dev` | dev profile 的种子数据：4 家门店、一个管理员、一场带两个款式的发售 | |
@@ -68,7 +69,6 @@
 |---|---|---|
 | `fcfs` | 先到先得：库存桶、扣减、调拨、对账 | FCFS-1～6 |
 | `pickup` | 附近门店、提货时段、预约和改约、核销码、核销、爽约回收；店员 | PICK-1～6、AUTH-5 |
-| `community` | 帖子、评论、审核流水、人工审核队列 | POST-1～4 |
 | `announcement` | 发售公告、发布前的一致性校验 | ANN-1、ANN-2 |
 
 ---
@@ -81,6 +81,13 @@
 
 ```mermaid
 flowchart LR
+    moderation --> ai
+    moderation --> drop
+    moderation --> draw
+    moderation --> registration
+    moderation --> user
+    moderation --> auth
+    moderation --> skin
     draw --> drop
     draw --> registration
     draw --> skin
@@ -175,10 +182,10 @@ flowchart LR
 
 | 中间件 | 版本 | 现在做什么（已实现） | 计划中还要做什么 | 说明 |
 |---|---|---|---|---|
-| MySQL | 8.4.13 | 登记名单、抽签承诺和结果、订单、支付、退款、消息表、候补游标、模型调用记录和每日预算；开发库 `fairdrop`、测试库 `fairdrop_test`、压测库 `fairdrop_bench` | 提货、帖子、公告（[database.md](database.md) 第 4 节） | 单实例；业务时区 `+08:00` |
+| MySQL | 8.4.13 | 登记名单、抽签承诺和结果、订单、支付、退款、消息表、候补游标、模型调用记录和每日预算、社区帖子和审核线索；开发库 `fairdrop`、测试库 `fairdrop_test`、压测库 `fairdrop_bench` | 提货、公告（[database.md](database.md) 第 4 节） | 单实例；业务时区 `+08:00` |
 | Redis 主 | 7.4.12 | 验证码、发码冷却、登录 token；登记窗口、去重 BitMap、首次受理记录、重发冷却；对照组的 Stream | 发售页的二级缓存；先到先得的库存桶；附近门店（GEO）；限流和资格 token；提货时段计数（看实现方式） | 开了 AOF；`maxmemory 256mb`、`noeviction`：内存满了写入报错，不会悄悄淘汰去重位 |
 | Redis 从 | 7.4.12 | **只给切主演练用**，应用不读它。经 Toxiproxy 的 `redis-replication` 复制主节点，演练时在这条链路上加延迟 | 生产形态里换成 Sentinel 或 Cluster（6.2 节） | **没有 Sentinel**。切主由 `bench/LoadGen.java` 手动做：从节点 `REPLICAOF NO ONE`，再把 Toxiproxy 的 `redis-app` 指到从节点 |
-| RabbitMQ | 4.3.6 | 登记消息：交换机 `fairdrop.registration`、队列 `fairdrop.registration`，死信交换机和死信队列；带 `mandatory` 的 publisher confirm；发消息单独一条连接，挂了 `BlockedListener`；开抽前检查经管理 API 查队列深度。递补队列接收关单事件 | 帖子审核队列；先到先得的下单（如果走异步） | **单节点、classic 持久化队列**。broker 确认只说明这一个节点写了盘；它挂了期间登记全回 202 |
+| RabbitMQ | 4.3.6 | 登记消息：交换机 `fairdrop.registration`、队列 `fairdrop.registration`，死信交换机和死信队列；带 `mandatory` 的 publisher confirm；发消息单独一条连接，挂了 `BlockedListener`；开抽前检查经管理 API 查队列深度。递补队列接收关单事件。审核消息走 `fairdrop.moderation` 及其死信队列 | 先到先得的下单（如果走异步） | **单节点、classic 持久化队列**。broker 确认只说明这一个节点写了盘；它挂了期间登记全回 202 |
 | Toxiproxy | 2.13.0 | **只在开发和测试环境**：应用到 Redis（`redis-app`）、从节点到主节点（`redis-replication`）、应用到 RabbitMQ（`rabbitmq-app`）三个代理；集成测试和演练用它断连、加延迟、扣住数据 | | RabbitMQ 管理 API 不经代理；生产环境没有它 |
 
 还没有引入、计划中会用到的外部依赖：
@@ -486,7 +493,7 @@ sequenceDiagram
 | 先到先得下单 | `fd_order` 的 `(drop_id, user_id)` 唯一 |
 | 库存调拨 | `fd_stock_transfer.transfer_no` 唯一 |
 | 核销 | 预约状态的条件更新；`fd_redemption.booking_id` 唯一 |
-| 帖子审核 | `fd_moderation_record` 的 `(post_id, stage, attempt)` 唯一 |
+| 帖子审核 | `fd_post` 条件更新领取 model_attempt 并记录租约。结论只更新排队的帖子，每次尝试使用唯一网关调用键 |
 | 模型调用 | `fd_ai_call.call_key` 唯一，重投时先查，不重复花钱 |
 
 ### 8.3 对账
@@ -517,7 +524,13 @@ sequenceDiagram
 
 ### 模型调用网关
 
-`LlmGateway.call` 渲染提示词、校验 JSON Schema 并处理重试，供公告校验和帖子审核接入。`LlmGuard.open` 单独暴露准入、每次请求的预留和结账、整次调用的终态，留给需要自己控制消息与响应的客服调用方。三个业务接入都在后续模块。网关通过 domain 端口使用 MyBatis 和 JDK HttpClient；接口层提供只读管理 API、bench 探针和过期清理任务。
+`LlmGateway.call` 渲染提示词、校验 JSON Schema 并处理重试，供公告校验和帖子审核接入。`LlmGuard.open` 单独暴露准入、每次请求的预留和结账、整次调用的终态，留给需要自己控制消息与响应的客服调用方。帖子审核和客服已接入，公告校验由后续模块完成。网关通过 domain 端口使用 MyBatis 和 JDK HttpClient；接口层提供只读管理 API、bench 探针和过期清理任务。
+
+## 帖子审核和抽签复核
+
+`moderation.interfaces` 接收 HTTP、定时触发和 RabbitMQ 投递，application 协调短事务，domain 执行归一化、审核链和线索候选判定，infrastructure 实现 JDBC 仓储与网关适配。发帖事务只写 MySQL。私有转发线程在 broker 确认后更新帖子，消费者调用 AI 网关前先提交 attempt。
+
+生产队列 `fairdrop.moderation` 配独立死信队列 `fairdrop.moderation.dlq`。bench、test 使用带环境后缀的队列。登记服务通过 `DrawReadinessContributor` 取得审核阻塞原因。线索复核与冻结均先锁发售行。冻结前检查经只读 `DrawExclusionQuery` 访问剔除名单，证据变动提交后由审核模块自己的线程同步。
 
 ## 粉丝客服
 

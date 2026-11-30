@@ -2,5 +2,9 @@
   "gateway-probe@v1": {
     "prompt": "5f7f128e21c9adafaff8a1ae9c053c11f0b43a173865a40918c290c08837885f",
     "schema": "25c33e76036020f7690938261a8229e69573d67c8b18e7e8a9bbcb2ac918eac9"
+  },
+  "post-moderation@v1": {
+    "prompt": "527f41433401670a2ea3380d6973c4025a7fd990f7c12795d50bb49fc6c3cdaa",
+    "schema": "e45500994e63df9537b37155381b5c6f319d5c932c67e715efcddaf00b2318a2"
   }
 }

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set +x
+set +a
 set -euo pipefail
+unset cs_provider_key
 cs_provider_key=${DEEPSEEK_API_KEY:-}
 unset DEEPSEEK_API_KEY
 source bench/lib.sh

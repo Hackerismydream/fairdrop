@@ -36,6 +36,7 @@ def verify_manifest():
             hashlib.sha256((HERE / name).read_bytes()).hexdigest() == expected,
             name + " hash changed",
         )
+    return manifest["sha256"]
 
 
 def port():

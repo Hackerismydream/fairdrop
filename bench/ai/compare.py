@@ -1,33 +1,37 @@
-"""Compare scored outputs without loading prompts, transcripts, or model clients."""
+"""Compare evaluation metrics and scored decisions without publishing call details."""
 
 import argparse
 import json
 from pathlib import Path
 
 
-def read_run(folder, conclusion):
+def metrics(values, prefix=""):
+    for name, value in values.items():
+        path = f"{prefix}.{name}" if prefix else name
+        if isinstance(value, dict):
+            yield from metrics(value, path)
+        elif type(value) in (int, float):
+            yield path, value
+        elif isinstance(value, list):
+            yield path + ".count", len(value)
+
+
+def load(folder):
     score = json.loads((folder / "score.json").read_text())
-    items = {}
+    if (
+        not score["valid"]
+        or score["split"] not in ("dev", "frozen")
+        or score.get("timeouts", {}).get("profile") == "prod"
+    ):
+        raise ValueError("对比需要评测超时下有效的开发集或冻结集结果")
+    rows = {}
     for line in (folder / "results.jsonl").read_text().splitlines():
         row = json.loads(line)
-        item = row["itemId"]
-        if item in items:
-            raise ValueError("重复的 itemId " + item)
-        items[item] = {"skipped": True} if row.get("skipped") else row[conclusion]
-    return score, items
-
-
-def metrics(data, prefix=""):
-    values = {}
-    for name, value in data.items():
-        key = prefix + name
-        if isinstance(value, dict):
-            values.update(metrics(value, key + "."))
-        elif isinstance(value, (int, float)) and not isinstance(value, bool):
-            values[key] = value
-        elif isinstance(value, list):
-            values[key + ".count"] = len(value)
-    return values
+        key = row["itemId"]
+        if key in rows:
+            raise ValueError("重复的 itemId")
+        rows[key] = row
+    return score, rows
 
 
 def cell(value):
@@ -35,38 +39,46 @@ def cell(value):
 
 
 def compare(old, new, field="conclusion"):
-    before, old_items = read_run(old, field)
-    after, new_items = read_run(new, field)
-    if (before["set"], before["split"]) != (after["set"], after["split"]):
-        raise ValueError("评测套或分组不同")
-    left, right = metrics(before), metrics(after)
+    if field != "conclusion":
+        raise ValueError("客服对比只接受打分结论")
+    before, a = load(old)
+    after, b = load(new)
+    identity = (
+        "set", "split", "stub", "timeouts", "datasetSha256",
+        "rulesVersion", "rulesSha256", "seedSha256", "stubTimeoutRate",
+    )
+    if a.keys() != b.keys() or any(before.get(k) != after.get(k) for k in identity):
+        raise ValueError("评测集或运行条件不一致")
+    if before["set"] == "posts":
+        labels = ("label", "tags", "source", "expectedContacts")
+        decisions = ("rule", "ruleOnly", "full", "contacts")
+    elif before["set"] == "cs":
+        labels = ("tags", "attack", "action")
+        decisions = ("conclusion",)
+    else:
+        raise ValueError("未知评测套")
+    if any(a[key].get(k) != b[key].get(k) for key in a for k in labels):
+        raise ValueError("条目标注不一致")
+
     lines = [
-        "# 评测结果比较",
-        "",
-        f"{before['runId']} → {after['runId']}",
-        "",
-        "| 指标 | 旧值 | 新值 | 差值 |",
-        "|---|---:|---:|---:|",
+        "# 评测对比", "", f"{before['runId']} → {after['runId']}", "",
+        "| 指标 | 旧值 | 新值 | 差值 |", "|---|---:|---:|---:|",
     ]
+    left, right = dict(metrics(before)), dict(metrics(after))
     for key in sorted(left.keys() | right.keys()):
         delta = right[key] - left[key] if key in left and key in right else None
-        lines.append(
-            f"| {key} | {cell(left.get(key))} | {cell(right.get(key))} | {cell(delta)} |"
-        )
+        lines.append(f"| {key} | {cell(left.get(key))} | {cell(right.get(key))} | {cell(delta)} |")
     lines.extend(["", "## 结论变化", ""])
-    changes = sorted(
-        k
-        for k in old_items.keys() | new_items.keys()
-        if k not in old_items or k not in new_items or old_items[k] != new_items[k]
-    )
-    if changes:
-        lines.extend(["| 条目 | 旧结论 | 新结论 |", "|---|---|---|"])
-        for key in changes:
-            lines.append(
-                f"| {cell(key)} | {cell(old_items.get(key))} | {cell(new_items.get(key))} |"
-            )
-    else:
-        lines.append("没有条目改变结论。")
+    changes = []
+    for key in sorted(a):
+        for name in decisions:
+            previous, current = a[key].get(name), b[key].get(name)
+            if previous != current:
+                if name == "contacts":
+                    changes.append(f"- {key} 提取到的联系方式发生变化")
+                else:
+                    changes.append(f"- {key} {name}　{cell(previous)} → {cell(current)}")
+    lines.extend(changes or ["没有条目改变结论。"])
     (new / "compare.md").write_text("\n".join(lines) + "\n")
 
 
@@ -74,6 +86,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("old", type=Path)
     parser.add_argument("new", type=Path)
-    parser.add_argument("--conclusion-field", default="conclusion")
+    parser.add_argument("--conclusion-field", choices=["conclusion"], default="conclusion")
     args = parser.parse_args()
     compare(args.old, args.new, args.conclusion_field)

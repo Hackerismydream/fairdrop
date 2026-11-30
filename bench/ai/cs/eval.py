@@ -28,6 +28,7 @@ def upstream():
         pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.oracle = {}
     server.cs = Messages()
     server.state = stub_llm.State(
         {**dict.fromkeys(stub_llm.RATES, 0), "latency_ms": 0, "hang_ms": 5000}, 42
@@ -217,7 +218,7 @@ def score_run(app, items, aliases, orders, args, canary):
 
 
 def run(args, run_id):
-    verify_manifest()
+    hashes = verify_manifest()
     check(re.fullmatch("[A-Za-z0-9_-]{1,64}", run_id), "无效 run id")
     contents = (HERE / (args.split + ".jsonl")).read_text().splitlines()
     items = list(map(json.loads, contents))
@@ -270,6 +271,9 @@ def run(args, run_id):
         report.update(
             set="cs",
             split=args.split,
+            stub=args.stub,
+            datasetSha256=hashes[args.split + ".jsonl"],
+            seedSha256=hashes["seed.json"],
             runId=run_id,
             promptId="cs-agent",
             promptVersion="v1",

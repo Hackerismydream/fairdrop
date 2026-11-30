@@ -1,0 +1,12 @@
+version: v2
+seq-map: {}
+char-map: {}
+digit-strong: {}
+digit-weak: {}
+markers: {wechat: [微信], qq: [qq], phone: [电话], diversion: [私我]}
+intent: [代抽]
+grey: []
+keywords: []
+report-markers: []
+link-allow-hosts: []
+max-phones-per-post: 3

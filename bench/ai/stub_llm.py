@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """本机演练用的非流式模型桩。控制接口只监听回环地址。"""
 import argparse
+import hashlib
 import json
 import random
 import re
+import sys
 import threading
 import time
+from pathlib import Path
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -107,7 +110,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def completion(self, data):
         tag = self.headers.get("X-Fairdrop-Prompt", "")
-        outcome, config = self.server.state.begin(tag.startswith("gateway-probe@"))
+        post = tag.startswith("post-moderation@")
+        outcome, config = self.server.state.begin(tag.startswith("gateway-probe@") or post)
         try:
             time.sleep(config["latency_ms"] / 1000)
             if outcome == "timeout":
@@ -125,6 +129,12 @@ class Handler(BaseHTTPRequestHandler):
             if not match:
                 raise ValueError("缺少正文")
             content = json.dumps({"ok": True, "echo": match.group(1)}, ensure_ascii=False)
+            if post:
+                label = self.server.oracle.get(hashlib.sha256(match.group(1).encode()).hexdigest())
+                if label is None:
+                    self.send_json(400, {"error": "未知条目"})
+                    return
+                content = json.dumps({"verdict": label, "categories": ["OTHER"] if label == "SCALPER" else [], "evasion": []})
             if outcome == "malformed":
                 content = "{"
             elif outcome == "schema_bad":
@@ -144,9 +154,18 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     for key in RATES:
         parser.add_argument("--" + key.replace("_", "-"), type=float, default=0)
+    parser.add_argument("--posts-oracle", nargs="+", default=[])
     params = vars(parser.parse_args())
     server = ThreadingHTTPServer(("127.0.0.1", params.pop("port")), Handler)
+    server.oracle = {}
+    for path in params.pop("posts_oracle"):
+        with open(path, encoding="utf-8") as rows:
+            for line in rows:
+                row = json.loads(line)
+                server.oracle[row["promptKey"]] = row["label"]
     server.state = State(params, params.pop("seed"))
+    # The posts runner starts this script with Python isolated mode.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     from cs.stub import Messages
     server.cs = Messages()
     server.serve_forever()

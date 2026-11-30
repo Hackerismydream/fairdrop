@@ -17,6 +17,8 @@ log "清空 Redis db ${REDIS_DB}（主节点，会复制到从节点）"
 redis_master FLUSHDB >/dev/null
 
 log "删掉 .bench 队列（应用启动时重新声明）"
-for q in fairdrop.registration.bench fairdrop.registration.bench.dlq fairdrop.backfill.bench fairdrop.backfill.dlq.bench; do
+for q in fairdrop.registration.bench fairdrop.registration.bench.dlq \
+         fairdrop.backfill.bench fairdrop.backfill.dlq.bench \
+         fairdrop.moderation.bench fairdrop.moderation.dlq.bench; do
   curl -s -o /dev/null -u fairdrop:fairdrop -X DELETE "$RABBIT_MGMT/api/queues/%2F/$q" || true
 done
