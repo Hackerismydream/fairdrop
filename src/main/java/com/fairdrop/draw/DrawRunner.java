@@ -18,6 +18,7 @@ import java.util.UUID;
 @Service
 public class DrawRunner {
     private static final Logger log = LoggerFactory.getLogger(DrawRunner.class);
+    private static final Logger timing = LoggerFactory.getLogger("com.fairdrop.draw.timing");
     private final Clock clock;
     private final DrawProperties properties;
     private final JdbcClient db;
@@ -170,12 +171,14 @@ public class DrawRunner {
                                 .params(w.dropId, w.roundNo)
                                 .query(DrawAlgorithm.Entry.class)
                                 .list();
+                long started = System.nanoTime();
                 var results =
                         DrawAlgorithm.rank(
                                 w.dropId,
                                 input.get().seed,
                                 entries,
                                 key -> skins.quotaBucketing().quotaOf(snapshot, key));
+                long ranked = System.nanoTime();
                 for (int i = 0; i < results.size(); i += DrawBatchMapper.BATCH_SIZE) {
                     var batch =
                             results.subList(
@@ -187,6 +190,8 @@ public class DrawRunner {
                                     + " status='SEEDED'")
                         .params(drawTime(), w.id)
                         .update();
+                timing.debug("results drop={} rankNanos={} writeNanos={}", w.dropId, ranked - started,
+                        System.nanoTime() - ranked);
             }
             case "DRAWN" -> {
                 db.sql(

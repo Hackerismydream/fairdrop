@@ -8,6 +8,8 @@ import com.fairdrop.registration.readiness.DrawReadinessService;
 import com.fairdrop.skin.QuotaBucketing.BucketingInput;
 import com.fairdrop.skin.SkinRegistry;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -29,6 +31,7 @@ import javax.crypto.Mac;
 
 @Service
 public class DrawRoster {
+    private static final Logger timing = LoggerFactory.getLogger("com.fairdrop.draw.timing");
     private final JdbcClient db;
     private final JdbcTemplate batches;
     private final DrawBatchMapper inserts;
@@ -154,6 +157,7 @@ public class DrawRoster {
                     .with("reasons", check.reasons());
         }
 
+        long started = System.nanoTime();
         Mac mac = DrawAlgorithm.hmac(DrawAlgorithm.bytes(properties.entryPepper()));
         Set<Long> excludedIds = new HashSet<>();
         Set<String> refs = new HashSet<>();
@@ -251,6 +255,7 @@ public class DrawRoster {
                         committed)
                 .update();
         log.append(drop.getSkin(), head, c, committed);
+        timing.debug("freeze drop={} automatic={} nanos={}", id, automatic, System.nanoTime() - started);
     }
 
     private static String uniqueRef(Mac mac, long id, long userId, Set<String> refs) {
