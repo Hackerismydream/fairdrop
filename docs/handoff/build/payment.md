@@ -549,7 +549,7 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
 
 `BackfillListener` 收到消息，调 `BackfillService.handle(event)`，一个事务：
 
-1. `SELECT … FROM fd_backfill_cursor WHERE drop_id=? AND bucket_key=? FOR UPDATE`，锁住这个桶的游标。同一个桶的递补在这里串行。**这必须是事务的第一条语句**：之后第 2 步、第 5.4 步的普通读用的快照，要在拿到锁以后才建，才看得到另一个消费者刚提交的订单。先调 `DrawOutcomes` 或先读 `fd_order_issue` 再锁，快照就旧了，第 2 步会漏看。
+1. `SELECT … FROM fd_backfill_cursor WHERE drop_id=? AND bucket_key=? FOR UPDATE`，锁住这个桶的游标。同一个桶的递补在这里串行。**这必须是事务的第一条语句**：之后第 2 步、第 5.4 步的普通读用的快照，要在拿到锁以后才建，才看得到另一个消费者刚提交的订单。先调 `DrawOutcomes` 或先读 `fd_order_issue` 再锁，快照就旧了，第 2 步会漏看。第 3 步判截止也要另起一条语句，不和这条 `FOR UPDATE` 写在一起（比如 JOIN `fd_order_issue`）：`NOW(3)` 是语句开始的时间，等锁等了一阵的事务会拿锁前的时间判截止，截止以后还可能建单，fcfs 的门槛（17.2）就挡不住了。
 2. 判断是不是处理过：
    - 这个名额已经有 `slot_round = nextRound` 的订单，或者已经在 `fd_slot_release` 里：处理过了，提交，ack；
    - 上一轮（`nextRound − 1`）的订单不是 `CLOSED`：不该出现，抛异常，消息进死信，记 error。这是审计第 4 项要防的 bug。
@@ -908,7 +908,7 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
 - `PaymentSchedules` 自己建一个 `ThreadPoolExecutor`（`schedules.threads` 个线程，线程名前缀 `payment-`），是私有字段，不注册成 bean（理由见 `_architecture.md` 第二节）；`@PreDestroy` 里 `shutdown`，最多等 10 秒；
 - 每个任务一个 `AtomicBoolean`。`@Scheduled` 方法 `compareAndSet(false, true)` 成功才把这一轮交给线程池，这一轮跑完在 `finally` 里放开；没成功说明上一轮还在跑，这一轮跳过。`@Scheduled` 方法立刻返回，不占调度线程；
 - 五个任务各最多一轮，五个线程够用，不会被拒绝；万一被拒绝，放开标记，记 warn；
-- 全局的调度线程数在 `application.yml` 设 `spring.task.scheduling.pool.size: 4`；`@EnableScheduling` 只在 `config/` 写一次。#25 也在把 `@EnableScheduling` 从 `DrawSchedule` 挪到 `config/`：谁先合谁做，后合的不重复。
+- 全局的调度线程数：main 上还没设，本模块的 PR 在 `application.yml` 设 `spring.task.scheduling.pool.size: 4`（已经有人设了就不重复）。`@EnableScheduling` 已经由 #25 写在 `config/SchedulingConfiguration`；draw-core 的 `DrawSchedule` 上还有一个，draw-core 合并时去掉，本模块不用管。
 
 以前的写法是建一个 `ThreadPoolTaskScheduler` bean、任务写 `@Scheduled(scheduler = "paymentScheduler")`。不行：容器里有了这个 bean，Spring Boot 就不建默认的 `taskScheduler`，draw 和网关没写名字的 `@Scheduled` 都会跑到 payment 的线程池上（#26 审查）。
 

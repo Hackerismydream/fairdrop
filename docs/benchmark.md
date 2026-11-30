@@ -126,3 +126,15 @@ docker compose up -d --wait --force-recreate toxiproxy redis-replica
 ```
 
 想绕过代理直连主节点，启动应用时设 `SPRING_DATA_REDIS_PORT=16379`。
+
+## 模型和单价
+
+2026-11-30 核对了 DeepSeek 的人民币价格表。当前建议模型名为 `deepseek-flash`。官方区分峰谷；网关使用一组可配置的单价，本版统一用高峰价核算上界。每百万 token 输入未命中 2 元、缓存读 0.04 元、输出 8 元；空闲时段对应 1、0.02、4 元。供应商没有单独的缓存写报价。网关账本按配置计价，实际账单还取决于服务时段。[官方人民币价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
+
+客户端向 `/chat/completions` 发送非流式 JSON 请求，设 `response_format.type=json_object`，提示词含 JSON 要求与输出示例。usage 中的 `prompt_cache_miss_tokens`、`prompt_cache_hit_tokens`、`completion_tokens` 分别进入未命中输入、缓存读和输出；缓存写为空。[JSON 输出](https://api-docs.deepseek.com/zh-cn/guides/json_mode/) · [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)
+
+网关显式设置 `thinking: {"type": "disabled"}`。官方默认开启思考模式，关闭后，结构化请求的输出额度用于生成 JSON。仅报告 `prompt_tokens` 且没有命中与未命中拆分时，全量输入计入未命中桶，按已配置输入单价中的最高价结算，并标记估算。[官方思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)
+
+### 网关演练
+
+先打包当前 jar，在本机运行 `bench/ai/gateway-drill.sh`。脚本持 compose 锁，在 fairdrop_bench 上依次跑正常、部分 500、全部超时、半开恢复、每日预算、并发限制。结果目录的 drill-summary.json 给出每段桩请求数、状态分布和四项对账。模块阶段只记录一次冒烟，不上简历。
