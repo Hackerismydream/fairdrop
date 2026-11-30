@@ -2,7 +2,7 @@
 # Redis 切主演练：统计「接口告诉用户登记成功，最后却不在 DB 名单里」的人数。
 #   bench/drill.sh BROKER_CONFIRM|REDIS_STREAM [复制延迟 ms，默认 1000] [第几秒切主，默认 20] [并发，默认 200] \
 #                  [用户数，默认 100000] [结果目录名后缀，默认 run1] [LoadGen 的其他参数...]
-# 每次演练的结果目录是 bench/results/<模式>-drill-<后缀>，已经存在就不跑，免得覆盖上一次的结果。
+# 每次演练的结果目录是 bench/results/<模式>-drill-<后缀>，已有 DONE 就跳过，中断的 .partial 会重跑。
 # 后缀以 local- 开头时，目录改成 bench/results/local-<模式>-drill-<后缀去掉 local->（.gitignore 里的 local-*，不进 git），
 # 构建阶段的冒烟用它：
 #   bench/drill.sh BROKER_CONFIRM 1000 5 200 30000 local-smoke --sku-switch
@@ -37,35 +37,32 @@ label="$tag-drill-$suffix"
 if [[ "$suffix" == local-* ]]; then
   label="local-$tag-drill-${suffix#local-}"
 fi
-# 压测用户：预热用 2 万人，主轮用 users 人，取大的那个
-seed_users=$(( users > 20000 ? users : 20000 ))
-if [[ -e "$RESULTS_DIR/$label" ]]; then
-  log "$RESULTS_DIR/$label 已经存在，换一个后缀"; exit 1
-fi
+if [[ -n "${BENCH_RUN_NAME:-}" ]]; then label="$BENCH_RUN_NAME"; fi
+warmup="${BENCH_WARMUP_USERS:-20000}"
+seed_users=$(( users > warmup ? users : warmup ))
+trap 'bench_stop_monitor; compose_lock_release' EXIT
+bench_begin drill "$label"
+(( ! bench_skipped )) || exit 0
 
-[[ -f "$JAR" ]] || { log "没有 $JAR，先 mvn -DskipTests package"; exit 1; }
-build_info="$(
-  echo "commit $(git -C "$REPO_DIR" rev-parse HEAD)"
-  echo "src/main 未提交的改动：$(git -C "$REPO_DIR" status --porcelain -- src/main | wc -l | tr -d ' ') 个文件"
-  echo "jar $(shasum -a 256 "$JAR" | cut -d' ' -f1)  $(date -r "$JAR" '+%Y-%m-%d %H:%M:%S')"
-  echo "参数 $*"
-)"
-
+restore() {
+  "$BENCH_DIR/app.sh" stop && "$BENCH_DIR/restore-redis.sh"
+}
+cleanup() {
+  local rc=$?
+  if [[ "$needs_restore" == 1 ]]; then restore || rc=1; fi
+  bench_stop_monitor
+  compose_lock_release
+  exit "$rc"
+}
+needs_restore=1
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 "$BENCH_DIR/restore-redis.sh"
 toxi_reset
 "$BENCH_DIR/prepare.sh"
 "$BENCH_DIR/app.sh" start "$mode" "$seed_users"
-cleanup() {
-  local rc=$?
-  "$BENCH_DIR/app.sh" stop || true
-  toxi_reset || true
-  "$BENCH_DIR/restore-redis.sh" || true
-  compose_lock_release
-  exit $rc
-}
-trap cleanup EXIT
-
-"$BENCH_DIR/load.sh" "$label-warmup" 200 20000
+bench_warmup "$label" "$warmup"
 
 log "等 token 和预热数据都复制到从节点"
 for _ in $(seq 1 30); do
@@ -83,10 +80,9 @@ curl -sf -X POST "$TOXI/proxies/redis-replication/toxics" -H 'Content-Type: appl
   -d "{\"name\":\"repl_latency\",\"type\":\"latency\",\"stream\":\"downstream\",\"attributes\":{\"latency\":$latency}}" >/dev/null
 sleep 2
 
-"$BENCH_DIR/load.sh" "$label" "$concurrency" "$users" --failover-at-s "$at" --redis-db "$REDIS_DB" ${extra[@]+"${extra[@]}"}
-echo "$build_info" >"$RESULTS_DIR/$label/build.txt"
+BENCH_LOAD_DIR="$dir" "$BENCH_DIR/load.sh" "$label" "$concurrency" "$users" --failover-at-s "$at" --redis-db "$REDIS_DB" ${extra[@]+"${extra[@]}"}
 # 主轮按隔离前后切两段的 QPS、延迟，和最后一个人第一次拿到 200 的时刻（requests.csv 不进 git，这份进）
-python3 -I "$BENCH_DIR/failover_windows.py" "$RESULTS_DIR/$label" >"$RESULTS_DIR/$label/windows.json"
+python3 -I "$BENCH_DIR/failover_windows.py" "$dir" >"$dir/windows.json"
 
 # 应用日志里和这次切主有关的几类行，记个数
 app_log="$(cat "$OUT_DIR/app.log.path")"
@@ -97,22 +93,21 @@ app_log="$(cat "$OUT_DIR/app.log.path")"
                  '登记进入核对模式' '登记退出核对模式'; do
     printf '%s\t%s\n' "$pattern" "$(grep -c -- "$pattern" "$app_log" || true)"
   done
-} >"$RESULTS_DIR/$label/app-log-counts.tsv"
+} >"$dir/app-log-counts.tsv"
 # 核对模式的进入、退出各是哪一刻（BROKER_CONFIRM 修复之后才有这两行）
 grep -- '登记进入核对模式\|登记退出核对模式\|核对模式这次没退出\|核对模式的退出检查失败' "$app_log" \
-  >"$RESULTS_DIR/$label/verify-mode.log" || true
-log "演练完成：$RESULTS_DIR/$label/summary.json"
+  >"$dir/verify-mode.log" || true
+log "演练完成：$dir/summary.json"
 
 # ---------- 检查 ----------
-dir="$RESULTS_DIR/$label"
 data_rows() { if [[ -f "$1" ]]; then echo $(( $(wc -l <"$1") - 1 )); else echo "没有这个文件"; fi; }
 python3 -I - "$dir" "$mode" "$(data_rows "$dir/lost-users.csv")" "$(data_rows "$dir/sku-mismatch.csv")" \
     "$(grep -c '登记进入核对模式' "$dir/verify-mode.log" || true)" "${extra[*]-}" <<'EOF' | tee "$dir/checks.txt"
 import json, pathlib, sys
 d, mode, lost, mismatch, entered, extra = pathlib.Path(sys.argv[1]), *sys.argv[2:]
 isolated = json.loads((d / "failover.json").read_text())["isolatedAtMsSinceMainStart"]
-main_ms = json.loads((d / "summary.json").read_text())["main"]["seconds"] * 1000
-checks = [(f"切主时刻 {isolated}ms 小于主轮用时 {main_ms:.0f}ms", isolated < main_ms)]
+main_ms = json.loads((d / "summary.json").read_text())["mainDurationMs"]
+checks = [(f"切主时刻 {isolated}ms 小于主轮用时 {main_ms:.0f}ms", 0 <= isolated < main_ms)]
 if mode == "BROKER_CONFIRM":
     checks.append((f"lost-users.csv 数据行 {lost}，要求 0", lost == "0"))
     if "--sku-switch" in extra:
@@ -123,3 +118,20 @@ for text, ok in checks:
 sys.exit(0 if all(ok for _, ok in checks) else 1)
 EOF
 
+python3 -I - "$dir" <<'PYTHON'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+s = json.loads((d / "summary.json").read_text())
+w = json.loads((d / "windows.json").read_text())
+m, r = s["main"], s["reconcile"]
+last = w["allToldSuccessAtMs"] if w["usersToldSuccess"] == s["users"] else None
+result = dict(main200=m["http200"], main202=m["http202"], lostUsers=r["toldSuccessButNotInDb"],
+              finalRows=r["dbRows"], main202Percent=100*m["http202"]/m["requests"],
+              usersToldSuccess=w["usersToldSuccess"], skuMismatch=r["toldSkuDiffersFromDb"],
+              lastFirst200AfterMainSeconds=max(0, (last-s["mainDurationMs"])/1000) if last is not None else None,
+              isolatedAtMsSinceMainStart=w["isolatedAtMsSinceMainStart"], mainSeconds=s["mainDurationMs"]/1000)
+(d / "drill-summary.json").write_text(json.dumps(result, indent=2) + "\n")
+PYTHON
+restore
+needs_restore=0
+bench_end

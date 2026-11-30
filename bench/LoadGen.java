@@ -163,6 +163,15 @@ public class LoadGen {
             for (int i = 0; i < all.length; i++) {
                 all[i] = i;
             }
+            Process cost = null;
+            if (a.has("db-cost")) {
+                cost = new ProcessBuilder("python3", "-BI", "bench/db-cost.py", out.toString(),
+                        Long.toString(dropId), Integer.toString(userIds.length))
+                        .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+                if (!"ready".equals(cost.inputReader().readLine())) {
+                    throw new IllegalStateException("MySQL 成本采样启动失败");
+                }
+            }
             mainStartNs = System.nanoTime();
             mainStartEpochMs = System.currentTimeMillis();
             mainRunning.set(true);
@@ -182,6 +191,7 @@ public class LoadGen {
             }
             double seconds = (mainEndNs - mainStartNs) / 1e9;
             summary.put("main", passSummary(main, seconds));
+            summary.put("mainDurationMs", (mainEndNs - mainStartNs) / 1e6);
             summary.put("cpu", cpu.result(seconds));
             log("主轮完成：%.1f 秒，%s", seconds, summary.get("main"));
             writeTimeline(main);
@@ -231,6 +241,12 @@ public class LoadGen {
 
             // ---------------- 对账
             summary.put("reconcile", reconcile(history, drill));
+            if (cost != null) {
+                cost.getOutputStream().close();
+                if (cost.waitFor() != 0) {
+                    throw new IllegalStateException("MySQL 成本采样未完成");
+                }
+            }
             if (drill != null) {
                 summary.put("failover", drill.report);
             }
@@ -414,7 +430,7 @@ public class LoadGen {
             Set<Long> attempted = new HashSet<>();
             for (Attempt at : history) {
                 attempted.add(at.userId);
-                if (at.http == 200) {
+                if (at.http == 200 && !at.switchPass) {
                     firstSuccess.putIfAbsent(at.userId, at);
                 }
             }
@@ -1032,6 +1048,7 @@ public class LoadGen {
             m.put("hostCores", Runtime.getRuntime().availableProcessors());
             m.put("loadGenAvgCores", round(selfEnd.minus(selfStart).toMillis() / 1000.0 / seconds, 2));
             if (appStart != null && appEnd != null) {
+                m.put("appCpuMillis", appEnd.minus(appStart).toMillis());
                 m.put("appAvgCores", round(appEnd.minus(appStart).toMillis() / 1000.0 / seconds, 2));
             }
             synchronized (system) {

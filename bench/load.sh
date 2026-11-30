@@ -1,29 +1,54 @@
 #!/usr/bin/env bash
-# 跑一次登记压测（应用要先用 bench/app.sh start 起好）。
-#   bench/load.sh <结果目录名> <并发> [用户数，默认全部] [LoadGen 的其他参数...]
-# 压测期间每 3 秒记一次 docker stats（容器 CPU、内存），写到结果目录的 docker-stats.csv。
+# 一次登记、截止、等待 ready 并按用户对账。父套件可把输出写入尚未发布的目录。
 source "$(dirname "$0")/lib.sh"
-
-label="${1:?结果目录名}"
-concurrency="${2:?并发}"
-users="${3:-100000}"
+label="${1:?结果名}"; concurrency="${2:?并发}"; users="${3:-100000}"
 shift 3 || shift $#
-dir="$RESULTS_DIR/$label"
-rm -rf "$dir"
-mkdir -p "$dir"
-
+# 单独 app.sh start 时这把锁由当前工作区的 JVM 持有。
+if [[ -f "$OUT_DIR/app.pid" && "$(cat "$OUT_DIR/app.pid")" == "$(cat "$COMPOSE_LOCK/pid" 2>/dev/null || true)" ]] &&
+    _lock_owner_alive "$COMPOSE_LOCK"; then
+  export FAIRDROP_COMPOSE_LOCK_HELD="$COMPOSE_LOCK"
+fi
+compose_lock_hold "bench/load.sh $label"
+cleanup() {
+  if [[ -n "${stats_pid:-}" ]]; then kill "$stats_pid" 2>/dev/null || true; wait "$stats_pid" 2>/dev/null || true; fi
+  bench_stop_monitor
+  compose_lock_release
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if [[ -z "${BENCH_LOAD_DIR:-}" ]]; then
+  bench_begin modes "$label"
+  (( ! bench_skipped )) || exit 0
+else
+  dir="$BENCH_LOAD_DIR"
+  mkdir -p "$dir"
+fi
+grep -m1 'Bench config ' "$(cat "$OUT_DIR/app.log.path")" | sed 's/.*Bench config /Bench config /' >>"$dir/build.txt"
 (
   echo "epochMs,container,cpuPercent,memUsage"
   while true; do
-    ts="$(date +%s)000"
-    docker stats --no-stream --format '{{.Name}},{{.CPUPerc}},{{.MemUsage}}' 2>/dev/null \
-      | grep '^fairdrop-' | sed "s/^/$ts,/"
+    bench_stats | sed "s/^/$(date +%s)000,/"
     sleep 3
   done
 ) >"$dir/docker-stats.csv" &
 stats_pid=$!
-trap 'kill $stats_pid 2>/dev/null || true' EXIT
-
+cd "$REPO_DIR"
 loadgen --out "$dir" --label "$label" --concurrency "$concurrency" --users "$users" \
   --app-pid "$(cat "$OUT_DIR/app.pid")" "$@" >/dev/null
-log "完成：$dir/summary.json"
+python3 -I - "$dir/summary.json" "$users" <<'PY'
+import json, os, sys
+d = json.load(open(sys.argv[1]))
+if not d["afterClose"]["ready"] or d["main"]["requests"] != int(sys.argv[2]):
+    sys.exit("未到 ready 或主轮人数不符")
+if os.getenv("BENCH_EXPECT_ALL_200") == "1":
+    if d["main"]["http200"] != d["users"] or d["reconcile"]["dbRows"] != d["users"]:
+        sys.exit("冒烟失败：主轮 200 人数或最终名单人数不符")
+    print(f"冒烟通过，{d['users']} 个 200，库里 {d['reconcile']['dbRows']} 行", file=sys.stderr)
+PY
+# 监控进程持有结果目录中的文件，发布前先结束它。
+kill "$stats_pid" 2>/dev/null || true
+wait "$stats_pid" 2>/dev/null || true
+stats_pid=""
+if [[ -z "${BENCH_LOAD_DIR:-}" ]]; then bench_end; fi
+log "完成 $label"

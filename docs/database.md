@@ -26,7 +26,7 @@
 
 **迁移**（已实现）。`schema.sql` 始终是最终形态，但它只在空库上起作用：开发库的数据卷不是空的，MySQL 容器不会再执行它；压测库每次启动执行，可是 `CREATE TABLE IF NOT EXISTS` 不会给已有的表加列、加索引。所以对已有表的改动另写成迁移：
 
-- 文件是 `db/migrations/NNNN-<模块 id>.sql`，四位编号，`make db-migrate`（`db/migrate.sh`）对 `fairdrop`、`fairdrop_bench` 两个库按文件名顺序全部执行一遍，库不存在就跳过。测试库 `fairdrop_test` 每次按 `schema.sql` 重建，不用迁移。`bench/prepare.sh` 开头先跑 `make db-migrate`。
+- 文件是 `db/migrations/NNNN-<模块 id>.sql`，四位编号，`make db-migrate`（`db/migrate.sh`）对 `fairdrop`、`fairdrop_bench` 两个库按文件名顺序全部执行一遍，库不存在就跳过。测试库 `fairdrop_test` 每次按 `schema.sql` 重建，不用迁移。`bench/prepare.sh` 单独重建压测库，启动 bench 应用时由当前 jar 建表。
 - 每个文件都要能重复执行。MySQL 8.4 没有 `ADD COLUMN IF NOT EXISTS`、`ADD INDEX IF NOT EXISTS`，所以 `0000-helpers.sql` 建了几个存储过程，先查 `information_schema` 再改：`fd_mig_add_column`、`fd_mig_add_index`（普通索引或唯一索引）、`fd_mig_drop_index`、`fd_mig_add_check`、`fd_mig_drop_check`，表不存在时什么都不做；`fd_mig_set_column_comment` 改列注释，按字节比，和给的不一样才执行 `MODIFY COLUMN`（列定义要照 `schema.sql` 写全）。建表照旧用 `CREATE TABLE IF NOT EXISTS`。
 - 同一个改动在 `schema.sql` 里也要写：新卷上容器初始化已经建好最终形态，迁移全部是空操作。用 `ALTER TABLE` 加的索引、列排在表的最后，`schema.sql` 里也写在最后，`SHOW CREATE TABLE` 才对得上。
 - `bench/check-migrations.sh` 检查这一点：在同一个 MySQL 里建三个临时库（`fd_migcheck_` 开头），一个按当前 `schema.sql` 新建，一个按当前 `schema.sql` 新建再跑两遍迁移（模拟新卷），每个旧版本一个：按 git 里加迁移文件之前那一版的 `schema.sql` 建表，跑两遍迁移（模拟旧卷）。逐表比 `SHOW CREATE TABLE`（去掉 `AUTO_INCREMENT=` 计数），全部一致才退出 0，最后删掉临时库。也可以把要比的旧版本当参数传进去。

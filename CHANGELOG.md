@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+### bench-scaffold 统一压测窗口
+
+- `bench/window.sh` 编排三轮模式对照、A/A、MySQL 半核对照和 Redis 切主演练。每次记录运行条件、逐人对账及成本，完成的配对可以续跑。
+- `bench/summarize.py --window <名字>` 从结果文件生成带字段来源的指标索引。旧报告保留当时的构建和数字。
+- 准备压测只重建压测库，开发库迁移由 `make db-migrate` 显式执行。
+
 ### walkfix：走查问题修复和公共基础
 
 开工时在 main 上实跑的测试数（基线）：后端 `make test` 215 个，前端 `make web-test` 56 个。做完以后：后端 226 个（单元 53、集成 173），另有 2 个 slow 测试默认不跑；前端 60 个。

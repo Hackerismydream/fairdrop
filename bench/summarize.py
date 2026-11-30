@@ -3,10 +3,16 @@
 
     python3 -I bench/summarize.py
 """
+import argparse
 import csv
 import datetime as dt
+import fnmatch
+import itertools
 import json
+import math
 import pathlib
+import re
+import sys
 
 RESULTS = pathlib.Path(__file__).resolve().parent / "results"
 
@@ -149,7 +155,7 @@ def main():
     # 后两个是同步写库 SYNC_DB（bench/run-load-suite.sh SYNC_DB 的默认目录名），还没跑过时目录不在，表里没有这两行
     loads = ["broker-confirm-c200", "broker-confirm-c500", "redis-stream-c200", "redis-stream-c500",
              "sync-db-c200", "sync-db-c500"]
-    extra = sorted(p.name for p in RESULTS.iterdir() if p.is_dir() and p.name.endswith(("-c50",)))
+    extra = sorted(p.name for p in RESULTS.iterdir() if p.is_dir() and not p.name.startswith("local-") and p.name.endswith(("-c50",)))
     print("### 登记压测（主轮）\n")
     load_table(loads + extra)
     print("\n### 截止后\n")
@@ -157,7 +163,8 @@ def main():
     print("\n### CPU\n")
     cpu_table(loads + extra)
     drills = sorted(p.name for p in RESULTS.iterdir()
-                    if p.is_dir() and "-drill-" in p.name and not p.name.endswith("-warmup"))
+                    if p.is_dir() and not p.name.startswith("local-") and "-drill-" in p.name
+                    and not p.name.endswith(("-warmup", ".partial")))
     print("\n### 切主演练\n")
     drill_table(drills)
     print("\n### 切主演练：丢位后换款式\n")
@@ -171,8 +178,89 @@ def main():
         print()
         cpu_table(ab)
     print("\n### 预热和冒烟（不计入结果）\n")
-    load_table(sorted(p.name for p in RESULTS.iterdir() if p.is_dir() and p.name.endswith(("-warmup", "-smoke"))))
+    load_table(sorted(p.name for p in RESULTS.iterdir() if p.is_dir() and not p.name.startswith("local-") and p.name.endswith(("-warmup", "-smoke"))))
+
+
+def aggregate(values, op):
+    if op == "all-true":
+        if not all(v is True for v in values):
+            raise ValueError("all-true 未成立")
+        return "全部为 true"
+    if any(type(v) not in (int, float) or not math.isfinite(v) for v in values):
+        raise ValueError("缺少有效的数值")
+    if op == "range":
+        return f"{min(values):g}–{max(values):g}"
+    if op == "sum":
+        return f"{sum(values):g}"
+    if op == "all-zero":
+        if any(values):
+            raise ValueError("all-zero 未成立")
+        return "全部为 0"
+    raise ValueError(f"未知聚合方式 {op}")
+
+
+def window_index(root):
+    registry = json.loads((RESULTS.parent / "resume-metrics.yaml").read_text())
+    manifest = root / "window.json"
+    window = json.loads(manifest.read_text()) if manifest.exists() else {}
+    planned = set(window.get("planned", []))
+    known = planned | {str(p.parent.relative_to(root)) for p in root.glob("*/*/DONE")}
+    lines = [f"# {root.name} 指标索引", ""]
+    if root.name.startswith("local-"):
+        lines.extend(["冒烟，不上简历。", ""])
+    lines.extend(["| 条目 | 运行组 | 指标 | 聚合 | 结果 | 原始文件与字段 |", "|---|---|---|---|---|---|"])
+    errors = []
+    for receipt in sorted(root.glob("*/.group-*.json")):
+        if not json.loads(receipt.read_text())["complete"]:
+            errors.append(f"{receipt.parent.name}/{receipt.name} 的配对尚未完成")
+    if manifest.exists() and "end" not in window:
+        errors.append("窗口尚未完成")
+    for item, groups in registry.items():
+        for group in groups:
+            dims = group.get("dimensions", {})
+            for vals in itertools.product(*dims.values()):
+                glob = pathlib.PurePosixPath(group["glob"].format(**dict(zip(dims, vals))))
+                names = sorted(n for n in known if fnmatch.fnmatchcase(n, str(glob.parent)))
+                for metric, (field, op) in group["metrics"].items():
+                    values, sources, problems = [], [], []
+                    if not names:
+                        problems.append(f"缺少 {glob}")
+                    for name in names:
+                        path = root / name / glob.name
+                        rel = path.relative_to(root)
+                        sources.append(f"[{rel}]({rel}) `{field}`")
+                        try:
+                            if not (path.parent / "DONE").is_file():
+                                raise ValueError("缺少 DONE")
+                            value = json.loads(path.read_text())
+                            for part in field.split("."):
+                                value = value[part]
+                            values.append(value)
+                        except (OSError, KeyError, TypeError, ValueError) as e:
+                            problems.append(f"{rel} {field} 读取失败（{e}）")
+                    result = "失败"
+                    if not problems:
+                        try:
+                            result = aggregate(values, op)
+                        except ValueError as e:
+                            problems.append(f"{glob} {field} {e}，观测值 {values}")
+                    errors.extend(problems)
+                    lines.append(f"| {item} | `{glob.parent}` | {metric} | {op} | {result} | {'、'.join(sources)} |")
+    if errors:
+        lines.extend(["", "## 未通过", "", *[f"- {e}" for e in dict.fromkeys(errors)]])
+    (root / "INDEX.md").write_text("\n".join(lines) + "\n")
+    for reason in dict.fromkeys(errors):
+        print(reason, file=sys.stderr)
+    return int(bool(errors))
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--window")
+    args = parser.parse_args()
+    if args.window is None:
+        main()
+    elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.window) and (RESULTS / args.window).is_dir():
+        sys.exit(window_index(RESULTS / args.window))
+    else:
+        parser.error("窗口不存在或名字无效")

@@ -62,20 +62,20 @@
 - kill Redis 主节点。
 
 ```bash
-bench/run-load-suite.sh BROKER_CONFIRM          # 冒烟 → 预热 → 10 万人并发 200 → 并发 500
-bench/run-load-suite.sh REDIS_STREAM
-bench/run-load-suite.sh SYNC_DB                 # 同步写库，课程第 10、11 章的基线；还没有正式跑过
+bench/run-load-suite.sh BROKER_CONFIRM "200 500" local-broker  # 冒烟 → 预热 → 10 万人并发 200 → 并发 500
+bench/run-load-suite.sh REDIS_STREAM "200 500" local-stream
+bench/run-load-suite.sh SYNC_DB "200 500" local-sync  # 同步写库，课程第 10、11 章的基线；还没有正式跑过
 bench/leak-check.sh                             # 只 kill 主节点会不会丢
-bench/drill.sh BROKER_CONFIRM 1000 20 200 100000 run1   # 模式、复制延迟 ms、第几秒切主、并发、用户数、后缀
-bench/drill.sh REDIS_STREAM   1000 20 200 100000 run1
-bench/drill.sh BROKER_CONFIRM 1000 20 200 100000 skuswitch-after1 --sku-switch   # 丢位后换款式
+bench/drill.sh BROKER_CONFIRM 1000 20 200 100000 local-replay   # 模式、复制延迟 ms、第几秒切主、并发、用户数、后缀
+bench/drill.sh REDIS_STREAM   1000 20 200 100000 local-replay
+bench/drill.sh BROKER_CONFIRM 1000 20 200 100000 local-skuswitch --sku-switch   # 丢位后换款式
 bench/drill.sh BROKER_CONFIRM 1000 5 200 30000 local-smoke --sku-switch          # 冒烟，见下文
 python3 -I bench/summarize.py
 ```
 
-这些脚本都先拿 compose 锁（见 [testing.md 的「compose 锁」](testing.md#compose-锁)），`bench/prepare.sh` 开头先跑 `make db-migrate`，已有的 `fairdrop_bench` 库也会跟上表结构的改动。
+整套脚本先拿 compose 锁。每轮重建 `fairdrop_bench`，应用启动时执行当前 jar 的 `schema.sql`。开发库的升级单独运行 `make db-migrate`。
 
-**演练冒烟**：改了登记链路以后，先跑一次小的演练确认没坏，不出正式数字。参数是 BROKER_CONFIRM、复制延迟 1000ms、主轮第 5 秒切主、并发 200、3 万人、带 `--sku-switch`；后缀以 `local-` 开头，结果目录是 `bench/results/local-broker-confirm-drill-smoke/`，不进 git（已经存在就不跑，换个后缀或者先删掉）。第 5 秒切主是为了让切主落在主轮当中：用户少了主轮就短，第 20 秒切主可能主轮已经跑完了。脚本最后做检查，结果写进 `checks.txt`，有一项没过退出码就不是 0：
+**演练冒烟**：改了登记链路以后，先跑一次小的演练确认没坏，不出正式数字。参数是 BROKER_CONFIRM、复制延迟 1000ms、主轮第 5 秒切主、并发 200、3 万人、带 `--sku-switch`；后缀以 `local-` 开头，结果目录是 `bench/results/local-broker-confirm-drill-smoke/`，不进 git（已有 DONE 就跳过，另取后缀可重测）。第 5 秒切主是为了让切主落在主轮当中：用户少了主轮就短，第 20 秒切主可能主轮已经跑完了。脚本最后做检查，结果写进 `checks.txt`，有一项没过退出码就不是 0：
 
 - 切主时刻（`failover.json` 的 `isolatedAtMsSinceMainStart`）小于主轮用时；
 - BROKER_CONFIRM：`lost-users.csv` 没有数据行，`verify-mode.log` 里有进入核对模式的一行；带 `--sku-switch` 时 `sku-mismatch.csv` 也没有数据行。
@@ -84,7 +84,7 @@ python3 -I bench/summarize.py
 
 2026-11-29 在作者机器上跑过一次（walkfix 的代码，冒烟，不算正式数字）：主轮 33.1 秒，第 5.05 秒切主；新主上少了 941 个去重位，这 941 人换款式全部 202；主轮 5346 个 200、24654 个 202，补登一轮后全部 200「已登记」；库里 30000 行，告诉了成功却不在名单里 0 人，款式对不上 0 人；四项检查都通过。
 
-`make bench` 等于 `bench/run-load-suite.sh BROKER_CONFIRM "200 500" local-broker-confirm`，`make bench MODE=REDIS_STREAM` 跑对照组，`make bench MODE=SYNC_DB` 跑同步写库。结果目录的前缀默认是 `local-<模式>`，不会覆盖上面表里引用的那些目录（直接跑 `bench/run-load-suite.sh BROKER_CONFIRM` 不带前缀时会覆盖 `broker-confirm-*`）；`local-` 开头的目录不进 git。`bench/summarize.py` 只读上面表里那些固定的目录名（另外留了 `sync-db-c200`、`sync-db-c500` 两个，同步写库正式跑过以后就有），不会汇总 `local-` 目录，自己跑出来的数看 `bench/results/local-<模式>-c<并发>/summary.json`。并发档位和前缀可以用 `LEVELS`、`BENCH_TAG` 改。跑之前先 `make up`；它会先打包，再重建 `fairdrop_bench` 库、清空 Redis db 2，只能在本机开发环境上跑。
+`make bench` 等于 `bench/run-load-suite.sh BROKER_CONFIRM "200 500" local-broker-confirm`，`make bench MODE=REDIS_STREAM` 跑对照组，`make bench MODE=SYNC_DB` 跑同步写库。结果目录的前缀默认是 `local-<模式>`，不会覆盖上面表里引用的那些目录；遇到历史结果目录会保留并提示换名；`local-` 开头的目录不进 git。`bench/summarize.py` 只读上面表里那些固定的目录名（另外留了 `sync-db-c200`、`sync-db-c500` 两个，同步写库正式跑过以后就有），不会汇总 `local-` 目录，自己跑出来的数看 `bench/results/local-<模式>-c<并发>/summary.json`。并发档位和前缀可以用 `LEVELS`、`BENCH_TAG` 改。跑之前先 `make up`；它会先打包，再重建 `fairdrop_bench` 库、清空 Redis db 2，只能在本机开发环境上跑。
 
 `SYNC_DB` 的截止按应用的时钟判，bench 的提前截止接口也按应用的时钟定截止时间。`summary.json` 里 `afterClose` 下名字带 `RedisMs` 的几项，是开抽前检查响应里的 Redis 时间减去这个截止时间，所以含着宿主机和虚拟机两边时钟的差。
 
@@ -126,3 +126,57 @@ docker compose up -d --wait --force-recreate toxiproxy redis-replica
 ```
 
 想绕过代理直连主节点，启动应用时设 `SPRING_DATA_REDIS_PORT=16379`。
+
+## 统一窗口怎么跑
+
+从仓库根目录先执行 `make package`，准备最终要测的 jar。窗口持有整机唯一的 compose 锁并用 `caffeinate -dimsu` 防止休眠。中间件在主工作区启动。查看计划可以在服务关闭时执行。
+
+```bash
+bench/window.sh --window w1 --segment 1 --dry-run
+bench/window.sh --window w1 --segment 1
+bench/window.sh --window w1 --only drill
+python3 -I bench/summarize.py --window w1
+```
+
+`--from drill` 从演练继续到所选段末尾。第 1 段含 modes、drill，第 2、3 段留给后续模块。计划逐项列人数、并发、冷却，并按最近一次同模式、并发和负载类型的 DONE 用时乘人数比估算；暂时没有样本的显示「未测」。预热、起停和恢复耗时也包括在一次矩阵运行的 DONE 里，小规模线性外推只用于留时间。
+
+### 宿主机、虚拟机与空闲基线
+
+`bench/with-compose-lock.sh bench/hostcheck.sh --baseline 10` 采十分钟，每次记第二个 `top -l 2` 样本的 idle、两次 `ps` 采样的其他进程 CPU 合计，以及 Colima 中 compose 项目标签不等于 fairdrop 的运行容器数。进程采样扣除本次入口及后代、bench JVM 和 `hostcheck.conf` 列出的进程名。进程合计 100% 对应一核。运行前后另存 uptime、CPU 占用较高的进程名、fairdrop 容器 stats。
+
+在空闲的机器取 idle 的 P10 作下限，其他 CPU 的 P90 作上限，写入 `bench/hostcheck.conf`。若十分钟始终有其他运行容器，用观测到的最高 idle 和最低其他 CPU 给出候选门槛，正式测量前须在空闲机器复核。正式开跑要求其他运行容器为零。判忙每 30 秒复查，`--wait N` 最多等 N 分钟，默认 10，超时返回 2。时钟探针在同一 MySQL 会话查询五次 `UNIX_TIMESTAMP(NOW(3))`，取往返最短样本与宿主机发送、接收时刻的中点比较。每块开始前检查，绝对偏差超过 50 ms 返回 3。
+
+### 模式、成本和演练口径
+
+```bash
+BENCH_WINDOW=w1 bench/run-mode-matrix.sh --users 100000 --concurrency 50,200,500 --rounds 3
+BENCH_WINDOW=w1 bench/run-mode-matrix.sh --aa BROKER_CONFIRM --concurrency 200 --rounds 1
+BENCH_WINDOW=w1 bench/run-mode-matrix.sh --mysql-cpus 0.5 --modes SYNC_DB,BROKER_CONFIRM --concurrency 200
+```
+
+顺序为轮、并发、模式。三轮依次从 SYNC_DB、BROKER_CONFIRM、REDIS_STREAM 开始，其余模式按相同顺序轮转。A/A 的每组是同模式连续两次。每次都重新准备、启动 `dev,bench`、预热 2 万人，主轮 N 人各登一次，截止、等 ready、查名单。相邻运行默认冷却 60 秒。`--profile bench` 是当前支持的配置。窗口先跑并发 200 的 A/A，再跑三模式矩阵和半核组。
+
+`db-cost.json` 的 before、after 和 delta 保存 MySQL 全局 Com_commit、Com_insert、可用的 InnoDB fsync 计数器，以及 MySQL 容器 cgroup v2 的 usage_usec。采样从主轮第一批请求之前，到首次查到本场 N 行；每隔约 250 ms 查一次。计数包含此期间同一 MySQL 实例的后台开销及探针开销。分母是 N 个主轮请求，归一化为每千次登记；应用 CPU 是主轮 JVM 累计 CPU 毫秒增量除以 N。限核组在开始前记录原始 `cpu.max`，退出时恢复并与原值比较，结果在 host-after.txt。
+
+普通演练和换款式演练分别按 BROKER_CONFIRM、REDIS_STREAM 交替三轮，另有 SYNC_DB 的三轮普通演练。默认延迟 1000 ms、第 20 秒切主、并发 200、10 万人。每场的 `drill-summary.json` 给出主轮 200、202、提示成功却没有库行的人数、补登后库行数、最后一个人首次得到 200 距主轮结束的秒数，另记隔离时刻和主轮时长。最后一项在主轮内全部成功时记 0，还有人没拿到 200 时为空。主轮与补登按用户去重，换款式响应另外核对 sku。每个请求的延迟保存在本机 `requests.csv`。
+
+共享机器只验证流程时，显式选 `--smoke` 和 `local-` 窗口名，可缩短人数、预热、冷却、切主等待。宿主机忙或有其他容器时继续记录现场。冒烟，不上简历。
+
+```bash
+BENCH_WINDOW=local-modes bench/run-mode-matrix.sh --smoke --users 10000 --rounds 1 --concurrency 50 --cooldown 0
+bench/window.sh --window local-drill --only drill --smoke --users 10000 --concurrency 50 --rounds 1 --warmup 1000 --failover-at 3 --cooldown 0
+```
+
+### 结果、续跑与指标索引
+
+`BENCH_WINDOW` 把每项放在 `bench/results/<窗口>/<块>/<名字>/`，单独跑老入口时仍可用扁平目录。写入期间名字以 `.partial` 结尾。结束后将 DONE 与结果目录一同发布。DONE 记录开始、结束 epoch 秒、用时和运行中其他 CPU 平均值。下次清理未完成的 .partial，已有 DONE 的整组跳过。遇到只有一部分完成的配对，或运行前被判忙、运行中其他 CPU 平均值过高，整组重新测；被替换的数据归档在块下的 `.rejected/`。旧版无 DONE 的历史目录保留，请另取名字。改变构建或测量条件也请另取窗口名。
+
+| 文件 | 记录内容 |
+|---|---|
+| window.json | 窗口构建、机器规格、阈值、计划和起止时间 |
+| build.txt | git 提交、src 修改数、jar SHA-256、JDK 版本、Spring 启动时读取的确认模式和开关值 |
+| env.txt | 经 Redis 应用代理 PING、经常驻 docker exec MySQL 客户端 SELECT 1 各 100 次的往返 P50/P99，以及 VM 时钟差 |
+| host-before.txt、host-after.txt | 开跑前空闲判定及运行前后机器快照 |
+| host-cpu.csv | 每五秒一次的非压测进程 CPU 合计 |
+
+指标在 `bench/resume-metrics.yaml` 登记，采用标准库可读的 JSON 语法（YAML 的子集）。最外层键是条目 id；每组给出文件 glob、可选的 dimensions 和指标名对应的「点分 JSON 字段路径、聚合方式」。索引按模式、并发和场景分别取值。可选聚合为 range、all-zero、all-true、sum。`python3 -I bench/summarize.py --window w1` 生成该窗口的 `INDEX.md`，每行可回到源文件和字段；文件缺失、窗口未完成或断言不成立时返回非零并列出原因。只跑一个块时，尚未运行的指标也会被列出。无参数保留原汇总表。

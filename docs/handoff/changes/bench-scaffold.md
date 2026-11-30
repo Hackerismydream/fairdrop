@@ -1,0 +1,30 @@
+# bench-scaffold 给课程的变更清单
+
+## 表、接口与运行行为
+
+业务表、索引和 HTTP 接口沿用 walkfix。bench profile 启动时多记一行 `Bench config`，列出实际读取的确认模式、缓存、登记限流和 Redis 重启豁免配置。当前缓存和登记限流开关只传值，功能分别由 cache 和 antiscalper 模块实现。
+
+`bench/prepare.sh` 只重建 `fairdrop_bench`。开发库升级仍用 `make db-migrate`。已有 DONE 的配对跳过，中断的配对整组重跑；历史无 DONE 的目录会保留并提示换名。脚手架不改业务处理路径。
+
+## 第 10–12 章
+
+- 第 11 章复跑命令用 `bench/window.sh --window <名字> --segment 1`。建议先加 `--dry-run` 核对计划。三模式按轮和并发配对轮转，A/A 和单独限 MySQL 到半核的结果分开看。对照粒度是同一轮、同一并发。
+- 时延分布用每个主轮的 `requests.csv`。宿主机空闲看 CPU idle、非压测进程 CPU 和其他运行容器数。load average 仍在运行快照中。MySQL 成本计到发售库行数达到人数，分母是主轮人数。
+- 第 10、12 章的切主对比改从 `drill-summary.json` 和窗口的 `INDEX.md` 取。普通演练与丢位后换款式分别配对，并补 SYNC_DB 普通演练。第 12 章引用的历史实验继续用当时的构建和表格。主轮、补登的 200 按用户去重；同一人换款式收到的成功响应另核对回显 SKU。
+- 业务代码中仅新增 bench 启动日志。原有章节引用的业务接口及其响应格式相同。`docs/benchmark.md` 新增「统一窗口怎么跑」，`bench/REPORT.md` 新增「怎么复跑」，旧标题保留。本次 local 运行均为冒烟，不上简历。
+
+## 两个改表模块的测试能否并行
+
+可以同时写代码，也可以各自编译。共享 compose 上，集成测试一次只能运行一套；两个都用 `make test` 时，后拿锁的排队。直接并发执行两个 Maven 集成测试，会在对方运行过程中删表、重建表或清队列。
+
+| 证据 | 对调度的含义 |
+|---|---|
+| `docker/mysql/init/00-databases.sql:4` 和 `src/main/resources/application-dev.yml:4` | 卷初始化时建立独立测试库 `fairdrop_test`。开发应用使用 `fairdrop`。 |
+| `src/test/java/com/fairdrop/support/IntegrationTestBase.java:33`、`src/test/resources/application-test.yml:4`、同文件第 9–11 行 | 所有工作区的 test profile 默认连同一地址和库名。每个新的 Spring 测试上下文，先执行当前分支的删表脚本，再执行当前分支的 schema。复用同一上下文的测试方法共用表。 |
+| `src/test/resources/db/test-drop-tables.sql:2`、`src/test/java/com/fairdrop/db/TestDropTablesTest.java:29` | 按表名清理，当前分支只认识自己声明的表。跨分支新增的表可能残留。加表应同步更新 schema、删表清单和迁移，并检查合并后的 schema。 |
+| `src/test/resources/application-test.yml:16`、同文件第 33–37 行，`src/test/java/com/fairdrop/support/TestStateReset.java:51` | 还共用 Redis db 1、RabbitMQ 的 .test 队列及代理；上下文初始化会清 Redis 前缀、清队列并恢复代理、MySQL 可写状态。单独换个库名仍不足以并发集成测试。 |
+| `Makefile:32`、`Makefile:52`、`Makefile:61` | `make test` 和 `make integration-test` 都通过同一把 compose 锁运行。按模块依赖安排开发，将测试、起应用、压测和故障演练串行排队。 |
+
+## 交付与验证
+
+分支 `feat/bench-scaffold`，提交可用 `git log main..feat/bench-scaffold` 查看。模块验证命令及本地结果见 PR 描述。正式的 w1 需要最终构建和空闲窗口；w0 预跑的前置条件是模块已经合入 main。
