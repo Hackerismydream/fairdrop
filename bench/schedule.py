@@ -2,8 +2,10 @@
 import argparse
 from collections.abc import Callable
 import datetime as dt
+from functools import cache
 import hashlib
 import json
+import math
 import os
 import pathlib
 import re
@@ -213,6 +215,31 @@ def estimate(run, smoke=False):
     return f"约 {max(candidates)[1]:.0f} 秒" if candidates else "未测"
 
 
+def eval_receipt_status(run, path, options):
+    """Verify the existing round in place before observing the current host or acquiring a key."""
+    args = ai_command(run, options)
+    flags = ["--smoke"] if options.smoke else []
+    env = dict(os.environ, BENCH_RUN_NAME=run.name)
+    env.pop("DEEPSEEK_API_KEY", None)
+    try:
+        subprocess.run([HERE / args[0], *args[1:], *flags, "--verify-done"], env=env, check=True)
+    except subprocess.CalledProcessError as exc:
+        # posts reserves 4 for an identity-matched, invalid regular round. Its runner owns .failed.
+        if run.mode == "posts" and exc.returncode == 4:
+            return "retry"
+        raise
+    done = read(path / "DONE")
+    cpu, clock = done.get("otherCpuMean"), done.get("clockExceeded")
+    if type(clock) is not bool or type(cpu) not in (int, float) or not math.isfinite(cpu) or cpu < 0:
+        sys.exit(f"{path} 缺少原轮时钟或 CPU 证据，请换窗口")
+    if not options.smoke:
+        if clock:
+            return "clock"
+        if cpu > float(CONF["OTHER_CPU_MAX"]):
+            return "busy"
+    return "complete"
+
+
 def execute(group, root, a, identity, block_clock="", credential=""):
     paths = [run_path(root, run) for run in group]
     base = paths[0].parent
@@ -221,24 +248,14 @@ def execute(group, root, a, identity, block_clock="", credential=""):
     spec = dict(build=identity, runs=[asdict(run) for run in group], smoke=a.smoke,
                 warmup=a.warmup, failover=a.failover_at if group[0].block == "drill" else None)
     eval_round = group[0].mode in ("posts", "announcements")
-    completed = False
-    if receipt.exists():
-        previous = read(receipt)
+    previous = read(receipt) if receipt.exists() else None
+    if previous is not None:
         if previous["spec"] != spec:
             sys.exit(f"{receipt.name} 的配置或构建已经变化，请换窗口")
-        completed = previous["complete"] and all((p / "DONE").is_file() for p in paths)
-        if completed:
-            if eval_round:
-                for run in group:
-                    args = ai_command(run, a)
-                    flags = ["--smoke"] if a.smoke else []
-                    subprocess.run([HERE / args[0], *args[1:], *flags, "--verify-done"],
-                                   env=dict(os.environ, BENCH_RUN_NAME=run.name), check=True)
+        if not eval_round and previous["complete"] and all((p / "DONE").is_file() for p in paths):
             return
     elif group[0].mode != "posts" and any(p.exists() for p in paths):
         sys.exit(f"{base} 下已有同名结果，无法确认来自同一配对，请换窗口")
-    if not completed:
-        write(receipt, dict(spec=spec, complete=False))
 
     def restart():
         # 同轮已发布的成员整组移走，仍参与窗口不变量检查。
@@ -251,15 +268,35 @@ def execute(group, root, a, identity, block_clock="", credential=""):
                     sys.exit(f"保留已有目录 {p}，请换窗口")
                 p.rename(dest / p.name)
 
-    for attempt in range(3):
-        if not eval_round or (attempt and group[0].mode == "announcements"):
+    flags = ["--smoke"] if a.smoke else []
+    key = ""
+    if eval_round:
+        # 每组 AI 评测只有一轮；DONE 发布后可能尚未来得及写组回执。
+        run, = group
+        path, = paths
+        status = eval_receipt_status(run, path, a) if (path / "DONE").is_file() else "missing"
+        if status == "complete":
+            if not previous or not previous["complete"]:
+                write(receipt, dict(spec=spec, complete=True))
+            return
+        if status == "clock":
+            restart()
+            sys.exit(3)
+        if not a.smoke:
+            key = credential() if callable(credential) else credential
+            if not key:
+                sys.exit("正式评测需要 DEEPSEEK_API_KEY")
+        if status == "busy":
+            restart()
+    write(receipt, dict(spec=spec, complete=False))
+    for _ in range(3):
+        if not eval_round:
             restart()
         for run, path in zip(group, paths):
             check_stop()
             with tempfile.NamedTemporaryFile(mode="w+", dir=base) as snapshot:
-                snapshot.write(block_clock)
+                snapshot.write(block_clock() if callable(block_clock) else block_clock)
                 snapshot.flush()
-                flags = ["--smoke"] if a.smoke else []
                 gate = subprocess.run([HERE / "hostcheck.sh", "--sample", *flags], stdout=snapshot)
                 snapshot.flush()
                 if gate.returncode == 2 and not a.smoke:
@@ -273,10 +310,8 @@ def execute(group, root, a, identity, block_clock="", credential=""):
                            BENCH_WARMUP_USERS=str(a.warmup))
                 args = BLOCKS[run.block].command(run, a)
                 try:
-                    if eval_round and not a.smoke:
-                        if not credential:
-                            sys.exit("正式评测需要 DEEPSEEK_API_KEY")
-                        env["DEEPSEEK_API_KEY"] = credential
+                    if key:
+                        env["DEEPSEEK_API_KEY"] = key
                     command = [HERE / args[0], *args[1:], *flags] if eval_round else [HERE / args[0], *flags, *args[1:]]
                     subprocess.run(command, env=env, check=True)
                 except subprocess.CalledProcessError as exc:
@@ -327,10 +362,13 @@ def main():
     p.add_argument("--warmup", type=int, default=20000)
     p.add_argument("--cooldown", type=int, default=60)
     a = p.parse_args(sys.argv[2:])
-    credential = ""
-    if entry == "window" and a.credential_fd is not None:
-        with os.fdopen(a.credential_fd) as pipe:
-            credential = pipe.read()
+    @cache
+    def credential():
+        if entry == "window" and a.credential_fd is not None:
+            with os.fdopen(a.credential_fd) as pipe:
+                return pipe.read()
+        return ""
+
     if a.window and (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.window) or a.window.endswith(".partial")):
         p.error("无效的窗口名")
     if a.smoke and not (a.window or "").startswith("local-"):
@@ -386,17 +424,17 @@ def main():
         data.pop("end", None)
         data["planned"] = sorted(set(data["planned"]) | {f"{r.block}/{r.name}" for g in groups for r in g})
         write(manifest, data)
-    previous = None
+    @cache
+    def block_clock(block):
+        flags = ["--smoke"] if a.smoke else []
+        probe = subprocess.run([HERE / "hostcheck.sh", "--clock", *flags], text=True, stdout=subprocess.PIPE)
+        print(probe.stdout, end="", flush=True)
+        probe.check_returncode()
+        return "blockClock " + probe.stdout
+
     for g in groups:
         check_stop()
-        if g[0].block != previous:
-            flags = ["--smoke"] if a.smoke else []
-            probe = subprocess.run([HERE / "hostcheck.sh", "--clock", *flags], text=True, stdout=subprocess.PIPE)
-            print(probe.stdout, end="", flush=True)
-            probe.check_returncode()
-            block_clock = "blockClock " + probe.stdout
-            previous = g[0].block
-        execute(g, root, a, identity, block_clock, credential)
+        execute(g, root, a, identity, lambda: block_clock(g[0].block), credential)
     check_stop()
     if entry == "window":
         complete = all((root / name / "DONE").is_file() for name in data["planned"])

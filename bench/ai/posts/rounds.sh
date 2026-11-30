@@ -9,14 +9,17 @@ for ((n=first_round;n<first_round+runs;n++)); do
   id=${run_id:-"eval-$(date +%s)-$$"}
   (( runs == 1 )) || id="$id-$n"
   result=$(bench_path ai "$name")
-  if (( verify_only )); then
-    [[ -f "$result/DONE" ]] || { log "缺少待核对的 DONE"; exit 2; }
-    if [[ $timeouts == eval ]]; then
-      python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["valid"] is True else 1)' "$result/score.json"
-    fi
+  if (( verify_only )) && [[ ! -f "$result/DONE" ]]; then log "缺少待核对的 DONE"; exit 2; fi
+  receipt_args=("$result" "$work/base.json" "$id" "$run_id" "$work/request.json")
+  rc=0
+  python3 -I bench/ai/posts/receipt.py check "${receipt_args[@]}" || rc=$?
+  if (( rc == 4 && ! verify_only )); then
+    # 原件保持原位，直到能启动补跑；身份冲突不会取得模型凭据。
+    [[ -n "$app_pid" ]] || start_eval
+    python3 -I bench/ai/posts/receipt.py prepare "${receipt_args[@]}"
+  elif (( rc )); then
+    exit "$rc"
   fi
-  python3 -I bench/ai/posts/receipt.py prepare "$result" "$work/base.json" \
-    "$id" "$run_id" "$work/request.json"
   if [[ ! -f "$result/DONE" && -z "$app_pid" ]]; then start_eval; fi
   bench_begin ai "$name" ${smoke_args[@]+"${smoke_args[@]}"}
   if (( bench_skipped == 0 )); then

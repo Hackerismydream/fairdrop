@@ -370,6 +370,30 @@ time.sleep(30)
             self.assertEqual(result.returncode, 0, result.stderr.decode())
             self.assertNotIn(marker.encode(), result.stdout + result.stderr)
 
+            # Exercise the real receipt checker and shell with a retryable existing round.
+            shutil.copyfile(check_leak.REPO / "bench/ai/posts/receipt.py", posts / "real_receipt.py")
+            (posts / "receipt.py").write_text(
+                "import json, os, runpy, sys\n"
+                "if sys.argv[1] == 'identity': print(json.dumps({'timeouts': {'profile': 'eval'}}))\n"
+                "else: runpy.run_path(os.path.join(os.path.dirname(__file__), 'real_receipt.py'), run_name='__main__')\n"
+            )
+            # Dataset leak checks are exercised separately; only the synthetic identity is needed here.
+            (posts / "check_leak.py").write_text("REPO = ROOT = None\ndef locked_before_frozen(*args): pass\n")
+            invalid = evidence / "posts-dev-1"
+            invalid.mkdir()
+            meta = dict(timeouts={"profile": "eval"}, runId="old-invalid")
+            (invalid / "metadata.json").write_text(json.dumps(meta))
+            (invalid / "DONE").write_text('{"block":"ai"}')
+            original = json.dumps(dict(meta, valid=False, skipped=["D-1"]), indent=4).encode()
+            (invalid / "score.json").write_bytes(original)
+            for flags, expected in [(["--verify-done"], 4), ([], 2)]:
+                result = subprocess.run(
+                    ["bash", str(ai / "eval.sh"), "posts", "--split", "dev", "--run-id", "new-retry", *flags],
+                    env=dict(env, DEEPSEEK_API_KEY=""), capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, expected, result.stderr.decode())
+                self.assertEqual((invalid / "score.json").read_bytes(), original)
+                self.assertFalse((evidence / ".failed").exists())
+
     def test_human_merge_replaces_old_decision(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "export"
