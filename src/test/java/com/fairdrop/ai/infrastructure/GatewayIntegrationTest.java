@@ -38,6 +38,7 @@ class GatewayIntegrationTest extends AdminApiTestBase {
     @Autowired AiProperties defaults;
     @Autowired AiCallRepository calls;
     @Autowired BudgetRepository budgets;
+    @Autowired BudgetMapper budgetMapper;
     @Autowired PlatformTransactionManager transactions;
     @Autowired ObjectMapper json;
     @Autowired PromptCatalog catalog;
@@ -306,6 +307,93 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                                 .slots()
                                 .availablePermits())
                 .isEqualTo(2);
+    }
+
+    @Test
+    void firstBudgetReservationCanExpireWhileTwoOtherCallsWait() throws Exception {
+        configure(3, 2, "5", 10, 0, Duration.ofSeconds(5));
+        time.set(Instant.parse("2042-02-01T04:00:00Z"));
+        LocalDate budgetDay = LocalDate.now(clock);
+        var reserved = new CountDownLatch(1);
+        var releaseOwner = new CountDownLatch(1);
+        // 暂停在真实 UPDATE 与生产代码的期限检查之间，保留该笔预留的事务和行锁。
+        var ownerBudgets = new MybatisBudgetRepository(budgetMapper) {
+            @Override
+            public String tryReserve(LlmFeature feature, LocalDate day, long amount, int callCap, long costCap) {
+                String reason = super.tryReserve(feature, day, amount, callCap, costCap);
+                reserved.countDown();
+                await(releaseOwner);
+                return reason;
+            }
+        };
+        var firstGuard = new GuardService(config, guards, calls, ownerBudgets, json, clock, transactions);
+        var firstGateway = new StructuredCallService(catalog, firstGuard, stub, config, json, clock);
+        stub.enqueue(() -> reply(AttemptOutcome.OK, valid));
+        stub.enqueue(() -> reply(AttemptOutcome.OK, valid));
+        var pool = Executors.newFixedThreadPool(3);
+        try {
+            var owner = pool.submit(() -> firstGateway.call(request("first-budget-owner")));
+            await(reserved);
+            int committedEmptyRows = jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM fd_ai_budget
+                    WHERE feature=? AND day=? AND calls_used=0 AND cost_micro_yuan=0
+                    """, Integer.class, ANNOUNCEMENT_CHECK.name(), budgetDay);
+            time.updateAndGet(t -> t.plusSeconds(4));
+            var one = pool.submit(() -> gateway.call(request("first-budget-one")));
+            var two = pool.submit(() -> gateway.call(request("first-budget-two")));
+            awaitTwoBudgetWriters();
+            time.updateAndGet(t -> t.plusSeconds(2));
+            releaseOwner.countDown();
+
+            var expired = owner.get(10, TimeUnit.SECONDS);
+            assertThat(tuple(expired.status(), expired.errorCode(), expired.attempts()))
+                    .isEqualTo(tuple(TIMEOUT, "DEADLINE", 0));
+            var successes = List.of(one.get(10, TimeUnit.SECONDS), two.get(10, TimeUnit.SECONDS));
+            assertThat(successes).allMatch(r -> r.status() == OK && r.attempts() == 1);
+            assertThat(committedEmptyRows).as("预留提交前，其他事务已可见零余额行").isOne();
+            long actualCost = successes.stream().mapToLong(LlmResult::costMicroYuan).sum();
+            assertThat(budgets.balance(ANNOUNCEMENT_CHECK, budgetDay))
+                    .isEqualTo(new BudgetRepository.Balance(2, actualCost));
+        } finally {
+            releaseOwner.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void budgetWaitersRecoverIfFirstInitializerRollsBack() throws Exception {
+        time.set(Instant.parse("2042-02-02T04:00:00Z"));
+        LocalDate budgetDay = LocalDate.now(clock);
+        stub.enqueue(() -> reply(AttemptOutcome.OK, valid));
+        stub.enqueue(() -> reply(AttemptOutcome.OK, valid));
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var waiting = new ArrayList<Future<LlmResult>>();
+            new TransactionTemplate(transactions).executeWithoutResult(owner -> {
+                budgetMapper.ensure(ANNOUNCEMENT_CHECK, budgetDay);
+                for (String key : List.of("budget-waiter-one", "budget-waiter-two")) {
+                    waiting.add(pool.submit(() -> gateway.call(request(key))));
+                }
+                awaitTwoBudgetWriters();
+                owner.setRollbackOnly();
+            });
+            for (var future : waiting) {
+                var result = future.get(10, TimeUnit.SECONDS);
+                assertThat(tuple(result.status(), result.attempts())).isEqualTo(tuple(OK, 1));
+            }
+            assertThat(budgets.balance(ANNOUNCEMENT_CHECK, budgetDay).callsUsed()).isEqualTo(2);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private void awaitTwoBudgetWriters() {
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(6)).until(() ->
+                jdbc.queryForObject("""
+                        SELECT COUNT(*) FROM information_schema.PROCESSLIST
+                        WHERE DB=DATABASE() AND (INFO LIKE 'INSERT INTO fd_ai_budget%'
+                                           OR INFO LIKE 'UPDATE fd_ai_budget%')
+                        """, Integer.class) == 2);
     }
 
     @ParameterizedTest
