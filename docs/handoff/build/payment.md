@@ -908,7 +908,7 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
 - `PaymentSchedules` 自己建一个 `ThreadPoolExecutor`（`schedules.threads` 个线程，线程名前缀 `payment-`），是私有字段，不注册成 bean（理由见 `_architecture.md` 第二节）；`@PreDestroy` 里 `shutdown`，最多等 10 秒；
 - 每个任务一个 `AtomicBoolean`。`@Scheduled` 方法 `compareAndSet(false, true)` 成功才把这一轮交给线程池，这一轮跑完在 `finally` 里放开；没成功说明上一轮还在跑，这一轮跳过。`@Scheduled` 方法立刻返回，不占调度线程；
 - 五个任务各最多一轮，五个线程够用，不会被拒绝；万一被拒绝，放开标记，记 warn；
-- 全局的调度线程数在 `application.yml` 设 `spring.task.scheduling.pool.size: 4`；`@EnableScheduling` 只在 `config/` 写一次。#25 也在把 `@EnableScheduling` 从 `DrawSchedule` 挪到 `config/`：谁先合谁做，后合的不重复。
+- 全局的调度线程数：main 上还没设，本模块的 PR 在 `application.yml` 设 `spring.task.scheduling.pool.size: 4`（已经有人设了就不重复）。`@EnableScheduling` 已经由 #25 写在 `config/SchedulingConfiguration`；draw-core 的 `DrawSchedule` 上还有一个，draw-core 合并时去掉，本模块不用管。
 
 以前的写法是建一个 `ThreadPoolTaskScheduler` bean、任务写 `@Scheduled(scheduler = "paymentScheduler")`。不行：容器里有了这个 bean，Spring Boot 就不建默认的 `taskScheduler`，draw 和网关没写名字的 `@Scheduled` 都会跑到 payment 的线程池上（#26 审查）。
 
