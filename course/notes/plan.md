@@ -483,7 +483,8 @@
 - **计划的图**：按章里实际用的写，一共 4 张 image_gen、2 张 matplotlib 和 2 个交互组件（做法见 [figures.md](figures.md)）；改成网站格式时，原来的 8 张 Mermaid 都删了。
   1. 主从异步复制和切主丢写入（image_gen，`12-replication.png`），在 1.2 问题1，换掉原来第 1 张 sequence；
   2. 四种确认点排在一条轴上（image_gen，`12-confirm-point.png`），在 2.2，计划外加的；
-  3. 一次登记经过的组件（image_gen，`12-architecture.png`），在 2.3；
+  3. 一次登记里请求线程、发送线程池和确认回调怎么交接（image_gen，`12-architecture.png`），原来在 2.3，加了整体架构图以后挪到 3.3；
+  3a. 整体架构：八个部件、九根带编号的箭头加一根异步复制（image_gen，`12-overview.png`），在 2.3，五、总结指回它。prompt 已经写进 `figures/prompts/12.yaml`，图还没出；
   4. 组件 `widgets/12-registration-flow.html`：一次登记走哪条路，正常、确认超时、去重位在库里没行、换款式 409、核对模式五条路，在 2.3，换掉原来第 2 张 sequence；
   5. 开抽前检查的五条和截止后的时间线（image_gen，`12-draw-ready.png`），在 3.6，换掉原来第 5 张 sequence；
   6. 组件 `widgets/12-failover-drill.html`：三次切主演练两种模式并排回放，数据由 `course/figures/src/drill_data.py` 从 `bench/results` 生成，在 4.2；

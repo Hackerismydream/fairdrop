@@ -1,5 +1,7 @@
 # 模块 backfill：递补：本地消息表投递、候补游标、递补截止，以及到期边界演练
 
+> **第四版把这个模块并入 payment，说明由 Claude 重写，不要照这份做。** 见 `docs/handoff/2026-11-30-plan-v4.md`。
+
 - 依赖（必须已经合进 main）：payment-core
 - 对应课程章节：第 15 章 中签支付与递补（递补部分）
 - 需求编号：BACK-1, BACK-2, BACK-3
