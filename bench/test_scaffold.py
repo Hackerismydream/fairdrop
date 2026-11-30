@@ -79,6 +79,28 @@ class ScaffoldTest(unittest.TestCase):
                     for group in groups:
                         schedule.execute(group, root, options, {}, model_key="test-marker")
 
+    def test_completed_announcement_group_checks_live_conditions_on_resume(self):
+        options = SimpleNamespace(rounds=1, smoke=True, warmup=1, cooldown=0)
+        group = list(schedule.window_ai(options))[-1]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"BENCH_WINDOW": "local-test"}, clear=True):
+            root = pathlib.Path(tmp)
+            dest = schedule.run_path(root, group[0])
+
+            def launch(args, **kwargs):
+                if args[0].name == "eval.sh":
+                    if "--verify-done" in args:
+                        raise subprocess.CalledProcessError(1, args)
+                    dest.mkdir()
+                    (dest / "DONE").write_text('{"otherCpuMean": 0}')
+                return subprocess.CompletedProcess(args, 0)
+
+            with patch.object(subprocess, "run", side_effect=launch):
+                schedule.execute(group, root, options, {})
+                with self.assertRaises(subprocess.CalledProcessError) as error:
+                    schedule.execute(group, root, options, {})
+            self.assertIn("--verify-done", error.exception.cmd)
+            self.assertTrue((dest / "DONE").exists())
+
     def test_gateway_rounds_audit_each_receipt_and_keep_archived_overruns(self):
         options = SimpleNamespace(rounds=3, smoke=False)
         groups = [g for g in schedule.BLOCKS["ai"].plan(options) if g[0].mode == "gateway-drill"]

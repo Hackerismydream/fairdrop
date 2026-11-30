@@ -15,9 +15,10 @@ case "$suite" in
   announcements) feature=announcement-check; prompt_id=announcement-extract; max_calls=200 ;;
   *) log "未知评测集"; exit 2 ;;
 esac
-split=frozen runs=1 concurrency=4 prompt="$prompt_id@v1" stub=0 run_id=""
+split=frozen runs=1 concurrency=4 prompt="$prompt_id@v1" stub=0 run_id="" verify_only=0
 while (( $# )); do
   case "$1" in
+    --verify-done) verify_only=1; shift ;;
     --stub) stub=1; shift ;;
     --smoke) smoke_args=(--smoke); shift ;;
     --split) split=$2; shift 2 ;;
@@ -32,7 +33,14 @@ done
 [[ "$split" =~ ^(dev|frozen)$ && "$prompt" =~ ^${prompt_id}@v[0-9]+$ ]]
 [[ -z "$run_id" || "$run_id" =~ ^[a-zA-Z0-9_-]{1,40}$ ]]
 for n in "$runs" "$concurrency" "$max_calls"; do [[ "$n" =~ ^[1-9][0-9]*$ ]] || exit 2; done
-if (( stub )); then model_credential=local-stub-only; else [[ -n "$model_credential" ]] || { log "需要 DEEPSEEK_API_KEY"; exit 2; }; fi
+if (( stub )); then
+  model_credential=local-stub-only
+elif (( verify_only )); then
+  model_credential=""
+elif [[ -z "$model_credential" ]]; then
+  log "需要 DEEPSEEK_API_KEY"
+  exit 2
+fi
 if [[ -z "${BENCH_WINDOW:-}" && "$split" == dev ]]; then smoke_args=(--smoke); fi
 export BENCH_WINDOW="${BENCH_WINDOW:-local-ai-$(date +%Y%m%d-%H%M%S)-$$}"
 compose_lock_hold "bench/ai/eval.sh $suite"
@@ -83,6 +91,12 @@ failed=0
 for ((n=1;n<=runs;n++)); do
   name="$suite-$split-$n"
   if (( runs == 1 )); then name=${BENCH_RUN_NAME:-$name}; fi
+  result=$(bench_path ai "$name")
+  if (( verify_only )) && [[ ! -f "$result/DONE" ]]; then log "缺少待核对的 DONE"; exit 2; fi
+  if [[ -s "$result.partial/attempts.jsonl" ]]; then
+    log "已有派发记录且缺少 DONE，保留 $result.partial；请先按调用键核对"
+    exit 2
+  fi
   bench_begin ai "$name" ${smoke_args[@]+"${smoke_args[@]}"}
   expected_id=$run_id
   if [[ -n "$expected_id" && "$runs" != 1 ]]; then expected_id="$expected_id-$n"; fi
@@ -91,7 +105,13 @@ for ((n=1;n<=runs;n++)); do
     (( runs == 1 )) || id="$id-$n"
     rc=0
     python3 -I "bench/ai/$suite/run_eval.py" "$split" "$id" "$concurrency" "$max_calls" "$prompt" "$port" "$work/admin.token" "$dir" "$stub" || rc=$?
-    [[ -s "$dir/score.json" ]] || exit 2
+    if (( rc > 1 )) || [[ ! -s "$dir/score.json" ]]; then
+      bench_stop_monitor
+      if [[ ! -e "$dir/FAILED" ]]; then
+        echo '{"invariant":[],"validity":["评测未完成，请核对本轮元数据及派发记录"]}' >"$dir/FAILED"
+      fi
+      exit 2
+    fi
     if (( rc != 0 )); then
       bench_stop_monitor
       echo '{"invariant":[],"validity":["评测含 skipped 或复用调用，详见 score.json"]}' >"$dir/FAILED"
@@ -103,16 +123,7 @@ for ((n=1;n<=runs;n++)); do
     bench_end
     log "结果 $result"
   else
-    python3 -I -c '
-import hashlib, json, sys
-from pathlib import Path
-path, dataset, prompt, stub, run_id = sys.argv[1:]
-score = json.loads(Path(path).read_text())
-if (score["stub"] != (stub == "1") or score["promptId"] + "@" + score["promptVersion"] != prompt
-        or hashlib.sha256(Path(dataset).read_bytes()).hexdigest() != score.get("datasetSha256")
-        or run_id and run_id != score["runId"]):
-    sys.exit("已完成的运行与此次评测条件不同，请使用新窗口")
-' "$result/score.json" "bench/ai/$suite/$split.jsonl" "$prompt" "$stub" "$expected_id"
+    python3 -I "bench/ai/$suite/run_eval.py" "$split" "$expected_id" "$concurrency" "$max_calls" "$prompt" "$port" "$work/admin.token" "$result" "$stub" verify
   fi
   python3 -I -c 'import json,sys;sys.exit(0 if json.load(open(sys.argv[1]))["valid"] else 1)' "$result/score.json" || failed=1
 done

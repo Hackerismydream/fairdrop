@@ -4,6 +4,7 @@ import argparse
 from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -18,14 +19,15 @@ def minute(text, today):
     if len(text) != 11:
         return text
     start, end = today - timedelta(days=30), today + timedelta(days=335)
+    matches = []
     for year in range(start.year, end.year + 1):
         try:
             d = date.fromisoformat(f"{year}-{text[:5]}")
         except ValueError:
             continue
         if start <= d <= end:
-            return f"{d}{text[5:]}"
-    return text
+            matches.append(f"{d}{text[5:]}")
+    return matches[0] if len(matches) == 1 else text
 
 
 def slots(extraction, today):
@@ -105,13 +107,30 @@ def score(meta, items, results):
     return report
 
 
+def verified_items(root, split, expected_sha):
+    if split not in ("dev", "frozen") or not expected_sha:
+        raise ValueError("缺少标注来源 split 或 datasetSha256")
+    raw = (root / (split + ".jsonl")).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_sha:
+        raise ValueError("实际标注文件与记录的 datasetSha256 不符")
+    return [json.loads(line) for line in raw.splitlines()]
+
+
+def rescore(folder, root=ROOT):
+    meta = json.loads((folder / "metadata.json").read_text())
+    if meta.get("set") != "announcements":
+        raise ValueError("缺少公告评测来源")
+    items = verified_items(root, meta.get("split"), meta.get("datasetSha256"))
+    report = score(meta, items, rows(folder / "results.jsonl"))
+    write_json(folder / "score.json", report)
+    return report
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
-    folder = p.parse_args().folder
-    meta = json.loads((folder / "metadata.json").read_text())
-    report = score(
-        meta, rows(ROOT / (meta["split"] + ".jsonl")), rows(folder / "results.jsonl")
-    )
-    write_json(folder / "score.json", report)
+    try:
+        report = rescore(p.parse_args().folder)
+    except (OSError, KeyError, ValueError) as error:
+        sys.exit(f"重算失败，成绩已保留：{error}")
     sys.exit(0 if report["valid"] else 1)

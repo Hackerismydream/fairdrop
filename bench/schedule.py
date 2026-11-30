@@ -205,6 +205,12 @@ def execute(group, root, a, identity, block_clock="", model_key=""):
         if previous["spec"] != spec:
             sys.exit(f"{receipt.name} 的配置或构建已经变化，请换窗口")
         if previous["complete"] and all((p / "DONE").is_file() for p in paths):
+            for run in group:
+                if run.mode == "announcements":
+                    args = ai_command(run, a)
+                    flags = ["--smoke"] if a.smoke else []
+                    subprocess.run([HERE / args[0], *flags, *args[1:], "--verify-done"],
+                                   env=dict(os.environ, BENCH_RUN_NAME=run.name), check=True)
             return
     elif any(p.exists() for p in paths):
         sys.exit(f"{base} 下已有同名结果，无法确认来自同一配对，请换窗口")
@@ -222,7 +228,10 @@ def execute(group, root, a, identity, block_clock="", model_key=""):
                 p.rename(dest / p.name)
 
     for attempt in range(3):
-        restart()
+        # After a crash between publishing DONE and completing its group receipt,
+        # let eval.sh verify the singleton round before reusing it.
+        if attempt or group[0].mode != "announcements":
+            restart()
         for run, path in zip(group, paths):
             check_stop()
             with tempfile.NamedTemporaryFile(mode="w+", dir=base) as snapshot:

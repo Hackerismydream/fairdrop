@@ -10,6 +10,8 @@ dev 的 30 条用于调提示词。frozen 的 120 条只用于版本上线前对
 
 正式评测由协调人提供环境变量，在统一窗口执行 `bench/ai/eval.sh announcements --split frozen --runs 3 --concurrency 4 --max-calls 200`。脚本在每轮第一次调用之前记录 RUNS.md。结果目录中 results.jsonl 可复算，运行 `python3 -I bench/ai/announcements/score.py <结果目录>`。各比例以 0 到 1 表示，skipped 从分母排除。严格拦截只计不一致，发布拦截同时计入无法判定。抽取准确率按标准答案中的标量值统计，包括缺省值。款式按归一化名称匹配，漏项与多出的项计错。
 
-版本对比运行 `python3 -I bench/ai/compare.py <旧目录> <新目录>`。新版本在同一冻结集上的漏拦数不能增加，误拦数最多增加一条。正式数字需要三轮有效结果。含跳过或复用调用的运行归档到同一窗口的 .failed 目录。重新执行时会保留成功轮次，用新 runId 补跑未完成轮次。
+版本对比运行 `python3 -I bench/ai/compare.py <旧目录> <新目录>`。新版本在同一冻结集上的漏拦数不能增加，误拦数最多增加一条。正式数字需要三轮有效结果。含跳过或复用调用的运行归档到同一窗口的 .failed 目录。预算不足或收到网关失败终态的无效轮次可用新 runId 补跑。复用 DONE 会同时核对 metadata 和 score 中的 split、标注文件散列、运行中的模型提供方和模型名、提示词版本及内容散列、并发、maxCalls、桩模式和指定的 runId。旧归档仍可查阅。重算先核验实际读取的标注文件字节，失败时保留已有成绩。
+
+每次请求发出前把 runId、itemId、attempt 和预留上限写入 attempts.jsonl，收到响应后追加该项累计结果。传输中断后脚本停止下一批，收齐同批的结果，再按调用键查询网关。查到已结账的调用时用原键取回业务结果和微元费用。查不到、仍在途、已废弃或查询失败的项保留 RESULT_UNKNOWN；其实际次数和费用为 null，最坏预留记入 reservedUnknownAttempts。NOT_SENT 表示尚未派发。含传输中断的一轮在 .partial 内保留 FAILED、逐项结果和无效成绩，不自动补跑。进程意外退出时，以 attempts.jsonl 中只有 DISPATCHED 的调用键逐项核对。
 
 统一窗口入口为 `bench/window.sh --window <窗口名> --only ai`。默认先运行网关演练，之后评测三轮 frozen。可用 `--dry-run` 查看轮次。加 `--smoke` 的 local 窗口改跑 dev 和本机桩。

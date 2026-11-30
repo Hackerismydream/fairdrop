@@ -2,6 +2,12 @@
 
 from collections import Counter
 from datetime import date
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import socket
+from threading import Event, Thread
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 from pathlib import Path
 import json
 import sys
@@ -11,7 +17,8 @@ import unittest
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from gen_announcements import build, SEED
-from score import score, minute
+import run_eval
+from score import rescore, score, minute
 from eval_common import rows, write_json, evaluate
 from compare import compare
 
@@ -80,6 +87,271 @@ class EvaluationTest(unittest.TestCase):
         self.assertEqual(results[0]["skipped"], False)
         self.assertEqual(results[1]["skipped"], True)
         self.assertEqual(results[0]["costMicroYuan"], 14)
+
+    def test_rescore_checks_bytes_before_replacing_score(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            corpus = folder / "dev.jsonl"
+            raw = (ROOT / "dev.jsonl").read_bytes()
+            corpus.write_bytes(raw)
+            meta = dict(
+                set="announcements",
+                split="dev",
+                datasetSha256=hashlib.sha256(raw).hexdigest(),
+                stub=True,
+            )
+            write_json(folder / "metadata.json", meta)
+            results = [
+                dict(itemId=i["id"], skipped=True, reusedCalls=0, attempts=0)
+                for i in rows(corpus)
+            ]
+            (folder / "results.jsonl").write_text(
+                "".join(json.dumps(r) + "\n" for r in results)
+            )
+            self.assertEqual(rescore(folder, folder)["items"], 30)
+            before = (folder / "score.json").read_bytes()
+            corpus.write_bytes(
+                raw.replace(b'"label":"CONSISTENT"', b'"label":"INCONSISTENT"', 1)
+            )
+            self.assertNotEqual(corpus.read_bytes(), raw)
+            for digest in (meta["datasetSha256"], None):
+                with self.subTest(digest=digest):
+                    write_json(
+                        folder / "metadata.json", dict(meta, datasetSha256=digest)
+                    )
+                    with self.assertRaisesRegex(ValueError, "datasetSha256"):
+                        rescore(folder, folder)
+                    self.assertEqual((folder / "score.json").read_bytes(), before)
+
+    def test_done_requires_current_identity_in_metadata_and_score(self):
+        identity = dict(
+            set="announcements",
+            split="dev",
+            runId="run",
+            maxCalls=200,
+            concurrency=4,
+            promptId="announcement-extract",
+            promptVersion="v1",
+            promptSha256="a",
+            provider="local",
+            model="model-a",
+            datasetSha256="b",
+            stub=True,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "DONE").touch()
+            write_json(folder / "metadata.json", identity)
+            write_json(folder / "score.json", dict(identity, valid=True))
+            for run_id in ("run", ""):
+                run_eval.verify_done(folder, dict(identity, runId=run_id))
+            for field, changed in dict(
+                concurrency=1,
+                maxCalls=1,
+                runId="other",
+                model="model-b",
+                provider="other",
+                promptVersion="v2",
+                promptSha256="other",
+                datasetSha256="other",
+                split="frozen",
+                stub=False,
+            ).items():
+                with (
+                    self.subTest(field=field),
+                    self.assertRaisesRegex(ValueError, field),
+                ):
+                    run_eval.verify_done(folder, dict(identity, **{field: changed}))
+            for name in ("score.json", "metadata.json"):
+                legacy = dict(identity, valid=True)
+                del legacy["maxCalls"]
+                write_json(folder / name, legacy)
+                before = (folder / name).read_bytes()
+                with self.assertRaisesRegex(ValueError, "maxCalls"):
+                    run_eval.verify_done(folder, identity)
+                self.assertEqual((folder / name).read_bytes(), before)
+                write_json(folder / name, dict(identity, valid=True))
+
+    def test_dropped_http_response_is_journaled_and_other_inflight_work_survives(self):
+        for concurrency, gateway_status in ((1, "OK"), (2, "PENDING")):
+            with (
+                self.subTest(concurrency=concurrency),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                folder = Path(tmp)
+                items = rows(ROOT / "dev.jsonl")[:3]
+                first, lost, unsent = [i["id"] for i in items]
+                dataset = folder / "dev.jsonl"
+                dataset.write_text("".join(json.dumps(i) + "\n" for i in items))
+                write_json(
+                    folder / "MANIFEST.json",
+                    {
+                        "files": {
+                            "dev.jsonl": {
+                                "sha256": hashlib.sha256(
+                                    dataset.read_bytes()
+                                ).hexdigest()
+                            }
+                        }
+                    },
+                )
+                (folder / "token").write_text("test-stub")
+                disconnected = Event()
+                queries, sends, dispatched = [], [], []
+
+                class Handler(BaseHTTPRequestHandler):
+                    def log_message(self, *args):
+                        pass
+
+                    def reply(self, value):
+                        self.send_response(200)
+                        self.end_headers()
+                        self.wfile.write(json.dumps(value).encode())
+
+                    def do_GET(self):
+                        if self.path == "/api/admin/ai/features":
+                            self.reply(
+                                dict(
+                                    features=[
+                                        dict(
+                                            feature="ANNOUNCEMENT_CHECK",
+                                            provider="local",
+                                            model="stub",
+                                            maxConcurrency=concurrency,
+                                        )
+                                    ],
+                                    prompts=[
+                                        dict(
+                                            promptId="announcement-extract",
+                                            version="v1",
+                                            sha256="p",
+                                        )
+                                    ],
+                                )
+                            )
+                            return
+                        queries.append(parse_qs(urlsplit(self.path).query))
+                        self.reply(
+                            dict(
+                                items=[
+                                    dict(
+                                        id=2,
+                                        callKey=f"EVAL:r:{lost}:1",
+                                        status=gateway_status,
+                                    )
+                                ]
+                            )
+                        )
+
+                    def do_POST(self):
+                        request = json.loads(
+                            self.rfile.read(int(self.headers["Content-Length"]))
+                        )
+                        key = request["itemId"]
+                        sends.append(key)
+                        dispatched.append(
+                            any(
+                                e["state"] == "DISPATCHED"
+                                and e["itemId"] == key
+                                and e["runId"] == request["runId"]
+                                and e["attempt"] == request["attempt"]
+                                for e in rows(folder / "attempts.jsonl")
+                            )
+                        )
+                        if key == lost and not disconnected.is_set():
+                            self.connection.shutdown(socket.SHUT_RDWR)
+                            self.close_connection = True
+                            disconnected.set()
+                            return
+                        if (
+                            concurrency == 2
+                            and key == first
+                            and not disconnected.wait(5)
+                        ):
+                            self.send_error(500)
+                            return
+                        self.reply(
+                            dict(
+                                verdict="CONSISTENT",
+                                extraction=None,
+                                aiCall=dict(
+                                    status="OK",
+                                    id=2 if key == lost else 1,
+                                    attempts=1,
+                                    latencyMs=5,
+                                    costMicroYuan=7,
+                                    reused=key == lost,
+                                ),
+                            )
+                        )
+
+                with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+                    thread = Thread(target=server.serve_forever)
+                    thread.start()
+                    try:
+                        with patch.object(run_eval, "ROOT", folder):
+                            rc = run_eval.run(
+                                "dev",
+                                "r",
+                                concurrency,
+                                8,
+                                "announcement-extract@v1",
+                                server.server_port,
+                                folder / "token",
+                                folder,
+                                "1",
+                            )
+                    finally:
+                        server.shutdown()
+                        thread.join()
+                self.assertEqual(rc, 2)
+                self.assertFalse((folder / "DONE").exists())
+                self.assertTrue(json.loads((folder / "FAILED").read_text())["validity"])
+                self.assertTrue(all(dispatched))
+                self.assertEqual(
+                    queries,
+                    [
+                        dict(
+                            feature=["ANNOUNCEMENT_CHECK"],
+                            refType=["ANNOUNCEMENT"],
+                            refKey=[lost],
+                            evalRunId=["r"],
+                            size=["100"],
+                        )
+                    ],
+                )
+                records = {r["itemId"]: r for r in rows(folder / "results.jsonl")}
+                report = json.loads((folder / "score.json").read_text())
+                journal = rows(folder / "attempts.jsonl")
+                self.assertFalse(report["valid"])
+                self.assertEqual(records[first]["costMicroYuan"], 7)
+                self.assertTrue(
+                    any(
+                        e["itemId"] == first and e["state"] == "COMPLETED"
+                        for e in journal
+                    )
+                )
+                self.assertEqual(records[unsent]["gatewayStatus"], "NOT_SENT")
+                self.assertNotIn(unsent, sends)
+                if gateway_status == "PENDING":
+                    self.assertEqual(sends.count(lost), 1)
+                    self.assertEqual(records[lost]["gatewayStatus"], "RESULT_UNKNOWN")
+                    self.assertIsNone(records[lost]["costMicroYuan"])
+                    self.assertIsNone(records[lost]["attempts"])
+                    self.assertIsNone(report["meanCostYuan"])
+                    self.assertEqual(
+                        (report["knownAttempts"], report["reservedUnknownAttempts"]),
+                        (1, 4),
+                    )
+                else:
+                    self.assertEqual(sends.count(lost), 2)
+                    self.assertEqual(records[lost]["gatewayStatus"], "OK")
+                    self.assertEqual(records[lost]["reusedCalls"], 1)
+                    self.assertEqual(records[lost]["costMicroYuan"], 7)
+                    self.assertEqual(
+                        (report["knownAttempts"], report["reservedUnknownAttempts"]),
+                        (2, 0),
+                    )
 
     def test_small_score_and_compare(self):
         items = rows(ROOT / "dev.jsonl")[:5]
