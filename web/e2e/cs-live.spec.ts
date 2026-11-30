@@ -22,7 +22,10 @@ test('粉丝通过 SSE 收到确认单，取消后转人工，管理员结案', 
   await expect(page.getByText('已取消', { exact: true })).toBeVisible();
   const session = new URL(page.url()).pathname.split('/').at(-1)!;
   await page.getByRole('button', { name: '转人工' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: /提\s*交/ }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /提\s*交/ })
+    .click();
   await expect(input).toBeDisabled();
   await expect(page.getByText(/工作人员会在站外联系你/).first()).toBeVisible();
 
@@ -32,11 +35,25 @@ test('粉丝通过 SSE 收到确认单，取消后转人工，管理员结案', 
     if (!adminToken) throw new Error('浏览器验证缺少管理员会话');
     await admin.addInitScript((value) => sessionStorage.setItem('fairdrop.token', value), adminToken);
     const operator = await admin.newPage();
+    const queue = () =>
+      operator.waitForResponse((r) => r.url().includes('/api/admin/cs/sessions?status=HANDOFF'));
+    const firstQueue = queue();
     await operator.goto('/admin/cs');
+    const before = (await (await firstQueue).json()) as { total: number };
     await operator.getByRole('link', { name: session }).click();
     await expect(operator.getByText('模型调用', { exact: true })).toBeVisible();
     await operator.getByRole('button', { name: '已处理' }).click();
     await expect(operator.getByText('工作人员已处理', { exact: true })).toBeVisible();
+    const nextQueue = queue();
+    await operator.getByRole('link', { name: '返回对话列表' }).click();
+    const after = (await (await nextQueue).json()) as { total: number };
+    expect(after.total).toBe(before.total - 1);
+    await expect(operator.getByRole('link', { name: session })).toHaveCount(0);
+    await operator.getByRole('combobox').click();
+    await operator.getByText('全部会话', { exact: true }).click();
+    await expect(
+      operator.locator('p').filter({ has: operator.getByRole('link', { name: session }) }),
+    ).toContainText('CLOSED');
     await operator.goto('/admin/cs/agents');
     await expect(operator.getByRole('cell', { name: 'UP', exact: true }).first()).toBeVisible();
     await page.reload();

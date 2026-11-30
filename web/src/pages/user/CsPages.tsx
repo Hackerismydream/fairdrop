@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, Input, Modal, Select, Space, Tag } from 'antd';
 import { CustomerServiceOutlined } from '@ant-design/icons';
 import { ErrorState } from '../../components/PageStates';
@@ -216,6 +216,7 @@ function Conversation({ no, admin, userId }: { no: string; admin: boolean; userI
   const [modal, setModal] = useState(false),
     [reason, setReason] = useState<string>(t.reasons[0]),
     [note, setNote] = useState('');
+  const client = useQueryClient();
   const controller = useRef<AbortController | null>(null);
   const query = useQuery({
     queryKey: ['cs', userId, admin, no],
@@ -235,6 +236,7 @@ function Conversation({ no, admin, userId }: { no: string; admin: boolean; userI
     onSuccess: (_result, _variables, token) => {
       if (getToken() !== token) return;
       setModal(false);
+      if (admin) void client.invalidateQueries({ queryKey: ['admin', 'cs-list'] });
       return query.refetch();
     },
   });

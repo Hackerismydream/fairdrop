@@ -2,6 +2,8 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
+import { CsAdmin } from '../admin/CsAdmin';
+import { createQueryClient } from '../../queryClient';
 import { CsDetail, ActionCard } from './CsPages';
 import { csText } from '../../skins/copy/cs';
 import { api } from '../../api/client';
@@ -106,4 +108,43 @@ it('polls through RUNNING after disconnect and replaces the partial answer from 
   expect(input).toBeDisabled();
   expect(await screen.findByText('付款已入账', {}, { timeout: 4000 })).toBeInTheDocument();
   expect(input).toBeEnabled();
+});
+
+it('refreshes the handoff count and invalidates every list page as soon as the operator resolves a case', async () => {
+  const client = createQueryClient();
+  let closed = false;
+  const detail = (): Detail => ({
+    ...session,
+    status: closed ? 'CLOSED' : 'HANDOFF',
+    closeReason: closed ? 'HANDOFF_RESOLVED' : undefined,
+  });
+  const allPage = ['admin', 'cs-list', 'ALL', 2];
+  client.setQueryData(allPage, { items: [detail()], total: 21 });
+  vi.spyOn(api, 'get').mockImplementation(() =>
+    Promise.resolve({ items: closed ? [] : [detail()], total: closed ? 0 : 1 }),
+  );
+  vi.spyOn(cs, 'getDetail').mockImplementation(() => Promise.resolve(detail()));
+  vi.spyOn(api, 'post').mockImplementation(() => {
+    closed = true;
+    return Promise.resolve(detail());
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/admin/cs']}>
+        <Routes>
+          <Route path="/admin/cs" element={<CsAdmin />} />
+          <Route path="/admin/cs/:sessionNo" element={<CsDetail admin />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole('link', { name: session.sessionNo }));
+  fireEvent.click(await screen.findByRole('button', { name: csText.resolve }));
+  expect(await screen.findByText(csText.reasonsClosed.HANDOFF_RESOLVED)).toBeInTheDocument();
+  expect(client.getQueryState(allPage)?.isInvalidated).toBe(true);
+  fireEvent.click(screen.getByRole('link', { name: csText.back }));
+  await waitFor(() =>
+    expect(client.getQueryData(['admin', 'cs-list', 'HANDOFF', 1])).toEqual({ items: [], total: 0 }),
+  );
+  expect(screen.queryByRole('link', { name: session.sessionNo })).toBeNull();
 });
