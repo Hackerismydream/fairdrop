@@ -1,0 +1,35 @@
+.fd-order-card {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.fd-order-card h2, .fd-order-detail h2 { margin: 8px 0 4px; font-size: 1.15rem; }
+.fd-order-card p { margin: 6px 0 12px; }
+.fd-order-card small, .fd-order-facts dt { color: var(--fd-text-2); font-size: .85rem; }
+.fd-order-side { display: grid; gap: 8px; justify-items: end; text-align: right; }
+.fd-order-amount { display: block; font-size: 1.55rem; font-variant-numeric: tabular-nums; }
+.fd-order-clock { display: block; font-variant-numeric: tabular-nums; }
+
+.fd-order-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 20px;
+  margin: 12px 0;
+}
+.fd-order-facts dd { margin: 0; overflow-wrap: anywhere; }
+.fd-order-detail { display: grid; justify-items: start; gap: 10px; }
+.fd-order-detail p { margin: 0; }
+.fd-order-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.fd-order-ledger { overflow-wrap: anywhere; }
+.fd-order-ledger summary { cursor: pointer; }
+.fd-slot-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.fd-slot-table th, .fd-slot-table td { padding: 8px 6px; text-align: left; border-bottom: 1px solid var(--fd-border); }
+
+@media (max-width: 520px) {
+  .fd-order-card { align-items: flex-start; flex-direction: column; }
+  .fd-order-side { justify-items: start; text-align: left; }
+}

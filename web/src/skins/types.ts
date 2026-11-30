@@ -31,6 +31,7 @@ export interface Skin {
 }
 
 export interface SkinCopy {
+  payment: typeof import('./copy/payment').paymentCopy;
   dropNoun: string;
   skuNoun: string;
   quotaNoun: string;

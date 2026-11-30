@@ -12,6 +12,7 @@ import { DropStatusTag } from '../../components/PhaseBadge';
 import { LinkButton } from '../../components/LinkButton';
 import { serverNow } from '../../lib/serverClock';
 import { toBusinessTimeString } from '../../lib/time';
+import { useSkin } from '../../theme/SkinContext';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { applyServerErrors } from './formErrors';
 
@@ -21,7 +22,7 @@ interface FormValues {
   closesAt: Dayjs;
   drawAt: Dayjs;
   paymentWindowMinutes: number;
-  skus: { name: string; totalQuota: number }[];
+  skus: { name: string; totalQuota: number; priceYuan: number }[];
 }
 
 const FORMAT = 'YYYY-MM-DD HH:mm';
@@ -48,18 +49,18 @@ function defaults(): Partial<FormValues> {
     closesAt: opens.add(7, 'day'),
     drawAt: opens.add(7, 'day').add(1, 'hour'),
     paymentWindowMinutes: 30,
-    skus: [{ name: '', totalQuota: 100 }],
+    skus: [{ name: '', totalQuota: 100, priceYuan: 0 }],
   };
 }
 
-function toValues(d: Drop): Partial<FormValues> {
+function toValues(d: Drop) {
   return {
     title: d.title,
     opensAt: fromWire(d.opensAt),
     closesAt: fromWire(d.closesAt),
     drawAt: fromWire(d.drawAt),
     paymentWindowMinutes: d.paymentWindowMinutes,
-    skus: d.skus.map((s) => ({ name: s.name, totalQuota: s.totalQuota })),
+    skus: d.skus.map((s) => ({ name: s.name, totalQuota: s.totalQuota, priceYuan: s.priceCents == null ? undefined : s.priceCents / 100 })),
   };
 }
 
@@ -70,12 +71,15 @@ function toForm(v: FormValues): DropForm {
     closesAt: toWire(v.closesAt),
     drawAt: toWire(v.drawAt),
     paymentWindowMinutes: v.paymentWindowMinutes,
-    skus: (v.skus ?? []).map((s) => ({ name: s.name.trim(), totalQuota: s.totalQuota })),
+    skus: (v.skus ?? []).map((s) => ({
+      name: s.name.trim(), totalQuota: s.totalQuota, priceCents: Math.round(s.priceYuan * 100),
+    })),
   };
 }
 
 /** 新建草稿 / 修改草稿。可以只存草稿，也可以存完直接发布。 */
 export function DropEditPage() {
+  const paymentCopy = useSkin().skin.copy.payment;
   const { dropId } = useParams();
   const id = dropId ? Number(dropId) : undefined;
   const creating = id === undefined;
@@ -133,8 +137,11 @@ export function DropEditPage() {
       void message.success(published ? `已发布「${saved.title}」` : `草稿已保存「${saved.title}」`);
       void navigate('/admin/drops');
     },
-    onError: (e) => {
+    onError: (e, { values }) => {
       const unmatched = applyServerErrors(form, e, {
+        ...Object.fromEntries((values.skus ?? []).map((_, i) => [
+          `skus[${i}].priceCents`, `skus[${i}].priceYuan`,
+        ])),
         opensAtBeforeClosesAt: 'closesAt',
         drawAtNotBeforeClosesAt: 'drawAt',
       });
@@ -293,6 +300,10 @@ export function DropEditPage() {
                     >
                       <InputNumber min={1} precision={0} style={{ width: '100%' }} />
                     </Form.Item>
+                    <Form.Item label={paymentCopy.price} name={[field.name, 'priceYuan']}
+                      rules={[{ required: true, message: paymentCopy.priceRequired }, { type: 'number', min: 0, max: 100000 }]}>
+                      <InputNumber min={0} max={100000} precision={2} step={0.01} style={{ width: '100%' }} />
+                    </Form.Item>
                     <Button
                       className="fd-sku-row-remove"
                       icon={<DeleteOutlined />}
@@ -305,7 +316,7 @@ export function DropEditPage() {
                   type="dashed"
                   block
                   icon={<PlusOutlined />}
-                  onClick={() => add({ name: '', totalQuota: 100 })}
+                  onClick={() => add({ name: '', totalQuota: 100, priceYuan: 0 })}
                   disabled={locked || fields.length >= 20}
                 >
                   加一个款式
