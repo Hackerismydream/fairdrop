@@ -25,8 +25,8 @@ class DrandDrawIntegrationTest extends DrawApiTestBase {
     private static HttpServer server;
     private static volatile boolean unavailable;
     private static final AtomicInteger requests = new AtomicInteger();
-    private static final CountDownLatch receiving = new CountDownLatch(1),
-            release = new CountDownLatch(1);
+    private static volatile long missingRound;
+    private static volatile CountDownLatch receiving = new CountDownLatch(0), release = new CountDownLatch(0);
     @MockitoSpyBean ConfiguredBeacons beacons;
     @Autowired FixedBeacon fixed;
     @MockitoSpyBean DrandBeacon drand;
@@ -52,6 +52,10 @@ class DrandDrawIntegrationTest extends DrawApiTestBase {
                 return;
             }
             long round = Long.parseLong(exchange.getRequestURI().getPath().replaceFirst(".*/", ""));
+            if (round == missingRound) {
+                exchange.sendResponseHeaders(404, -1);
+                return;
+            }
             receiving.countDown();
             try {
                 if (!release.await(3, TimeUnit.SECONDS)) throw new IOException("测试等待超时");
@@ -91,6 +95,8 @@ class DrandDrawIntegrationTest extends DrawApiTestBase {
         assertThat(publication.document(id).waitingForRandomness()).isTrue();
         unavailable = false;
         at(produced(id).plusSeconds(3));
+        receiving = new CountDownLatch(1);
+        release = new CountDownLatch(1);
         var pool = Executors.newSingleThreadExecutor();
         try {
             var seed = pool.submit(() -> advance(id));
@@ -125,10 +131,10 @@ class DrandDrawIntegrationTest extends DrawApiTestBase {
     @Test
     @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
     void oneSlowScanOnlyTriesAnUnavailableChainOnce() {
-        long first = create(false).id(), second = create(false).id();
+        long first = create(true).id(), second = create(false).id();
         roster.freeze(first, false);
         roster.freeze(second, false);
-        Instant due = produced(first).plusSeconds(120);
+        Instant due = produced(second).plusSeconds(120);
         at(due);
         unavailable = true;
         doAnswer(call -> {
@@ -136,15 +142,48 @@ class DrandDrawIntegrationTest extends DrawApiTestBase {
             // 模拟扫描中处理其他场次的时间超过链的退避上限。
             at(due.plusSeconds(90));
             return result;
-        }).when(drand).read(any(), anyLong());
+        }).when(drand).attempt(any(), anyLong());
         int before = requests.get();
         try {
             runner.tick();
             assertThat(requests.get() - before).isEqualTo(1);
+            runner.tick();
+            assertThat(requests.get() - before).isEqualTo(2);
             assertThat(publication.document(first).status()).isEqualTo("COMMITTED");
             assertThat(publication.document(second).status()).isEqualTo("COMMITTED");
         } finally {
             unavailable = false;
+        }
+    }
+
+    @Test
+    @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
+    void aMissingRoundCannotStarveAnotherReadyRound() {
+        long first = create(true).id(), second = create(false).id();
+        roster.freeze(first, false);
+        roster.freeze(second, false);
+        missingRound = publication.document(first).commitment().beaconRound();
+        assertThat(publication.document(second).commitment().beaconRound()).isGreaterThan(missingRound);
+        Instant due = produced(second);
+        at(due);
+        int before = requests.get();
+        try {
+            runner.tick();
+            assertThat(requests.get() - before).isOne();
+            assertThat(publication.document(second).status()).isEqualTo("COMMITTED");
+            // 退避期内扫描多次，仍由另一个已到期的轮次先尝试。
+            runner.tick();
+            runner.tick();
+            assertThat(requests.get() - before).isOne();
+            at(due.plusSeconds(3));
+            runner.tick();
+            assertThat(publication.document(second).status()).isEqualTo("SEEDED");
+            runner.tick();
+            runner.tick();
+            assertThat(publication.document(second).status()).isEqualTo("PUBLISHED");
+            assertThat(publication.document(first).status()).isEqualTo("COMMITTED");
+        } finally {
+            missingRound = 0;
         }
     }
 

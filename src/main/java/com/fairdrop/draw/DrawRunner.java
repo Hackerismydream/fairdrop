@@ -38,6 +38,10 @@ public class DrawRunner {
     private final SkinRegistry skins;
     private final DropChangeNotifier notifier;
 
+    // 每次从上一轮扫描中首次耗尽中继的信标轮次之后开始，到末尾再从头扫描。
+    // 只有真实失败才移动游标，退避期内空转多少个 tick 都不影响下一轮的机会。
+    private volatile long resumeAfterRound;
+
     private final Set<Long> unknownChains = ConcurrentHashMap.newKeySet();
 
     DrawRunner(
@@ -94,7 +98,9 @@ public class DrawRunner {
                 SELECT id,drop_id,round_no,status FROM fd_draw
                 WHERE (status IN ('COMMITTED','SEEDED','DRAWN') OR (status='PUBLISHED' AND notified_at IS NULL))
                 AND (lease_until IS NULL OR lease_until<NOW(3))
+                ORDER BY (beacon_round <= :afterRound), beacon_round, id
                 """)
+                .param("afterRound", resumeAfterRound)
                 .query(Work.class).list();
         var statuses = drops.statusesInActiveSkin(candidates.stream().map(Work::dropId).distinct().toList());
         return candidates.stream().filter(work -> {
@@ -177,13 +183,13 @@ public class DrawRunner {
             return;
         }
         if (clock.instant().isBefore(chain.time(round))) return;
-        var value = source.get().read(chain, round);
-        if (value.isEmpty()) {
-            // 扫描很多场时，一轮 tick 本身可能超过退避时间。本轮仍只等待一次不可用的链。
+        var attempt = source.get().attempt(chain, round);
+        if (attempt.relaysExhausted()) {
+            if (unavailable.isEmpty()) resumeAfterRound = round;
             unavailable.add(chain);
-            return;
         }
-        var seed = value.get();
+        if (attempt.value().isEmpty()) return;
+        var seed = attempt.value().get();
         if (!seed.randomness().matches("[0-9a-f]{64}")) throw new IllegalStateException("随机数格式不符");
         tx.executeWithoutResult(s -> {
             if (roster.lock(row.dropId).getStatus() != DropStatus.PUBLISHED) return;

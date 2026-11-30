@@ -56,12 +56,17 @@ class DrandBeacon implements BeaconSource {
         return chain;
     }
 
-    public synchronized Optional<Value> read(Chain promised, long round) {
+    public Optional<Value> read(Chain promised, long round) {
+        return attempt(promised, round).value();
+    }
+
+    @Override
+    public synchronized Attempt attempt(Chain promised, long round) {
         Instant now = clock.instant();
         if (!chain.equals(promised)
                 || now.isBefore(chain.time(round))
                 || waiting(chainRetry, now)
-                || waiting(retries.get(round), now)) return Optional.empty();
+                || waiting(retries.get(round), now)) return new Attempt(Optional.empty(), false);
         var failures = new ArrayList<String>();
         for (URI base : properties.baseUrls()) {
             var uri =
@@ -87,10 +92,10 @@ class DrandBeacon implements BeaconSource {
                         round,
                         base,
                         Duration.between(chain.time(round), clock.instant()));
-                return Optional.of(value);
+                return new Attempt(Optional.of(value), false);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                return Optional.empty();
+                return new Attempt(Optional.empty(), false);
             } catch (IOException | IllegalArgumentException e) {
                 String reason =
                         e instanceof IllegalArgumentException
@@ -105,7 +110,7 @@ class DrandBeacon implements BeaconSource {
         retries.put(round, next(retries.get(round), failedAt));
         chainRetry = next(chainRetry, failedAt);
         log.warn("drand 第 {} 轮全部中继失败：{}", round, failures);
-        return Optional.empty();
+        return new Attempt(Optional.empty(), true);
     }
 
     // 请求头和响应体都必须在预算内读完，包括中继在响应体中途停住的情况。
