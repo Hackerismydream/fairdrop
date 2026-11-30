@@ -1,5 +1,7 @@
 # 模块 cache：发售详情接口与两级缓存（含取消即时生效、Redis 换进程后重建）
 
+> **第四版里 cache 是备选，排在最后；这份写在 draw-core 之前，开工前要按 draw-core 合并后的代码改（计划待定 D1），不要照这份做。** 见 `docs/handoff/2026-11-30-plan-v4.md`。
+
 - 依赖（必须已经合进 main）：bench-scaffold
 - 对应课程章节：第 13 章 发售页缓存
 - 需求编号：DROP-1, DROP-6
