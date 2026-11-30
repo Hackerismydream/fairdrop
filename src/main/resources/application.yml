@@ -134,12 +134,15 @@ fairdrop:
         enabled: false
         max-concurrency: 8
         acquire-timeout: 1s
-        attempt-timeout: 20s
-        deadline: 45s
+        first-byte-timeout: 15s
+        idle-timeout: 30s
+        keepalive-interval: 5s
+        max-request-input-tokens: 64000
+        deadline: 120s
         max-retries: 1
         schema-reask: 0
         max-input-tokens: 16000
-        max-output-tokens: 1000
+        max-output-tokens: 8000
         daily-call-cap: 5000
         daily-cost-cap-yuan: 20
         reserve-per-attempt-yuan: 0.05

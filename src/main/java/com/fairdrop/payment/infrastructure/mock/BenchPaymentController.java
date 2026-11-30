@@ -15,6 +15,7 @@ import java.util.*;
 @Profile("bench")
 @RequestMapping("/api/admin/bench")
 public class BenchPaymentController {
+    private final org.springframework.jdbc.core.simple.JdbcClient db;
     private final PaymentService payments;
     private final OrderRepository orders;
     private final MockPaymentChannel channel;
@@ -22,11 +23,13 @@ public class BenchPaymentController {
     private final DropQueryService drops;
 
     BenchPaymentController(
+            org.springframework.jdbc.core.simple.JdbcClient db,
             PaymentService payments,
             OrderRepository orders,
             MockPaymentChannel channel,
             BenchFaults faults,
             DropQueryService drops) {
+        this.db = db;
         this.payments = payments;
         this.orders = orders;
         this.channel = channel;
@@ -51,6 +54,16 @@ public class BenchPaymentController {
                                     p.expireAt().toInstant(OrderSummary.OFFSET).toEpochMilli());
                         })
                 .toList();
+    }
+
+    public record OrderWindow(String orderNo, java.time.LocalDateTime createdAt, java.time.LocalDateTime expireAt) {}
+
+    /** Read the actual issue time used by MySQL when verifying fixed-date bench fixtures. */
+    @GetMapping("/order-windows")
+    public List<OrderWindow> windows(@RequestParam long dropId) {
+        drops.requireInActiveSkin(dropId);
+        return db.sql("SELECT order_no,created_at,expire_at FROM fd_order WHERE drop_id=? ORDER BY id")
+                .param(dropId).query(OrderWindow.class).list();
     }
 
     @GetMapping("/clock")

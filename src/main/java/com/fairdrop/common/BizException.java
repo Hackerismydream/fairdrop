@@ -58,7 +58,11 @@ public class BizException extends RuntimeException {
     }
 
     public static BizException serviceBusy() {
-        return new BizException(HttpStatus.SERVICE_UNAVAILABLE, ErrorCodes.SERVICE_BUSY, BUSY_DETAIL, 1L);
+        return serviceBusy(1);
+    }
+
+    public static BizException serviceBusy(long retryAfterSeconds) {
+        return new BizException(HttpStatus.SERVICE_UNAVAILABLE, ErrorCodes.SERVICE_BUSY, BUSY_DETAIL, retryAfterSeconds);
     }
 
     public HttpStatus status() {

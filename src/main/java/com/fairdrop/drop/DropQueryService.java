@@ -51,6 +51,10 @@ public class DropQueryService {
         return drop;
     }
 
+    public DropView viewVisible(long dropId) {
+        return DropView.of(requireVisible(dropId), skuMapper.selectByDropId(dropId), now());
+    }
+
     public Drop requireInActiveSkin(long dropId) {
         Drop drop = requireExists(dropId);
         if (!skins.activeSkin().equals(drop.getSkin())) {

@@ -142,6 +142,23 @@ public class AiCallQueryService {
         return new PageResult<>(rows, calls.count(filter), query.page(), query.size());
     }
 
+    public record CsSummary(int calls,Long uncachedInputTokens,Long cacheReadTokens,Long cacheWriteTokens,Long outputTokens,Long costMicroYuan,int unknownCostCalls) {}
+    public CsSummary csSummary(String sessionNo) {
+        var rows=calls.forSummary(new AiCallRepository.Filter(LlmFeature.CS_AGENT,null,"CS_SESSION",sessionNo,null,null,null,null));
+        int unknown=(int)rows.stream().filter(c->c.costMicroYuan==null).count();
+        return new CsSummary(rows.size(),sum(rows,c->c.uncachedInputTokens),sum(rows,c->c.cacheReadTokens),
+                sum(rows,c->c.cacheWriteTokens),sum(rows,c->c.outputTokens),unknown>0?null:cost(rows),unknown);
+    }
+    private static Long sum(List<AiCall> calls,java.util.function.Function<AiCall,Integer> bucket) {
+        return calls.stream().map(bucket).filter(Objects::nonNull).map(Integer::longValue).reduce(Long::sum).orElse(null);
+    }
+    public boolean csMustClose(String no,int turn) {
+        var filter=new AiCallRepository.Filter(LlmFeature.CS_AGENT,null,"CS_SESSION",no,null,null,null,null);
+        String prefix="CS:"+no+":"+turn+":";
+        return calls.page(filter,0,Integer.MAX_VALUE).stream().anyMatch(c->c.callKey.startsWith(prefix) && c.status.terminal()
+                && c.errorCode!=null && Set.of("HTTP_400","HTTP_422","INPUT_TOO_LONG").contains(c.errorCode));
+    }
+
     public AiCall detail(long id) {
         var row = calls.byId(id);
         if (row == null) throw BizException.notFound("AI_CALL_NOT_FOUND", "找不到这次模型调用");
