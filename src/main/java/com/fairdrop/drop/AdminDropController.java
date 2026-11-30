@@ -64,8 +64,11 @@ public class AdminDropController {
         return adminDropService.publish(dropId);
     }
 
+    public record CancelForm(@jakarta.validation.constraints.Size(max = 200)
+                             @jakarta.validation.constraints.Pattern(regexp = "[^\\r\\n]*") String reason) {}
+
     @PostMapping("/{dropId}/cancel")
-    public DropView cancel(@PathVariable long dropId) {
-        return adminDropService.cancel(dropId);
+    public DropView cancel(@PathVariable long dropId, @Valid @RequestBody(required = false) CancelForm form) {
+        return adminDropService.cancel(dropId, form == null ? null : form.reason());
     }
 }
