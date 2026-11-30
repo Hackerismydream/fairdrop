@@ -4,9 +4,10 @@
 
 适用范围：
 
-- **新模块**（draw-api、payment、fcfs、ai-gateway、ai-rule、ai-moderation、ai-cs，以及以后的 pickup、cache）：照这份做。模块说明里写清楚分层和用到的模式，审查按这份看。
+- **新模块**（payment、fcfs、ai-gateway、ai-rule、ai-moderation、ai-cs，以及以后的 pickup、cache）：照这份做。模块说明里写清楚分层和用到的模式，审查按这份看。
+- **draw-api**：往 draw 包里加类，跟着 draw 平铺，不分四层；模块之间怎么调用、事务边界、设计模式照这份做。
 - **现有代码**（auth、drop、registration、skin、store、user 等）：现在不动，见第六节。
-- **draw-core（PR #11）**：写在这份之前，不要求它改，见第七节。
+- **draw-core（PR #11）**：写在这份之前，不要求它改。合并后只调跨模块的部分（draw-layering），内部分层和 D13 一起做，见第七节。
 
 开发流程见 `_process.md`，计划见 `docs/handoff/2026-11-30-plan-v4.md`。
 
@@ -46,32 +47,46 @@ src/main/java/com/fairdrop/
 │   ├── interfaces/      # 入口：Controller、定时任务、MQ 监听；HTTP 的请求和响应 DTO
 │   ├── application/     # 用例和事务边界；给别的模块用的接口也放这里
 │   ├── domain/          # 实体、值对象、枚举、业务规则、领域事件、仓储和外部端口的接口
-│   └── infrastructure/  # 仓储实现、MyBatis Mapper、Redis、MQ、外部系统适配器、配置和装配
-└── common/              # 全局的异常、错误码、分页、时钟；不放业务
+│   └── infrastructure/  # 仓储实现、MyBatis Mapper、Redis、MQ、外部系统适配器、装配
+├── common/              # 全局的异常、错误码、分页；不放业务
+├── config/              # 全局配置，比如 ClockConfig 提供的 Clock
+├── auth/                # 登录：UserContext、@PublicApi、拦截器
+└── bench/、dev/         # 只在 bench、dev profile 下有的接口和种子数据
 ```
+
+common、config、auth 是全局基础设施。新模块可以直接用 `auth.UserContext`、`auth.PublicApi`、`config` 里的 `Clock`、`common` 的异常和分页，不算跨模块。
 
 | 层 | 放什么 | 不放什么 |
 |---|---|---|
 | interfaces | Controller、`@Scheduled` 任务、`@RabbitListener`；请求和响应 DTO；参数校验 | 业务判断、事务、SQL |
-| application | 一个用例一个方法；`@Transactional` 和 `TransactionTemplate`；调 domain 的规则和仓储接口；发领域事件；给别的模块用的接口 | SQL、HTTP 细节、Redis 命令 |
+| application | 一个用例一个方法；`@Transactional` 和 `TransactionTemplate`；调 domain 的规则和仓储接口；发领域事件；给别的模块用的接口；`@ConfigurationProperties` 配置类 | SQL、HTTP 细节、Redis 命令 |
 | domain | 实体（可以带表映射注解）、值对象（record）、状态枚举和迁移规则、领域服务、领域事件（record）、仓储接口、外部端口接口 | Spring Web、MyBatis Mapper 和 Wrapper、Redis、AMQP、HTTP 客户端 |
-| infrastructure | 仓储实现和 Mapper（条件更新的 SQL 在这里）、Redis 和 Lua、MQ 发送、外部系统适配器、`@ConfigurationProperties` 和 `@Configuration` | 业务规则 |
+| infrastructure | 仓储实现和 Mapper（条件更新的 SQL 在这里）、Redis 和 Lua、MQ 发送、外部系统适配器、`@Configuration` 装配 | 业务规则 |
 
-**依赖方向**：interfaces → application → domain ← infrastructure。
+**依赖方向**：interfaces → application → domain ← infrastructure；infrastructure 还可以依赖 application。
 
 - domain 不依赖其他三层。
-- application 不 import infrastructure，通过 domain 的接口用它。
+- application 不 import infrastructure，通过 domain 或 application 里定义的接口用它。
+- infrastructure 可以依赖 application 和 domain：读配置类，实现 application 或 domain 里定义的接口。
+- **配置类放 application。** `@ConfigurationProperties` 的类只是带类型的配置，不含技术细节，application 直接用。domain 要用配置值的（比如网关的准入检查），由 infrastructure 的 `@Configuration` 读配置、建好 domain 对象作为 bean 注入，domain 不 import 配置类。
 - domain 可以用的框架只有这几样，其他一律不用：
   - `com.baomidou.mybatisplus.annotation.*`：表映射注解；
   - `com.baomidou.mybatisplus.extension.handlers.*`：JSON 列在 `@TableField(typeHandler = …)` 里引用的类型处理器；
   - `com.fasterxml.jackson.databind.JsonNode`：JSON 列的值（比如调用记录的 `output_summary`、校验的 `fields`），只当数据用；
   - `org.springframework.stereotype.*`：让无状态的领域服务能注入。
 
-**架构测试**：每个新模块带一个 ArchUnit 测试（`com.tngtech.archunit:archunit-junit5`，test 范围；第一个用到的模块加依赖）。查三条：
+**架构测试**（硬性要求，只管新模块；11-30 定，审查人以后可以改成建议）：每个新模块带一个 ArchUnit 测试（`com.tngtech.archunit:archunit-junit5`，test 范围；第一个用到的模块加依赖），审查时看它过没过。只查两条：
 
 1. `<模块>.domain` 不依赖本模块的其他三层，不依赖上面列出的以外的框架包；
-2. `<模块>.application` 不依赖 `<模块>.infrastructure`；
-3. 别的模块只用 `<模块>.application` 和说明里列出的 domain 类型（枚举、值对象、事件）。
+2. 别的模块不 import `<模块>.infrastructure`。
+
+下面这些也是规矩，但不写进测试，审查时人工看：
+
+- application 不 import infrastructure；
+- 别的模块只用 `<模块>.application` 和说明里列出的 domain 类型（枚举、值对象、事件）；
+- 不引入新的环（第三节）。
+
+不写进测试的原因：白名单要按模块列，每加一个对外类型就得改测试；drop、draw 这类没分层的模块也没法用「只能用 application」来查。
 
 ## 三、模块之间怎么调用
 
@@ -93,16 +108,23 @@ src/main/java/com/fairdrop/
 - 监听方写在自己的 application 层：
   - 要和发布方在同一个事务里生效的，用 `@TransactionalEventListener(phase = BEFORE_COMMIT)`；
   - 提交以后才做的（发 MQ、清缓存、通知），用 `AFTER_COMMIT`。
-- 事件不用来否决对方的操作。要否决（比如发布门槛），用扩展点：扩展点有返回值、有顺序、在对方的事务里。
+- 事件不用来否决对方的操作，要否决（比如发布门槛）用扩展点。
+  - Spring 的同步监听和 `BEFORE_COMMIT` 监听其实也在发布方的事务里跑，抛异常也会回滚，也能用 `@Order` 排序，所以不是「事件做不到」。
+  - 不用它是因为语义：事件的意思是「这件事已经发生了」，监听方让发布方回滚，发布方的成败就取决于它不知道的模块。扩展点是发布方在接口上写明「我在这里问你们，你们可以拒绝」，读发布代码的人一眼能看到。
 - 要可靠送达的（进程挂了也不能丢），用 Outbox（payment 建消息表）。
 
-**还没分层的现有模块**（drop、registration、store、user、auth、skin）：
+**还没分层的现有模块**（drop、registration、store、user、auth、skin；draw 合并后也按这个对待，见第七节）：
 
 - 它们的 `*Service`、`*QueryService` 当作 application 接口用；它们的实体可以当只读的值用。
 - 不用它们的 Mapper，不直接查它们的表。
 - 要的方法没有，就在对方包里加一个方法，PR 里写明。
 
-**不许循环依赖。** 模块之间的依赖方向以 `_deps.json` 的 `deps` 为准，再加上扩展点的方向（实现方依赖定义方）。
+**新代码不引入新的环。** 模块之间的依赖方向以 `_deps.json` 的 `deps` 为准，再加上扩展点的方向（实现方依赖定义方）。
+
+- main 上已经有两个环：
+  - drop ↔ registration：`AdminDropService` import `RegistrationGate`，registration 有 8 个文件 import drop；
+  - drop ↔ skin：`skin/EligibilityPolicy` import `drop.Drop`，drop 有 3 个文件 import skin。
+- 这两个环在 D13 的重构里一起打断。在那之前，不要在架构测试里加 `slices().should().beFreeOfCycles()`，会全红。
 
 ## 四、事务边界
 
@@ -136,7 +158,7 @@ src/main/java/com/fairdrop/
 |---|---|---|---|
 | drand 和固定随机数两种来源 | 策略：`BeaconSource` 两个实现；drand 那个同时是适配器 | 合适。draw-core 已经有接口和 `FixedBeacon`，draw-api 加 `DrandBeacon` | draw-core、draw-api |
 | 订单状态机 | 迁移规则表：`OrderStatus` 写明允许的迁移和条件，仓储做条件更新。不用一态一类的状态模式 | 订单的每个状态没有自己的行为，只有「能不能去哪」。一态一类全是空壳，而且条件更新还得在 SQL 里做一遍 | payment |
-| 网关的限流、预算、熔断、降级 | 准入检查用责任链；重试和预算在一个循环里显式写；不用装饰器 | 装饰器每层只看得到一次 HTTP 请求，预算和调用记录要跨一次调用的所有重试，装饰器拿不到。理由详见 `ai-gateway.md` 第 23 节 | ai-gateway |
+| 网关的限流、预算、熔断、降级 | 准入检查用责任链（过滤器链的形式，全部通过才放行）；重试和预算在一个循环里显式写；不用装饰器 | 两种关注点交错在一个循环里：幂等、熔断准入、并发是「每次调用」的事，在重试循环外面；预算预留、结账、熔断计数是「每次请求」的事，在循环里面。装饰器只能包在一层：包在外面够不到循环里，包在里面看不到整次调用。详见 `ai-gateway.md` 第 23 节 | ai-gateway |
 | 黄牛帖先规则、再模型、最后人审 | 责任链 | 合适：每一环要么下结论，要么往后传；模型不可用时跳过一环，就是降级 | ai-moderation |
 | 发售变更通知 | 领域事件（观察者） | 合适。draw-core 的 `DropChangeNotifier` 已经发 Spring 事件，cache 以后监听 | draw-core、cache |
 | drand、支付渠道、dsh | 适配器：端口接口放 domain，实现放 infrastructure | 合适 | draw-api、payment、ai-cs |
@@ -147,12 +169,12 @@ src/main/java/com/fairdrop/
 
 | 场景 | 用什么 | 哪个模块 |
 |---|---|---|
-| 发布事务里的步骤、公示文件加一节 | 扩展点（依赖倒置）：drop 定义 `PublishHook`、draw 定义 `PublicationSection`，draw 和 ai-rule 实现 | draw-layering、ai-rule；ai-moderation 的开抽前检查同理 |
+| 发布事务里的步骤、公示文件加一节 | 扩展点（依赖倒置）：drop 定义 `PublishHook`（签名见第七节）、draw 定义 `PublicationSection`，draw 和 ai-rule 实现 | draw-layering、ai-rule；ai-moderation 的开抽前检查同理 |
 | 公告的逐项比对 | 策略：每类字段一个比对规则 | ai-rule |
 
 各模块具体用哪些，以模块说明的「用到的模式」一节为准。
 
-## 六、现有代码：建议现在不动（待定 D13）
+## 六、现有代码：现在不动（D13，11-30 定）
 
 **现状**（main，11-30）：
 
@@ -162,7 +184,7 @@ src/main/java/com/fairdrop/
 - 课程里有 29 个文件引用了这些类的路径，其中引用 registration 的有 500 多处。
 - 测试 45 个文件，按同样的包放。
 
-**建议：现在不搬。** 理由：
+**现在不搬**（11-30 照建议定了）。理由：
 
 1. 在做的 PR 都在改这些包：bench-scaffold #10，draw-core #11 改了 drop、skin、bench、dev。现在搬，这些 PR 都要大面积解冲突。
 2. 课程第 1–12 章的代码摘录、文件路径都按现在的包写，搬一次课程要跟着改几十个文件。
@@ -172,48 +194,72 @@ src/main/java/com/fairdrop/
 
 - 主线模块（到 ai-cs）都合进来以后，单独一个重构 PR：只搬包、不改行为，测试数不变。课程同步改。
 - 搬之前，新模块调现有模块照第三节的过渡规则。
-- 建议主人考虑：把这次重构写成课程的一章，比如「把功能包整理成四层」。前面的章节保留平铺的写法，这一章正好讲为什么要分层、边界怎么划、搬的时候怎么保证行为不变。比一开始就讲分层更好懂，也是学生能讲的一段经历。
+- 要不要把这次重构写成课程的一章（比如「把功能包整理成四层」），以后再定（11-30）。写的话，前面的章节保留平铺的写法，这一章正好讲为什么要分层、边界怎么划、搬的时候怎么保证行为不变。比一开始就讲分层更好懂，也是学生能讲的一段经历。
 
-## 七、draw-core（PR #11）要调成什么样（待定 D14）
+## 七、draw-core（PR #11）合并后要调的跨模块部分（D14，11-30 定）
 
-draw-core 写在这份约定之前，正在审，这次不要求它改。下面是合进来以后要调的样子。
+draw-core 写在这份约定之前，正在审，这次不要求它改。合进来以后马上做一个小 PR（模块 id draw-layering），**只处理跨模块的部分，不改行为**。
 
-**现状**（PR #11 的工作区，11-30 看的）：
+**draw 内部先不分四层**，照第三节「还没分层的现有模块」对待，和 D13 一起搬。draw-api、payment、ai-rule 现在 import 的仍是 `com.fairdrop.draw.X`。不顺便分层的原因：
 
-- `com.fairdrop.draw` 一个平铺的包，16 个类。
-- 有四处跨模块直接访问：
-  1. `AdminDrawController`、`DrawConfiguration`、`DrawRoster` 直接用 drop 的 `DropMapper`、`DropSkuMapper`；`DrawConfiguration.pin` 直接写 `fd_drop` 的 `config_snapshot`、`config_hash`、`draw_freeze_at` 三列；`DrawRoster` 改 `fd_drop.status`；
-  2. `RegistrationCursor` 在 draw 包里，直接流式读 registration 的表 `fd_registration`；
-  3. `DropConfigSnapshot.of(...)` 收的是 drop 的实体 `Drop`、`DropSku`；
-  4. **drop 和 draw 互相依赖**：drop 的 `AdminDropService.publish` 在发布事务里直接调 draw 的 `DrawConfiguration.pin` 固定快照（`bench/BenchController`、`dev/DevDataInitializer` 也直接调），而 draw 又 import drop 的 Mapper 和实体。
+- draw 的 SQL 都是 `JdbcClient` 直接写在 `DrawRoster`、`DrawRunner`、`DrawPublication`、`DrawConfiguration` 里。照第二节分层，就要把 SQL 抽进 infrastructure 的仓储、在 domain 定仓储接口，是两三天的工作，不是「只搬包」。
+- D13 搬包时所有模块一起改 import，本来就要改一次。
 
-**目标：**
+**现状**（PR #11 的 `257b94a`，11-30 审查时逐个核对过）：
 
-| 层 | 放哪些类 |
-|---|---|
-| interfaces | `AdminDrawController`、`PublicDrawController`、`DrawSchedule`（定时任务也是入口） |
-| application | `DrawRunner`、`DrawRoster`（冻结）、`DrawPublication`（公布）、`DrawConfiguration`（算快照：拆成只算不写和算了再写两个方法，给 ai-rule 用） |
-| domain | `DrawAlgorithm`、`DrawCommitment`、`DropConfigSnapshot`、端口 `BeaconSource`、`EntrySource`、`CommitLog` 的接口、抽签状态和迁移规则 |
-| infrastructure | `DrawBatchMapper`、`CommitLog` 的实现、`FixedBeacon`、`DrawProperties` 和装配；`fd_drop` 上三列的写入（draw 加的列，归 draw 写） |
+| # | 跨模块访问 | 在哪 | 怎么处理 |
+|---|---|---|---|
+| 1 | 用 drop 的 Mapper 读发售 | `AdminDrawController`、`DrawRoster` 用 `DropMapper`；`DrawConfiguration` 用 `DropSkuMapper` | 改成调 drop 的方法 |
+| 2 | 写 `fd_drop` 上 draw 加的三列 | `DrawConfiguration.save` 写 `config_snapshot`、`config_hash`、`draw_freeze_at` | 保留：第三节允许加列的模块写自己的列 |
+| 3 | 改 `fd_drop.status` | `DrawRunner` 公布时 `UPDATE fd_drop SET status='DRAWN' WHERE id=? AND status='PUBLISHED'` | drop 加 `markDrawn` |
+| 4 | 直接读 `fd_drop` | `DrawRunner` 三条 SQL JOIN `fd_drop`：找到期的发售、找待办、读 `config_snapshot` | 改成调 drop 的方法，或者只用 draw 自己的列 |
+| 5 | 锁发售行 | `DrawRoster.lock` 用 #11 新加的 `DropMapper.lockById`（`SELECT … FOR UPDATE`）。`DrawRunner` 的注释写明「先锁发售，再锁抽签，与取消和冻结的顺序相同」 | drop 加一个在调用方事务里锁发售行的方法 |
+| 6 | 读 registration 的表 | `RegistrationCursor` 在 draw 包里流式读 `fd_registration` | 搬进 registration |
+| 7 | drop import draw | `AdminDropService.publish` 在发布事务里调 `DrawConfiguration.pin`；`bench/BenchController`、`dev/DevDataInitializer` 也直接调 `pin` | `PublishHook` |
+| 8 | drop 碰 draw 的表 | #11 在 `DropMapper` 加的 `benchClose`：查 `fd_draw`（`NOT EXISTS`），还把 draw 的列 `config_hash` 置空 | 挪出 drop |
 
-**四处跨模块访问改成：**
+`DropConfigSnapshot.of(Drop, List<DropSku>)` 收 drop 的实体，第三节允许把没分层模块的实体当只读值用，不单列。发布路径改成从 `PublishingDrop` 算（下面第 1 条），其他地方可以不改。
 
-1. drop 的数据和状态：
-   - 读：调 drop 的 `DropQueryService`、`AdminDropService`，缺的方法在 drop 里加；
-   - 改 `fd_drop.status`（发售归 drop）：调 drop 里新加的方法，比如 `AdminDropService.markDrawn(dropId)`，条件更新在 drop 里做。
-2. `RegistrationCursor` 搬进 registration，由 registration 提供「按发售流式读登记」的接口。draw 的 `EntrySource` 适配到这个接口。10 万条用游标流式读的做法不变，只是 SQL 归 registration。
-3. `DropConfigSnapshot.of` 改成收 draw 自己定义的输入，或者 drop 提供的只读视图，不收 drop 的实体。
-4. 打断 drop → draw 这条边：drop 定义扩展点 `PublishHook`（发布事务里、草稿条件更新成 PUBLISHED 以后依次调用，抛 `BizException` 就回滚整个发布），draw 实现它来固定快照，`AdminDropService` 不再 import draw。bench 和 dev 的种子数据走正常的发布方法，或者调 draw 的 application 方法，不直接调 `pin`。ai-rule 的发布门槛实现同一个扩展点（`ai-rule.md` 第 12 节）。
+**draw-layering 做这几件：**
 
-**建议：单独一个小 PR（模块 id 暂定 draw-layering），不放进 draw-api。**
+1. 用 `PublishHook` 打断 drop → draw 的 import（第 7 处）。签名见下面。draw 实现它来固定快照，`AdminDropService` 不再 import draw。
+2. drop 加两个方法，都加入调用方的事务、不另开事务：
+   - `markDrawn(dropId)`：条件更新 PUBLISHED → DRAWN，替换 `DrawRunner` 里那条 UPDATE（第 3 处）；
+   - 在调用方事务里锁发售行、返回只读值，替换 `DrawRoster` 直接用 `DropMapper.lockById`（第 5 处）。先锁发售、再锁抽签的顺序不变，否则冻结和取消之间可能出并发问题。
+   - 其他读 drop 的地方（第 1 处）改成调 drop 的 `DropQueryService`、`AdminDropService`，缺的方法在 drop 里加。
+3. `RegistrationCursor` 搬进 registration，由 registration 提供「按发售流式读登记」的方法，draw 的 `EntrySource` 适配它（第 6 处）。10 万条用游标流式读的做法不变，只是 SQL 归 registration。
+4. `DrawRunner` 里 JOIN `fd_drop` 的三条 SQL（第 4 处）：改成调 drop 的方法，或者只用 draw 自己的列（`fd_drop` 上 draw 加的三列、`fd_draw`）。
+5. `benchClose` 挪出 drop（第 8 处），挪到 draw 或 bench。
+6. bench 和 dev 的种子数据：`BenchController.create`、`DevDataInitializer` 直接插已发布的发售，改成调 draw 给出的固定快照方法（收发售 id 或 `PublishingDrop`），不调 `pin`，也不绕开钩子去写 `fd_drop`。
+7. 加一个架构测试：drop 不 import draw，防止环回来。
 
-- 时间：draw-core 合进来以后马上做，在 draw-api、payment、ai-rule 开工之前合。
-- 理由：
-  1. 这三个模块都要 import draw 的类（`DropConfigSnapshot`、`BeaconSource`、`DrawConfiguration`）。先把位置定下来，三个 PR 就不用跟着改 import。
-  2. 只搬包加改四处访问，行为不变，测试数不变，审查只看「有没有改行为」。和 draw-api 的新功能混在一起，搬包的 diff 会盖住新功能的 diff。
-  3. 改动量估计一天以内。
-- 代价：draw-api、payment、ai-rule 要多等一个小 PR。
-- 不同意单独做的话，退而求其次：放进 draw-api 的第一个提交，draw-api 的 PR 里分开列出。
+估时一到两天。
+
+**`PublishHook` 的约定**（只在这里定一次，draw-layering 和 ai-rule 都照这个写）：
+
+```java
+// com.fairdrop.drop（drop 分层以后放 drop.application）
+public interface PublishHook {
+    /**
+     * 在 AdminDropService.publish 的事务里调用：草稿条件更新成 PUBLISHED、checkPublishable 通过以后，
+     * 事务提交之前。提交以后才预热登记窗口（现状）。
+     * 抛 BizException 就回滚整个发布，错误码原样回给前端。
+     * 不能调模型、不能发外部 HTTP（第四节）。
+     */
+    void onPublishing(PublishingDrop drop);
+}
+
+/** drop 给出的只读视图，用发布事务里刚读出的行建。 */
+public record PublishingDrop(long id, String skin, LocalDateTime opensAt, LocalDateTime closesAt,
+                             LocalDateTime drawAt, int paymentWindowMinutes, List<Sku> skus) {
+    public record Sku(long id, String name, int totalQuota) {}
+}
+```
+
+- 实现类用 `@Order` 排序：draw 固定快照是 100，ai-rule 的发布门槛是 200，以后的实现往后排。
+- 放在 `checkPublishable` 之后，所以截止时间已过这类错误先回原来的错误码。
+- draw 的 `DropConfigSnapshot` 从 `PublishingDrop` 算，不收 `Drop` 实体。
+- 谁建：draw-layering 排在 ai-rule 前面（D14），由 draw-layering 建，ai-rule 只实现。
 
 ## 八、说明和审查怎么体现
 
