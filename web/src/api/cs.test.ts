@@ -78,7 +78,7 @@ it('a 401 expires only the account that sent the message', async () => {
   setToken('fan-a');
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => Response.json({}, { status: 401 })),
+    vi.fn().mockResolvedValue(Response.json({}, { status: 401 })),
   );
   const send = () =>
     sendMessage('CS', '查订单', 'session-guard', vi.fn(), vi.fn(), new AbortController().signal);
@@ -103,7 +103,7 @@ it('does not deliver a delayed SSE chunk after switching accounts', async () => 
   });
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })),
+    vi.fn().mockResolvedValue(new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })),
   );
   setToken('fan-a');
   let began!: () => void;
@@ -124,7 +124,7 @@ it('does not deliver a delayed SSE chunk after switching accounts', async () => 
 it('stops a queued 503 retry when the original account signs out', async () => {
   vi.useFakeTimers();
   setToken('fan-a');
-  const request = vi.fn(async () => Response.json({}, { status: 503, headers: { 'Retry-After': '1' } }));
+  const request = vi.fn().mockResolvedValue(Response.json({}, { status: 503, headers: { 'Retry-After': '1' } }));
   vi.stubGlobal('fetch', request);
   const retry = vi.fn();
   const pending = sendMessage('CS', '查询', 'retry-account', vi.fn(), retry, new AbortController().signal);
@@ -144,7 +144,7 @@ it('evicts private helpdesk data and cancels a late conversation read on account
   const request = new Promise<Response>((resolve) => {
     finish = resolve;
   });
-  const fetcher = vi.fn((_url: string, _options: RequestInit) => request);
+  const fetcher = vi.fn<typeof fetch>().mockReturnValue(request);
   vi.stubGlobal('fetch', fetcher);
   setToken('fan-a');
   const old = ['cs', 1, false, 'CS-old'];
@@ -152,11 +152,11 @@ it('evicts private helpdesk data and cancels a late conversation read on account
   client.setQueryData(['admin', 'cs-list'], ['old handoff']);
   client.setQueryData(['cs-status'], { enabled: true });
   const pending = client
-    .fetchQuery({ queryKey: old, queryFn: ({ signal }) => getDetail('CS-old', false, signal) })
+    .query({ queryKey: old, queryFn: ({ signal }) => getDetail('CS-old', false, signal) })
     .catch(() => undefined);
   clearPrivateQueries(client);
   setToken('fan-b');
-  expect(fetcher.mock.calls[0][1].signal?.aborted).toBe(true);
+  expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
   finish(Response.json({ sessionNo: 'CS-old' }));
   await pending;
   expect(client.getQueryData(old)).toBeUndefined();
