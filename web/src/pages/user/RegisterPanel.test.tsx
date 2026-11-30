@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RegisterPanel } from './RegisterPanel';
 import { renderPage } from '../../test/render';
-import { mockFetch, problem } from '../../test/fetchMock';
+import { busy, mockFetch, problem } from '../../test/fetchMock';
 import { setToken } from '../../api/session';
 import type { Drop } from '../../api/types';
 
@@ -37,6 +37,17 @@ function renderPanel() {
   setToken('t');
   return renderPage(<RegisterPanel drop={drop} phase="OPEN" />);
 }
+
+const registered = (skuId: number) => ({
+  body: { status: 'REGISTERED', message: 'ok', dropId: 1, skuId, acceptedAt: '2026-11-29T09:00:00.123' },
+});
+
+const processing = (skuId: number) => ({
+  status: 202,
+  body: { status: 'PROCESSING', message: '处理中，请稍后查看', dropId: 1, skuId, acceptedAt: '2026-11-29T09:00:00.123' },
+});
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('登记面板', () => {
   it('请求期间按钮禁用、只发一次；202 后自动查「我的登记」直到已登记；之后还能再提交（去重交给后端）', async () => {
@@ -157,5 +168,161 @@ describe('登记面板', () => {
     renderPanel();
     await user.click(await screen.findByRole('button', { name: '提交登记' }));
     expect(await screen.findByText(/不能补交/)).toBeInTheDocument();
+  });
+});
+
+describe('登记面板：503 加 Retry-After（服务繁忙）', () => {
+  const posts = (calls: { method: string; body: unknown }[]) => calls.filter((c) => c.method === 'POST');
+
+  it('按钮倒计时、锁住款式和按钮，到点用第一次提交的款式自动再交一次', async () => {
+    const { calls } = mockFetch({
+      ...base,
+      'POST /api/drops/1/registrations': [busy('1'), registered(2)],
+      'GET /api/drops/1/registrations/me': mine('NOT_REGISTERED'),
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(await screen.findByRole('radio', { name: /限定金色款/ }));
+    await user.click(screen.getByRole('button', { name: '提交登记' }));
+
+    const counting = await screen.findByRole('button', { name: '人太多，正在重试（1 秒）' });
+    expect(counting).toBeDisabled();
+    expect(screen.getByRole('radio', { name: /常规款/ })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: /限定金色款/ })).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('人太多，正在重试');
+    expect(screen.getByRole('alert')).toHaveTextContent('HTTP 503 · SERVICE_BUSY');
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('登记成功'), { timeout: 4000 });
+    expect(posts(calls).map((c) => c.body)).toEqual([{ skuId: 2 }, { skuId: 2 }]);
+    // 重试完了锁解开
+    expect(screen.getByRole('radio', { name: /常规款/ })).toBeEnabled();
+  });
+
+  it('每次点击只自动重试一次：再 503 就让用户自己点，用户再点又有一次自动重试', async () => {
+    const { calls } = mockFetch({
+      ...base,
+      'POST /api/drops/1/registrations': [busy('1'), busy('1'), busy('1'), registered(1)],
+      'GET /api/drops/1/registrations/me': mine('NOT_REGISTERED'),
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(await screen.findByRole('button', { name: '提交登记' }));
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('服务繁忙，稍后再试'), { timeout: 4000 });
+    await wait(1500);
+    expect(posts(calls)).toHaveLength(2);
+    const button = screen.getByRole('button', { name: /提交登记$/ });
+    expect(button).toBeEnabled();
+    expect(screen.getByRole('radio', { name: /常规款/ })).toBeEnabled();
+
+    await user.click(button);
+    expect(await screen.findByRole('button', { name: '人太多，正在重试（1 秒）' })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('登记成功'), { timeout: 4000 });
+    expect(posts(calls)).toHaveLength(4);
+  });
+
+  it('不带 Retry-After 的 503 不重试，当一般错误显示', async () => {
+    const { calls } = mockFetch({
+      ...base,
+      'POST /api/drops/1/registrations': problem(503, 'SERVICE_UNAVAILABLE', '服务暂时不可用'),
+      'GET /api/drops/1/registrations/me': mine('NOT_REGISTERED'),
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(await screen.findByRole('button', { name: '提交登记' }));
+    expect(await screen.findByText('这次没有拿到结果')).toBeInTheDocument();
+    await wait(1500);
+    expect(posts(calls)).toHaveLength(1);
+    expect(screen.queryByText(/人太多/)).not.toBeInTheDocument();
+  });
+
+  it('倒计时最多 10 秒', async () => {
+    mockFetch({
+      ...base,
+      'POST /api/drops/1/registrations': busy('30'),
+      'GET /api/drops/1/registrations/me': mine('NOT_REGISTERED'),
+    });
+    const user = userEvent.setup();
+    const { unmount } = renderPanel();
+    await user.click(await screen.findByRole('button', { name: '提交登记' }));
+    expect(await screen.findByRole('button', { name: '人太多，正在重试（10 秒）' })).toBeDisabled();
+    unmount();
+  });
+
+  it('离开页面就取消，不再自动重交', async () => {
+    const { calls } = mockFetch({
+      ...base,
+      'POST /api/drops/1/registrations': [busy('1'), registered(1)],
+      'GET /api/drops/1/registrations/me': mine('NOT_REGISTERED'),
+    });
+    const user = userEvent.setup();
+    const { unmount } = renderPanel();
+    await user.click(await screen.findByRole('button', { name: '提交登记' }));
+    await screen.findByRole('button', { name: '人太多，正在重试（1 秒）' });
+    unmount();
+    await wait(1800);
+    expect(posts(calls)).toHaveLength(1);
+  });
+
+  it('自动重试拿到 202：照常轮询，过了冷却（3 秒）还是处理中就提示按原来的款式再交一次', async () => {
+    mockFetch({
+      ...base,
+      'POST /api/drops/1/registrations': [busy('1'), processing(1)],
+      'GET /api/drops/1/registrations/me': [
+        mine('NOT_REGISTERED'),
+        mine('PROCESSING', { skuId: 1, acceptedAt: '2026-11-29T09:00:00.123' }),
+      ],
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(await screen.findByRole('button', { name: '提交登记' }));
+
+    expect(await screen.findByText('已受理，正在写入名单', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByText(/正在查询「我的登记」/)).toBeInTheDocument();
+    expect(screen.queryByText(/已经等了一会儿还是处理中/)).not.toBeInTheDocument();
+    // 平时要等 20 秒，这里 3 秒
+    expect(await screen.findByText(/已经等了一会儿还是处理中/, {}, { timeout: 5000 })).toHaveTextContent('按原来的款式再提交一次');
+  });
+
+  it('自动重试拿到 409 REGISTRATION_CLOSED：写「刚才那次没有确认成功，登记已截止」，不用普通的已截止', async () => {
+    mockFetch({
+      ...base,
+      'POST /api/drops/1/registrations': [busy('1'), problem(409, 'REGISTRATION_CLOSED', '登记已截止')],
+      'GET /api/drops/1/registrations/me': mine('NOT_REGISTERED'),
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(await screen.findByRole('button', { name: '提交登记' }));
+    expect(await screen.findByText('刚才那次没有确认成功，登记已截止', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.queryByText(/不能补交/)).not.toBeInTheDocument();
+  });
+
+  it('202 之后轮询「我的登记」遇到 503：接着轮询，不把错误盖在「处理中」上', async () => {
+    const { calls } = mockFetch({
+      ...base,
+      'POST /api/drops/1/registrations': processing(1),
+      'GET /api/drops/1/registrations/me': [
+        mine('NOT_REGISTERED'),
+        mine('PROCESSING', { skuId: 1, acceptedAt: '2026-11-29T09:00:00.123' }),
+        // 前三次是一次查询加两次自动重试，都 503 以后这次查询算失败；第四次是轮询接着查的
+        busy('1'),
+        busy('1'),
+        busy('1'),
+        busy('1'),
+        mine('REGISTERED', { skuId: 1, acceptedAt: '2026-11-29T09:00:00.123' }),
+      ],
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(await screen.findByRole('button', { name: '提交登记' }));
+    expect(await screen.findByText('已受理，正在写入名单')).toBeInTheDocument();
+
+    const mineGets = () => calls.filter((c) => c.url === '/api/drops/1/registrations/me');
+    await waitFor(() => expect(mineGets().length).toBeGreaterThanOrEqual(6), { timeout: 8000 });
+    const section = screen.getByRole('region', { name: /我的登记/ });
+    expect(within(section).getByText('处理中')).toBeInTheDocument();
+    expect(within(section).queryByText(/没查到/)).not.toBeInTheDocument();
+
+    expect(await screen.findByText('处理完成：已登记', {}, { timeout: 8000 })).toBeInTheDocument();
   });
 });

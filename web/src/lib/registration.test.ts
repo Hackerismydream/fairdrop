@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../api/client';
-import { describeMine, outcomeFromError, outcomeFromResponse, pollDelay, tagColorOf } from './registration';
+import { busyOutcome, describeMine, outcomeFromError, outcomeFromResponse, pollDelay, tagColorOf } from './registration';
 
 const err = (status: number, code: string | undefined, message: string) => new ApiError({ status, code, message });
 
@@ -91,6 +91,40 @@ describe('登记结果：错误', () => {
     expect(o.description).toContain('不能说明登记成功还是失败');
     expect(outcomeFromError(err(0, 'NETWORK_ERROR', '连不上')).kind).toBe('UNKNOWN');
     expect(outcomeFromError(new Error('x')).kind).toBe('UNKNOWN');
+  });
+
+  it('503 带 Retry-After：BUSY，不看 code（SERVICE_BUSY、ASYNC_TIMEOUT 一样）；不带 Retry-After 的 503 还是 UNKNOWN', () => {
+    const busy = (code: string, retryAfterSeconds: number) =>
+      new ApiError({ status: 503, code, message: '服务繁忙，请稍后重试', retryAfterSeconds });
+    expect(outcomeFromError(busy('SERVICE_BUSY', 1))).toMatchObject({
+      kind: 'BUSY',
+      tone: 'warning',
+      title: '服务繁忙，稍后再试',
+      httpStatus: 503,
+      code: 'SERVICE_BUSY',
+      serverMessage: '服务繁忙，请稍后重试',
+      retryAfterSeconds: 1,
+      poll: false,
+    });
+    expect(outcomeFromError(busy('ASYNC_TIMEOUT', 1)).kind).toBe('BUSY');
+    // 上限 10 秒
+    expect(outcomeFromError(busy('SERVICE_BUSY', 30)).retryAfterSeconds).toBe(10);
+    expect(busyOutcome(busy('SERVICE_BUSY', 1), { retrying: true }).title).toBe('人太多，正在重试');
+    expect(outcomeFromError(err(503, 'SMS_NOT_CONFIGURED', '短信通道没配')).kind).toBe('UNKNOWN');
+  });
+
+  it('503 之后自动重试拿到 409 已截止：换一句话；平时的已截止照旧', () => {
+    const closed = err(409, 'REGISTRATION_CLOSED', '登记已截止');
+    const after = outcomeFromError(closed, { afterBusyRetry: true });
+    expect(after).toMatchObject({ kind: 'CLOSED', title: '刚才那次没有确认成功，登记已截止', afterBusyRetry: true });
+    expect(after.description).not.toContain('不能补交');
+    expect(outcomeFromError(closed).description).toContain('不能补交');
+  });
+
+  it('503 之后自动重试拿到 202：标出来，面板据此提早给重交提示', () => {
+    const r = { status: 202, data: { status: 'PROCESSING' as const, message: '处理中', dropId: 1, skuId: 1 } };
+    expect(outcomeFromResponse(r, { afterBusyRetry: true })).toMatchObject({ kind: 'PROCESSING', afterBusyRetry: true });
+    expect(outcomeFromResponse(r).afterBusyRetry).toBe(false);
   });
 });
 

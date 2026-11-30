@@ -16,8 +16,18 @@ export function LoadingCards({ count = 3 }: { count?: number }) {
   );
 }
 
-/** 出错：说清楚是什么错，给一个重试。 */
-export function ErrorState({ error, onRetry, title = '没加载出来' }: { error: unknown; onRetry?: () => void; title?: string }) {
+/** 出错：说清楚是什么错（服务端的原话），给一个重试。retrying：重试的请求还没回来。 */
+export function ErrorState({
+  error,
+  onRetry,
+  retrying = false,
+  title = '没加载出来',
+}: {
+  error: unknown;
+  onRetry?: () => void;
+  retrying?: boolean;
+  title?: string;
+}) {
   return (
     <Result
       status="warning"
@@ -25,7 +35,7 @@ export function ErrorState({ error, onRetry, title = '没加载出来' }: { erro
       subTitle={errorMessage(error)}
       extra={
         onRetry ? (
-          <Button icon={<ReloadOutlined />} onClick={onRetry}>
+          <Button icon={<ReloadOutlined />} onClick={onRetry} loading={retrying}>
             重试
           </Button>
         ) : undefined

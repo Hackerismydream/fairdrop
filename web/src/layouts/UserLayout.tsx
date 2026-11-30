@@ -1,5 +1,5 @@
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
-import { Avatar, Button, Dropdown, type MenuProps, Tag } from 'antd';
+import { Alert, Avatar, Button, Dropdown, type MenuProps, Tag } from 'antd';
 import {
   AppstoreOutlined,
   DashboardOutlined,
@@ -21,12 +21,17 @@ export function UserLayout() {
 
   const accountItems: MenuProps['items'] = [
     { key: 'me', icon: <UserOutlined />, label: '我的登记' },
-    {
-      key: 'real-name',
-      icon: <SafetyCertificateOutlined />,
-      label: session.me?.realNameVerified ? '已实名' : '去实名',
-      disabled: session.me?.realNameVerified,
-    },
+    // 用户信息还没取到（加载中，或者 503 之类的错误）时不知道实没实名，不显示这一项
+    ...(session.me
+      ? [
+          {
+            key: 'real-name',
+            icon: <SafetyCertificateOutlined />,
+            label: session.me.realNameVerified ? '已实名' : '去实名',
+            disabled: session.me.realNameVerified,
+          },
+        ]
+      : []),
     ...(session.isAdmin ? [{ key: 'admin', icon: <DashboardOutlined />, label: '管理后台' }] : []),
     { type: 'divider' as const },
     { key: 'logout', icon: <LogoutOutlined />, label: '退出登录', danger: true },
@@ -76,6 +81,20 @@ export function UserLayout() {
         </div>
       </header>
       <main id="main" className="fd-main" tabIndex={-1}>
+        {session.meError ? (
+          // 取用户信息失败（比如 503）：还是登录状态，只是暂时不知道账号信息，给一个重试
+          <Alert
+            className="fd-gap"
+            type="warning"
+            showIcon
+            title="服务繁忙，稍后再试"
+            action={
+              <Button size="small" loading={session.meRetrying} onClick={session.retryMe}>
+                重试
+              </Button>
+            }
+          />
+        ) : null}
         <Outlet />
       </main>
       <footer className="fd-footer">

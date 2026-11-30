@@ -3,11 +3,13 @@ import { useLocation, useNavigate } from 'react-router';
 import { Alert, Button, Radio, Spin, Tag } from 'antd';
 import { CheckCircleFilled, SafetyCertificateOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError, retryLaterSeconds } from '../../api/client';
 import { fetchEligibility, fetchMyRegistration, queryKeys, register } from '../../api/endpoints';
 import type { Drop, DropPhase, MyRegistration } from '../../api/types';
 import { useSession } from '../../auth/useSession';
 import { loginPath } from '../../lib/redirect';
 import {
+  busyOutcome,
   describeMine,
   outcomeFromError,
   outcomeFromResponse,
@@ -23,10 +25,35 @@ import { LinkButton } from '../../components/LinkButton';
 const SLOW_HINT_AFTER_MS = 20_000;
 
 /**
+ * 503 之后自动重试拿到 202：过了重发冷却还是处理中，就马上提示按原来的款式再交一次，不等 20 秒。
+ * 冷却等于后端的 confirm-timeout（默认 3 秒），从脚本执行的时刻算；这时多半没有消息在路上，等下去不会变。
+ * 前端读不到后端的配置，按默认值写死。
+ */
+const RESUBMIT_HINT_AFTER_BUSY_RETRY_MS = 3_000;
+
+/** 一次提交。auto：503 之后倒计时到点自动再交的那一次。 */
+interface Submission {
+  dropId: number;
+  skuId: number;
+  auto: boolean;
+}
+
+/** 503 带 Retry-After 以后的倒计时：到点用 skuId（第一次提交的款式）自动再交一次。 */
+interface BusyRetry {
+  dropId: number;
+  skuId: number;
+  secondsLeft: number;
+}
+
+/**
  * 登记面板：选款式、提交、展示结果、展示「我的登记」。
  *
  * 按钮只在请求进行中禁用，防的是同一次点击发两遍；重复登记、换款式由后端判断（去重位 + 首次受理记录），
  * 前端不拦，所以登记成功后按钮还能再点，再点拿到的是后端的回答（已登记、处理中或 409）。
+ *
+ * 503 带 Retry-After（服务繁忙）：按钮倒计时 Retry-After 秒（最多 10 秒），到点用第一次提交的款式自动再交一次。
+ * 登记重试是安全的：脚本其实执行了的，重试时去重位已经在，回「已存在」那条路，不会多一条登记。
+ * 每次点击只自动重试一次，再 503 就让用户自己点；倒计时和自动重试期间锁住款式和按钮，离开页面就取消。
  */
 export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase }) {
   const { skin } = useSkin();
@@ -40,6 +67,7 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
   const [outcome, setOutcome] = useState<RegisterOutcome | null>(null);
   const [pollingSince, setPollingSince] = useState<number | null>(null);
   const [slow, setSlow] = useState(false);
+  const [busyRetry, setBusyRetry] = useState<BusyRetry | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
 
   const eligibility = useQuery({
@@ -70,18 +98,48 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
     mine.data.status !== 'PROCESSING';
   const polling = pollingSince !== null && !settled;
 
-  // 处理中太久给个提示，但不停
+  // 处理中太久给个提示，但不停。503 之后自动重试拿到的处理中，过了冷却就提示
+  const slowAfterMs = outcome?.afterBusyRetry ? RESUBMIT_HINT_AFTER_BUSY_RETRY_MS : SLOW_HINT_AFTER_MS;
   useEffect(() => {
     if (pollingSince === null) return;
-    const t = window.setTimeout(() => setSlow(true), SLOW_HINT_AFTER_MS);
+    const t = window.setTimeout(() => setSlow(true), slowAfterMs);
     return () => window.clearTimeout(t);
-  }, [pollingSince]);
+  }, [pollingSince, slowAfterMs]);
 
   const mutation = useMutation({
-    mutationFn: (sku: number) => register(drop.id, sku),
-    onSuccess: (result) => show(outcomeFromResponse(result)),
-    onError: (error) => show(outcomeFromError(error)),
+    mutationFn: (s: Submission) => register(s.dropId, s.skuId),
+    onSuccess: (result, s) => show(outcomeFromResponse(result, { afterBusyRetry: s.auto })),
+    onError: (error, s) => {
+      const seconds = s.auto ? undefined : retryLaterSeconds(error);
+      if (seconds !== undefined && error instanceof ApiError) {
+        // 用户点的那次回 503：倒计时以后自动再交一次，款式用这次提交的，不读倒计时期间单选框的值
+        setBusyRetry({ dropId: s.dropId, skuId: s.skuId, secondsLeft: Math.max(1, Math.ceil(seconds)) });
+        setOutcome(busyOutcome(error, { retrying: true }));
+        setPollingSince(null);
+        setSlow(false);
+        return;
+      }
+      show(outcomeFromError(error, { afterBusyRetry: s.auto }));
+    },
   });
+  const { mutate } = mutation;
+
+  // 倒计时只对当前这场发售有效；组件卸载（离开页面）或换了发售，计时器就清掉，不再自动重交
+  const activeRetry = busyRetry !== null && busyRetry.dropId === drop.id ? busyRetry : null;
+  useEffect(() => {
+    if (activeRetry === null) return;
+    const t = window.setTimeout(() => {
+      if (activeRetry.secondsLeft > 1) {
+        setBusyRetry({ ...activeRetry, secondsLeft: activeRetry.secondsLeft - 1 });
+      } else {
+        setBusyRetry(null);
+        mutate({ dropId: activeRetry.dropId, skuId: activeRetry.skuId, auto: true });
+      }
+    }, 1000);
+    return () => window.clearTimeout(t);
+  }, [activeRetry, mutate]);
+  const autoRetrying = mutation.isPending && mutation.variables?.auto === true;
+  const retrying = activeRetry !== null || autoRetrying;
 
   function show(next: RegisterOutcome) {
     setOutcome(next);
@@ -108,6 +166,7 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
       <Radio.Group
         className="fd-sku-group"
         value={skuId}
+        disabled={retrying}
         onChange={(e) => setSkuId(e.target.value as number)}
         aria-labelledby={groupLabel}
       >
@@ -153,12 +212,20 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
             size="large"
             block
             loading={mutation.isPending}
-            disabled={!open || skuId === undefined}
+            disabled={activeRetry !== null || !open || skuId === undefined}
             onClick={() => {
-              if (skuId !== undefined && !mutation.isPending) mutation.mutate(skuId);
+              if (skuId !== undefined && !mutation.isPending && !retrying) mutate({ dropId: drop.id, skuId, auto: false });
             }}
           >
-            {open ? skin.copy.registerCta : phase === 'UPCOMING' ? '还没开始' : '登记已截止'}
+            {activeRetry
+              ? `人太多，正在重试（${activeRetry.secondsLeft} 秒）`
+              : autoRetrying
+                ? '人太多，正在重试'
+                : open
+                  ? skin.copy.registerCta
+                  : phase === 'UPCOMING'
+                    ? '还没开始'
+                    : '登记已截止'}
           </Button>
         ) : (
           <Button
@@ -256,7 +323,7 @@ function OutcomeCard({
       title={outcome.title}
       description={
         <div className="fd-outcome">
-          <p>{outcome.description}</p>
+          {outcome.description ? <p>{outcome.description}</p> : null}
           {facts}
           {processing && polling ? (
             <div className="fd-polling">
@@ -388,10 +455,9 @@ function MineCard({
         我的登记
         <span className="fd-muted fd-small">以数据库为准</span>
       </h3>
+      {/* 有查到过的结果就显示它：轮询中途某次查询失败（比如 503），不把错误盖在「处理中」上，轮询照常继续 */}
       {loading ? (
         <Spin size="small" />
-      ) : error ? (
-        <p className="fd-small">没查到：{error instanceof Error ? error.message : '请稍后再试'}</p>
       ) : mine && view ? (
         <div className="fd-mine-body">
           <div className="fd-mine-status">
@@ -408,6 +474,10 @@ function MineCard({
           <p className="fd-small">{view.description}</p>
           <Facts sku={skuName(mine.skuId)} acceptedAt={mine.acceptedAt} />
         </div>
+      ) : polling ? (
+        <Spin size="small" aria-label="自动查询中" />
+      ) : error ? (
+        <p className="fd-small">没查到：{error instanceof Error ? error.message : '请稍后再试'}</p>
       ) : null}
     </section>
   );

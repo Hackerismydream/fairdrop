@@ -64,3 +64,8 @@ export function mockFetch(routes: Record<string, Handler | Handler[]>) {
 export function problem(status: number, code: string, detail: string, extra: Record<string, unknown> = {}) {
   return { status, body: { type: 'about:blank', title: 'x', status, detail, code, ...extra } };
 }
+
+/** 依赖暂时不可用的 503：Problem Details 加 Retry-After（秒），见 docs/api.md。 */
+export function busy(retryAfter = '1', code = 'SERVICE_BUSY') {
+  return { ...problem(503, code, '服务繁忙，请稍后重试'), headers: { 'Retry-After': retryAfter } };
+}

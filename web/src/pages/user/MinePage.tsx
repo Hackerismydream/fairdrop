@@ -75,7 +75,8 @@ export function MinePage() {
           <h1 className="fd-profile-name">{me?.nickname ?? '…'}</h1>
           <p className="fd-muted">{me?.phone}</p>
           <div className="fd-profile-tags">
-            {me?.realNameVerified ? (
+            {/* 用户信息还没取到（加载中，或者 503 之类的错误，页头有重试）时不知道实没实名，两个都不显示 */}
+            {me === undefined ? null : me.realNameVerified ? (
               <Tag color="success" variant="filled" icon={<SafetyCertificateOutlined />}>
                 已实名
               </Tag>

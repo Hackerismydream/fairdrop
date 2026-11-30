@@ -3,7 +3,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { LoginPage } from './LoginPage';
 import { renderPage } from '../../test/render';
-import { mockFetch, problem } from '../../test/fetchMock';
+import { busy, mockFetch, problem } from '../../test/fetchMock';
 import { getToken } from '../../api/session';
 
 const DEV_CODE = '482913';
@@ -72,6 +72,27 @@ describe('登录页', () => {
     await user.click(screen.getByRole('button', { name: '获取验证码' }));
     expect(await screen.findByText('验证码发送太频繁，请 37 秒后再试')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /秒后可重发/ })).toHaveTextContent('37 秒后可重发');
+  });
+
+  it('登录回 503：提示稍后再点登录，不自动重发，登录按钮保持可点', async () => {
+    const { calls } = mockFetch({
+      'GET /api/skin': { body: { skin: 'trendy-toy' } },
+      'POST /api/auth/login': busy('1'),
+    });
+    const user = userEvent.setup();
+    renderPage(<LoginPage />, { path: '/login', url: '/login' });
+    await user.type(screen.getByLabelText('手机号'), '17000000004');
+    await user.type(screen.getByLabelText('验证码'), '123456');
+    await user.click(screen.getByRole('button', { name: /^登\s?录$/ }));
+
+    expect(
+      await screen.findByText('服务繁忙，请稍后再点登录；提示验证码失效的话，再重新获取验证码'),
+    ).toBeInTheDocument();
+    // 等过 Retry-After 再看：没有自动重发
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(calls.filter((c) => c.url === '/api/auth/login')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: /^登\s?录$/ })).toBeEnabled();
+    expect(getToken()).toBeNull();
   });
 
   it('验证码错了提示在验证码下面', async () => {
