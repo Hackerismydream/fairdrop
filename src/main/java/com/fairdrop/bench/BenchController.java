@@ -84,10 +84,14 @@ public class BenchController {
     }
 
     @PostMapping
-    public BenchDrop create(@RequestParam(defaultValue = "压测发售") String title,
+    public BenchDrop create(
+            @RequestParam(defaultValue = "压测发售") String title,
             @RequestParam(defaultValue = "-60") long opensInSeconds,
             @RequestParam(defaultValue = "10800") long drawInSeconds) {
-        if (opensInSeconds < -86400 || opensInSeconds > 3600 || drawInSeconds < opensInSeconds + 60 || drawInSeconds > 86400) {
+        if (opensInSeconds < -86400
+                || opensInSeconds > 3600
+                || drawInSeconds < opensInSeconds + 60
+                || drawInSeconds > 86400) {
             throw BizException.badRequest("BENCH_WINDOW_INVALID", "演练发售时间超出范围");
         }
         // 开放时间按 Redis 时钟往前推 1 分钟：register.lua 用 Redis 的 TIME 判窗口（SYNC_DB 按应用的 Clock）

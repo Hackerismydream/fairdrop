@@ -149,16 +149,16 @@ public class DrawRoster {
         requireEditable(id);
         if ("SCALPER_LEAD".equals(exclusionQuery.exclusionReasons(id, List.of(userId)).get(userId)))
             throw BizException.conflict("EXCLUSION_FROM_LEAD", "这条剔除来自黄牛线索复核，请到线索页撤销");
-        deleteExclusion(id,userId);
+        deleteExclusion(id, userId);
     }
 
     @Transactional
     public void remove(long id, long userId) {
         requireEditable(id);
-        deleteExclusion(id,userId);
+        deleteExclusion(id, userId);
     }
 
-    private void deleteExclusion(long id,long userId) {
+    private void deleteExclusion(long id, long userId) {
         db.sql("DELETE FROM fd_draw_exclusion WHERE drop_id=? AND user_id=?")
                 .params(id, userId)
                 .update();

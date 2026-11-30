@@ -53,8 +53,8 @@ class AdminDrawController {
     @PostMapping("/exclusions")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void add(@PathVariable long id, @Valid @RequestBody Add form) {
-        if(form.reasonCode()==DrawRoster.Reason.SCALPER_LEAD)
-            throw BizException.badRequest("INVALID_REQUEST","这个原因只能由黄牛线索复核写入");
+        if (form.reasonCode() == DrawRoster.Reason.SCALPER_LEAD)
+            throw BizException.badRequest("INVALID_REQUEST", "这个原因只能由黄牛线索复核写入");
         roster.exclude(
                 id,
                 new DrawRoster.Exclusion(

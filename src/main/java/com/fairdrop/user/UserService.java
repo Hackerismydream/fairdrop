@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fairdrop.common.BizException;
 import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 import java.time.Clock;
@@ -27,17 +29,33 @@ public class UserService {
         this.clock = clock;
     }
 
-    public Map<String,Long> idsByPhones(Collection<String> phones) {
-        if(phones.isEmpty()) return Map.of();
-        return userMapper.selectList(new LambdaQueryWrapper<User>().select(User::getId,User::getPhone)
-            .in(User::getPhone,phones)).stream().collect(Collectors.toMap(User::getPhone,User::getId));
+    public Map<String, Long> idsByPhones(Collection<String> phones) {
+        if (phones.isEmpty()) return Map.of();
+        return userMapper
+                .selectList(
+                        new LambdaQueryWrapper<User>()
+                                .select(User::getId, User::getPhone)
+                                .in(User::getPhone, phones))
+                .stream()
+                .collect(Collectors.toMap(User::getPhone, User::getId));
     }
 
-    public Map<Long,UserBrief> briefs(Collection<Long> ids) {
-        if(ids.isEmpty()) return Map.of();
-        return userMapper.selectList(new LambdaQueryWrapper<User>().select(User::getId,User::getNickname,User::getPhone)
-            .in(User::getId,ids)).stream().collect(Collectors.toMap(User::getId,
-                u->new UserBrief(u.getId(),u.getNickname(),MeView.mask(u.getPhone()))));
+    public Map<Long, UserBrief> briefs(Collection<Long> ids) {
+        if (ids.isEmpty()) return Map.of();
+        return userMapper
+                .selectList(
+                        new LambdaQueryWrapper<User>()
+                                .select(User::getId, User::getNickname, User::getPhone)
+                                .in(User::getId, ids))
+                .stream()
+                .collect(
+                        Collectors.toMap(
+                                User::getId,
+                                u ->
+                                        new UserBrief(
+                                                u.getId(),
+                                                u.getNickname(),
+                                                MeView.mask(u.getPhone()))));
     }
 
     public User findByPhone(String phone) {
