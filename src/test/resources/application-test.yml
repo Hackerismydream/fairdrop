@@ -22,6 +22,10 @@ spring:
     password: fairdrop
 
 fairdrop:
+  fcfs:
+    listener.enabled: false
+    schedules.enabled: false
+    rabbit.queue: fairdrop.fcfs-order.test
   payment:
     rabbit.queue: fairdrop.backfill.test
     schedules.enabled: false

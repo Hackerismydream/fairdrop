@@ -1,0 +1,111 @@
+package com.fairdrop.fcfs.infrastructure;
+
+import com.fairdrop.fcfs.domain.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import jakarta.annotation.PreDestroy;
+
+import org.springframework.amqp.core.*;
+import org.springframework.amqp.rabbit.connection.CorrelationData;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.*;
+
+import java.util.concurrent.*;
+
+@Configuration
+public class RabbitOrders implements OrderMessages {
+    private final ObjectMapper json;
+    private final RabbitTemplate rabbit;
+    private final AmqpAdmin admin;
+    private final String queue, exchange, dlq;
+    private final ThreadPoolExecutor pool;
+
+    RabbitOrders(
+            ObjectMapper json,
+            RabbitTemplate rabbit,
+            AmqpAdmin admin,
+            @Value("${fairdrop.fcfs.rabbit.queue:fairdrop.fcfs-order}") String queue,
+            @Value("${fairdrop.fcfs.publisher.threads:8}") int threads,
+            @Value("${fairdrop.fcfs.publisher.queue-capacity:256}") int capacity) {
+        this.json = json;
+        this.rabbit = rabbit;
+        this.admin = admin;
+        this.queue = queue;
+        String suffix =
+                queue.startsWith("fairdrop.fcfs-order")
+                        ? queue.substring("fairdrop.fcfs-order".length())
+                        : "." + queue;
+        exchange = "fairdrop.fcfs" + suffix;
+        dlq = "fairdrop.fcfs-order.dlq" + suffix;
+        pool =
+                new ThreadPoolExecutor(
+                        threads,
+                        threads,
+                        0L,
+                        TimeUnit.MILLISECONDS,
+                        new ArrayBlockingQueue<>(capacity),
+                        r -> new Thread(r, "fcfs-publisher"));
+    }
+
+    @Bean
+    Declarables fcfsTopology() {
+        var main = new DirectExchange(exchange);
+        var dead = new DirectExchange(dlq);
+        var q =
+                QueueBuilder.durable(queue)
+                        .deadLetterExchange(dlq)
+                        .deadLetterRoutingKey("order")
+                        .build();
+        var rejected = QueueBuilder.durable(dlq).build();
+        return new Declarables(
+                main,
+                dead,
+                q,
+                rejected,
+                BindingBuilder.bind(q).to(main).with("order"),
+                BindingBuilder.bind(rejected).to(dead).with("order"));
+    }
+
+    public CompletableFuture<Boolean> publish(Reservation r) {
+        var confirmed = new CompletableFuture<Boolean>();
+        try {
+            pool.execute(
+                    () -> {
+                        try {
+                            var cd = new CorrelationData();
+                            var msg =
+                                    MessageBuilder.withBody(json.writeValueAsBytes(r))
+                                            .setContentType(MessageProperties.CONTENT_TYPE_JSON)
+                                            .setMessageId(r.orderNo())
+                                            .setDeliveryMode(MessageDeliveryMode.PERSISTENT)
+                                            .build();
+                            rabbit.send(exchange, "order", msg, cd);
+                            cd.getFuture()
+                                    .whenComplete(
+                                            (ack, e) ->
+                                                    confirmed.complete(
+                                                            e == null
+                                                                    && ack.isAck()
+                                                                    && cd.getReturned() == null));
+                        } catch (Exception e) {
+                            confirmed.completeExceptionally(e);
+                        }
+                    });
+        } catch (RejectedExecutionException e) {
+            confirmed.complete(false);
+        }
+        return confirmed;
+    }
+
+    public int deadLetters() {
+        var info = admin.getQueueInfo(dlq);
+        if (info == null) throw new IllegalStateException("找不到抢购死信队列");
+        return info.getMessageCount();
+    }
+
+    @PreDestroy
+    void stop() {
+        pool.shutdownNow();
+    }
+}

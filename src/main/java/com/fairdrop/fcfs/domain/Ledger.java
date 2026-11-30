@@ -1,0 +1,57 @@
+package com.fairdrop.fcfs.domain;
+
+import java.time.*;
+import java.util.*;
+
+public interface Ledger {
+    void purchase(long orderId, Reservation order);
+
+    boolean increment(Reservation order);
+
+    boolean purchased(String no);
+
+    boolean compensated(String no);
+
+    String rejection(String no);
+
+    void compensate(Reservation order);
+
+    void forgetCompensation(String no);
+
+    void reject(Reservation order, String reason);
+
+    record Failure(String orderNo, long skuId, LocalDateTime acceptedAt, String reason) {}
+
+    List<Failure> failures(long user, long drop, boolean rejected);
+
+    boolean hasPurchase(long user, long drop);
+
+    int enqueueReturn(long orderId);
+
+    record Return(long orderId, String status, Reservation order) {}
+
+    List<Return> returns();
+
+    boolean advanceReturn(long orderId, String from, String to);
+
+    int decrement(Reservation order);
+
+    record OrderFact(String orderNo, long userId, long skuId, String returnState) {}
+
+    List<OrderFact> facts(long sale);
+
+    void audit(
+            long sale,
+            long sku,
+            String action,
+            String reason,
+            String orderNo,
+            long expected,
+            long actual);
+
+    record Audit(long skuId, String action, String reason, long diff, LocalDateTime createdAt) {}
+
+    Optional<String> blocked(long sale);
+
+    List<Audit> audits(long sale);
+}

@@ -1,0 +1,152 @@
+package com.fairdrop.fcfs.infrastructure;
+
+import com.fairdrop.fcfs.domain.*;
+import com.fairdrop.fcfs.domain.StockStore.Transfer;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+import java.time.*;
+import java.util.*;
+
+@Repository
+class JdbcSales implements SaleRepository {
+    private final JdbcClient db;
+
+    JdbcSales(JdbcClient db) {
+        this.db = db;
+    }
+
+    public long create(
+            long drop,
+            LocalDateTime opens,
+            LocalDateTime closes,
+            int buckets,
+            int percent,
+            long admin) {
+        db.sql(
+                        "INSERT INTO"
+                            + " fd_fcfs_sale(drop_id,opens_at,closes_at,stock_buckets,pool_percent,created_by)"
+                            + " VALUES(?,?,?,?,?,?)")
+                .params(drop, opens, closes, buckets, percent, admin)
+                .update();
+        return db.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
+    }
+
+    public void addSku(long sale, Sku sku, Map<String, Long> distribution) {
+        db.sql("INSERT INTO fd_fcfs_sale_sku(sale_id,sku_id,restock_qty,quantity) VALUES(?,?,?,?)")
+                .params(sale, sku.skuId(), sku.restockQty(), sku.quantity())
+                .update();
+        distribution.forEach(
+                (bucket, n) ->
+                        db.sql(
+                                        "INSERT INTO"
+                                            + " fd_stock_bucket(sale_id,sku_id,stock_bucket,initial_stock)"
+                                            + " VALUES(?,?,?,?)")
+                                .params(sale, sku.skuId(), bucket, n)
+                                .update());
+    }
+
+    public Optional<Sale> sale(long id) {
+        return db.sql("SELECT * FROM fd_fcfs_sale WHERE id=?")
+                .param(id)
+                .query(Sale.class)
+                .optional();
+    }
+
+    public List<Sale> active() {
+        return db.sql("SELECT * FROM fd_fcfs_sale WHERE status='ACTIVE'").query(Sale.class).list();
+    }
+
+    public List<Sale> history(long drop) {
+        return db.sql("SELECT * FROM fd_fcfs_sale WHERE drop_id=? ORDER BY id DESC")
+                .param(drop)
+                .query(Sale.class)
+                .list();
+    }
+
+    public List<Sku> skus(long sale) {
+        return db.sql("SELECT * FROM fd_fcfs_sale_sku WHERE sale_id=? ORDER BY sku_id")
+                .param(sale)
+                .query(Sku.class)
+                .list();
+    }
+
+    public List<Bucket> buckets(long sale) {
+        return db.sql("SELECT * FROM fd_stock_bucket WHERE sale_id=? ORDER BY id")
+                .param(sale)
+                .query(Bucket.class)
+                .list();
+    }
+
+    public long restocked(long drop, long sku) {
+        return db.sql(
+                        "SELECT COALESCE(SUM(k.restock_qty),0) FROM fd_fcfs_sale_sku k JOIN"
+                            + " fd_fcfs_sale s ON s.id=k.sale_id WHERE s.drop_id=? AND k.sku_id=?")
+                .params(drop, sku)
+                .query(Long.class)
+                .single();
+    }
+
+    public void warmed(long sale) {
+        db.sql("UPDATE fd_fcfs_sale SET warmed_at=NOW(3) WHERE id=? AND warmed_at IS NULL")
+                .param(sale)
+                .update();
+    }
+
+    public void cancel(long sale) {
+        db.sql(
+                        "UPDATE fd_fcfs_sale SET cancelled_at=COALESCE(cancelled_at,NOW(3)) WHERE"
+                                + " id=? AND status='ACTIVE'")
+                .param(sale)
+                .update();
+    }
+
+    public boolean settle(long sale) {
+        return db.sql(
+                                "UPDATE fd_fcfs_sale SET status='SETTLED',settled_at=NOW(3) WHERE"
+                                        + " id=? AND status='ACTIVE'")
+                        .param(sale)
+                        .update()
+                == 1;
+    }
+
+    public void start(Transfer t) {
+        db.sql(
+                        "INSERT INTO"
+                            + " fd_stock_transfer(transfer_no,sale_id,sku_id,from_bucket,to_bucket,requested)"
+                            + " VALUES(?,?,?,?,?,?)")
+                .params(
+                        t.transferNo(),
+                        t.saleId(),
+                        t.skuId(),
+                        t.fromBucket(),
+                        t.toBucket(),
+                        t.requested())
+                .update();
+    }
+
+    public List<Transfer> stalled(long sale) {
+        return db.sql(
+                        "SELECT * FROM fd_stock_transfer WHERE sale_id=? AND status='STARTED' AND"
+                                + " created_at<=NOW(3)-INTERVAL 10 SECOND")
+                .param(sale)
+                .query(Transfer.class)
+                .list();
+    }
+
+    public void done(String no, long n) {
+        db.sql(
+                        "UPDATE fd_stock_transfer SET status='DONE',taken=? WHERE transfer_no=? AND"
+                                + " status='STARTED'")
+                .params(n, no)
+                .update();
+    }
+
+    public long transfers(long sale, String state) {
+        return db.sql("SELECT COUNT(*) FROM fd_stock_transfer WHERE sale_id=? AND status=?")
+                .params(sale, state)
+                .query(Long.class)
+                .single();
+    }
+}

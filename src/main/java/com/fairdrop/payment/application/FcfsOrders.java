@@ -5,11 +5,15 @@ import java.util.*;
 public interface FcfsOrders {
     boolean backfillFinished(long dropId);
 
+    Optional<java.time.LocalDateTime> backfillDeadline(long dropId);
+
     Map<Long, Integer> releasedBySku(long dropId);
 
     Map<Long, Integer> liveFcfsOrdersBySku(long dropId);
 
     List<Long> usersWithOrders(long dropId);
+
+    Set<String> liveOrderNumbers(long dropId);
 
     String newOrderNo();
 

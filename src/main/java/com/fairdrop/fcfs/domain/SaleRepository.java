@@ -1,0 +1,46 @@
+package com.fairdrop.fcfs.domain;
+
+import java.time.*;
+import java.util.*;
+
+public interface SaleRepository {
+    record Sku(long skuId, int restockQty, long quantity, long sold) {}
+
+    record Bucket(long skuId, String stockBucket, long initialStock) {}
+
+    long create(
+            long drop,
+            LocalDateTime opens,
+            LocalDateTime closes,
+            int buckets,
+            int percent,
+            long admin);
+
+    void addSku(long sale, Sku sku, Map<String, Long> distribution);
+
+    Optional<Sale> sale(long id);
+
+    List<Sale> active();
+
+    List<Sale> history(long drop);
+
+    List<Sku> skus(long sale);
+
+    List<Bucket> buckets(long sale);
+
+    long restocked(long drop, long sku);
+
+    void warmed(long sale);
+
+    void cancel(long sale);
+
+    boolean settle(long sale);
+
+    void start(StockStore.Transfer transfer);
+
+    List<StockStore.Transfer> stalled(long sale);
+
+    void done(String transfer, long taken);
+
+    long transfers(long sale, String status);
+}

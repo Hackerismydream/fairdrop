@@ -30,6 +30,8 @@ public interface OrderRepository {
 
     Map<Long, Integer> liveFcfs(long dropId);
 
+    Set<String> liveFcfsNumbers(long dropId);
+
     List<Order> payable(long dropId, String orderNo);
 
     LocalDateTime now();
