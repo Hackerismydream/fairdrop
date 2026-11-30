@@ -15,7 +15,10 @@ public class MyDrawQuery implements MyRegistrationDrawLookup {
     private final DropQueryService drops;
     private final MyDrawMapper mapper;
 
-    MyDrawQuery(DropQueryService drops, MyDrawMapper mapper) {
+    private final java.util.Optional<WaitlistLookup> waitlist;
+
+    MyDrawQuery(DropQueryService drops, MyDrawMapper mapper, java.util.Optional<WaitlistLookup> waitlist) {
+        this.waitlist = waitlist;
         this.drops = drops;
         this.mapper = mapper;
     }
@@ -43,14 +46,26 @@ public class MyDrawQuery implements MyRegistrationDrawLookup {
         var rows = mapper.rows(userId, List.of(dropId));
         return rows.isEmpty()
                 ? new MyDraw(dropId, "PENDING", "NOT_FROZEN", null, null, null, null, null)
-                : MyDrawRules.resolve(rows.get(0));
+                : resolve(rows).get(0);
+    }
+
+    private List<MyDraw> resolve(List<MyDrawMapper.Row> rows) {
+        var keys = rows.stream().filter(r -> "PUBLISHED".equals(r.status()) && Boolean.FALSE.equals(r.won()))
+                .map(r -> new WaitlistLookup.WaitlistKey(r.dropId(), r.bucketKey(), r.bucketRank())).toList();
+        var lost = keys.isEmpty() ? java.util.Set.<WaitlistLookup.WaitlistKey>of()
+                : waitlist.map(w -> w.lost(keys)).orElseGet(java.util.Set::of);
+        return rows.stream().map(r -> {
+            var my = MyDrawRules.resolve(r);
+            if (r.bucketRank() == null || !lost.contains(new WaitlistLookup.WaitlistKey(r.dropId(), r.bucketKey(), r.bucketRank()))) return my;
+            return new MyDraw(my.dropId(), my.drawStatus(), my.entry(), my.entryRef(), my.skuId(), my.skuName(),
+                    my.quota(), new DrawResult("LOST", r.bucketRank(), null, null));
+        }).toList();
     }
 
     public Map<Long, RegistrationDraw> forUser(long userId, Collection<Long> dropIds) {
         var result = new HashMap<Long, RegistrationDraw>();
         if (!dropIds.isEmpty()) {
-            for (var row : mapper.rows(userId, dropIds)) {
-                var my = MyDrawRules.resolve(row);
+            for (var my : resolve(mapper.rows(userId, dropIds))) {
                 if (my.entryRef() != null)
                     result.put(my.dropId(), my.registrationDraw());
             }

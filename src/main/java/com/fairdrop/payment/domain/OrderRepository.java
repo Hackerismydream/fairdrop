@@ -1,0 +1,34 @@
+package com.fairdrop.payment.domain;
+
+import java.time.LocalDateTime;
+import java.util.*;
+
+public interface OrderRepository {
+    void insert(List<NewOrder> orders);
+
+    Optional<Order> byNo(String orderNo, boolean latest);
+
+    Order byId(long id);
+
+    Optional<Order> byUser(long dropId, long userId, boolean latest);
+
+    boolean credit(long id, long paymentId);
+
+    boolean timeout(long id);
+
+    boolean forfeit(long userId, String orderNo);
+
+    List<Long> expired(int limit);
+
+    List<Order> page(Long dropId, Long userId, String status, long offset, int limit);
+
+    long count(Long dropId, Long userId, String status);
+
+    List<Long> users(long dropId);
+
+    Map<Long, Integer> liveFcfs(long dropId);
+
+    List<Order> payable(long dropId, String orderNo);
+
+    LocalDateTime now();
+}

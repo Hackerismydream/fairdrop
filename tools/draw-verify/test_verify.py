@@ -130,6 +130,13 @@ class PublicationTest(unittest.TestCase):
         self.requests = []
         self.missing = False
 
+    def test_version_two_price_is_part_of_the_commitment(self):
+        self.cfg.update(schemaVersion=2, skus=[dict(id=7,name="甲",quota=1,priceCents=230)])
+        self.pin()
+        self.doc.pop("announcement")
+        self.doc["winnersByBucket"] = {"sku:7": 0}
+        self.cli()
+
     def pin(self):
         self.doc["configSnapshot"] = canonical(self.cfg).decode()
         self.doc["configHash"] = self.c["configHash"] = sha(canonical(self.cfg))

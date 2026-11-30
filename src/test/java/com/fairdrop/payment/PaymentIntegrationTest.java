@@ -1,0 +1,617 @@
+package com.fairdrop.payment;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.fairdrop.common.BizException;
+import com.fairdrop.draw.*;
+import com.fairdrop.drop.*;
+import com.fairdrop.payment.application.*;
+import com.fairdrop.payment.domain.*;
+import com.fairdrop.payment.infrastructure.mock.*;
+import com.fairdrop.support.IntegrationTestBase;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class PaymentIntegrationTest extends IntegrationTestBase {
+    @Autowired JdbcClient db;
+    @Autowired TransactionTemplate tx;
+    @Autowired AdminDropService drops;
+    @Autowired DrawOutcomes draw;
+    @Autowired OrderIssuingService issuer;
+    @Autowired OrderRepository orders;
+    @Autowired BackfillRepository backfill;
+    @Autowired BackfillService consumer;
+    @Autowired OutboxRelayService relay;
+    @Autowired OrderClosingService closing;
+    @Autowired PaymentService payments;
+    @Autowired PaymentRecoveryService recovery;
+    @Autowired FcfsOrders fcfs;
+    @Autowired WaitlistLookup waitlist;
+    @Autowired MockPaymentChannel channel;
+    @Autowired MockSignature signer;
+    @Autowired ObjectMapper json;
+    @MockitoSpyBean PaymentFaults faults;
+    private static final AtomicLong USERS = new AtomicLong(1_000_000);
+
+    @BeforeEach
+    void resetIndependentWork() {
+        update("DELETE FROM fd_outbox");
+        update("DELETE FROM fd_refund");
+        channel.reset();
+    }
+
+    record Fixture(long drop, long sku, String bucket, List<Long> users) {}
+
+    Fixture fixture(int quota, int size, int cents) {
+        var now = LocalDateTime.now(OrderSummary.OFFSET);
+        var d =
+                drops.publish(
+                        drops.createDraft(
+                                        new DropForm(
+                                                "支付测试",
+                                                now.plusHours(1),
+                                                now.plusHours(2),
+                                                now.plusHours(3),
+                                                4,
+                                                List.of(
+                                                        new DropForm.SkuForm("甲", quota, cents),
+                                                        new DropForm.SkuForm("空桶", 2, 0))))
+                                .id());
+        long sku = d.skus().get(0).id();
+        String bucket = DrawOutcomes.bucketKey(sku);
+        db.sql(
+                        """
+INSERT INTO fd_draw(drop_id,status,entry_count,excluded_count,list_hash,exclusion_hash,config_hash,beacon,
+ beacon_chain,beacon_genesis,beacon_period_s,beacon_round,late_commit,seed,frozen_at,committed_at)
+VALUES (?,'PUBLISHED',?,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
+""")
+                .params(d.id(), size)
+                .update();
+        List<Long> ids = new ArrayList<>();
+        for (int rank = 1; rank <= size; rank++) {
+            long u = USERS.incrementAndGet();
+            ids.add(u);
+            db.sql(
+                            """
+INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entry_ref) VALUES (?,?,?,?,?,'0',?)
+""")
+                    .params(d.id(), u, bucket, rank, rank <= quota, String.format("%016x", u))
+                    .update();
+        }
+        return new Fixture(d.id(), sku, bucket, ids);
+    }
+
+    Order order(Fixture f, int rank) {
+        return orders.byUser(f.drop(), f.users().get(rank - 1), false).orElseThrow();
+    }
+
+    int number(String sql, Object... args) {
+        return db.sql(sql).params(args).query(Integer.class).single();
+    }
+
+    void update(String sql, Object... args) {
+        db.sql(sql).params(args).update();
+    }
+
+    PaymentChannel.Receipt paid(String no, int cents) {
+        return new PaymentChannel.Receipt(no, "T" + no, cents, Instant.now());
+    }
+
+    static void together(Runnable a, Runnable b) throws Exception {
+        var start = new CountDownLatch(1);
+        var ready = new CountDownLatch(2);
+        var first =
+                CompletableFuture.runAsync(
+                        () -> {
+                            ready.countDown();
+                            await(start);
+                            a.run();
+                        });
+        var second =
+                CompletableFuture.runAsync(
+                        () -> {
+                            ready.countDown();
+                            await(start);
+                            b.run();
+                        });
+        try {
+            await(ready);
+        } finally {
+            start.countDown();
+        }
+        CompletableFuture.allOf(first, second).get(15, TimeUnit.SECONDS);
+    }
+
+    static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) throw new AssertionError("协调线程超时");
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
+    void issuerPinsPriceClaimsOnceAndReleasesEmptySlots() throws Exception {
+        var f = fixture(5, 3, 230);
+        update("UPDATE fd_drop_sku SET price_cents=999 WHERE id=?", f.sku());
+        together(issuer::issueOnce, issuer::issueOnce);
+        issuer.issueOnce();
+        assertThat(order(f, 1).amountCents()).isEqualTo(230);
+        assertThat(number("SELECT COUNT(*) FROM fd_order WHERE drop_id=?", f.drop())).isEqualTo(3);
+        assertThat(
+                        number(
+                                "SELECT COUNT(*) FROM fd_slot_release WHERE drop_id=? AND"
+                                    + " last_round IS NULL",
+                                f.drop()))
+                .isEqualTo(4);
+        assertThat(backfill.cursors(f.drop()))
+                .allMatch(c -> c.nextRank() == c.quota() + 1 && c.exhaustedAt() != null);
+        assertThat(fcfs.backfillFinished(f.drop())).isTrue();
+        var free = fixture(1, 1, 0);
+        issuer.issueOnce();
+        assertThat(order(free, 1).status()).isEqualTo(OrderStatus.PAID);
+        assertThat(order(free, 1).paidAt()).isBefore(order(free, 1).expireAt());
+        assertThat(backfill.releaseCount(free.drop(), free.bucket())).isZero();
+    }
+
+    @Test
+    void v1IssuedMarkerHasNoOrdersCursorsOrLost() {
+        var f = fixture(1, 2, 230);
+        String v1 =
+                draw.pinnedSnapshot(f.drop())
+                        .canonicalJson()
+                        .replace("\"schemaVersion\":2", "\"schemaVersion\":1")
+                        .replaceAll("\"priceCents\":[0-9]+,", "");
+        update(
+                "UPDATE fd_drop SET config_snapshot=?,config_hash=SHA2(?,256) WHERE id=?",
+                v1,
+                v1,
+                f.drop());
+        issuer.issueOnce();
+        issuer.issueOnce();
+        assertThat(backfill.issue(f.drop()).orElseThrow().winnerCount()).isZero();
+        assertThat(backfill.cursors(f.drop())).isEmpty();
+        assertThat(fcfs.backfillFinished(f.drop())).isTrue();
+        assertThat(orders.users(f.drop())).isEmpty();
+        assertThat(waitlist.lost(List.of(new WaitlistLookup.WaitlistKey(f.drop(), f.bucket(), 2))))
+                .isEmpty();
+    }
+
+    @Test
+    void callbacksOwnershipRefundRetryAndExpiry() throws Exception {
+        var f = fixture(1, 1, 230);
+        issuer.issueOnce();
+        var o = order(f, 1);
+        var a = payments.create(o.userId(), o.orderNo());
+        var b = payments.create(o.userId(), o.orderNo());
+        byte[] body = json.writeValueAsBytes(paid(a.paymentNo(), 230));
+        var path = "/api/payments/callbacks/mock";
+        mvc.perform(post(path).contentType("application/json").content(body))
+                .andExpect(status().isUnauthorized());
+        assertThat(orders.byId(o.id()).status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        byte[] wrong = json.writeValueAsBytes(paid(a.paymentNo(), 231));
+        mvc.perform(
+                        post(path)
+                                .contentType("application/json")
+                                .content(wrong)
+                                .header("X-Mock-Signature", signer.sign(wrong)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("AMOUNT_MISMATCH"));
+        for (int i = 0; i < 10; i++)
+            mvc.perform(
+                            post(path)
+                                    .contentType("application/json")
+                                    .content(body)
+                                    .header("X-Mock-Signature", signer.sign(body)))
+                    .andExpect(status().isOk());
+        payments.onSucceeded(paid(b.paymentNo(), 230));
+        assertThat(
+                        number(
+                                "SELECT COUNT(*) FROM fd_refund WHERE order_id=? AND"
+                                    + " reason='DUPLICATE_PAYMENT'",
+                                o.id()))
+                .isOne();
+        channel.failNextRefunds(2);
+        for (int i = 1; i <= 2; i++) {
+            recovery.refundOnce();
+            assertThat(
+                            number(
+                                    "SELECT attempts FROM fd_refund WHERE order_id=? AND"
+                                        + " next_attempt_at>NOW(3)",
+                                    o.id()))
+                    .isEqualTo(i);
+            update("UPDATE fd_refund SET next_attempt_at=NOW(3) WHERE order_id=?", o.id());
+        }
+        recovery.refundOnce();
+        assertThat(
+                        number(
+                                "SELECT COUNT(*) FROM fd_refund WHERE order_id=? AND"
+                                    + " status='SUCCEEDED'",
+                                o.id()))
+                .isOne();
+        assertCode(() -> closing.forfeit(o.userId(), o.orderNo()), "ORDER_ALREADY_PAID");
+        assertCode(() -> payments.create(o.userId() + 1, o.orderNo()), "ORDER_NOT_FOUND");
+        var f2 = fixture(1, 1, 230);
+        issuer.issueOnce();
+        var expired = order(f2, 1);
+        var p = payments.create(expired.userId(), expired.orderNo());
+        update("UPDATE fd_order SET expire_at=NOW(3) WHERE id=?", expired.id());
+        assertCode(() -> payments.create(expired.userId(), expired.orderNo()), "ORDER_NOT_PAYABLE");
+        payments.onSucceeded(paid(p.paymentNo(), 230));
+        assertThat(
+                        number(
+                                "SELECT COUNT(*) FROM fd_refund WHERE order_id=? AND"
+                                    + " reason='PAID_AFTER_EXPIRE'",
+                                expired.id()))
+                .isOne();
+        assertThat(closing.closeOne(expired.id())).isTrue();
+    }
+
+    static void assertCode(Runnable r, String code) {
+        assertThatThrownBy(r::run)
+                .isInstanceOfSatisfying(
+                        BizException.class, e -> assertThat(e.code()).isEqualTo(code));
+    }
+
+    @Test
+    void outboxRollbackAndAtLeastOnceBrokerDelivery() {
+        var f = fixture(1, 2, 100);
+        issuer.issueOnce();
+        var o = order(f, 1);
+        update("UPDATE fd_order SET expire_at=NOW(3) WHERE id=?", o.id());
+        doThrow(new IllegalStateException("模拟关单中断")).doNothing().when(faults).afterCloseUpdate();
+        assertThatThrownBy(() -> closing.closeOne(o.id()))
+                .isInstanceOf(IllegalStateException.class);
+        tx.executeWithoutResult(
+                st -> {
+                    closing.closeOne(o.id());
+                    st.setRollbackOnly();
+                });
+        assertThat(orders.byId(o.id()).status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        assertThat(number("SELECT COUNT(*) FROM fd_outbox WHERE event_key LIKE ?", f.drop() + ":%"))
+                .isZero();
+        closing.closeOne(o.id());
+        when(faults.extraCopies()).thenReturn(2);
+        doThrow(new IllegalStateException("模拟确认后中断")).when(faults).afterRelayConfirm();
+        relay.relayOnce();
+        assertThat(
+                        number(
+                                "SELECT COUNT(*) FROM fd_outbox WHERE status='NEW' AND event_key"
+                                    + " LIKE ?",
+                                f.drop() + ":%"))
+                .isOne();
+        doNothing().when(faults).afterRelayConfirm();
+        relay.relayOnce();
+        org.awaitility.Awaitility.await()
+                .atMost(Duration.ofSeconds(10))
+                .untilAsserted(() -> assertThat(order(f, 2).slotRound()).isOne());
+        assertThat(
+                        number(
+                                "SELECT COUNT(*) FROM fd_order WHERE drop_id=? AND slot_round=1",
+                                f.drop()))
+                .isOne();
+    }
+
+    @Test
+    void backfillSkipsUsedRanksSerializesEachBucketAndHonorsDeadline() throws Exception {
+        var f = fixture(2, 6, 120);
+        issuer.issueOnce();
+        var a = order(f, 1);
+        var b = order(f, 2);
+        assertThat(fcfs.backfillFinished(f.drop())).isFalse();
+        tx.executeWithoutResult(
+                st -> fcfs.create(fcfs.newOrderNo(), f.drop(), f.users().get(2), f.sku()));
+        closing.forfeit(a.userId(), a.orderNo());
+        closing.forfeit(b.userId(), b.orderNo());
+        var first = new BackfillEvent(f.drop(), f.bucket(), 1, 1);
+        var second = new BackfillEvent(f.drop(), f.bucket(), 2, 1);
+        together(() -> consumer.handle(first), () -> consumer.handle(second));
+        for (int i = 0; i < 3; i++) consumer.handle(first);
+        var ranks =
+                db.sql(
+                                "SELECT bucket_rank FROM fd_order WHERE drop_id=? AND"
+                                    + " source='BACKFILL' ORDER BY id")
+                        .param(f.drop())
+                        .query(Integer.class)
+                        .list();
+        assertThat(ranks).containsExactly(4, 5);
+        var key = new WaitlistLookup.WaitlistKey(f.drop(), f.bucket(), 6);
+        assertThat(waitlist.lost(List.of(key))).isEmpty();
+        update("UPDATE fd_order_issue SET backfill_deadline=NOW(3) WHERE drop_id=?", f.drop());
+        assertThat(waitlist.lost(List.of(key))).isEmpty();
+        update(
+                "UPDATE fd_order_issue SET backfill_deadline=NOW(3)-INTERVAL 15 SECOND WHERE"
+                    + " drop_id=?",
+                f.drop());
+        assertThat(waitlist.lost(List.of(key))).containsExactly(key);
+        for (int rank : List.of(4, 5)) {
+            var o = order(f, rank);
+            closing.forfeit(o.userId(), o.orderNo());
+            consumer.handle(new BackfillEvent(f.drop(), f.bucket(), o.slotNo(), 2));
+        }
+        assertThat(
+                        number(
+                                "SELECT COUNT(*) FROM fd_slot_release WHERE drop_id=? AND"
+                                    + " reason='DEADLINE_PASSED'",
+                                f.drop()))
+                .isEqualTo(2);
+    }
+
+    @Test
+    void exactExpiryRacesWithPaymentAndForfeit() throws Exception {
+        var f = fixture(1, 1, 90);
+        // 每次创建独立的名额，以免上一轮的重试影响下一轮。
+        issuer.issueOnce();
+        int nearPaid = 0, nearClosed = 0;
+        for (int group = 0; group < 5; group++) {
+            int rounds = group < 3 ? 200 : 100;
+            for (int i = 0; i < rounds; i++) {
+                int slot = 10 + group * 200 + i;
+                long user = USERS.incrementAndGet();
+                String no = OrderNumbers.order();
+                orders.insert(
+                        List.of(
+                                new NewOrder(
+                                        no,
+                                        f.drop(),
+                                        user,
+                                        f.sku(),
+                                        "DRAW",
+                                        f.bucket(),
+                                        slot,
+                                        0,
+                                        slot,
+                                        90,
+                                        1)));
+                var order = orders.byNo(no, false).orElseThrow();
+                var p = paid(payments.create(user, no).paymentNo(), 90);
+                int delay =
+                        switch (group) {
+                            case 0, 3 -> -1;
+                            case 1 -> 50;
+                            case 2 -> ThreadLocalRandom.current().nextInt(6);
+                            default -> 1000;
+                        };
+                update(
+                        "UPDATE fd_order SET expire_at=TIMESTAMPADD(MICROSECOND,?,NOW(3)) WHERE"
+                            + " id=?",
+                        delay * 1000,
+                        order.id());
+                if (group == 3)
+                    together(() -> closing.closeOne(order.id()), () -> closing.forfeit(user, no));
+                else if (group == 4)
+                    together(
+                            () -> payments.onSucceeded(p),
+                            () -> {
+                                try {
+                                    closing.forfeit(user, no);
+                                } catch (BizException e) {
+                                    assertThat(e.code()).isEqualTo("ORDER_ALREADY_PAID");
+                                }
+                            });
+                else together(() -> closing.closeOne(order.id()), () -> payments.onSucceeded(p));
+                var result = orders.byId(order.id());
+                // 两个语句可分别在到期前扫空、到期后收到钱，等下一次扫描收尾。
+                if (result.status() == OrderStatus.PENDING_PAYMENT) {
+                    assertThat(closing.closeOne(order.id())).isTrue();
+                    result = orders.byId(order.id());
+                }
+                if (result.status() == OrderStatus.PAID) {
+                    assertThat(result.paidAt()).isBefore(result.expireAt());
+                    assertThat(closing.closeOne(order.id())).isFalse();
+                    if (group == 2) nearPaid++;
+                } else {
+                    assertThat(
+                                    group == 3
+                                            || number(
+                                                            "SELECT COUNT(*) FROM fd_refund WHERE"
+                                                                + " order_id=?",
+                                                            order.id())
+                                                    == 1)
+                            .isTrue();
+                    if (group == 2) nearClosed++;
+                }
+                if (group == 0 || group == 3)
+                    assertThat(result.status()).isEqualTo(OrderStatus.CLOSED);
+                assertThat(
+                                number(
+                                        "SELECT COUNT(*) FROM fd_outbox WHERE event_key=?",
+                                        f.drop() + ":" + f.bucket() + ":" + slot + ":1"))
+                        .isEqualTo(result.status() == OrderStatus.CLOSED ? 1 : 0);
+            }
+        }
+        assertThat(nearPaid).isPositive();
+        assertThat(nearClosed).isPositive();
+    }
+
+    @Test
+    void staleSnapshotCannotHideClosedOrderOrCommittedFcfsOrder() throws Exception {
+        var f = fixture(1, 1, 100);
+        issuer.issueOnce();
+        var o = order(f, 1);
+        var p = payments.create(o.userId(), o.orderNo());
+        var locked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var closer =
+                CompletableFuture.runAsync(
+                        () ->
+                                tx.executeWithoutResult(
+                                        s -> {
+                                            closing.forfeit(o.userId(), o.orderNo());
+                                            locked.countDown();
+                                            await(release);
+                                        }));
+        await(locked);
+        try {
+            tx.executeWithoutResult(
+                    s -> {
+                        assertThat(orders.byNo(o.orderNo(), false).orElseThrow().status())
+                                .isEqualTo(OrderStatus.PENDING_PAYMENT);
+                        release.countDown();
+                        payments.onSucceeded(paid(p.paymentNo(), 100));
+                    });
+        } finally {
+            release.countDown();
+        }
+        closer.get(5, TimeUnit.SECONDS);
+        assertThat(
+                        number(
+                                "SELECT COUNT(*) FROM fd_refund WHERE order_id=? AND"
+                                    + " reason='PAID_AFTER_CLOSE'",
+                                o.id()))
+                .isOne();
+        assertThat(closing.forfeit(o.userId(), o.orderNo()).status()).isEqualTo(OrderStatus.CLOSED);
+        String no = fcfs.newOrderNo();
+        long user = USERS.incrementAndGet();
+        assertThatThrownBy(() -> fcfs.create(no, f.drop(), user, f.sku()))
+                .isInstanceOf(
+                        org.springframework.transaction.IllegalTransactionStateException.class);
+        tx.executeWithoutResult(
+                s -> {
+                    assertThat(orders.byUser(f.drop(), user, false)).isEmpty();
+                    CompletableFuture.runAsync(
+                                    () ->
+                                            tx.executeWithoutResult(
+                                                    t ->
+                                                            assertThat(
+                                                                            fcfs.create(
+                                                                                    no, f.drop(),
+                                                                                    user, f.sku()))
+                                                                    .isInstanceOf(
+                                                                            FcfsOrders.CreateResult
+                                                                                    .Created
+                                                                                    .class)))
+                            .join();
+                    assertThat(fcfs.create(no, f.drop(), user, f.sku()))
+                            .isInstanceOf(FcfsOrders.CreateResult.AlreadyCreated.class);
+                    assertThat(fcfs.create(fcfs.newOrderNo(), f.drop(), user, f.sku()))
+                            .isEqualTo(new FcfsOrders.CreateResult.UserHasOtherOrder(no));
+                    assertThat(s.isRollbackOnly()).isFalse();
+                });
+    }
+
+    @Test
+    void gateWaitsForBackfillTransactionEvenAfterDeadline() throws Exception {
+        var f = fixture(1, 3, 100);
+        assertThat(fcfs.backfillFinished(f.drop())).isFalse();
+        issuer.issueOnce();
+        var o = order(f, 1);
+        closing.forfeit(o.userId(), o.orderNo());
+        var held = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var consumerTx =
+                CompletableFuture.runAsync(
+                        () ->
+                                tx.executeWithoutResult(
+                                        s -> {
+                                            consumer.handle(
+                                                    new BackfillEvent(f.drop(), f.bucket(), 1, 1));
+                                            held.countDown();
+                                            await(release);
+                                        }));
+        await(held);
+        try {
+            update("UPDATE fd_order_issue SET backfill_deadline=NOW(3) WHERE drop_id=?", f.drop());
+            var gate = CompletableFuture.supplyAsync(() -> fcfs.backfillFinished(f.drop()));
+            assertThatThrownBy(() -> gate.get(100, TimeUnit.MILLISECONDS))
+                    .isInstanceOf(TimeoutException.class);
+            release.countDown();
+            assertThat(gate.get(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(fcfs.usersWithOrders(f.drop())).contains(f.users().get(1));
+        } finally {
+            release.countDown();
+        }
+        consumerTx.get(5, TimeUnit.SECONDS);
+    }
+
+    @Autowired org.springframework.amqp.core.AmqpAdmin amqp;
+    @Autowired EventBroker broker;
+
+    @Test
+    void unclosedSlotGoesToDeadLettersWithoutCreatingOrder() {
+        var f = fixture(1, 2, 300);
+        issuer.issueOnce();
+        var message = new BackfillEvent(f.drop(), f.bucket(), 1, 1);
+        amqp.purgeQueue("fairdrop.backfill.dlq.test", false);
+        broker.publish(new OutboxEvent(999, DrawJson.canonical(message)));
+        org.awaitility.Awaitility.await()
+                .atMost(Duration.ofSeconds(10))
+                .until(() -> broker.deadLetters() > 0);
+        assertThat(orders.users(f.drop())).hasSize(1);
+        amqp.purgeQueue("fairdrop.backfill.dlq.test", false);
+    }
+
+    @Autowired com.fairdrop.auth.TokenStore tokens;
+    @Autowired OrderQueryService queries;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean PendingOrderSource pending;
+
+    @Test
+    void cashierOwnershipQueryFallbackAndPages() throws Exception {
+        var f = fixture(1, 1, 230);
+        issuer.issueOnce();
+        var o = order(f, 1);
+        var token =
+                tokens.issue(
+                        new com.fairdrop.auth.LoginUser(
+                                o.userId(), "粉丝", com.fairdrop.user.UserRole.USER));
+        var absent =
+                tokens.issue(
+                        new com.fairdrop.auth.LoginUser(
+                                USERS.incrementAndGet(), "其他", com.fairdrop.user.UserRole.USER));
+        var no = payments.create(o.userId(), o.orderNo()).paymentNo();
+        String path = "/api/mock-channel/payments/" + no + "/succeed";
+        mvc.perform(bearer(post(path), absent)).andExpect(status().isNotFound());
+        mvc.perform(bearer(post(path + "?repeat=0"), token)).andExpect(status().isAccepted());
+        org.awaitility.Awaitility.await().until(() -> channel.query(no).isPresent());
+        update("UPDATE fd_payment SET next_query_at=NOW(3) WHERE payment_no=?", no);
+        recovery.queryOnce();
+        assertThat(orders.byId(o.id()).status()).isEqualTo(OrderStatus.PAID);
+        mvc.perform(
+                        get("/api/orders/me?dropId=" + f.drop())
+                                .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pending").isArray())
+                .andExpect(jsonPath("$.page.items[0].skuName").value("甲"))
+                .andReturn();
+        when(pending.pending(o.userId()))
+                .thenReturn(List.of(new PendingOrder("pending", f.drop(), f.sku(), Instant.now())));
+        mvc.perform(
+                        get("/api/orders/me?dropId=" + f.drop())
+                                .header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.pending[0].orderNo").value("pending"))
+                .andExpect(jsonPath("$.pending[0].status").value("CREATING"));
+        assertThat(queries.admin(f.drop(), "PAID", 1, 5).refunds().pending()).isZero();
+        assertThat(queries.backfill(f.drop()).buckets()).hasSize(2);
+        var other = fixture(1, 1, 230);
+        issuer.issueOnce();
+        var uncharged = order(other, 1);
+        var unknown = payments.create(uncharged.userId(), uncharged.orderNo()).paymentNo();
+        update(
+                "UPDATE fd_payment SET created_at=NOW(3)-INTERVAL 25 HOUR,next_query_at=NOW(3)"
+                    + " WHERE payment_no=?",
+                unknown);
+        recovery.queryOnce();
+        assertThat(
+                        number(
+                                "SELECT COUNT(*) FROM fd_payment WHERE payment_no=? AND"
+                                    + " next_query_at IS NULL AND status='CREATED'",
+                                unknown))
+                .isOne();
+    }
+}

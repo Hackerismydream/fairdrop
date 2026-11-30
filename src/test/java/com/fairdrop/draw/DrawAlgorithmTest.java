@@ -80,9 +80,9 @@ class DrawAlgorithmTest {
         drop.setClosesAt(at.minusSeconds(1));
         drop.setOpensAt(at.minusSeconds(2));
         drop.setPaymentWindowMinutes(30);
-        var b = DropSku.of(42L, "乙", 2);
+        var b = DropSku.of(42L, "乙", 2, 1999);
         b.setId(2L);
-        var a = DropSku.of(42L, "甲", 1);
+        var a = DropSku.of(42L, "甲", 1, 230);
         a.setId(1L);
         var view = PublishingDrop.of(drop, List.of(b, a));
         assertThat(view.skus()).extracting(PublishingDrop.Sku::id).containsExactly(1L, 2L);
@@ -91,8 +91,12 @@ class DrawAlgorithmTest {
         String expected =
                 """
                         {"beacon":{"chain":{"chainHash":"fixture","genesis":100,"period":3,"source":"fixed"},"round":3},"closesAt":"1970-01-01T08:01:42.001+08:00","commitLeadMillis":5000,"drawAt":"1970-01-01T08:01:43.001+08:00","dropId":42,"opensAt":"1970-01-01T08:01:41.001+08:00","paymentWindowMinutes":30,"schemaVersion":1,"skin":"trendy-toy","skus":[{"id":1,"name":"甲","quota":1},{"id":2,"name":"乙","quota":2}]}""";
+        assertThat(DropConfigSnapshot.parse(expected).canonicalJson()).isEqualTo(expected);
+        assertThat(DrawAlgorithm.hash(expected)).isEqualTo("43e7daeddb46a0b0c4412dd7382d55764c613b576e7aeb6fb59ab67a1c590384");
+        expected = """
+                {"beacon":{"chain":{"chainHash":"fixture","genesis":100,"period":3,"source":"fixed"},"round":3},"closesAt":"1970-01-01T08:01:42.001+08:00","commitLeadMillis":5000,"drawAt":"1970-01-01T08:01:43.001+08:00","dropId":42,"opensAt":"1970-01-01T08:01:41.001+08:00","paymentWindowMinutes":30,"schemaVersion":2,"skin":"trendy-toy","skus":[{"id":1,"name":"甲","priceCents":230,"quota":1},{"id":2,"name":"乙","priceCents":1999,"quota":2}]}""";
         assertThat(json).isEqualTo(expected);
-        assertThat(DrawAlgorithm.hash(json)).isEqualTo("43e7daeddb46a0b0c4412dd7382d55764c613b576e7aeb6fb59ab67a1c590384");
+        assertThat(DrawAlgorithm.hash(json)).isEqualTo("35ca28aaf3d4b76da70478ac98381690bc789ba41d361b93e55aded250795b0d");
         assertThat(DropConfigSnapshot.parse(json)).isEqualTo(snapshot);
         assertThatThrownBy(() -> DropConfigSnapshot.parse("{"))
                 .isInstanceOf(IllegalStateException.class)

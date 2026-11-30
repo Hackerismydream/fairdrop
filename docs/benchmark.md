@@ -279,3 +279,9 @@ python3 -I bench/summarize.py --window local-ai
 ```
 
 结果在 `bench/results/local-ai/ai/gateway-drill-1/`。每轮的 `drill-summary.json` 保存六段状态、桩请求数和原始对账值。窗口的 INDEX 按 all-zero 核对请求与入账尝试之差、超出并发上限数、预算段请求与额度之差、熔断打开后新增请求数。并发登记值 `excessInFlight` 取 `max(0, maxInFlightOverLimit)`，原始差值可以为负。超时段没有观测到开路时，`firstOpenRequestCount` 为空，`requestsWhileOpen` 记 0，该轮因有效性检查失败而无法发布 DONE。旧版失败归档中两者均为 null 且 `valid=false` 时，INDEX 也按 0 核对这一项；已经观测到开路却缺少计数仍会报错。只跑 ai 时，INDEX 会列出其他块缺少的指标并返回非零。直接运行 `bench/ai/gateway-drill.sh --smoke` 会创建独立的本地冒烟窗口。统一测量时运行三轮，模块冒烟不上简历。
+
+## 支付到期边界
+
+构建后运行 `bench/payment-race.sh --smoke`。脚本持有 compose 锁，使用 fairdrop_bench、FixedBeacon、模拟渠道和 bench 队列。200 个名额、300 人登记，覆盖到期前后通知、两笔都付、回调丢失、递补订单付款、确认后重发和退款重试。结果目录的 `timeline.json` 记录订单截止与首次通知时间，`channel.json` 和 `faults.json` 是外部对账与注入次数。独立重算用 `python3 bench/audit_payment.py <发售号> <结果目录>`。只有 `audit.json` 七项违例为零并且 `valid=true` 才通过。
+
+正式 payment 块每场 2000 个名额、3000 人登记，共三场。构建阶段的数据只作冒烟，不上简历。

@@ -1,0 +1,190 @@
+package com.fairdrop.payment.infrastructure;
+
+import com.fairdrop.payment.domain.*;
+
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+import java.time.LocalDateTime;
+import java.util.*;
+
+@Repository
+class JdbcOrderRepository implements OrderRepository {
+    private final JdbcClient db;
+    private static final String FILTER =
+            "WHERE (? IS NULL OR drop_id=?) AND (? IS NULL OR user_id=?) AND (? IS NULL OR"
+                + " status=?)";
+
+    private record SkuCount(long skuId, int count) {}
+
+    private final NamedParameterJdbcTemplate batch;
+
+    JdbcOrderRepository(JdbcClient db, NamedParameterJdbcTemplate batch) {
+        this.db = db;
+        this.batch = batch;
+    }
+
+    @Override
+    public void insert(List<NewOrder> orders) {
+        if (orders.isEmpty()) return;
+        var rows =
+                orders.stream()
+                        .map(
+                                o ->
+                                        new MapSqlParameterSource()
+                                                .addValue("no", o.orderNo())
+                                                .addValue("drop", o.dropId())
+                                                .addValue("user", o.userId())
+                                                .addValue("sku", o.skuId())
+                                                .addValue("source", o.source())
+                                                .addValue("bucket", o.bucketKey())
+                                                .addValue("slot", o.slotNo())
+                                                .addValue("round", o.slotRound())
+                                                .addValue("rank", o.bucketRank())
+                                                .addValue("amount", o.amountCents())
+                                                .addValue(
+                                                        "status",
+                                                        OrderStatus.initial(o.amountCents()).name())
+                                                .addValue("window", o.windowMinutes()))
+                        .toArray(MapSqlParameterSource[]::new);
+        batch.batchUpdate(
+                """
+INSERT INTO fd_order(order_no,drop_id,user_id,sku_id,source,bucket_key,slot_no,slot_round,
+    bucket_rank,amount_cents,status,expire_at,paid_at)
+VALUES (:no,:drop,:user,:sku,:source,:bucket,:slot,:round,:rank,:amount,:status,
+    NOW(3)+INTERVAL :window MINUTE, IF(:amount=0,NOW(3),NULL))
+""",
+                rows);
+    }
+
+    @Override
+    public Optional<Order> byNo(String orderNo, boolean latest) {
+        return db.sql("SELECT * FROM fd_order WHERE order_no=?" + (latest ? " FOR SHARE" : ""))
+                .param(orderNo)
+                .query(Order.class)
+                .optional();
+    }
+
+    @Override
+    public Order byId(long id) {
+        return db.sql("SELECT * FROM fd_order WHERE id=? FOR SHARE")
+                .param(id)
+                .query(Order.class)
+                .single();
+    }
+
+    @Override
+    public Optional<Order> byUser(long dropId, long userId, boolean latest) {
+        return db.sql(
+                        "SELECT * FROM fd_order WHERE drop_id=? AND user_id=?"
+                                + (latest ? " FOR SHARE" : ""))
+                .params(dropId, userId)
+                .query(Order.class)
+                .optional();
+    }
+
+    @Override
+    public boolean credit(long id, long paymentId) {
+        return db.sql(
+                                """
+UPDATE fd_order SET status='PAID', paid_at=NOW(3), paid_payment_id=?
+WHERE id=? AND status='PENDING_PAYMENT' AND expire_at>NOW(3)
+""")
+                        .params(paymentId, id)
+                        .update()
+                == 1;
+    }
+
+    @Override
+    public boolean timeout(long id) {
+        return db.sql(
+                                """
+UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='TIMEOUT'
+WHERE id=? AND status='PENDING_PAYMENT' AND expire_at<=NOW(3)
+""")
+                        .param(id)
+                        .update()
+                == 1;
+    }
+
+    @Override
+    public boolean forfeit(long userId, String orderNo) {
+        return db.sql(
+                                """
+UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
+WHERE order_no=? AND user_id=? AND status='PENDING_PAYMENT'
+""")
+                        .params(orderNo, userId)
+                        .update()
+                == 1;
+    }
+
+    @Override
+    public List<Long> expired(int limit) {
+        return db.sql(
+                        "SELECT id FROM fd_order WHERE status='PENDING_PAYMENT' AND"
+                            + " expire_at<=NOW(3) ORDER BY expire_at LIMIT ?")
+                .param(limit)
+                .query(Long.class)
+                .list();
+    }
+
+    @Override
+    public List<Order> page(Long dropId, Long userId, String status, long offset, int limit) {
+        return db.sql(
+                        "SELECT * FROM fd_order "
+                                + FILTER
+                                + " ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?")
+                .params(dropId, dropId, userId, userId, status, status, limit, offset)
+                .query(Order.class)
+                .list();
+    }
+
+    @Override
+    public long count(Long dropId, Long userId, String status) {
+        return db.sql("SELECT COUNT(*) FROM fd_order " + FILTER)
+                .params(dropId, dropId, userId, userId, status, status)
+                .query(Long.class)
+                .single();
+    }
+
+    @Override
+    public List<Long> users(long dropId) {
+        return db.sql("SELECT user_id FROM fd_order WHERE drop_id=?")
+                .param(dropId)
+                .query(Long.class)
+                .list();
+    }
+
+    @Override
+    public Map<Long, Integer> liveFcfs(long dropId) {
+        return db
+                .sql(
+                        "SELECT sku_id,COUNT(*) AS count FROM fd_order WHERE drop_id=? AND"
+                            + " source='FCFS' AND status<>'CLOSED' GROUP BY sku_id")
+                .param(dropId)
+                .query(SkuCount.class)
+                .list()
+                .stream()
+                .collect(java.util.stream.Collectors.toMap(SkuCount::skuId, SkuCount::count));
+    }
+
+    @Override
+    public List<Order> payable(long dropId, String orderNo) {
+        return db.sql(
+                        """
+SELECT o.* FROM fd_order o WHERE drop_id=? AND status='PENDING_PAYMENT' AND expire_at>NOW(3)
+AND ((? IS NULL AND NOT EXISTS (SELECT 1 FROM fd_payment p WHERE p.order_id=o.id)) OR order_no=?)
+""")
+                .params(dropId, orderNo, orderNo)
+                .query(Order.class)
+                .list();
+    }
+
+    @Override
+    public LocalDateTime now() {
+        return db.sql("SELECT NOW(3)").query(LocalDateTime.class).single();
+    }
+}

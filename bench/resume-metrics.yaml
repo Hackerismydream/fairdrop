@@ -123,6 +123,21 @@
       }
     }
   ],
+  "payment": [
+    {
+      "glob": "payment/run-*/audit.json",
+      "metrics": {
+        "支付对账第 1 项违例": ["violations.lateCredit", "all-zero"],
+        "支付对账第 2 项违例": ["violations.unallocated", "all-zero"],
+        "支付对账第 3 项违例": ["violations.channelMismatch", "all-zero"],
+        "支付对账第 4 项违例": ["violations.overlap", "all-zero"],
+        "支付对账第 5 项违例": ["violations.overQuota", "all-zero"],
+        "支付对账第 6 项违例": ["violations.rankOrder", "all-zero"],
+        "支付对账第 7 项违例": ["violations.missingSuccessor", "all-zero"],
+        "支付边界有效": ["valid", "all-true"]
+      }
+    }
+  ],
   "ai-gateway": [
     {
       "glob": "ai/gateway-drill-*/drill-summary.json",

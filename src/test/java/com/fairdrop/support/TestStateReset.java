@@ -37,11 +37,13 @@ public class TestStateReset {
     public static final List<String> REDIS_PREFIXES = List.of(
             "reg:");     // 登记：窗口、去重位、首次受理记录、重发冷却、对照组的 Stream
 
+    private final com.fairdrop.payment.infrastructure.mock.MockPaymentChannel mock;
     private final StringRedisTemplate redis;
     private final AmqpAdmin rabbitAdmin;
     private final RegistrationProperties properties;
 
-    public TestStateReset(StringRedisTemplate redis, AmqpAdmin rabbitAdmin, RegistrationProperties properties) {
+    public TestStateReset(StringRedisTemplate redis, AmqpAdmin rabbitAdmin, RegistrationProperties properties, com.fairdrop.payment.infrastructure.mock.MockPaymentChannel mock) {
+        this.mock=mock;
         this.redis = redis;
         this.rabbitAdmin = rabbitAdmin;
         this.properties = properties;
@@ -61,6 +63,9 @@ public class TestStateReset {
             deleteByPrefix(prefix);
         }
         // purgeQueue 会先建连，建连时 RabbitAdmin 把交换机、队列、绑定都声明好
+        mock.reset();
+        rabbitAdmin.purgeQueue("fairdrop.backfill.test",false);
+        rabbitAdmin.purgeQueue("fairdrop.backfill.dlq.test",false);
         rabbitAdmin.purgeQueue(properties.rabbit().queue(), false);
         rabbitAdmin.purgeQueue(properties.rabbit().deadLetterQueue(), false);
     }

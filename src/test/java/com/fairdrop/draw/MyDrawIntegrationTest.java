@@ -196,8 +196,9 @@ class MyDrawIntegrationTest extends DrawApiTestBase {
             for (int i = 0; i < 3; i++) advance(d.id());
         }
         var recorded = SqlRecorder.record(() -> getAs("/api/users/me/registrations", user));
-        assertThat(recorded.sql()).hasSize(4).noneMatch(sql -> sql.toUpperCase().contains("COUNT"));
+        assertThat(recorded.sql()).hasSize(5).noneMatch(sql -> sql.toUpperCase().contains("COUNT"));
         assertThat(recorded.sql().get(3)).contains("FROM fd_draw ");
+        assertThat(recorded.sql().get(4)).contains("fd_backfill_cursor");
         var page = new HashMap<Long, JsonNode>();
         recorded.result().get("items").forEach(item -> page.put(item.get("dropId").asLong(), item));
         assertThat(page.get(pending.id()).has("entryRef")).isFalse();
@@ -212,6 +213,15 @@ class MyDrawIntegrationTest extends DrawApiTestBase {
             var answer = me(d.id(), user);
             assertThat(page.get(d.id()).get("drawResult")).isEqualTo(answer.get("drawResult"));
             assertThat(page.get(d.id()).get("entryRef")).isEqualTo(answer.get("entryRef"));
+        }
+        db.sql("INSERT INTO fd_order_issue VALUES (?,1,NOW(3)-INTERVAL 11 SECOND,NOW(3))").param(wait.id()).update();
+        db.sql("INSERT INTO fd_backfill_cursor(drop_id,bucket_key,quota,last_rank,next_rank) VALUES (?,?,1,2,2)")
+                .params(wait.id(),"sku:"+wait.skus().get(0).id()).update();
+        var lost=me(wait.id(),user).get("drawResult");
+        assertThat(lost.path("outcome").asText()).isEqualTo("LOST");
+        assertThat(lost.has("waitlistPosition")).isFalse();
+        for (var item:getAs("/api/users/me/registrations",user).get("items")) {
+            if (item.get("dropId").asLong()==wait.id()) assertThat(item.get("drawResult")).isEqualTo(lost);
         }
     }
 

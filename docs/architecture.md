@@ -58,6 +58,7 @@
 | `config` | `FairdropProperties`、`ClockConfig`、`WebMvcConfig` | |
 | `common` | `BizException`、`ErrorCodes`、`GlobalExceptionHandler`、`PageResult` | |
 | `draw` | 冻结名单、承诺、取公开随机数、按桶排序、导出公示文件 | `/api/drops/{id}/draw`、`/api/draws/log` |
+| `payment` | 发中签订单、模拟支付、退款、到期关单和按桶递补 | `/api/orders/*`、`/api/payments/callbacks/mock` |
 | `dev` | dev profile 的种子数据：4 家门店、一个管理员、一场带两个款式的发售 | |
 | `bench` | bench profile：批量准备压测用户和 token、建发售、提前截止。只用于压测 | `/api/admin/bench/drops/*` |
 
@@ -65,13 +66,10 @@
 
 | 包 | 内容 | 需求 |
 |---|---|---|
-| `order` | 订单、模拟支付渠道、支付回调、到期关单、退款 | PAY-1～4 |
-| `backfill` | 递补：候补游标、名额分配 | BACK-1～3 |
 | `fcfs` | 先到先得：库存桶、扣减、调拨、对账 | FCFS-1～6 |
 | `pickup` | 附近门店、提货时段、预约和改约、核销码、核销、爽约回收；店员 | PICK-1～6、AUTH-5 |
 | `community` | 帖子、评论、审核流水、人工审核队列 | POST-1～4 |
 | `announcement` | 发售公告、发布前的一致性校验 | ANN-1、ANN-2 |
-| `outbox` | 本地消息表的写入和转发，各模块共用 | PAY-3、BACK-1、FCFS-6 |
 
 ---
 
@@ -177,10 +175,10 @@ flowchart LR
 
 | 中间件 | 版本 | 现在做什么（已实现） | 计划中还要做什么 | 说明 |
 |---|---|---|---|---|
-| MySQL | 8.4.13 | 登记名单、抽签承诺和结果、模型调用记录和每日预算；开发库 `fairdrop`、测试库 `fairdrop_test`、压测库 `fairdrop_bench` | 订单、支付、递补、提货、帖子、公告（[database.md](database.md) 第 4 节）；本地消息表 | 单实例；业务时区 `+08:00` |
+| MySQL | 8.4.13 | 登记名单、抽签承诺和结果、订单、支付、退款、消息表、候补游标、模型调用记录和每日预算；开发库 `fairdrop`、测试库 `fairdrop_test`、压测库 `fairdrop_bench` | 提货、帖子、公告（[database.md](database.md) 第 4 节）；本地消息表 | 单实例；业务时区 `+08:00` |
 | Redis 主 | 7.4.12 | 验证码、发码冷却、登录 token；登记窗口、去重 BitMap、首次受理记录、重发冷却；对照组的 Stream | 发售页的二级缓存；先到先得的库存桶；附近门店（GEO）；限流和资格 token；提货时段计数（看实现方式） | 开了 AOF；`maxmemory 256mb`、`noeviction`：内存满了写入报错，不会悄悄淘汰去重位 |
 | Redis 从 | 7.4.12 | **只给切主演练用**，应用不读它。经 Toxiproxy 的 `redis-replication` 复制主节点，演练时在这条链路上加延迟 | 生产形态里换成 Sentinel 或 Cluster（6.2 节） | **没有 Sentinel**。切主由 `bench/LoadGen.java` 手动做：从节点 `REPLICAOF NO ONE`，再把 Toxiproxy 的 `redis-app` 指到从节点 |
-| RabbitMQ | 4.3.6 | 登记消息：交换机 `fairdrop.registration`、队列 `fairdrop.registration`，死信交换机和死信队列；带 `mandatory` 的 publisher confirm；发消息单独一条连接，挂了 `BlockedListener`；开抽前检查经管理 API 查队列深度 | 到期关单的延迟消息（TTL + 死信队列还是延迟插件，待定）；递补事件；帖子审核队列；先到先得的下单（如果走异步） | **单节点、classic 持久化队列**。broker 确认只说明这一个节点写了盘；它挂了期间登记全回 202 |
+| RabbitMQ | 4.3.6 | 登记消息：交换机 `fairdrop.registration`、队列 `fairdrop.registration`，死信交换机和死信队列；带 `mandatory` 的 publisher confirm；发消息单独一条连接，挂了 `BlockedListener`；开抽前检查经管理 API 查队列深度。递补队列接收关单事件 | 帖子审核队列；先到先得的下单（如果走异步） | **单节点、classic 持久化队列**。broker 确认只说明这一个节点写了盘；它挂了期间登记全回 202 |
 | Toxiproxy | 2.13.0 | **只在开发和测试环境**：应用到 Redis（`redis-app`）、从节点到主节点（`redis-replication`）、应用到 RabbitMQ（`rabbitmq-app`）三个代理；集成测试和演练用它断连、加延迟、扣住数据 | | RabbitMQ 管理 API 不经代理；生产环境没有它 |
 
 还没有引入、计划中会用到的外部依赖：
@@ -189,7 +187,7 @@ flowchart LR
 |---|---|---|
 | 本地缓存（比如 Caffeine） | 发售页的一级缓存，多实例之间的失效通知 | **计划中**，「发售页缓存」一章 |
 | 公开随机数源（比如 drand） | 抽签种子 | FixedBeacon 与 drand quicknet 均已接入 |
-| 模拟支付渠道 | 演示支付回调、重复回调、晚到的回调 | **计划中**，不接真实渠道 |
+| 模拟支付渠道 | 演示支付回调、重复回调、晚到的回调 | 已实现，渠道账保存在本进程 |
 
 ---
 
@@ -396,7 +394,9 @@ sequenceDiagram
 
 失败时保留最后一次提交的状态。实例退出后其他实例可在租约过期时接手。draw 按快照选用 FixedBeacon 或 drand。registration 通过自己定义的 MyRegistrationDrawLookup 批量取得抽签字段，drop 通过 CancelHook 在取消事务里检查承诺截止，两个扩展点均由 draw 实现。
 
-### 7.3 付款、关单、递补（计划中）
+### 7.3 付款、关单、递补（已实现）
+
+payment 调用 draw 的 `DrawOutcomes` 读取已公布结果，payment 实现 draw 的 `WaitlistLookup` 提供候补结束状态。五个定时任务使用模块私有线程池，避免转发等待确认时阻塞抽签。
 
 ```mermaid
 sequenceDiagram
@@ -417,24 +417,22 @@ sequenceDiagram
     alt 影响 0 行，重复回调
         OS-->>Pay: 回成功，不再入账
     else 影响 1 行
-        OS->>DB: 同一个事务里 UPDATE fd_order 为 PAID，条件是 status = PENDING_PAYMENT
-        alt 订单已关
+        OS->>DB: 同一个事务里 UPDATE fd_order 为 PAID，条件是待付款且 NOW(3) 早于到期时间
+        alt 订单已关、已到期或已入账
             OS->>DB: 同一个事务里 INSERT fd_refund
         end
         OS-->>Pay: 回成功
     end
 
-    Note over OB,MQ: 到期关单的消息在下单时已写进 fd_outbox
-    OB->>MQ: 发成延迟消息，到 expire_at 才投给关单消费者，做法待定
-    MQ->>OS: 关单
+    OS->>DB: 扫描索引，取已到期的待付款单
     OS->>DB: UPDATE fd_order 为 CLOSED，条件是 status = PENDING_PAYMENT 且已到期
     alt 影响 1 行
         OS->>DB: 同一个事务里写一条递补事件到 fd_outbox，键是名额和下一轮
         OB->>MQ: 投递递补事件
         MQ->>BF: 递补
-        BF->>DB: 锁候补游标，取下一位，INSERT fd_slot_assignment，轮次加 1
+        BF->>DB: 锁候补游标，检查名额上一轮与递补截止
         Note over BF,DB: 撞名额加轮次的唯一索引说明处理过，回滚
-        BF->>DB: 同一个事务里建订单、写到期关单的本地消息、游标加 1
+        BF->>DB: 同一个事务里建下一轮订单并推进游标，或写释放记录
     else 影响 0 行，已经付过款
         OS->>OS: 什么都不做
     end
@@ -457,7 +455,7 @@ sequenceDiagram
 | 登记窗口预热 | 发布的事务提交之后才写 Redis | 预热失败不影响发布，首次登记时补 | **已实现** |
 | 管理端改草稿、发布、取消 | 条件更新影响 1 行，事务提交 | 409，状态不变 | **已实现** |
 | 抽签 | 结果写库、提交之后才公布 | 不公布 | **已实现** |
-| 支付成功 | 支付记录和订单状态在一个事务里提交 | 前端轮询订单状态 | **计划中** |
+| 支付成功 | 支付记录和订单状态在一个事务里提交 | 用户接口可查询订单状态 | **已实现** |
 | 先到先得抢到 | broker 确认或订单落库，到实现时定（FCFS-4） | 202，「我的订单」显示「订单生成中」 | **计划中** |
 | 核销 | 预约状态改成已核销的条件更新提交 | 核销失败 | **计划中** |
 
@@ -481,7 +479,7 @@ sequenceDiagram
 | 开抽 | `fd_draw(drop_id,round_no)` 唯一 |
 | 支付回调 | `fd_payment` 的条件更新；`(channel, channel_txn_id)` 唯一 |
 | 退款 | `fd_refund.payment_id` 唯一 |
-| 递补 | `fd_slot_assignment` 的 `(drop_id, bucket_key, slot_no, slot_round)` 唯一 |
+| 递补 | `fd_order` 的 `(drop_id, bucket_key, slot_no, slot_round)` 唯一 |
 | 本地消息 | `fd_outbox` 的 `(event_type, event_key)` 唯一 |
 | 先到先得下单 | `fd_order` 的 `(drop_id, user_id)` 唯一 |
 | 库存调拨 | `fd_stock_transfer.transfer_no` 唯一 |
