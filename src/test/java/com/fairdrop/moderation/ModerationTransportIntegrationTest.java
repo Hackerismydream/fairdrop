@@ -50,6 +50,7 @@ class ModerationTransportIntegrationTest extends ModerationTestBase {
     SimpleMessageListenerContainer container;
 
     @Autowired RoutingDataSource route;
+    @Autowired java.time.Clock clock;
 
     // TestStateReset and seed operations still use the ordinary test database. During the fault
     // the shared proxy is borrowed under the compose lock; Redis for this context uses its direct
@@ -86,13 +87,15 @@ class ModerationTransportIntegrationTest extends ModerationTestBase {
     }
 
     long queued() {
+        var now = java.time.LocalDateTime.now(clock).minusSeconds(1);
         var key = new org.springframework.jdbc.support.GeneratedKeyHolder();
         db.sql(
                         """
 INSERT INTO fd_post(drop_id,kind,author_id,content,content_sha256,client_request_id,publish_policy,status,
     rule_version,rule_verdict,next_dispatch_at,created_at,updated_at)
-VALUES(1,'POST',1,'代抽 私我',SHA2('代抽 私我',256),UUID(),'PRE','QUEUED_HIDDEN','v1','BLOCK',NOW(3),NOW(3),NOW(3))
+VALUES(1,'POST',1,'代抽 私我',SHA2('代抽 私我',256),UUID(),'PRE','QUEUED_HIDDEN','v1','BLOCK',?,?,?)
 """)
+                .params(now, now, now)
                 .update(key);
         return key.getKey().longValue();
     }
@@ -119,7 +122,9 @@ VALUES(1,'POST',1,'代抽 私我',SHA2('代抽 私我',256),UUID(),'PRE','QUEUED
         } finally {
             amqp.declareBinding(binding);
         }
-        db.sql("UPDATE fd_post SET next_dispatch_at=NOW(3) WHERE id=?").param(id).update();
+        db.sql("UPDATE fd_post SET next_dispatch_at=? WHERE id=?")
+                .params(java.time.LocalDateTime.now(clock).minusSeconds(1), id)
+                .update();
         relay.schedule();
         Await.until(
                 Duration.ofSeconds(5),

@@ -112,7 +112,7 @@ def run(
                 i = jobs[future]
                 r = records[i]
                 result = future.result()
-                call = result.pop("aiCall") or {}
+                call = result.pop("aiCall", None) or {}
                 used = call.get("attempts", 0)
                 cap -= used
                 status = call.get("status", "RULE")

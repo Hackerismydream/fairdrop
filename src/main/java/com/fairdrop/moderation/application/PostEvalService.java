@@ -21,7 +21,9 @@ public class PostEvalService {
             Map<String, Object> ruleOnly,
             Map<String, Object> full,
             Set<ContactExtractor.Contact> contacts,
-            PostJudge.Result aiCall) {}
+            @com.fasterxml.jackson.annotation.JsonInclude(
+                            com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
+                    PostJudge.Result aiCall) {}
 
     public Evaluation evaluate(PostJudge.Request request) {
         var result = rules.get(rules.currentVersion()).evaluate(request.content());
