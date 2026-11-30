@@ -562,6 +562,42 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
     @org.springframework.test.context.bean.override.mockito.MockitoBean PendingOrderSource pending;
 
     @Test
+    void orderAndAdminHttpViewsExposeTheSameLifecycle() throws Exception {
+        var f = fixture(1, 2, 1999);
+        issuer.issueOnce();
+        var o = order(f, 1);
+        String owner = tokens.issue(new com.fairdrop.auth.LoginUser(
+                o.userId(), "买家", com.fairdrop.user.UserRole.USER));
+        String admin = tokens.issue(new com.fairdrop.auth.LoginUser(
+                USERS.incrementAndGet(), "管理员", com.fairdrop.user.UserRole.ADMIN));
+        String path = "/api/orders/" + o.orderNo();
+        mvc.perform(bearer(get(path), admin)).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"));
+        mvc.perform(bearer(get(path), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.amountCents").value(1999));
+        var attempt = mvc.perform(bearer(post(path + "/payments"), owner))
+                .andExpect(status().isCreated()).andReturn();
+        String paymentNo = json.readTree(attempt.getResponse().getContentAsByteArray())
+                .get("paymentNo").asText();
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(bearer(post(path + "/forfeit"), owner)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("CLOSED"))
+                    .andExpect(jsonPath("$.closeReason").value("FORFEIT"));
+        }
+        payments.onSucceeded(paid(paymentNo, 1999));
+        String dashboard = "/api/admin/drops/" + f.drop();
+        mvc.perform(bearer(get(dashboard + "/orders"), owner)).andExpect(status().isForbidden());
+        mvc.perform(bearer(get(dashboard + "/orders?status=CLOSED"), admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.counts.CLOSED").value(1))
+                .andExpect(jsonPath("$.page.items[0].orderNo").value(o.orderNo()))
+                .andExpect(jsonPath("$.page.items[0].payments[0].status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.page.items[0].refunds[0].reason").value("PAID_AFTER_CLOSE"));
+        mvc.perform(bearer(get(dashboard + "/backfill"), admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.deadLetters").isNumber())
+                .andExpect(jsonPath("$.buckets.length()").value(2));
+    }
+
+    @Test
     void cashierOwnershipQueryFallbackAndPages() throws Exception {
         var f = fixture(1, 1, 230);
         issuer.issueOnce();
