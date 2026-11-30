@@ -6,7 +6,7 @@ import type { Me } from '../api/types';
 
 /** removeQueries 同时取消在途读取，避免旧请求在下一次登录后回填。 */
 export function clearPrivateQueries(client: QueryClient) {
-  for (const queryKey of [queryKeys.me, queryKeys.myRegistrations, ['eligibility'], ['admin']]) {
+  for (const queryKey of [queryKeys.me, queryKeys.myRegistrations, ['eligibility'], ['admin'], ['payment']]) {
     client.removeQueries({ queryKey });
   }
 }
@@ -35,7 +35,7 @@ export function useSession(): Session {
   const token = useSyncExternalStore(subscribeToken, getToken, () => null);
   const queryClient = useQueryClient();
   const meQuery = useQuery({
-    queryKey: queryKeys.me,
+    queryKey: queryKeys.currentMe(),
     queryFn: ({ signal }) => fetchMe(signal),
     enabled: token !== null,
     staleTime: 60_000,

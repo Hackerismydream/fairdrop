@@ -86,7 +86,7 @@ describe('应用入口', () => {
     });
     setToken('t');
     const client = createQueryClient();
-    client.setQueryData(queryKeys.me, account, { updatedAt: Date.now() - 61_000 });
+    client.setQueryData(queryKeys.currentMe(), account, { updatedAt: Date.now() - 61_000 });
     window.history.replaceState(null, '', url);
     render(<App queryClient={client} />);
     await screen.findAllByText('服务繁忙，稍后再试', {}, { timeout: 5000 });

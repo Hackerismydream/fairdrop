@@ -63,8 +63,8 @@ export function LoginPage() {
     mutationFn: (v: Values) => login(v.phone, v.code),
     onSuccess: (res) => {
       clearPrivateQueries(queryClient);
-      queryClient.setQueryData(queryKeys.me, res.user);
       setToken(res.token);
+      queryClient.setQueryData(queryKeys.currentMe(), res.user);
       void navigate(redirect === '/login' ? '/' : redirect, { replace: true });
     },
     onError: (error) => {

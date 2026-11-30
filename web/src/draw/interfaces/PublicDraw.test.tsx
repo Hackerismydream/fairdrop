@@ -6,7 +6,7 @@ import { DrawSummary } from './DrawSummary';
 import { MyResult } from './MyResult';
 
 const config: Draw['config'] = {
-  dropId: 7, skus: [{ id: 12, name: '星夜', quota: 1 }],
+  schemaVersion: 1, dropId: 7, skus: [{ id: 12, name: '星夜', quota: 1 }],
   beacon: { chain: { source: 'drand', genesis: 1700000000, period: 3 }, round: 10 },
 };
 const doc: Draw = {
@@ -68,17 +68,17 @@ it.each<[DrawResult, string]>([
   [{ outcome: 'LOST', bucketRank: 2 }, '名额已转先到先得'],
   [{ outcome: 'EXCLUDED', reasonCode: 'RATE_ABUSE' }, '未进入抽签名单 · 异常频繁请求'],
 ])('按本人结果展示名次或原因并标出匿名编号', (drawResult, label) => {
-  render(<MyResult data={{ drawStatus: 'PUBLISHED', entry: drawResult.outcome === 'EXCLUDED' ? 'EXCLUDED' : 'ENTERED',
+  render(<MyResult config={config} data={{ drawStatus: 'PUBLISHED', entry: drawResult.outcome === 'EXCLUDED' ? 'EXCLUDED' : 'ENTERED',
     skuName: '星夜', quota: 1, entryRef: '1234567890abcdef', drawResult }} />);
   expect(screen.getByText(label)).toBeVisible();
   expect(screen.getByText('1234567890abcdef')).toBeVisible();
 });
 
 it('冻结前隐藏结果卡；冻结后区分入围等待和未参加', () => {
-  const { rerender } = render(<MyResult data={{ entry: 'NOT_FROZEN', drawStatus: 'PENDING' }} />);
+  const { rerender } = render(<MyResult config={config} data={{ entry: 'NOT_FROZEN', drawStatus: 'PENDING' }} />);
   expect(screen.queryByRole('heading')).toBeNull();
-  rerender(<MyResult data={{ entry: 'ENTERED', entryRef: '1234567890abcdef', drawStatus: 'COMMITTED' }} />);
+  rerender(<MyResult config={config} data={{ entry: 'ENTERED', entryRef: '1234567890abcdef', drawStatus: 'COMMITTED' }} />);
   expect(screen.getByText('已进入抽签名单，等待公布')).toBeVisible();
-  rerender(<MyResult data={{ entry: 'NOT_ENTERED', drawStatus: 'PUBLISHED' }} />);
+  rerender(<MyResult config={config} data={{ entry: 'NOT_ENTERED', drawStatus: 'PUBLISHED' }} />);
   expect(screen.getByText('你没有参加这场抽签')).toBeVisible();
 });

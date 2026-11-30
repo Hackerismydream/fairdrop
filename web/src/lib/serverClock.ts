@@ -16,7 +16,7 @@ let calibrated = false;
 const listeners = new Set<() => void>();
 
 export function recordServerTime(serverTime: string, sentAtMs: number, receivedAtMs: number): void {
-  const server = parseBusinessTime(serverTime);
+  const server = /(?:Z|[+-]\d{2}:\d{2})$/.test(serverTime) ? Date.parse(serverTime) : parseBusinessTime(serverTime);
   if (Number.isNaN(server)) {
     return;
   }

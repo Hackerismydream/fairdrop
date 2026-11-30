@@ -464,7 +464,8 @@ interface DrawConfig {
   closesAt: string;
   drawAt: string;
   paymentWindowMinutes: number;
-  skus: { id: number; name: string; quota: number }[];
+  /** v1 没有分价，v2 提供非负整数分（含免费 0）。 */
+  skus: { id: number; name: string; quota: number; priceCents?: number }[];
   commitLeadMillis: number;
   beacon: { chain: Chain; round: number };
 }

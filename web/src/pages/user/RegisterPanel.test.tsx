@@ -18,8 +18,8 @@ const drop: Drop = {
   drawAt: '2026-12-06T09:00:00',
   paymentWindowMinutes: 30,
   skus: [
-    { id: 1, name: '晴空·常规款', totalQuota: 300 },
-    { id: 2, name: '晴空·限定金色款', totalQuota: 30 },
+    { id: 1, name: '晴空·常规款', totalQuota: 300, priceCents: 0 },
+    { id: 2, name: '晴空·限定金色款', totalQuota: 30, priceCents: 0 },
   ],
 };
 
