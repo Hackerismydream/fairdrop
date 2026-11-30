@@ -5,6 +5,7 @@ import { LockOutlined, MobileOutlined } from '@ant-design/icons';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiError, fieldMessage, retryLaterSeconds } from '../../api/client';
 import { login, queryKeys, sendCode } from '../../api/endpoints';
+import { clearPrivateQueries } from '../../auth/useSession';
 import { setToken } from '../../api/session';
 import type { SendCodeResponse } from '../../api/types';
 import { BrandMark } from '../../components/BrandMark';
@@ -61,10 +62,9 @@ export function LoginPage() {
   const loginMutation = useMutation({
     mutationFn: (v: Values) => login(v.phone, v.code),
     onSuccess: (res) => {
-      setToken(res.token);
+      clearPrivateQueries(queryClient);
       queryClient.setQueryData(queryKeys.me, res.user);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.myRegistrations });
-      void queryClient.invalidateQueries({ queryKey: ['eligibility'] });
+      setToken(res.token);
       void navigate(redirect === '/login' ? '/' : redirect, { replace: true });
     },
     onError: (error) => {

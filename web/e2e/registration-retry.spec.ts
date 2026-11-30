@@ -36,6 +36,15 @@ async function openDrop(page: Page) {
       return route.fulfill({ json: { id: 7, nickname: 'u', role: 'USER', realNameVerified: true } });
     }
     if (path === '/api/drops') return route.fulfill({ json: { serverTime: '2026-11-30T12:00:00', drops } });
+    if (path.endsWith('/draw/me')) return route.fulfill({ json: { entry: 'NOT_FROZEN', drawStatus: 'PENDING' } });
+    if (path.endsWith('/draw')) {
+      const dropId = Number(path.split('/')[3]);
+      return route.fulfill({ json: {
+        status: 'PENDING', freezeAt: '2026-12-06T08:55:00.000+08:00', waitingForRandomness: false,
+        configSnapshot: JSON.stringify({ dropId, skus: [], beacon: { round: 1, chain: { source: 'fixed', genesis: 1796518800, period: 3 } } }),
+        configHash: 'fixture',
+      } });
+    }
     if (path.endsWith('/eligibility')) return route.fulfill({ json: { eligible: true } });
     if (path.endsWith('/registrations/me')) return route.fulfill({ json: { status: 'NOT_REGISTERED' } });
     throw new Error(`未预期的请求 ${path}`);
