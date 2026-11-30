@@ -1,5 +1,7 @@
 package com.fairdrop.auth;
 
+import com.fairdrop.common.DependencyFailures;
+
 import com.fairdrop.config.FairdropProperties;
 import java.security.SecureRandom;
 import java.time.Duration;
@@ -11,12 +13,15 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.RedisOperations;
 import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /** 登录 token 的签发、查询续期和吊销。token 是不透明的随机串，服务端在 Redis 里查它对应谁。 */
 @Component
 public class TokenStore {
 
+    private static final Logger log = LoggerFactory.getLogger(TokenStore.class);
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
 
@@ -63,7 +68,12 @@ public class TokenStore {
         Optional<LoginUser> user = LoginUser.fromHash(hash);
         if (user.isPresent()) {
             // 如果这期间 token 刚被登出删除，EXPIRE 对不存在的 key 不起作用，不会把它“救活”
-            redis.expire(key, ttl);
+            try {
+                redis.expire(key, ttl);
+            } catch (RuntimeException ex) {
+                var match = DependencyFailures.classify(ex).orElseThrow(() -> ex);
+                log.warn("{}", DependencyFailures.describe(match, ex, DependencyFailures.requestOperation()));
+            }
         }
         return user;
     }

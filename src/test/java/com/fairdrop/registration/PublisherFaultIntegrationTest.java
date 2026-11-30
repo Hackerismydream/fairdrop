@@ -11,6 +11,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
@@ -72,7 +75,8 @@ class PublisherFaultIntegrationTest extends RegistrationTestBase {
     }
 
     @Test
-    void slowReconnect_aConfirmArrivingAfterAcceptedPlusTimeout_is202_andTheLateMessageIsNotSent() {
+    @ExtendWith(OutputCaptureExtension.class)
+    void slowReconnect_aConfirmArrivingAfterAcceptedPlusTimeout_is202_andTheLateMessageIsNotSent(CapturedOutput output) {
         TestDrop drop = openDrop();
         TestUser user = verifiedUser();
         long budgetMs = properties.confirmTimeout().toMillis() + 1000;
@@ -97,6 +101,9 @@ class PublisherFaultIntegrationTest extends RegistrationTestBase {
         Await.until(Duration.ofSeconds(60), "登记消费者重连", this::mainQueueConsumers, n -> n >= 1);
         awaitMainQueueEmpty();
         assertThat(registrationMapper.findOne(drop.id(), user.id())).isNull();
+        assertThat(output.getAll().lines()).anyMatch(line -> line.contains("登记确认超时 dropId=" + drop.id()
+                + " userId=" + user.id() + " messageId=") && line.matches(".* queueWaitMs=[0-9]+ channelMs=[0-9]+"
+                + " publishMs=- confirmWaitMs=- stage=channel"));
 
         Response retry = register(user, drop);
         assertThat(retry.status()).as("%s", retry).isEqualTo(200);

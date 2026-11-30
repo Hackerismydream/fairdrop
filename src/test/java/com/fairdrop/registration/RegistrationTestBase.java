@@ -16,11 +16,14 @@ import com.fairdrop.user.UserMapper;
 import com.fairdrop.user.UserRole;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -37,6 +40,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.springframework.amqp.core.AmqpAdmin;
@@ -91,7 +95,7 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
     protected record Timed(Response response, long elapsedMs) {
     }
 
-    protected record Response(int status, JsonNode body) {
+    protected record Response(int status, JsonNode body, String retryAfter) {
         String text(String field) {
             JsonNode n = body.get(field);
             return n == null || n.isNull() ? null : n.asText();
@@ -266,10 +270,97 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
 
     /** 请求体原样发出去，测格式不对的请求体用。 */
     protected Response registerWithBody(String token, long dropId, String json) {
-        HttpRequest.Builder b = request("/api/drops/" + dropId + "/registrations", token)
+        return send(registrationRequest(token, dropId, json).build());
+    }
+
+    private HttpRequest.Builder registrationRequest(String token, long dropId, String json) {
+        return request("/api/drops/" + dropId + "/registrations", token)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json));
-        return send(b.build());
+    }
+
+    protected record RetryTrace(long userId, List<Response> attempts) {
+        Response last() {
+            return attempts.get(attempts.size() - 1);
+        }
+    }
+
+    /** 只给首次 503 的提交启动补登；202 可能是脚本写了去重位却还没发消息。 */
+    protected RetryTrace retryRegistration(TestUser user, TestDrop drop, Consumer<Response> observe) {
+        var submission = registrationRequest(user.token(), drop.id(), "{\"skuId\":" + drop.skuId() + "}");
+        List<Response> attempts = new ArrayList<>();
+        Response response = send(submission.build());
+        long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+        attempts.add(response);
+        observe.accept(response);
+        if (response.status() != 503) {
+            return new RetryTrace(user.id(), attempts);
+        }
+        while (response.status() == 503 || response.status() == 202) {
+            long waitMs = properties.confirmTimeout().toMillis() + 500;
+            if (response.status() == 503) {
+                if ("ASYNC_TIMEOUT".equals(response.text("code"))) {
+                    break;
+                }
+                assertThat(response.retryAfter()).as("%s", response).isEqualTo("1");
+                waitMs = TimeUnit.SECONDS.toMillis(Long.parseLong(response.retryAfter()));
+            }
+            if (deadline - System.nanoTime() <= TimeUnit.MILLISECONDS.toNanos(waitMs)) {
+                break;
+            }
+            sleep(waitMs);
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) {
+                break;
+            }
+            response = send(submission.timeout(Duration.ofNanos(remaining)).build());
+            attempts.add(response);
+            observe.accept(response);
+        }
+        return new RetryTrace(user.id(), attempts);
+    }
+
+    protected List<RetryTrace> submitConcurrently(List<TestUser> users, TestDrop drop, int concurrency) throws Exception {
+        List<Callable<RetryTrace>> tasks = users.stream().<Callable<RetryTrace>>map(user ->
+                () -> retryRegistration(user, drop, ignored -> {})).toList();
+        List<RetryTrace> traces = concurrently(concurrency, tasks);
+        Map<Integer, Long> first = traces.stream().collect(Collectors.groupingBy(
+                trace -> trace.attempts().get(0).status(), Collectors.counting()));
+        long rounds = traces.stream().mapToInt(trace -> trace.attempts().size() - 1).max().orElse(0);
+        long retriedUsers = traces.stream().filter(trace -> trace.attempts().size() > 1)
+                .map(RetryTrace::userId).distinct().count();
+        long final503 = traces.stream().filter(trace -> trace.last().status() == 503).count();
+        System.out.printf("%s %d 请求，首次 200=%d 202=%d 503=%d，重试 %d 轮、%d 人，最终 503=%d%n",
+                properties.ackMode(), users.size(), first.getOrDefault(200, 0L), first.getOrDefault(202, 0L),
+                first.getOrDefault(503, 0L), rounds, retriedUsers, final503);
+        assertThat(traces.stream().flatMap(trace -> trace.attempts().stream()))
+                .noneMatch(r -> r.status() == 500 || "ASYNC_TIMEOUT".equals(r.text("code")));
+        return traces;
+    }
+
+    protected void assertDistinctRegistrations(TestDrop drop, List<RetryTrace> traces) {
+        var rows = registrationMapper.findAllByDrop(drop.id()).stream()
+                .collect(Collectors.toMap(Registration::getUserId, row -> row));
+        assertThat(rows).hasSize(traces.size());
+        for (RetryTrace trace : traces) {
+            Response last = trace.last();
+            assertThat(last.status()).as("userId=%d %s", trace.userId(), trace.attempts()).isEqualTo(200);
+            if (trace.attempts().size() == 1) {
+                assertThat(last.text("status")).isEqualTo("REGISTERED");
+            } else {
+                assertThat(last.text("status")).isIn("REGISTERED", "ALREADY_REGISTERED");
+            }
+            Registration row = rows.get(trace.userId());
+            assertThat(row).as("userId=%d", trace.userId()).isNotNull();
+            assertThat(row.getAcceptedAt()).isEqualTo(LocalDateTime.parse(last.text("acceptedAt")));
+            assertThat(row.getSkuId()).isEqualTo(drop.skuId());
+        }
+    }
+
+    protected void assertFirstBusyRate(List<RetryTrace> traces) {
+        long first503 = traces.stream().filter(trace -> trace.attempts().get(0).status() == 503).count();
+        assertThat(first503 * 100).as("首次 503 %d/%d，超过 5%% 请核查 D16", first503, traces.size())
+                .isLessThanOrEqualTo(5L * traces.size());
     }
 
     protected Response myRegistration(TestUser user, TestDrop drop) {
@@ -294,7 +385,10 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
             HttpResponse<String> resp = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
             String body = resp.body();
             return new Response(resp.statusCode(), body == null || body.isEmpty()
-                    ? JSON.createObjectNode() : JSON.readTree(body));
+                    ? JSON.createObjectNode() : JSON.readTree(body), resp.headers().firstValue("Retry-After").orElse(null));
+        } catch (HttpTimeoutException e) {
+            // 没收到 HTTP 响应；特别是耗尽补登预算时，不能用上一轮的状态冒充这一轮。
+            return new Response(-1, JSON.createObjectNode().put("detail", "客户端等待响应超时"), null);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         } catch (InterruptedException e) {
@@ -432,6 +526,57 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
     protected static void sleep(long ms) {
         try {
             Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    protected static final String MASTER = "fairdrop-redis-master-1";
+    protected static final String REPLICA = "fairdrop-redis-replica-1";
+
+    protected String runIdOrNull() {
+        try {
+            return gate.currentRunId();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    protected static String runIdOf(String container) {
+        return docker("exec", container, "redis-cli", "INFO", "server").lines()
+                .filter(l -> l.startsWith("run_id:")).map(l -> l.substring("run_id:".length()).trim())
+                .findFirst().orElseThrow();
+    }
+
+    protected static void awaitReplicaLinked() {
+        Await.until(Duration.ofSeconds(90), "从节点在复制主节点",
+                () -> docker("exec", REPLICA, "redis-cli", "INFO", "replication"),
+                info -> info.contains("role:slave") && info.contains("master_link_status:up"));
+    }
+
+    protected static String docker(String... args) {
+        List<String> cmd = new java.util.ArrayList<>(List.of("docker"));
+        cmd.addAll(List.of(args));
+        return run(cmd, Duration.ofSeconds(90));
+    }
+
+    protected static String run(List<String> cmd, Duration timeout) {
+        try {
+            Process p = new ProcessBuilder(cmd).directory(new File(System.getProperty("user.dir")))
+                    .redirectErrorStream(true).start();
+            boolean done = p.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            if (!done) {
+                p.destroyForcibly();
+                throw new IllegalStateException(String.join(" ", cmd) + " 超时：" + out);
+            }
+            if (p.exitValue() != 0) {
+                throw new IllegalStateException(String.join(" ", cmd) + " 退出码 " + p.exitValue() + "：" + out);
+            }
+            return out;
+        } catch (IOException e) {
+            throw new IllegalStateException("执行不了 " + cmd, e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);

@@ -1,8 +1,12 @@
 package com.fairdrop.auth;
 
+import com.fairdrop.common.DependencyFailures;
+
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.AsyncHandlerInterceptor;
 
@@ -23,6 +27,9 @@ import org.springframework.web.servlet.AsyncHandlerInterceptor;
 @Component
 public class TokenRefreshInterceptor implements AsyncHandlerInterceptor {
 
+    private static final Logger log = LoggerFactory.getLogger(TokenRefreshInterceptor.class);
+    public static final String AUTH_UNAVAILABLE = TokenRefreshInterceptor.class.getName() + ".unavailable";
+
     private final TokenStore tokenStore;
 
     public TokenRefreshInterceptor(TokenStore tokenStore) {
@@ -36,9 +43,13 @@ public class TokenRefreshInterceptor implements AsyncHandlerInterceptor {
         if (request.getDispatcherType() == DispatcherType.ASYNC) {
             return true;
         }
-        BearerToken.from(request)
-                .flatMap(tokenStore::findAndRefresh)
-                .ifPresent(UserContext::set);
+        try {
+            BearerToken.from(request).flatMap(tokenStore::findAndRefresh).ifPresent(UserContext::set);
+        } catch (RuntimeException ex) {
+            var match = DependencyFailures.classify(ex).orElseThrow(() -> ex);
+            request.setAttribute(AUTH_UNAVAILABLE, true);
+            log.warn("{}", DependencyFailures.describe(match, ex, DependencyFailures.requestOperation()));
+        }
         return true;
     }
 

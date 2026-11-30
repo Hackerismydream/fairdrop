@@ -14,6 +14,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
@@ -88,9 +89,22 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetail> handleUnexpected(Exception e) {
+        var match = DependencyFailures.classify(e);
+        if (match.isPresent()) {
+            log.warn("{}", DependencyFailures.describe(match.get(), e, DependencyFailures.requestOperation()));
+            return handleBiz(BizException.serviceBusy());
+        }
         log.error("未处理的异常", e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(problem(HttpStatus.INTERNAL_SERVER_ERROR, ErrorCodes.INTERNAL_ERROR, "服务器内部错误"));
+    }
+
+    @Override
+    protected ResponseEntity<Object> handleAsyncRequestTimeoutException(AsyncRequestTimeoutException ex,
+            HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        log.error("异步请求超时 {}", DependencyFailures.requestOperation());
+        return ResponseEntity.status(status).header(HttpHeaders.RETRY_AFTER, "1")
+                .body(problem(HttpStatus.SERVICE_UNAVAILABLE, ErrorCodes.ASYNC_TIMEOUT, "请求处理超时，请稍后重试"));
     }
 
     public static ProblemDetail problem(HttpStatus status, String code, String detail) {

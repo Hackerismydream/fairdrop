@@ -4,12 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fairdrop.support.Await;
 import com.fairdrop.support.Toxiproxy;
-import java.io.File;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -31,9 +27,6 @@ import org.springframework.test.context.TestPropertySource;
 @TestPropertySource(properties = "fairdrop.registration.verify.restart-exemption=true")
 @DirtiesContext
 class RestartExemptionRealRedisSlowTest extends RegistrationTestBase {
-
-    private static final String MASTER = "fairdrop-redis-master-1";
-    private static final String REPLICA = "fairdrop-redis-replica-1";
 
     @BeforeEach
     void topologyIsHealthy() {
@@ -132,56 +125,9 @@ class RestartExemptionRealRedisSlowTest extends RegistrationTestBase {
         }, id -> id != null);
     }
 
-    private String runIdOrNull() {
-        try {
-            return gate.currentRunId();
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
-
-    private static String runIdOf(String container) {
-        return docker("exec", container, "redis-cli", "INFO", "server").lines()
-                .filter(l -> l.startsWith("run_id:")).map(l -> l.substring("run_id:".length()).trim())
-                .findFirst().orElseThrow();
-    }
-
-    private static void awaitReplicaLinked() {
-        Await.until(Duration.ofSeconds(90), "从节点在复制主节点",
-                () -> docker("exec", REPLICA, "redis-cli", "INFO", "replication"),
-                info -> info.contains("role:slave") && info.contains("master_link_status:up"));
-    }
-
     /** 主从、Toxiproxy 恢复原状（和切主演练之后一样）。make test-slow 拿着 compose 锁，脚本里再拿是重入。 */
     private static void restoreRedis() {
         run(List.of("bench/restore-redis.sh"), Duration.ofMinutes(3));
     }
 
-    private static String docker(String... args) {
-        List<String> cmd = new java.util.ArrayList<>(List.of("docker"));
-        cmd.addAll(List.of(args));
-        return run(cmd, Duration.ofSeconds(90));
-    }
-
-    private static String run(List<String> cmd, Duration timeout) {
-        try {
-            Process p = new ProcessBuilder(cmd).directory(new File(System.getProperty("user.dir")))
-                    .redirectErrorStream(true).start();
-            boolean done = p.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            if (!done) {
-                p.destroyForcibly();
-                throw new IllegalStateException(String.join(" ", cmd) + " 超时：" + out);
-            }
-            if (p.exitValue() != 0) {
-                throw new IllegalStateException(String.join(" ", cmd) + " 退出码 " + p.exitValue() + "：" + out);
-            }
-            return out;
-        } catch (IOException e) {
-            throw new IllegalStateException("执行不了 " + cmd, e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
-        }
-    }
 }

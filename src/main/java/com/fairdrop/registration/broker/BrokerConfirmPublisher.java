@@ -60,7 +60,7 @@ public class BrokerConfirmPublisher implements DisposableBean {
     private final RabbitTemplate rabbitTemplate;
     private final ObjectMapper objectMapper;
     private final RegistrationProperties.Rabbit topology;
-    private final long confirmTimeoutMs;
+    private final long confirmTimeoutNanos;
     private final ThreadPoolExecutor sender;
 
     /** broker 阻塞发消息的连接时记下原因；没有阻塞时是 null。连接关闭或重建时清掉，免得漏掉一次解除通知就一直 202。 */
@@ -71,7 +71,7 @@ public class BrokerConfirmPublisher implements DisposableBean {
         this.rabbitTemplate = rabbitTemplate;
         this.objectMapper = objectMapper;
         this.topology = properties.rabbit();
-        this.confirmTimeoutMs = properties.confirmTimeout().toMillis();
+        this.confirmTimeoutNanos = properties.confirmTimeout().toNanos();
         RegistrationProperties.Publisher pool = properties.publisher();
         this.sender = new ThreadPoolExecutor(pool.threads(), pool.threads(), 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(pool.queueCapacity()), daemonThreads("registration-publish-"),
@@ -99,8 +99,10 @@ public class BrokerConfirmPublisher implements DisposableBean {
      * @param deadlineNanos 截止时刻，System.nanoTime() 的读数
      */
     public CompletableFuture<Outcome> publish(RegistrationMessage registration, long deadlineNanos) {
+        SendTiming timing = new SendTiming(deadlineNanos - confirmTimeoutNanos);
         long remaining = deadlineNanos - System.nanoTime();
         if (remaining <= 0) {
+            timing.logTimeout(registration, deadlineNanos);
             return CompletableFuture.completedFuture(Outcome.failed("还没发就过了截止时刻，没有发"));
         }
         String blocked = blockedReason;
@@ -109,25 +111,41 @@ public class BrokerConfirmPublisher implements DisposableBean {
         }
         CompletableFuture<Outcome> result = new CompletableFuture<>();
         // 计时从这里就开始，不等发送：先完成的结果算数，截止之后才回来的确认改不了它
-        result.completeOnTimeout(Outcome.failed("受理后 " + confirmTimeoutMs + "ms 内没等到确认"),
-                remaining, TimeUnit.NANOSECONDS);
+        Outcome timeout = Outcome.failed("受理后 " + TimeUnit.NANOSECONDS.toMillis(confirmTimeoutNanos) + "ms 内没等到确认");
+        result.completeOnTimeout(timeout, remaining, TimeUnit.NANOSECONDS).thenAccept(outcome -> {
+            if (outcome == timeout) {
+                timing.logTimeout(registration, deadlineNanos);
+            }
+        });
         try {
-            sender.execute(() -> send(registration, deadlineNanos, result));
+            sender.execute(() -> send(registration, deadlineNanos, result, timing));
         } catch (RejectedExecutionException e) {
             result.complete(Outcome.failed("发送线程池和队列都满了，没有发"));
         }
         return result;
     }
 
-    private void send(RegistrationMessage registration, long deadlineNanos, CompletableFuture<Outcome> result) {
+    private void send(RegistrationMessage registration, long deadlineNanos, CompletableFuture<Outcome> result,
+                      SendTiming timing) {
+        timing.started = System.nanoTime();
         if (result.isDone()) {
             // 在池里排到了截止时刻，用户已经拿到 202：不发了
             return;
         }
         GuardedCorrelationData correlation = new GuardedCorrelationData(registration.messageId(),
-                () -> abortReason(deadlineNanos));
+                () -> {
+                    timing.channel = System.nanoTime();
+                    return abortReason(deadlineNanos);
+                });
         try {
-            rabbitTemplate.send(topology.exchange(), topology.routingKey(), toAmqp(registration), correlation);
+            Message message = toAmqp(registration);
+            rabbitTemplate.execute(channel -> {
+                // 在通道回收前取时间。doSend 在当前非事务通道上以 basicPublish 返回为发送终点。
+                rabbitTemplate.doSend(channel, topology.exchange(), topology.routingKey(), message,
+                        rabbitTemplate.isMandatoryFor(message), correlation);
+                timing.published = System.nanoTime();
+                return null;
+            });
         } catch (PublishAbortedException e) {
             // 用户多半已经因为超时拿到了 202，这里记一下这条消息最后没有发，排查「202 之后有没有落库」时用
             log.info("登记消息放弃发送：dropId={} userId={} 原因={}", registration.dropId(), registration.userId(),
@@ -143,6 +161,48 @@ public class BrokerConfirmPublisher implements DisposableBean {
             return;
         }
         correlation.getFuture().whenComplete((confirm, error) -> result.complete(toOutcome(correlation, confirm, error)));
+    }
+
+    /** 发送线程写边界，超时回调只读取截止时刻之前完成的阶段。 */
+    private static final class SendTiming {
+        private final long accepted;
+        private volatile long started;
+        private volatile long channel;
+        private volatile long published;
+
+        SendTiming(long accepted) {
+            this.accepted = accepted;
+        }
+
+        void logTimeout(RegistrationMessage message, long deadline) {
+            long sentAt = beforeDeadline(published, deadline);
+            long channelAt = beforeDeadline(channel, deadline);
+            long startedAt = beforeDeadline(started, deadline);
+            String stage = "confirm";
+            if (startedAt == 0) {
+                stage = "queue";
+            } else if (channelAt == 0) {
+                stage = "channel";
+            } else if (sentAt == 0) {
+                stage = "publish";
+            }
+            log.info("登记确认超时 dropId={} userId={} messageId={} queueWaitMs={} channelMs={} publishMs={} confirmWaitMs={} stage={}",
+                    message.dropId(), message.userId(), message.messageId(),
+                    elapsed(accepted, startedAt, deadline), elapsed(startedAt, channelAt, deadline),
+                    elapsed(channelAt, sentAt, deadline), elapsed(sentAt, deadline, deadline), stage);
+        }
+
+        private static long beforeDeadline(long boundary, long deadline) {
+            return boundary - deadline <= 0 ? boundary : 0;
+        }
+
+        private static String elapsed(long start, long end, long deadline) {
+            if (start == 0) {
+                return "-";
+            }
+            long until = end == 0 ? deadline : end;
+            return Long.toString(TimeUnit.NANOSECONDS.toMillis(until - start));
+        }
     }
 
     /** 拿到通道、写进 socket 之前的最后一次检查。 */

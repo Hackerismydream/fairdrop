@@ -10,6 +10,9 @@ public final class ErrorCodes {
     public static final String INVALID_REQUEST_BODY = "INVALID_REQUEST_BODY";
     public static final String INTERNAL_ERROR = "INTERNAL_ERROR";
 
+    public static final String SERVICE_BUSY = "SERVICE_BUSY";
+    public static final String ASYNC_TIMEOUT = "ASYNC_TIMEOUT";
+
     private ErrorCodes() {
     }
 }

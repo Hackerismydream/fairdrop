@@ -4,10 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fairdrop.registration.broker.RegistrationBrokerConfig;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Callable;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Binding;
@@ -156,12 +154,9 @@ class RegistrationResendIntegrationTest extends RegistrationTestBase {
         long elapsedMs;
         try {
             long before = mainQueueReady();
-            List<Callable<Response>> tasks = new ArrayList<>();
-            for (int i = 0; i < concurrency; i++) {
-                tasks.add(() -> register(user, drop));
-            }
             long start = System.nanoTime();
-            responses = concurrently(concurrency, tasks);
+            responses = submitConcurrently(java.util.Collections.nCopies(concurrency, user), drop, concurrency)
+                    .stream().map(RetryTrace::last).toList();
             elapsedMs = (System.nanoTime() - start) / 1_000_000;
             published = mainQueueReady() - before;
         } finally {
@@ -180,6 +175,7 @@ class RegistrationResendIntegrationTest extends RegistrationTestBase {
 
         awaitDbCount(drop, 1);
         awaitMainQueueEmpty();
+        assertThat(gate.bitCount(drop.id())).isEqualTo(1);
         assertThat(dbCount(drop)).isEqualTo(1);
     }
 }
