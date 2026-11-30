@@ -28,11 +28,19 @@ function show() {
   setToken('demo-token');
   renderPage(<FcfsPanel id={1} />);
 }
+async function clickPurchase() {
+  const button = await waitFor(() => {
+    const current = screen.getByRole('button', { name: '立即购买' });
+    expect(current).toBeEnabled();
+    return current;
+  });
+  await userEvent.click(button);
+  return button;
+}
 it('收到 503 后只自动重试一次，同一款式随后可以手动再抢', async () => {
   const { calls } = mockFetch({ ...base, 'POST /api/drops/1/fcfs/purchases': busy('1') });
   show();
-  const buy = await screen.findByRole('button', { name: '立即购买' });
-  await userEvent.click(buy);
+  const buy = await clickPurchase();
   expect(await screen.findByText(/人太多，正在重试/)).toBeVisible();
   await waitFor(() => expect(buy).toBeEnabled(), { timeout: 3000 });
   expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ skuId: 2 }, { skuId: 2 }]);
@@ -53,7 +61,7 @@ it('落库前链接到我的订单，落库后链到本人的付款详情', asyn
           : { body: { pending: [], page: { items: [{ orderNo: 'F1', status: 'PENDING_PAYMENT' }] } } },
   });
   show();
-  await userEvent.click(await screen.findByRole('button', { name: '立即购买' }));
+  await clickPurchase();
   expect(await screen.findByRole('link', { name: '我的订单' })).toHaveAttribute('href', '/me/orders');
   stage = 2;
   expect(await screen.findByRole('link', { name: '查看订单并去付款' }, { timeout: 5000 })).toHaveAttribute(
