@@ -1,6 +1,6 @@
 # 第 12 章「登记洪峰与截止对账」的数字出处和挪出来的材料
 
-这份是写作用的过程材料，读者不看。章在 [../../chapters/12-registration.md](../../chapters/12-registration.md)，替换稿在 [../../drafts/12-registration.md](../../drafts/12-registration.md)，下面「章里哪一节」那一列按替换稿的节号写。
+这份是写作用的过程材料，读者不看。章在 [../../chapters/12-registration.md](../../chapters/12-registration.md)，下面「章里哪一节」那一列按这一章的节号写。
 
 下面的结果目录都在 `bench/results/` 下；标了「汇总表」的，`python3 -I bench/summarize.py` 会重新打出来。测试日期：主压测、leak-check、6 次切主演练是 2026-11-28；丢位后换款式、修复前后背靠背 A/B、info-cost 是 2026-11-29。日期只记在这里，不写进章。
 
@@ -11,12 +11,12 @@
 | 对照组切主丢 20、113、23 人；BROKER_CONFIRM 0、0、0 | 1.2 问题1；2.4 优化项比较；4.3 切主演练；六、面试追问；七、简历怎么写 | `{broker-confirm,redis-stream}-drill-run{1,2,3}/summary.json` 的 `reconcile.toldSuccessButNotInDb`；汇总表「切主演练」 |
 | 演练条件：10 万人、并发 200、复制链路 1000ms、第 20 秒切主、各 3 次 | 同上 | `bench/drill.sh <模式> 1000 20 200 100000 runN`；`summary.json` 的 `users`、`concurrency` |
 | BitMap 10 万人 16,448 字节；首次受理 Hash 10 万人 7,172,984 字节（章里只用了 BitMap 那个） | 3.1 用 Lua 脚本判截止和去重 | 根目录 README「首次受理记录」那一条（2026-11-28，Redis 7.4.12，`MEMORY USAGE <key> SAMPLES 0`，字段是用户 id 1..N），原始记录不在 `bench/results` 里 |
-| 1000 万用户约 1.2MB | 同上 | 按一位一个用户算：10^7 / 8 字节，没有实测 |
+| 1000 万用户约 1.25MB | 同上 | 按一位一个用户算：10^7 / 8 = 1,250,000 字节，没有实测 |
 | Tomcat 默认最多 200 个工作线程 | 3.3 请求线程和发送线程池 | Spring Boot `server.tomcat.threads.max` 的默认值，`application.yml` 没有改 |
 | amqp-client 默认握手 10 秒 | 同上 | amqp-client 的默认值，`BrokerConfirmPublisher.java` 类注释、`application.yml` 注释里写了 |
 | 3 秒确认超时和重发冷却、15 秒静置期、8 个线程、排队 2000、每批 500 条、凑批最多 1 秒、200ms 起翻倍封顶 5 秒、核对模式每 5 秒检查一次 | 3.2 到 3.7 | `src/main/resources/application.yml` 的 `fairdrop.registration` |
-| 持续负载下确认延迟能到几百毫秒；不可路由的消息照样回确认，mandatory 时先 return 再 ack | 3.2 等 RabbitMQ 确认收下；六、面试追问 | RabbitMQ 官方文档 [Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)，不是测的 |
-| 管理 API 统计延迟：默认 4.23–9.27 秒，`collect_statistics_interval = 1000` 时 4.14–5.33 秒，各 10 轮 | 3.6 截止和开抽前检查 | 根目录 README「开抽前检查」的「为什么要静置期」（2026-11-28 本机实测，Apple M1 Pro，Colima 4 vCPU 6GiB，RabbitMQ 4.3.6 单节点），原始记录不在 `bench/results` 里 |
+| 持续负载下确认延迟能到几百毫秒；不可路由的消息照样回确认，mandatory 时先 return 再 ack | 2.2 什么时候告诉用户登记成功；3.2 等 RabbitMQ 确认收下；3.3 请求线程和发送线程池；六、面试追问 | RabbitMQ 官方文档 [Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)，不是测的 |
+| 管理 API 统计延迟：默认 4.23–9.27 秒，`collect_statistics_interval = 1000` 时 4.14–5.33 秒，各 10 轮 | 3.6 截止和开抽前检查；六、面试追问（静置期为什么是 15 秒）。章里只用了 5.33 秒，默认配置下的数指到 `docs/design.md` | 根目录 README「开抽前检查」的「为什么要静置期」（2026-11-28 本机实测，Apple M1 Pro，Colima 4 vCPU 6GiB，RabbitMQ 4.3.6 单节点），原始记录不在 `bench/results` 里 |
 | 测试环境表 | 4.1 压测怎么设计（在什么机器上测） | `bench/REPORT.md` 第 1 节 |
 | 主压测 6 轮：用时、QPS、P50 / P95 / P99、错误率、202 | 4.2 登记压测；六、面试追问 | `{broker-confirm,redis-stream}-{low-c50,c200,c500}/summary.json` 的 `main`；汇总表「登记压测」 |
 | 吞吐低 13.6% / 21.4% / 20.1%，P99 多 3.6 / 123.4 / 288.4ms | 4.2 登记压测 | 由上一行的 QPS 和 P99 算出；`bench/REPORT.md` 3.2 节 |
@@ -62,7 +62,7 @@
 
 章里没有写的几条：
 
-- 隔离前后的 QPS 比值（上表）。after2 的 0.48 原因没查清，对照组那次也是 0.49，不能算成核对模式的代价。章里只说「几次之间的绝对 QPS 不能比，不拿它们的 QPS 说核对模式慢了多少」。
+- 隔离前后的 QPS 比值（上表）。after2 的 0.48 原因没查清，对照组那次也是 0.49，不能算成核对模式的代价。章里没有写隔离前后的 QPS，也没拿它说核对模式慢了多少。
 - 核对模式持续时间：run1、after1–after3 分别 81.0、93.1、198.7、229.4 秒，都在主轮结束后 13.4–22.4 秒退出（`verify-mode.log`）。
 - 对照组 313 人的拆分：261 人是换款式那次（告诉 B、库里 A），52 人是主轮那次（告诉 A、库里 B）。
 - 不切主时修复前后的背靠背 A/B：1267 / 1028、1147 / 359 QPS，两对方向相反；每个请求的应用 CPU 时间修复前 1.46、1.86ms，修复后 1.54、1.49ms。章里只用了 1267 和 359 说明波动。
