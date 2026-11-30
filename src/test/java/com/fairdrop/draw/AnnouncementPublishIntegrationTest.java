@@ -14,6 +14,7 @@ import com.fairdrop.drop.DropForm;
 
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
@@ -82,7 +83,7 @@ class AnnouncementPublishIntegrationTest extends DrawApiTestBase {
                 .andExpect(jsonPath("$.bodySha256").value(DrawAlgorithm.hash("抽选公告\n" + body)));
     }
 
-    ModelClient.Reply reply(int quota, String quote) {
+    ModelClient.Reply reply(int quota, String quote, String price) {
         var out =
                 new Extraction(
                         new Extraction.Value<>(
@@ -96,7 +97,9 @@ class AnnouncementPublishIntegrationTest extends DrawApiTestBase {
                                 new Extraction.Sku(
                                         new Extraction.Value<>("纸猫", "纸猫"),
                                         new Extraction.Value<>(quota, quote),
-                                        null)));
+                                        price == null
+                                                ? null
+                                                : new Extraction.Value<>(price, price + "元"))));
         return new ModelClient.Reply(
                 AttemptOutcome.OK, DrawJson.canonical(out), new Usage(40, 0, 0, 10), null);
     }
@@ -109,7 +112,7 @@ class AnnouncementPublishIntegrationTest extends DrawApiTestBase {
                                             TransactionSynchronizationManager
                                                     .isActualTransactionActive())
                                     .isFalse();
-                            return reply(quota, quote);
+                            return reply(quota, quote, null);
                         });
     }
 
@@ -117,6 +120,63 @@ class AnnouncementPublishIntegrationTest extends DrawApiTestBase {
         assertThatThrownBy(op)
                 .isInstanceOfSatisfying(
                         BizException.class, e -> assertThat(e.code()).isEqualTo(expected));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0,19.99,MISMATCH", "1998,19.99,MISMATCH", "0,0.00,MATCH", "1999,19.99,MATCH"})
+    void checksAndPublishesUsingDraftPrice(int cents, String announced, FieldRule.Status expected)
+            throws Exception {
+        var draft =
+                new DropForm(
+                        form.title(),
+                        form.opensAt(),
+                        form.closesAt(),
+                        form.drawAt(),
+                        form.paymentWindowMinutes(),
+                        List.of(new DropForm.SkuForm("纸猫", 20, cents)));
+        String dropUrl = "/api/admin/drops/" + id;
+        mvc.perform(bearer(request("PUT", dropUrl, json.writeValueAsString(draft)), token))
+                .andExpect(status().isOk());
+        body += "纸猫售价" + announced + "元。";
+        save();
+        when(model.complete(anyString(), anyList(), anyInt(), any()))
+                .thenReturn(reply(20, "二十份", announced));
+        var check =
+                mvc.perform(bearer(post(url() + "/1/checks"), token))
+                        .andExpect(status().isOk())
+                        .andExpect(
+                                jsonPath(
+                                        "$.fields[?(@.field == 'skuPrice')].status",
+                                        org.hamcrest.Matchers.contains(expected.name())))
+                        .andReturn()
+                        .getResponse();
+        var checked = json.readTree(check.getContentAsByteArray());
+        var publish = mvc.perform(bearer(post(dropUrl + "/publish"), token));
+        if (expected == FieldRule.Status.MISMATCH) {
+            assertThat(checked.path("verdict").asText()).isEqualTo("INCONSISTENT");
+            publish.andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("ANNOUNCEMENT_BLOCKED"));
+            return;
+        }
+        assertThat(checked.path("verdict").asText()).isEqualTo("CONSISTENT");
+        publish.andExpect(status().isOk());
+        var pinned =
+                db.sql("SELECT config_snapshot FROM fd_drop WHERE id=?")
+                        .param(id)
+                        .query(String.class)
+                        .single();
+        var snapshot = DropConfigSnapshot.parse(pinned);
+        assertThat(snapshot.schemaVersion()).isEqualTo(2);
+        assertThat(snapshot.skus().get(0).priceCents()).isEqualTo(cents);
+        var anchor =
+                json.readTree(
+                        db.sql("SELECT anchor_json FROM fd_drop_announcement WHERE drop_id=?")
+                                .param(id)
+                                .query(String.class)
+                                .single());
+        assertThat(anchor.path("configHash").asText())
+                .isEqualTo(checked.path("configHash").asText())
+                .isEqualTo(DrawAlgorithm.hash(snapshot.canonicalJson()));
     }
 
     @ParameterizedTest
@@ -339,7 +399,7 @@ class AnnouncementPublishIntegrationTest extends DrawApiTestBase {
                                 entered.countDown();
                                 assertThat(release.await(20, TimeUnit.SECONDS)).isTrue();
                             }
-                            return reply(20, "二十份");
+                            return reply(20, "二十份", null);
                         });
         var pool = Executors.newSingleThreadExecutor();
         try {

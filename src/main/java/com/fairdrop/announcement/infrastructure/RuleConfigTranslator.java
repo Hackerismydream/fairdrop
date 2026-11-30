@@ -17,7 +17,14 @@ class RuleConfigTranslator implements ConfigTranslation {
                 OffsetDateTime.parse(snapshot.drawAt()),
                 snapshot.paymentWindowMinutes(),
                 snapshot.skus().stream()
-                        .map(s -> new RuleConfig.Sku(s.name(), s.quota(), null))
+                        .map(
+                                s ->
+                                        new RuleConfig.Sku(
+                                                s.name(),
+                                                s.quota(),
+                                                s.priceCents() == null
+                                                        ? null
+                                                        : s.priceCents().longValue()))
                         .toList());
     }
 }
