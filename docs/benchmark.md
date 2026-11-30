@@ -127,6 +127,10 @@ docker compose up -d --wait --force-recreate toxiproxy redis-replica
 
 想绕过代理直连主节点，启动应用时设 `SPRING_DATA_REDIS_PORT=16379`。
 
+## 抽签用时
+
+正式指标记录十万条登记的 seeded_at 到 published_at，不含等信标的时间。冻结、打分排序和写结果单独计时，三种固定种子分别复算。逐行一致、篡改能检出、承诺早于实际轮次是记录用时的前提。本次交付验证功能。抽签后端合入后，独立 PR 接入统一窗口并跑一万条冒烟。
+
 ## 统一窗口怎么跑
 
 从仓库根目录先执行 `make package`，准备最终要测的 jar。窗口持有整机唯一的 compose 锁并用 `caffeinate -dimsu` 防止休眠。中间件在主工作区启动。查看计划可以在服务关闭时执行。

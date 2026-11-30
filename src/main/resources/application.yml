@@ -65,6 +65,13 @@ management:
         include: health
 
 fairdrop:
+  draw:
+    entry-pepper: ${FAIRDROP_DRAW_ENTRY_PEPPER:}
+    commit-lead: 10m
+    freeze-margin: 2m
+    fixed-seed: local-draw-demo
+    genesis: 1704067200
+    period: 30
   ai:
     provider: deepseek
     pending-stale-after: 3m

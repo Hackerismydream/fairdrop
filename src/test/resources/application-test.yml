@@ -22,6 +22,12 @@ spring:
     password: fairdrop
 
 fairdrop:
+  draw:
+    entry-pepper: test-only-draw-entry-pepper
+    commit-lead: 5s
+    freeze-margin: 2s
+    period: 2
+    scheduled: false
   ai:
     provider: stub
     features:

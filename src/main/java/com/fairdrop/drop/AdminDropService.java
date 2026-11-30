@@ -1,5 +1,6 @@
 package com.fairdrop.drop;
 
+import com.fairdrop.draw.DrawConfiguration;
 import com.fairdrop.common.BizException;
 import com.fairdrop.common.PageResult;
 import com.fairdrop.registration.RegistrationGate;
@@ -40,9 +41,11 @@ public class AdminDropService {
     private final RegistrationGate gate;
     private final TransactionTemplate tx;
     private final Clock clock;
+    private final DrawConfiguration drawConfiguration;
 
     public AdminDropService(DropMapper dropMapper, DropSkuMapper skuMapper, SkinRegistry skins,
-                            RegistrationGate gate, TransactionTemplate tx, Clock clock) {
+                            RegistrationGate gate, TransactionTemplate tx, Clock clock, DrawConfiguration drawConfiguration) {
+        this.drawConfiguration = drawConfiguration;
         this.dropMapper = dropMapper;
         this.skuMapper = skuMapper;
         this.skins = skins;
@@ -102,7 +105,9 @@ public class AdminDropService {
                 throw notDraft(dropId, "发布");
             }
             Drop drop = dropMapper.selectById(dropId);
-            checkPublishable(drop, skuMapper.selectByDropId(dropId), now());
+            List<DropSku> skus = skuMapper.selectByDropId(dropId);
+            checkPublishable(drop, skus, now());
+            drawConfiguration.pin(drop, skus);
             return drop;
         });
         warmRegistrationWindow(published);
