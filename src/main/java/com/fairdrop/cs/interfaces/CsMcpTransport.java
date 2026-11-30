@@ -139,12 +139,12 @@ final class CsMcpTransport extends HttpServlet
             b.last = clock.getAsLong();
         }
         try {
-            b.sdk.service((ServletRequest) req, res);
+            b.sdk.service((ServletRequest) trackAsync(req, b), res);
         } finally {
             boolean dispose;
             synchronized (this) {
                 b.requests--;
-                b.last = clock.getAsLong();
+                touch(b);
                 dispose =
                         (id == null && (sessions.get(b.id) != b || res.getStatus() >= 400))
                                 || ("DELETE".equals(req.getMethod()) && res.getStatus() == 200);
@@ -154,14 +154,58 @@ final class CsMcpTransport extends HttpServlet
         }
     }
 
+    private synchronized void touch(Binding b) {
+        if (sessions.get(b.id) == b) b.last = clock.getAsLong();
+    }
+
+    private HttpServletRequest trackAsync(HttpServletRequest request, Binding binding) {
+        // Register before the SDK releases its stream on completion. A sweep must see
+        // either that open stream or the time when it ended.
+        var activity =
+                new AsyncListener() {
+                    public void onComplete(AsyncEvent e) {
+                        touch(binding);
+                    }
+
+                    public void onError(AsyncEvent e) {
+                        touch(binding);
+                    }
+
+                    public void onTimeout(AsyncEvent e) {
+                        touch(binding);
+                    }
+
+                    public void onStartAsync(AsyncEvent e) {
+                        e.getAsyncContext().addListener(this);
+                    }
+                };
+        return new HttpServletRequestWrapper(request) {
+            @Override
+            public AsyncContext startAsync() {
+                var async = super.startAsync();
+                async.addListener(activity);
+                return async;
+            }
+
+            @Override
+            public AsyncContext startAsync(ServletRequest req, ServletResponse res) {
+                var async = super.startAsync(req, res);
+                async.addListener(activity);
+                return async;
+            }
+        };
+    }
+
     public synchronized Mono<Void> notifyClient(String id, String method, Object args) {
         var b = sessions.get(id);
-        return b == null ? Mono.empty() : b.sdk.notifyClient(id, method, args);
+        return b == null
+                ? Mono.empty()
+                : b.sdk.notifyClient(id, method, args).doOnSuccess(v -> touch(b));
     }
 
     public synchronized Mono<Void> notifyClients(String method, Object args) {
         return Flux.fromIterable(List.copyOf(sessions.values()))
-                .flatMap(b -> b.sdk.notifyClients(method, args))
+                .flatMap(b -> notifyClient(b.id, method, args))
                 .then();
     }
 
