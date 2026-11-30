@@ -57,7 +57,7 @@
 
 最终补丁在 [cordis.patch.yml](../../../cs-agent/cordis.patch.yml)。它关闭默认编程工具、自动模型请求、供应商重试、遥测、文件会话存储，装入 mysql-persistence、position、budget、audit 和 session-stats。运行时从每个槽位的实际 loader 采集已激活 ID 和模型接收超时。锁定版 dsh-llm-deepseek 的 streamIdleTimeoutMs 默认 300000 毫秒，网关总 deadline 为 120 秒。
 
-预算统计未命中输入、缓存写入和输出，加上缓存读取乘 0.1，再加 tokenMeter 的当前上下文估算。每轮最多六步。Java 网关独立检查并发、当日预算和单次预留。CS:<会话号>:<Java轮次>:<步骤> 对应一次逻辑调用。协议和 七个工具 的完整列表见 [客服规格](../build/ai-cs.md)。
+预算统计未命中输入、缓存写入和输出，加上缓存读取乘 0.1，再加 tokenMeter 的当前上下文估算。每轮最多六步。Java 网关独立检查并发、当日预算和单次预留。CS:<会话号>:<Java轮次>:<步骤> 对应一次逻辑调用。协议和七个工具的完整列表见 [客服规格](../build/ai-cs.md)。
 
 ## 评测顺序与兼容说明
 
@@ -74,3 +74,38 @@ payment 合入后的 OrderSummary 已提供 dropTitle 和 skuName，卡片与工
 dev 桩轮 `cs-dev-20261130T195235Z-6366` 使用固定信标和全新数据库，启动环境未预置模型、内部接口或实名凭据。60 题全部计分，220 次网关实发，重放 0、跳题 0、token 对账差异 0，valid=true。桩口径为事实 33/51、确认单 6/6、隔离 9/9，仅检验打分链路。提示词 SHA-256 为 `c38daf0f6151473691f45673bbf75b4f6bc8be89aa2d0895a09d6fe1981f0d2f`。
 
 两次隔离重建的样本为 `cs-dev-20261130T194520Z-aa0e`、`cs-dev-20261130T195235Z-6366`。实际日期均晚于 2026-05-02，抽签前通过固定信标完成登记、冻结和发布。两次在模型请求数为零时，均从登记、抽签和 payment 读回 12 人名单及位次。苍蓝鲸原中签订单为 DRAW/PENDING_PAYMENT、6800 分。该桶候补第 3 位无订单。赤尾狐的同一名额经三次真实放弃后，其候补第 3 位取得 BACKFILL/PENDING_PAYMENT、7900 分。两次均逐单核对 MySQL 建单到到期相差 1440 分钟。两份 seed.json 的 SHA-256 相同，为 `c613259fc60727f9a042a09f6b2d2e2a42bd80916fae4c54d75710b892e2fc42`。较早一次仅用于复核种子，它的模型冒烟失败记录仍保留。
+
+## ACP 实测配置和业务回执
+
+启动时解析的组合配置包含 mysql-persistence、position、budget、audit。启动就绪、建立会话后的两份 loader 快照一致，以下 57 个 ID 均处于激活态。模型传输配置实测为 `streamIdleTimeoutMs=300000`。
+
+```text
+include, include:acp, include:acp-app-startup, include:agent, include:agent-default-model
+include:agent-loop, include:agent-team, include:approval, include:audit, include:authorization
+include:bash-sandbox, include:budget, include:command-goal, include:commands, include:config-editor
+include:credentials, include:deepseek-llm-api-extensions, include:fs-sandbox, include:goal, include:jobs
+include:llm, include:llm-deepseek, include:mysql-persistence, include:permission, include:plan-mode
+include:position, include:repeat-tool-reminder, include:sandbox, include:sandbox-policy, include:session
+include:session-checkpoint-policy, include:session-projection, include:session-stats, include:session-title, include:settings
+include:shell-env, include:skill, include:spill-local, include:spill-policy, include:storage
+include:storage-domain, include:storage-json, include:subagent, include:subagent-fork-in-process, include:subagent-spawn-in-process
+include:subprocess, include:system-prompt, include:timeout-policy, include:timer, include:token-meter
+include:tool-executor-native, include:tool-result-pruner, include:tools, include:typert, include:typert-loader
+include:user-questions, include:working-directory
+```
+
+首个业务模型请求携带以下七个工具。令牌随会话重新挂载而轮换，扫描会话头、事件和日志，原值命中 0。
+
+```text
+mcp__fairdrop__get_drop_rules
+mcp__fairdrop__get_my_draw
+mcp__fairdrop__get_my_orders
+mcp__fairdrop__get_my_registration
+mcp__fairdrop__list_drops
+mcp__fairdrop__list_my_registrations
+mcp__fairdrop__request_forfeit
+```
+
+在第 2 轮结束后强杀槽位，恢复到了另一 PID。插件三轮上报 1、2、3。第 3 轮恢复时 Java 已完成 2 轮，按规格的差值为 1，和插件的 3 不同，因此该挂载记录一次告警。账单从 Java 的轮次取值，六个步骤依次为 1:1、1:2、2:1、2:2、3:1、3:2，重放数 0。
+
+提交 `e26c417` 的真实 dsh 验证中，裸 ACP 对 500 的请求数为 1，收到正常 close 回执后写租约已过期。父进程终止后，检测、释放、Node 退出分别为 13、45、60 毫秒。业务入口闲置关闭后重新取得写权用时 92 毫秒。暂停槽位触发 CANCELLED/TURN_TIMEOUT，原会话在新槽位恢复并成功回答。另一次在工具执行期间强杀槽位，原轮为 AGENT_CRASHED，恢复轮为 OK，严格桩按角色、连接位置、唯一 ID 和已提交的消息标记核对完整配对。独立上游 400 和 422 两例均完成 CLOSED/TOO_LONG，下一条均为 409，未增加模型调用。Playwright 经实际 HTTP 和 SSE 收到 79 元待确认单，取消后转人工，管理员结案，粉丝刷新读到已处理。
