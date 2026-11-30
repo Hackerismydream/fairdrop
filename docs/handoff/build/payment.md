@@ -97,10 +97,8 @@ com.fairdrop.payment
 ├── interfaces/
 │   ├── OrderController            用户：我的订单、订单详情、建支付、放弃（16.1）
 │   ├── PaymentCallbackController  模拟渠道的回调，@PublicApi，验签（16.2）
-│   ├── MockCashierController      模拟收银台；只在 dev、test、bench profile 注册（16.3）
 │   ├── AdminPaymentController     管理端订单页、递补页、重发 outbox（16.4）
-│   ├── BenchPaymentController     只在 bench profile：批量建支付、安排回调（16.5）
-│   ├── PaymentSchedules           @Scheduled：发订单、关单、转发、退款、主动查询（第 19 节的开关）
+│   ├── PaymentSchedules           @Scheduled：发订单、关单、转发、退款、主动查询，交给本模块的线程池跑（第 19 节）
 │   ├── BackfillListener           @RabbitListener，收递补事件
 │   └── dto/
 ├── application/
@@ -115,6 +113,7 @@ com.fairdrop.payment
 │   ├── PaymentWaitlistLookup      实现 draw 的扩展点 WaitlistLookup（17.1）
 │   ├── FcfsOrders、PendingOrderSource   给 fcfs（17.2；后一个是本模块定义、fcfs 实现的扩展点）
 │   ├── OrderLookup、ForfeitService      给 ai-cs（17.3；ForfeitService 也是用户接口用的那一个）
+│   ├── PaymentFaults              故障开关的接口，默认什么都不做；bench 下由 infrastructure/mock 实现（21.1）
 │   └── PaymentProperties          @ConfigurationProperties("fairdrop.payment")
 ├── domain/
 │   ├── Order、OrderStatus、OrderSource、CloseReason、Slot
@@ -127,12 +126,16 @@ com.fairdrop.payment
 │   └── 端口：PaymentChannel（支付渠道）、EventBroker（发消息、等确认）
 └── infrastructure/
     ├── *Mapper、*RepositoryImpl   条件更新的 SQL 都在这里
-    ├── MockPaymentChannel、MockCallbackSender、MockSignature
+    ├── mock/                      模拟的外部渠道：MockPaymentChannel、MockCallbackSender、MockSignature；
+    │                              MockCashierController（16.3，只在 dev、test、bench 注册）；
+    │                              BenchPaymentController、BenchFaults（16.5、21.1，只在 bench）
     ├── RabbitEventBroker          publisher confirm
     └── BackfillQueueConfig        队列、死信、bench 和 test 的队列名
 ```
 
 类名可以改，分层和职责不能改。
+
+模拟收银台和 bench 的控制器放 `infrastructure/mock/`，不放 interfaces：它们是模拟的外部渠道，要调 `PaymentChannel` 里没有的「支付成功」，放 interfaces 就得 import infrastructure（#26 审查）。本系统自己的入口（回调、用户和管理端的接口）仍在 interfaces。
 
 **draw 里加的查询** `DrawOutcomes`（public，平铺的 draw 包）。都是只读、不加锁，只看 `round_no = 1`。一个人只占一个名额：draw 的 `won` 就是 `bucket_rank <= quota`，不看 `seats`。
 
@@ -306,7 +309,7 @@ CHECK：
 
 ### `fd_order_issue` 发订单记录
 
-每场发售一行，表示这场的中签订单已经发完。
+每场发售一行，表示这场的中签订单已经发完。v1 快照的发售（本模块合并前发布的）也有一行，`winner_count = 0`，没有订单（第 9 节第 4 步）。
 
 | 列 | 类型 | 约束 | 说明 |
 |---|---|---|---|
@@ -371,10 +374,12 @@ UPDATE fd_order SET status='PAID', paid_at=NOW(3), paid_payment_id=?
 -- 到期关单
 UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='TIMEOUT'
  WHERE id=? AND status='PENDING_PAYMENT' AND expire_at <= NOW(3);
--- 放弃
+-- 放弃（直接按单号和本人，不先查 id）
 UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
- WHERE id=? AND user_id=? AND status='PENDING_PAYMENT';
+ WHERE order_no=? AND user_id=? AND status='PENDING_PAYMENT';
 ```
+
+**影响 0 行以后读当前状态，一律用加锁读**（`SELECT … FOR SHARE`）。默认的 REPEATABLE READ 下，事务里第一次普通 SELECT 就建好了快照，后面的普通 SELECT 看不到行锁等待期间别人提交的修改：比如回调的入账在等关单的行锁，关单提交以后入账影响 0 行，这时普通 SELECT 读到的还是 `PENDING_PAYMENT`，退款原因就会错记成 `PAID_AFTER_EXPIRE`。加锁读读的是最新提交的版本。10.3、第 11 节、17.2 的「再查」都照这条。
 
 到期那一刻入账和关单同时到：两条语句都要锁这一行，串行执行。先执行的那条看到的是 `PENDING_PAYMENT`，按自己的到期条件决定改不改；后执行的那条看到的已经不是 `PENDING_PAYMENT`，影响 0 行。所以一张订单只会有一个终态。
 
@@ -394,20 +399,22 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
 
 1. `ids = drawOutcomes.publishedDropIds()`，去掉 `fd_order_issue` 里已经有的。按现在的规模（每个外壳几十到几百场发售），这两条查询都很便宜。以后发售多了，再改成按公布时间只看最近的。
 2. 每场发售开一个事务：
-   1. 再查一次 `fd_order_issue`，有了就跳过；
-   2. `snapshot = drawOutcomes.pinnedSnapshot(dropId)`：每个款式的名额、价格、`paymentWindowMinutes` 都取它，不读 `fd_drop_sku` 的现值；
-   3. `buckets(dropId)`，每个桶插一行 `fd_backfill_cursor`：`quota` 取快照，`last_rank` 取结果行数（`size`），`next_rank = quota + 1`；
-   4. **没有候补的桶**（`size <= quota`）：游标在这个事务里就标上 `exhausted_at`，原因 `WAITLIST_EXHAUSTED`。没有人可以递补，以后这个桶关单，名额直接释放（12.3 第 4 步）。不标的话，这场的递补永远不算结束，先到先得一直开不了（17.2）。
+   1. 先把要用的都读出来：`pinnedSnapshot`、`buckets`、`winners`（draw 的结果公布以后不变）。`winner_count` 由此算好；
+   2. **插 `fd_order_issue` 当认领**，`backfill_deadline = NOW(3) + backfill-window`。另一个实例正在发同一场的，这一句会等它提交，然后撞主键：回滚，记一条 info，跳过；
+   3. 每个款式的名额、价格、`paymentWindowMinutes` 都取第 1 步读的快照（`pinnedSnapshot` 校验过哈希），不读 `fd_drop_sku` 的现值；
+   4. 第 1 步读的每个桶插一行 `fd_backfill_cursor`：`quota` 取快照，`last_rank` 取结果行数（`size`），`next_rank = quota + 1`；
+   5. **没有候补的桶**（`size <= quota`）：游标在这个事务里就标上 `exhausted_at`，原因 `WAITLIST_EXHAUSTED`。没有人可以递补，以后这个桶关单，名额直接释放（12.3 第 4 步）。不标的话，这场的递补永远不算结束，先到先得一直开不了（17.2）。
       - 其中登记的人比名额少的（`size < quota`）：名额号 `size + 1` 到 `quota` 没有人可给，在这个事务里直接释放给先到先得（第 13 节），`last_round` 是 NULL。没人登记的款式 `size = 0`，整个桶都释放。不这样做，这些名额既没有订单、也不会关单，永远进不了先到先得；
-   5. `winners(dropId)`，每个中签的人插一张订单：
+   6. 第 1 步读的每个中签的人插一张订单：
       - `source = 'DRAW'`，`slot_no = bucket_rank`，`slot_round = 0`；
       - `amount_cents` 取快照里这个款式的价格；
       - `expire_at = NOW(3) + INTERVAL <window> MINUTE`；金额大于 0 的是 `PENDING_PAYMENT`，金额为 0 的直接 `PAID`、`paid_at = NOW(3)`（第 7 节）；
       - `sku_id` 取这个桶的 `skuId`；
-      - 批量插入，每批 500 行；
-   6. 插 `fd_order_issue`，`backfill_deadline = NOW(3) + backfill-window`。
-3. 两个实例同时发同一场：后提交的撞 `fd_order_issue` 的主键或订单的唯一键，整个事务回滚，记一条 info，下一轮看到已经发过，跳过。
-4. 一场发失败（比如快照校验不过）：记 error，下一轮重试；不影响别的发售。
+      - 批量插入，每批 500 行。
+3. 两个实例同时发同一场：见第 2 步，后来的在插 `fd_order_issue` 时等住，再撞主键回滚。
+4. **v1 快照的发售不发订单。** 第 1 步读到的快照是 v1（本模块合并前发布的发售，没有价格）：只插 `fd_order_issue`（`winner_count = 0`，`backfill_deadline = NOW(3)`），不建游标、不建订单，提交。不这样做，合并以后第一轮会给这些老发售全部补发订单，金额 0、直接已付款，「我的订单」里冒出一批旧订单。这些发售没有游标：没有 LOST，`backfillFinished` 是 true。
+   - 按快照版本判，不在迁移里按「已公布」补行：`make db-migrate` 每次把全部迁移重跑一遍（`bench/prepare.sh` 开头也跑），按「已公布」补行会把刚公布、还没来得及发订单的发售也标掉，这场中签的人就永远没有订单。快照版本是发布时定的，重跑多少次都一样。
+5. 一场发失败（比如快照校验不过）：记 error，下一轮重试；不影响别的发售。
 
 **为什么不挂在 draw 公布后的通知上。** draw 的 `DrawRunner.advance` 在提交公布以后调 `DropChangeNotifier.drawn`，再写 `notified_at`；整个过程在单线程的调度器上，带 30 秒租约。几千张订单放进通知里：
 
@@ -441,16 +448,22 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
 
 `MockPaymentChannel` 实现 `PaymentChannel`：
 
-- 状态存在内存里（`ConcurrentHashMap`），只用于 dev、test、bench；重启就没了，重启后主动查询问不到的按「渠道不知道」处理，不改状态。
+- **在所有 profile 都注册。** 它是 `PaymentChannel` 现在唯一的实现，默认 profile 下没有它，应用起不来。限 profile 的只有收银台和 bench 的控制器（16.3、16.5）：默认 profile 下没人能点「支付成功」，订单到期关单，流程照常。
+- 状态存在内存里（`ConcurrentHashMap`）；重启就没了，重启后主动查询问不到的按「渠道不知道」处理，不改状态。
+- **只支持单实例。** 内存里的状态不共享：在 A 上建的支付，到 B 上点「支付成功」回 404，B 主动查询得到「不知道」。配同一个密钥也解决不了。dev、e2e、bench 现在都是单实例。
 - 「支付成功」：`MockCashierController` 的 `POST /api/mock-channel/payments/{paymentNo}/succeed`（16.3）。
   - 给这笔支付生成一个渠道流水号 `MOCK` 加 20 个随机字符；同一笔支付重复调，用同一个流水号；
-  - 过了 `expireAt` 拒绝，回 409 `MOCK_EXPIRED`；带 `force=true` 时照样成功（bench 造晚到的回调用）；
-  - 按参数安排回调：`delayMs`（默认 0）、`repeat`（默认 1，同一个回调发几次）、`arriveAtMs`（MySQL 时间的 Unix 毫秒，bench 用；给了就按它，忽略 `delayMs`）。
+  - **成功的时间点**就是排好的回调时间：`arriveAtMs`，或者现在加 `delayMs`（都不给就是现在）。到点以前渠道账上还没成功，`query` 回 `PENDING`；到点那一刻记成功、发回调（`repeat=0` 只记成功）。不这样的话，主动查询会在回调到之前就把钱入了账，演练里排在到期前后的回调全成了重复回调；
+  - 成功的时间点在 `expireAt` 以后的，拒绝，回 409 `MOCK_EXPIRED`；带 `force=true` 时照样成功（bench 造晚到的回调用）；
+  - 按参数安排回调：`delayMs`（默认 0）、`repeat`（默认 1，同一个回调发几次；0 是只在渠道里记成功、不发回调，等主动查询来问，bench 和测试用）、`arriveAtMs`（MySQL 时间的 Unix 毫秒，bench 用；给了就按它，忽略 `delayMs`）。
+  - `arriveAtMs` 是 MySQL 的时间。应用跑在宿主机、MySQL 在虚拟机里，两边的时钟会差几毫秒到几百毫秒。每次安排回调前查一次 `SELECT NOW(3)`，和本机时间比出偏差，换成本机时间再排。
 - 回调由 `MockCallbackSender` 用 JDK `HttpClient` 发到本应用的 `POST /api/payments/callbacks/mock`，走真实的 HTTP 和验签。地址是 `fairdrop.payment.mock.callback-base-url`，没配时用 `http://127.0.0.1:<本应用端口>`（启动后从 `WebServerInitializedEvent` 取端口）。
+- 回调收到非 200 或连不上：重试，最多 5 次，间隔 1、2、4、8、16 秒；还不行就放弃，等主动查询（14.2）。`repeat` 的几次分别发，各自重试。
 - 回调体：`{"paymentNo": "…", "channelTxnId": "…", "amountCents": 59900, "paidAt": "2026-12-08T12:30:00.123+08:00"}`。
-- 签名头 `X-Mock-Signature`：小写十六进制的 HMAC-SHA256（密钥，原始请求体字节）。密钥 `fairdrop.payment.mock.secret`：仓库的配置文件里不写（演示用的也不写）；没配时启动时用 `SecureRandom` 生成 32 字节，只放在内存里，不打日志。回调是本进程发给本进程的（发到本应用的端口），随机密钥就够用。`callback-base-url` 指向别的实例时，两边必须用环境变量 `FAIRDROP_PAYMENT_MOCK_SECRET` 配同一个密钥。
+- 签名头 `X-Mock-Signature`：小写十六进制的 HMAC-SHA256（密钥，原始请求体字节）。密钥 `fairdrop.payment.mock.secret`：仓库的配置文件里不写（演示用的也不写）；没配时启动时用 `SecureRandom` 生成 32 字节，只放在内存里，不打日志。回调是本进程发给本进程的（发到本应用的端口），随机密钥就够用。要固定密钥（比如手动用 curl 签一个回调调试），只用环境变量 `FAIRDROP_PAYMENT_MOCK_SECRET` 配，按 UTF-8 至少 32 字节，不够就启动失败。测试要验签或自己签回调时，从 bean 里取密钥（比如注入 `MockSignature`），不往 `application-test.yml` 里写。
 - `query(paymentNo)`：返回渠道知道的状态（`SUCCEEDED` 带流水号和到账时间，或者 `PENDING`、`UNKNOWN`）。
-- `refund(refundNo, paymentNo, channelTxnId, amountCents)`：内存里记一笔，返回成功。可以配置前 N 次失败（测试退款重试用）。
+- `refund(refundNo, paymentNo, channelTxnId, amountCents)`：内存里记一笔，返回成功。按 `refundNo` 幂等：同一个退款号再调，返回成功、不再执行（14.1）。可以配置前 N 次失败（测试退款重试用）；bench 的故障开关可以按比例让一次调用失败（21.1）。
+- **渠道的账**：成功的支付（支付号、流水号、金额、到账时间、安排了几次回调）和执行过的退款（退款号、支付号、金额、被调了几次）记在内存里。bench 用 `GET /api/admin/bench/channel` 导出，审计拿它和库对账（21.2 第 3 项）。
 
 ### 10.3 处理成功回调
 
@@ -464,13 +477,13 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
       UPDATE fd_payment SET status='SUCCEEDED', channel_txn_id=?, succeeded_at=?, notified_at=NOW(3)
        WHERE payment_no=? AND status='CREATED' AND amount_cents=?
       ```
-      影响 0 行时查这笔支付：
+      影响 0 行时用加锁读查这笔支付（第 8 节）：
       - 没有这笔：回 404 `PAYMENT_NOT_FOUND`；
       - 金额对不上：回 400 `AMOUNT_MISMATCH`，记 error，不改状态（模拟渠道不会这样，真实渠道要人工处理）；
       - 已经 `SUCCEEDED`、流水号相同：重复回调，直接回 200；
       - 已经 `SUCCEEDED`、流水号不同：记 error，回 200，不入账也不退款，要人工处理（模拟渠道不会这样）。
    2. 订单：第 8 节的「入账」条件更新，`paid_payment_id` 是这笔支付。
-   3. 影响 0 行，按订单现在的状态记一笔退款（`PENDING`，`next_attempt_at = NOW(3)`）：
+   3. 影响 0 行，用加锁读查订单现在的状态（第 8 节），按它记一笔退款（`PENDING`，`next_attempt_at = NOW(3)`）：
       - `CLOSED`：`PAID_AFTER_CLOSE`；
       - `PAID`（被另一笔付过）：`DUPLICATE_PAYMENT`；
       - `PENDING_PAYMENT`（到期了还没被扫到）：`PAID_AFTER_EXPIRE`。订单留给关单扫描去关。
@@ -494,6 +507,7 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
   2. 影响 1 行，并且订单有名额（`source` 不是 `FCFS`）：同一个事务写一条 `fd_outbox`，`BACKFILL`，`event_key = <dropId>:<bucketKey>:<slotNo>:<slotRound+1>`，payload 是 `BackfillEvent(dropId, bucketKey, slotNo, nextRound)`；
   3. 影响 1 行：发领域事件 `OrderClosed(orderId, dropId, userId, skuId, source, reason)`（17.2）；
   4. 影响 0 行：别人先改了（入账或放弃），什么都不做。
+- bench 的故障注入（21.1）：第 1 步之后、第 2 步之前调 `PaymentFaults.afterCloseUpdate()`，bench 下按比例抛异常，别的 profile 下什么都不做。正确的实现整个事务回滚，订单还是待付款，下一轮扫描再关。扫描对每个 id 单独接住异常，记 warn，接着关下一张。
 - `closeOne` 是 public 的，测试直接调，不等定时任务。
 - 多个实例同时扫：都是条件更新，同一张订单只有一个关得成。
 
@@ -501,7 +515,7 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
 
 1. 第 8 节的「放弃」条件更新；
 2. 影响 1 行：和关单一样写 `fd_outbox` 的 `BACKFILL`、发 `OrderClosed`，原因是 `FORFEIT`；
-3. 影响 0 行，查订单：
+3. 影响 0 行，用加锁读查订单（第 8 节）：
    - 不存在或不是本人的：404 `ORDER_NOT_FOUND`；
    - 已经 `CLOSED`：幂等，回 200 和当前订单（不管是放弃还是超时关的）；
    - `PAID`：409 `ORDER_ALREADY_PAID`。已付款的不能放弃（第 3 节）。
@@ -516,6 +530,7 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
 - 队列 `fairdrop.backfill`（持久化），死信交换机指向 `fairdrop.backfill.dlq`。
 - bench 下队列名带 `.bench`，test 下带 `.test`，照 registration 的写法（`RegistrationBrokerConfig`）。test 队列加进 `TestStateReset` 的清空列表。
 - 消息持久化，`message_id` 是 `fd_outbox.id`，正文是 payload 的 JSON。
+- 消费者数 `fairdrop.payment.listener.concurrency`：默认 1，bench 是 4（第 19 节）。同一个桶的递补靠游标锁串行，不靠只有一个消费者；bench 开 4 个，演练才考得到游标锁（21.2 第 6 项）。
 
 ### 12.2 转发
 
@@ -526,16 +541,19 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
 3. 确认了：`UPDATE fd_outbox SET status='SENT', sent_at=NOW(3) WHERE id=? AND status='NEW'`。
 4. 没确认、超时、连不上：`attempts + 1`，`next_attempt_at = NOW(3) + min(2^attempts 秒, 60 秒)`，记 warn。
 5. 发了、确认了、没来得及改 `SENT` 进程就挂了：下次再发一遍。多个实例同时转发也可能发两遍。所以消费端必须幂等（12.3）。
+6. bench 的故障注入（21.1），别的 profile 下都不做：
+   - 第 2 步确认以后，按 `PaymentFaults.extraCopies()` 把同一条消息再发几份（bench 是 2）。这时 outbox 行还是 `NEW`，几份消息同时被几个消费者处理；
+   - 第 3 步之前调 `PaymentFaults.afterRelayConfirm()`，按比例抛异常：这一条不改 `SENT`、不加 `attempts`，像进程在这里挂了，下一轮再发。
 
 ### 12.3 递补
 
 `BackfillListener` 收到消息，调 `BackfillService.handle(event)`，一个事务：
 
-1. `SELECT … FROM fd_backfill_cursor WHERE drop_id=? AND bucket_key=? FOR UPDATE`，锁住这个桶的游标。同一个桶的递补在这里串行。
+1. `SELECT … FROM fd_backfill_cursor WHERE drop_id=? AND bucket_key=? FOR UPDATE`，锁住这个桶的游标。同一个桶的递补在这里串行。**这必须是事务的第一条语句**：之后第 2 步、第 5.4 步的普通读用的快照，要在拿到锁以后才建，才看得到另一个消费者刚提交的订单。先调 `DrawOutcomes` 或先读 `fd_order_issue` 再锁，快照就旧了，第 2 步会漏看。
 2. 判断是不是处理过：
    - 这个名额已经有 `slot_round = nextRound` 的订单，或者已经在 `fd_slot_release` 里：处理过了，提交，ack；
    - 上一轮（`nextRound − 1`）的订单不是 `CLOSED`：不该出现，抛异常，消息进死信，记 error。这是审计第 4 项要防的 bug。
-3. 过了递补截止（`NOW(3) >= fd_order_issue.backfill_deadline`）：释放这个名额（第 13 节），原因 `DEADLINE_PASSED`；游标没标的，标上 `exhausted_at`。提交。
+3. 过了递补截止（`NOW(3) >= fd_order_issue.backfill_deadline`）：释放这个名额（第 13 节），原因 `DEADLINE_PASSED`；游标没标的，标上 `exhausted_at`。提交。截止按消息被处理的时间判，不按关单的时间判（第 13 节）。
 4. 游标已经标了 `exhausted_at`：释放，原因照游标上的。提交。
 5. 取下一位，循环：
    1. `rank = next_rank`。`rank > last_rank`：候补用完了。释放，原因 `WAITLIST_EXHAUSTED`，标游标。提交，结束。
@@ -555,13 +573,14 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
 ## 13. 递补截止、候补用完、释放给先到先得
 
 - **递补截止**（待定 3）：发订单时定，`backfill_deadline = NOW(3) + fairdrop.payment.backfill-window`，默认 72 小时，存在 `fd_order_issue`。只在「要不要建下一轮订单」时看它；截止前建的递补订单照常有完整的付款窗口，过期关单以后再看截止。截止时间在「我的订单」和管理端递补页显示。为什么从发订单算、不从 `draw_at` 算，见第 26 节第 2 条。
+- **截止按处理时间判。** 12.3 第 3 步用消息被处理时的 `NOW(3)` 比，不用关单的时间。截止前关的单，如果转发或 broker 慢了、截止以后才被处理，这个名额直接释放、不再递补。这是有意的取舍：换来 LOST 只要一条简单的 SQL（只看截止和游标），不用知道每个名额是什么时候关的。写进 `docs/design.md`。
 - **释放**：发订单时释放没人可给的名额（第 9 节），其余的在 12.3 的同一个事务里：
   1. 插 `fd_slot_release`（`last_round = nextRound − 1`）；
   2. 发领域事件 `SlotReleased(dropId, bucketKey, slotNo, reason)`。
 - 一个名额释放以后，这个名额不再有本模块的订单。fcfs 把它当成可以卖的数量（17.2）。
 - **哪些名额永远不会释放：** 已付款的。递补截止的时候还在待付款的，等它到期关单以后再释放；被付了就不释放。
 - **LOST**：名次 `>= next_rank` 的候补，在下面两种情况下永远轮不到了，算 `LOST`（17.1）：
-  - 过了递补截止（`NOW(3) >= backfill_deadline`）。不等游标被标上：截止以后可能一张单都不再关，游标就一直不标，这些人也确实没机会了；
+  - 过了递补截止再加一个宽限（`NOW(3) >= backfill_deadline + lost-grace`，默认 10 秒）。不等游标被标上：截止以后可能一张单都不再关，游标就一直不标，这些人也确实没机会了。加宽限是因为截止前一刻判过截止的递补事务，可能截止以后几毫秒才提交；不加宽限，名次 k 的人会先显示 LOST，随后又收到订单。一次递补事务远短于 10 秒；
   - 游标标了 `exhausted_at`。标的是 `WAITLIST_EXHAUSTED` 时 `next_rank = last_rank + 1`，没有人满足名次条件，所以实际上 LOST 都来自递补截止。
 - 截止以前，就算这个款式的名额都已经付了款，名次 `>= next_rank` 的候补也照样显示候补，截止一到才变成 LOST。要提前判断「名额都付完了」得数这个桶的订单，`lost` 那条 SQL 会重很多，这次不做。
 - 名次小于 `next_rank` 的候补，要么拿到过递补订单，要么因为已经有这场的订单被跳过，都不算 LOST。`/draw/me` 对他们照样是 `WAITLIST`（抽签结果没变）；前端用 `GET /api/orders/me?dropId=` 查他在这场的订单，有就显示订单状态（第 23 节）。
@@ -584,7 +603,7 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
 回调丢了的兜底。`PaymentQueryService`，每 10 秒：
 
 - 建支付时 `next_query_at = NOW(3) + 30 秒`（10.1）。
-- 取 `status='CREATED' AND next_query_at <= NOW(3)` 的支付，按 `next_query_at` 排，每次最多 200 条，不在事务里。
+- 取 `status='CREATED' AND next_query_at <= NOW(3)` 的支付，按 `next_query_at` 排，每次最多 `query-batch` 条（默认 200），不在事务里。
 - 逐条问渠道。渠道说成功的，走 10.3 第 3 步的同一段代码（`onSucceeded`），金额、流水号、到账时间都用渠道返回的。订单早就关了也照样走，结果是退款。
 - 渠道说没付、不知道的：`next_query_at = NOW(3) + 60 秒`。建支付已经超过 24 小时的，`next_query_at` 置 NULL，不再查（真实渠道的支付单一般 24 小时内失效）；管理端订单页能看到这些支付还是 `CREATED`。
 - 按 `next_query_at` 轮转，没付的支付再多，新建的也不会一直排不上。
@@ -608,13 +627,13 @@ D12：价格由本模块加，ai-rule 在快照里有价格时就比。
 - 已经固定的 v1 快照照样能读：`parse` 认 1 和 2；v1 的 `priceCents` 是 null，`canonicalJson()` 序列化出来和原文一个字节都不差（`Stored.snapshot()` 要求这一点）。
 - 金样：
   - draw-layering 守着的 v1 金样（`43e7dae…`）改成「解析这段 v1 原文，再序列化，字节和哈希都不变」；
-  - 新加一份 v2 金样：同一份输入加上价格，`PublishingDrop.of` 再 `DropConfigSnapshot.of`，记下 JSON 原文和哈希。
+  - 新加 v2 金样，照 draw-layering 4.3 守两条路径：一条经 `PublishingDrop.of` 再 `DropConfigSnapshot.of`；一条直接给 `DropConfigSnapshot.of` 传乱序的款式，测排序。输入都是同一份加上价格，各自记下 JSON 原文和哈希。
 - bench 提前截止的重建（`load` 的第 ② 种）按当前的款式重新算，所以重建出来是 v2。配置哈希本来就会变，不影响什么。
 - `verify_draw.py`：`schemaVersion` 认 1 和 2；`test_verify.py` 加一个 v2 的用例。
 - draw-api 的 `DrawConfig` 类型：`skus` 的每一项加可选的 `priceCents`。draw-web 照这个显示价格（没有就不显示）。
 - ai-rule：快照里有 `priceCents` 就比，没有就是 `NOT_CONFIGURED`（`ai-rule.md` 第 4 节已经这么写）。谁后合，谁把比对接上。
 
-**订单金额和付款窗口都取发布时固定的快照**，不读 `fd_drop_sku`、`fd_drop` 的现值。v1 快照（本模块合并前发布的发售）没有价格，按 0 处理：订单直接 `PAID`。
+**订单金额和付款窗口都取发布时固定的快照**，不读 `fd_drop_sku`、`fd_drop` 的现值。v1 快照（本模块合并前发布的发售）没有价格，这些发售不发订单（第 9 节第 4 步）。
 
 ## 16. 接口
 
@@ -690,9 +709,9 @@ interface PaymentView {
 
 | 方法和路径 | 参数 | 成功 | 错误 |
 |---|---|---|---|
-| `POST /api/mock-channel/payments/{paymentNo}/succeed` | `delayMs`、`repeat`（1–10）、`arriveAtMs`、`force` | 202 `{"channelTxnId": "…"}` | 404 `PAYMENT_NOT_FOUND`（渠道不知道这笔）；409 `MOCK_EXPIRED` |
+| `POST /api/mock-channel/payments/{paymentNo}/succeed` | `delayMs`、`repeat`（0–10，0 是不发回调）、`arriveAtMs`、`force` | 202 `{"channelTxnId": "…"}` | 404 `PAYMENT_NOT_FOUND`（渠道不知道这笔）；409 `MOCK_EXPIRED` |
 
-要登录，只能操作本人订单的支付；bench profile 下管理员可以操作任何一笔（16.5 用）。前端的模拟收银台页面标明「模拟渠道，不会真的扣钱」。
+控制器在 `infrastructure/mock/`（第 5 节）。要登录，只能操作本人订单的支付；bench profile 下管理员可以操作任何一笔（16.5 用）。前端的模拟收银台页面标明「模拟渠道，不会真的扣钱」。
 
 ### 16.4 管理端（ADMIN）
 
@@ -700,7 +719,7 @@ interface PaymentView {
 |---|---|
 | `GET /api/admin/drops/{id}/orders?status=&page=&size=` | 200 `{counts: Record<OrderStatus, number>, refunds: {pending, succeeded, stuck}, page: Page<AdminOrderView>}`；`stuck` 是 `attempts > 10` 的退款数 |
 | `GET /api/admin/drops/{id}/backfill` | 200 `{issuedAt, backfillDeadline, deadLetters, buckets: BucketBackfill[]}`；`deadLetters` 是递补死信队列里的消息数，整个队列的，不分发售 |
-| `POST /api/admin/outbox/{id}/replay` | 204。把这一行的消息再发一次（不改状态），bench 和运维用 |
+| `POST /api/admin/outbox/{id}/replay` | 204。把这一行的消息再发一次（不改状态），死信重放用 |
 
 ```ts
 interface AdminOrderView extends OrderView {
@@ -735,8 +754,12 @@ interface BucketBackfill {
 
 | 方法和路径 | 做什么 |
 |---|---|
-| `POST /api/admin/bench/payments?dropId=` | 给这场每张 `PENDING_PAYMENT` 的订单建一笔支付（服务端直接建，不走用户 token），返回 `[{orderNo, paymentNo, expireAtMs}]`，`expireAtMs` 是 MySQL 时间的 Unix 毫秒 |
+| `POST /api/admin/bench/payments?dropId=&orderNo=` | 不带 `orderNo`：给这场还没有支付的 `PENDING_PAYMENT` 订单各建一笔；带 `orderNo`：给这一张再建一笔。服务端直接建，不走用户 token。返回 `[{orderNo, paymentNo, source, expireAtMs}]`，`expireAtMs` 是 MySQL 时间的 Unix 毫秒 |
 | `GET /api/admin/bench/clock` | 返回 MySQL 的 `NOW(3)`（Unix 毫秒），脚本按它安排一切 |
+| `PUT /api/admin/bench/payment-faults` | 设故障开关：`{closeAfterUpdate: 0.05, relayAfterConfirm: 0.05, extraCopies: 2, refundFailRate: 0.2}`。前两个是在第 11 节、12.2 第 6 步那两处抛异常的比例，`refundFailRate` 是模拟渠道退款调用失败的比例。`GET` 同一个路径返回开关和已经注入的次数 |
+| `GET /api/admin/bench/channel` | 模拟渠道的账（10.2）：`{payments: [{paymentNo, channelTxnId, amountCents, succeededAtMs, callbacks}], refunds: [{refundNo, paymentNo, amountCents, calls}], callbacksPending, callbackRetries}`。`callbacks` 是安排了几次回调，0 是只记成功、不回调 |
+
+这几个控制器和 `BenchFaults` 在 `infrastructure/mock/`，只在 bench 注册。别的 profile 下 `PaymentFaults` 是什么都不做的实现。
 
 bench 造发售的接口（`BenchController.create`）加可选参数：款式名额、价格、`paymentWindowMinutes`（现在写死 30 分钟）。
 
@@ -761,7 +784,8 @@ public interface WaitlistLookup {
 - draw-api 的 `MyDrawQuery`：结果已公布、本人是候补的，调一次 `lost`；在返回里的，`outcome` 从 `WAITLIST` 改成 `LOST`，`bucketRank` 照给，不给 `waitlistPosition`。
 - 「我的登记」（draw 实现 registration 的扩展点）：这一页里有候补的，用这一页的候补一起调一次 `lost`。这一页有候补时多一条 SQL：draw-api 第 9.3 节和第 17 节「SQL 4 条」的断言改成「没有候补时 4 条，有候补时 5 条」。两边序列化后相等的断言不变。
 - 没有实现（registration、draw 自己的单元测试）：都不是 LOST，不多发 SQL。
-- 本模块的实现 `PaymentWaitlistLookup`：一条 SQL，游标 JOIN `fd_order_issue`，`bucketRank >= next_rank` 并且（`exhausted_at` 不是 NULL，或者 `NOW(3) >= backfill_deadline`）的算 LOST（第 13 节）。还没发订单的发售没有游标，都不是 LOST。
+- 本模块的实现 `PaymentWaitlistLookup`：一条 SQL，游标 JOIN `fd_order_issue`，`bucketRank >= next_rank` 并且（`exhausted_at` 不是 NULL，或者 `NOW(3) >= backfill_deadline + lost-grace`）的算 LOST（第 13 节）。还没发订单的发售、v1 快照的老发售没有游标，都不是 LOST。
+- 文案两边一样：「候补没有轮到」，下面一行小字「名额已转先到先得」。draw-api 8.2 的 `bucketRank` 注释、8.7 和 9.1 的表在本说明的 PR 里一起改了。
 
 ### 17.2 fcfs
 
@@ -771,7 +795,10 @@ fcfs 的说明（`build/fcfs.md`）照这些写。都在 application 里，fcfs 
 
 ```java
 public interface FcfsOrders {   // com.fairdrop.payment.application
-    /** 发过订单，并且过了递补截止，或者每个桶的游标都标了。之后本模块不会再给这场建中签、递补订单。 */
+    /**
+     * 发过订单，并且过了递补截止，或者每个桶的游标都标了。之后本模块不会再给这场建中签、递补订单。
+     * 返回 true 以前，先等正在进行的递补事务提交（见下）。
+     */
     boolean backfillFinished(long dropId);
 
     /** 每个款式已经释放给先到先得的名额数（第 13 节）。键是 skuId，桶的键由本模块换算。 */
@@ -780,7 +807,7 @@ public interface FcfsOrders {   // com.fairdrop.payment.application
     /** 每个款式活着的（待付款、已付款）先到先得订单数，键是 skuId。 */
     Map<Long, Integer> liveFcfsOrdersBySku(long dropId);
 
-    /** 这场有订单的所有用户，不论来源、不论状态。fcfs 开卖前把他们写进一人一单的去重位。 */
+    /** 这场有订单的所有用户，不论来源、不论状态，读最新提交的数据。fcfs 开卖前把他们写进一人一单的去重位。 */
     List<Long> usersWithOrders(long dropId);
 
     /** 新单号，格式同第 7 节。fcfs 在 Redis 里预留时就要给出单号。 */
@@ -806,7 +833,13 @@ public interface FcfsOrders {   // com.fairdrop.payment.application
 ```
 
 - **放哪一层**：`OrderSummary`、`PendingOrder` 是 application 的查询结果（record），给 fcfs、ai-cs 和本模块的接口层共用；16.1 的 `OrderView`、`PendingOrderView` 是 interfaces 的响应 DTO，由接口层从它们转出来，发售名、款式名也在这一步补上。application 不放响应 DTO（#25 审查的结论）。
-- `create` 先按 (drop_id, user_id) 查：有订单，单号相同是 `AlreadyCreated`，不同是 `UserHasOtherOrder`；没有就插。两个消费者同时处理同一条消息、插入撞了唯一键，就再查一次，按上面判。重复键的异常在方法里接住，不让它穿过事务代理，免得把调用方的事务标成只能回滚。
+- **截止那一刻的空隙。** 递补事务在 12.3 第 3 步用语句开始时的 `NOW(3)` 判截止。截止前 1 毫秒判过的事务，可能截止后几毫秒才提交。这几毫秒里 `backfillFinished` 要是已经返回 true，fcfs 读 `usersWithOrders` 就看不到这张正在提交的递补订单；开卖以后这个人又抢到，落库时是 `UserHasOtherOrder`，正是门槛要挡的情况。所以：
+  1. `backfillFinished` 和 `usersWithOrders` 各自开新事务（`REQUIRES_NEW`、`READ_COMMITTED`），读最新提交的数据，不受 fcfs 调用方事务里旧快照的影响；
+  2. `backfillFinished` 判过「发过订单」和「过了截止或游标都标了」以后，对这场的游标行加共享锁读一次：`SELECT id FROM fd_backfill_cursor WHERE drop_id=? FOR SHARE`。正在递补的事务拿着游标的排他锁（12.3 第 1 步），这一读会等它提交；之后才开始的递补都看到已过截止，只释放、不建单。然后才返回 true；
+  3. fcfs 先调 `backfillFinished`，得到 true 以后再调 `usersWithOrders`（`build/fcfs.md` 照这个顺序）。
+
+  第 20 节第 17 条有这一刻的用例。
+- `create` 先按 (drop_id, user_id) 查：有订单，单号相同是 `AlreadyCreated`，不同是 `UserHasOtherOrder`；没有就插。两个消费者同时处理同一条消息、插入撞了唯一键，就用加锁读再查一次（第 8 节），按上面判：调用方的事务里前面有过普通读的话，普通的再查读的是旧快照，看不到对方刚提交的那张。重复键的异常在方法里接住，不让它穿过事务代理，免得把调用方的事务标成只能回滚。
 - 领域事件 `OrderClosed`：先到先得的订单关单时，fcfs 要把库存还回去，用 `BEFORE_COMMIT` 在关单的事务里记它自己的一行。
 - 领域事件 `SlotReleased`：在释放的事务里发。fcfs 不靠它（开卖时按 `releasedBySku` 算），留给以后要即时提醒的功能。
 - 扩展点 `PendingOrderSource`：本模块定义，fcfs 实现。`List<PendingOrder> pending(long userId)`（`PendingOrder` 是 application 的 record：单号、发售 id、款式 id、受理时间）返回 Redis 里已经预留、还没落库的先到先得订单。`GET /api/orders/me` 带上它（16.1），这就是 FCFS-4 的「订单生成中」。没有实现时返回空。
@@ -837,9 +870,12 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
 | 转发确认以后、改 `SENT` 以前挂了 | 再发一遍，消费端按第 12.3 节第 2 步认出处理过 |
 | broker 连不上 | outbox 堆在 `NEW`，退避重试；关单照常进行，不受影响 |
 | 递补消费者抛异常 | 进死信，记 error；管理端按 outbox id 重发 |
-| 两个实例同时发同一场的订单 | 后提交的撞唯一键，回滚 |
+| 两个实例同时发同一场的订单 | 后来的在插 `fd_order_issue` 时等住，撞主键回滚（第 9 节） |
 | 候补的下一位已经有这场的订单 | 跳过，看下一位 |
 | 登记的人比名额少、某个款式没人登记 | 发订单时把没人可给的名额直接释放给先到先得 |
+| 截止前关的单，截止以后才被处理 | 直接释放，不递补（第 13 节：按处理时间判） |
+| 递补截止那一刻 fcfs 查门槛 | `backfillFinished` 等进行中的递补事务提交再返回（17.2） |
+| 模拟渠道跑多个实例 | 不支持：状态只在本进程的内存里（10.2） |
 | MySQL 挂了 | 接口 500；定时任务记 error，恢复后继续。所有状态都在 MySQL，没有要补的内存状态（模拟渠道除外） |
 
 ## 19. 配置
@@ -849,20 +885,32 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `schedules.enabled` | true；test 是 false | 发订单、关单、转发、退款、主动查询五个定时任务的总开关。测试直接调 `issueOnce`、`closeOne`、`relayOnce` 这类方法，不靠定时任务 |
-| `schedules.pool-size` | 5 | 本模块自己的调度线程数，见表下 |
+| `schedules.threads` | 5 | 本模块自己的线程池的线程数，一个任务一个线程，见表下 |
 | `issue-interval` | 2s | |
 | `close-interval` | 1s | bench 用环境变量调到 100ms |
 | `close-batch` | 500 | |
 | `relay-interval` | 200ms | |
 | `refund-interval` | 1s | |
-| `query-interval` | 10s | |
+| `query-interval` | 10s | bench 用环境变量调到 2s |
+| `query-batch` | 200 | 主动查询每轮最多几条；bench 用环境变量调到 5000，演练里两千多笔支付同一时刻到期要问，一轮问完 |
+| `lost-grace` | 10s | 过了递补截止再等这么久才算 LOST（第 13 节） |
 | `backfill-window` | 72h | 递补截止 = 发订单时间 + 这个；bench 用环境变量 `FAIRDROP_PAYMENT_BACKFILL_WINDOW` 调到 3 分钟 |
 | `mock.secret` | 空：启动时随机生成（10.2） | 回调签名密钥；不写进任何 yml，要配只用环境变量 `FAIRDROP_PAYMENT_MOCK_SECRET` |
 | `mock.callback-base-url` | 空（用本应用端口） | |
 | `rabbit.queue` | `fairdrop.backfill`；bench 加 `.bench`，test 加 `.test` | |
 | `listener.enabled` | true；test 是 true | 递补消费者。test 也开，集成测试要走真实的队列；用 `TestStateReset` 清队列 |
+| `listener.concurrency` | 1；bench 是 4 | 递补消费者数（12.1） |
 
-**本模块的定时任务用自己的调度线程池。** Spring 默认的调度器只有一个线程，draw 的 `DrawSchedule` 也在上面。五个任务挤在这一个线程上，转发等 broker 确认（一条最多 5 秒）会拖住关单，也会拖住抽签。所以本模块建一个 `ThreadPoolTaskScheduler`（bean 名 `paymentScheduler`，线程名前缀 `payment-`），五个任务都写 `@Scheduled(scheduler = "paymentScheduler")`（Spring Boot 3.5 支持）。不改全局的 `spring.task.scheduling`。
+故障开关不在配置里，bench 用 16.5 的接口设。
+
+**定时任务照 `_architecture.md` 第二节「定时任务和线程池」。** 五个任务都在 interfaces 的 `PaymentSchedules` 里写 `@Scheduled(fixedDelayString = …)`，不写 `scheduler = …`，由 Spring Boot 默认的 `taskScheduler` 触发。转发要等 broker 确认（一条最多 5 秒），直接在调度线程上跑，会占住 draw 的 `DrawSchedule` 也要用的线程，所以本模块的任务交给自己的线程池跑：
+
+- `PaymentSchedules` 自己建一个 `ThreadPoolExecutor`（`schedules.threads` 个线程，线程名前缀 `payment-`），是私有字段，不注册成 bean（理由见 `_architecture.md` 第二节）；`@PreDestroy` 里 `shutdown`，最多等 10 秒；
+- 每个任务一个 `AtomicBoolean`。`@Scheduled` 方法 `compareAndSet(false, true)` 成功才把这一轮交给线程池，这一轮跑完在 `finally` 里放开；没成功说明上一轮还在跑，这一轮跳过。`@Scheduled` 方法立刻返回，不占调度线程；
+- 五个任务各最多一轮，五个线程够用，不会被拒绝；万一被拒绝，放开标记，记 warn；
+- 全局的调度线程数在 `application.yml` 设 `spring.task.scheduling.pool.size: 4`；`@EnableScheduling` 只在 `config/` 写一次。#25 也在把 `@EnableScheduling` 从 `DrawSchedule` 挪到 `config/`：谁先合谁做，后合的不重复。
+
+以前的写法是建一个 `ThreadPoolTaskScheduler` bean、任务写 `@Scheduled(scheduler = "paymentScheduler")`。不行：容器里有了这个 bean，Spring Boot 就不建默认的 `taskScheduler`，draw 和网关没写名字的 `@Scheduled` 都会跑到 payment 的线程池上（#26 审查）。
 
 ## 20. 测试
 
@@ -874,24 +922,26 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
 - `RefundRule`：三种退款原因。
 - `OrderNumbers`：格式、长度、字符集。
 - `MockSignature`：签名和常数时间比较。
-- `DropConfigSnapshot`：v1 金样解析再序列化字节不变；v2 金样；v1、v2 都能 `parse`。
+- `DropConfigSnapshot`：v1 金样解析再序列化字节不变；v2 金样的两条路径（第 15 节）；v1、v2 都能 `parse`。
 
 **集成测试：**
 
 1. **回调和关单竞态**，不依赖定时任务：
    - `expire_at = NOW(3) − 1ms` 的订单，`CountDownLatch` 让 `closeOne(id)` 和 `onSucceeded` 同时开始，重复 200 次。每次订单只有一个终态，回调那笔一定退款，`paid_at` 都早于 `expire_at`；
-   - `expire_at = NOW(3) + 50ms` 再做 200 次：到期前到的入账，关单影响 0 行。
-2. 同一个回调 10 次只入账一次；两笔支付都成功，第二笔退款；关单以后回调退款；到期没关的订单回调，`PAID_AFTER_EXPIRE` 退款，之后被关单。
+   - `expire_at = NOW(3) + 50ms` 再做 200 次：到期前到的入账，关单影响 0 行；
+   - 状态条件起作用的：订单在到期前入账，等过了 `expire_at` 再调 `closeOne`，影响 0 行，订单还是 `PAID`；再让 `expire_at` 落在两个线程开始时间的附近（`NOW(3)` 加 0 到 5 毫秒的随机数），200 次里入账和关单两种结果都要出现。
+2. 同一个回调 10 次只入账一次；两笔支付都成功，第二笔退款；关单以后回调退款；到期没关的订单回调，`PAID_AFTER_EXPIRE` 退款，之后被关单；入账在等关单的行锁（测试里另开一个事务先关单、不提交，放回调进来，再提交）：退款原因是 `PAID_AFTER_CLOSE`，不是 `PAID_AFTER_EXPIRE`（第 8 节的加锁读）。
 3. 验签失败 401，不改任何状态；金额不对 400。
 4. 过了 `expire_at` 建支付 409；不是本人的订单 404。
 5. 金额 0 的订单直接 `PAID`。
 6. 发订单：
-   - 调两次只发一次；两个线程同时发同一场，只有一个成功；
+   - 调两次只发一次；两个线程同时发同一场，只有一个成功，另一个在插 `fd_order_issue` 时撞主键回滚，订单、游标都只有一份；
    - 订单的金额、付款窗口取快照：发布以后（测试里）直接改 `fd_drop_sku.price_cents`，订单金额不变；
    - 游标的 `quota`、`last_rank`、`next_rank` 对；
-   - 名额 5、登记 3 人的款式：发 3 张订单，名额 4、5 直接释放（`last_round` 是 NULL），游标标上 `WAITLIST_EXHAUSTED`；没人登记的款式整个桶释放；名额 5、登记 5 人的款式：游标也标上，不释放名额。
-7. 关单的事务里 outbox 行和订单状态一起提交、一起回滚（在写 outbox 之后抛异常，两者都不在）。
-8. 转发：broker 确认以后、改 `SENT` 以前抛异常，下次再发，消费端只建一张订单。
+   - 名额 5、登记 3 人的款式：发 3 张订单，名额 4、5 直接释放（`last_round` 是 NULL），游标标上 `WAITLIST_EXHAUSTED`；没人登记的款式整个桶释放；名额 5、登记 5 人的款式：游标也标上，不释放名额；
+   - v1 快照的发售：测试里直接写一份 v1 快照（draw-layering 的 v1 金样）再公布。发订单只插一行 `fd_order_issue`（`winner_count = 0`），没有订单、没有游标；再调一次 `issueOnce` 也不变；`backfillFinished` 是 true；这场的候补没有 LOST。
+7. 关单的事务里 outbox 行和订单状态一起提交、一起回滚：在写 outbox 之后抛异常，两者都不在；`PaymentFaults.afterCloseUpdate()` 抛异常（测试里换一个会抛的实现），订单还是待付款、没有 outbox 行，下一次 `closeOne` 关成。
+8. 转发：broker 确认以后、改 `SENT` 以前抛异常，下次再发，消费端只建一张订单；`extraCopies = 2` 时三份同时到，只建一张订单。
 9. 递补：
    - 同一个事件投递 3 次，只有一张订单；
    - 关两次单，递补的名次按顺序；
@@ -900,59 +950,81 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
    - 过了递补截止：释放，原因 `DEADLINE_PASSED`；之后同一个桶的别的名额关单，也直接释放；
    - 上一轮订单不是 `CLOSED` 的事件：进死信，不建订单；
    - 两个消费者并发处理同一个桶的两个事件，名次不重复、按顺序。
-10. 放弃：待付款的放弃以后马上递补；重复放弃回 200；已付款的 409；放弃以后到账的退款。
+10. 放弃：
+    - 待付款的放弃以后马上递补；重复放弃回 200；已付款的 409；放弃以后到账的退款；
+    - 并发：已过期的订单，`CountDownLatch` 让放弃和 `closeOne` 同时开始；没过期的订单，让放弃和回调同时开始；各 100 次。每次只有一个终态、最多一条 outbox 行；关了单的那一次，回调的钱一定退款；放弃影响 0 行、订单已经 `CLOSED` 的，回 200，不是 500。
 11. 退款：渠道前 2 次失败，第 3 次成功；`attempts`、`next_attempt_at` 对。
 12. 主动查询：回调丢了（不发回调，只在模拟渠道里记成功），30 秒后（测试里把 `next_query_at` 改早，调 `queryOnce`）入账；超过 24 小时的支付 `next_query_at` 置 NULL，不再查。
 13. LOST：
     - 过了递补截止、之后一张单都没关（游标没标）：名次 `>= next_rank` 的候补在 `/draw/me` 和「我的登记」里都是 `LOST`，两边序列化相等。测试里直接把 `fd_order_issue.backfill_deadline` 改到过去；
-    - 截止以前：同样的人是 `WAITLIST`；
+    - 截止以前，以及过了截止、还在宽限（`lost-grace`）以内：同样的人是 `WAITLIST`；
     - 候补用完（`WAITLIST_EXHAUSTED`）：没有人是 `LOST`，拿到过递补订单的照样是 `WAITLIST`；
     - 「我的登记」有候补的页 SQL 5 条，没有的 4 条。
 14. 价格：草稿不带价格照样能建（第 07 章的请求）；带价格的发布以后快照是 v2，`verify_draw.py` 通过；本模块合并前发布的 v1 发售照样能抽签、复算。
-15. 测试 profile 里五个定时任务都不跑（断言 bean 的开关），递补队列是 `.test` 的，`TestStateReset` 会清。另有一个打开定时任务的测试类（`@DirtiesContext`）：断言本模块的任务跑在 `payment-` 开头的线程上，不在 Spring 默认的调度线程上。
+15. 定时任务（第 19 节）：
+    - 测试 profile 里五个定时任务都不跑（断言开关），递补队列是 `.test` 的，`TestStateReset` 会清；
+    - 另有一个打开定时任务的测试类（`@DirtiesContext`，也打开 `fairdrop.draw.scheduled`）：本模块的任务跑在 `payment-` 开头的线程上；`DrawSchedule` 的任务仍在 `scheduling-` 开头的线程上；容器里的 `TaskScheduler` 只有 Spring Boot 的 `taskScheduler` 一个，本模块没有加 `Executor` 类型的 bean；
+    - 上一轮没跑完（测试里让转发卡在一个 `CountDownLatch` 上），下一次触发跳过：同一个任务同一时刻只有一轮。
 16. 架构测试 `PaymentArchitectureTest`：`_architecture.md` 第二节的两条（domain 不依赖别的层和不允许的框架；别的模块不 import `payment.infrastructure`）。
 17. 给 fcfs 的接口（17.2）：
     - `backfillFinished`：没发订单是 false；有候补、没过截止是 false；过了截止，或者每个桶都没有候补（`size <= quota`）、或者候补都用完了，是 true；
     - `create` 的三种结果：新建；同一个单号再调一次是 `AlreadyCreated`；这个人已经有别的订单是 `UserHasOtherOrder`，调用方的事务照样能提交；不在事务里调直接抛异常；
+    - 截止那一刻：测试里开一个事务，锁住游标、插好递补订单、不提交；把 `backfill_deadline` 改到过去；另一个线程调 `backfillFinished`，它要等着。提交以后它返回 true，接着调的 `usersWithOrders` 里有这个人；
+    - `create` 撞唯一键：调用方的事务里先普通读过一次，另一个线程提交了同一个人的另一张订单，`create` 返回 `UserHasOtherOrder`（加锁读看得到对方刚提交的）；
     - `GET /api/orders/me` 有 `PendingOrderSource` 的实现时带上 `pending`，没有时是空数组。
+18. 模拟渠道：`repeat=0` 只记成功、不发回调，主动查询入账；回调收到 500 按 10.2 重试；退款按退款号幂等，重复调只执行一次；环境变量配了短于 32 字节的密钥，启动失败（`ApplicationContextRunner` 测）；验签用的密钥从 bean 里取；默认 profile 下有 `PaymentChannel` 的 bean，没有收银台和 bench 的控制器。
 
 ## 21. 到期边界演练和审计
 
 ### 21.1 `bench/payment-race.sh`
 
-只在 bench profile 上跑，用 `bench/lib.sh` 的 `bench_begin`、`bench_end`。
+只在 bench profile 上跑，用 `bench/lib.sh` 的 `bench_begin`、`bench_end`。演练要把审计每一项要查的情况都造出来；造不出来的话，「7 项都是 0」说明不了代码对（#26 审查）。
 
 1. 取 MySQL 的时间（`GET /api/admin/bench/clock`），之后所有时间都按它算。
-2. 造一场发售：一个款式，名额 2000，价格 599 元，付款窗口 1 分钟；`FAIRDROP_PAYMENT_BACKFILL_WINDOW=PT3M`。用 bench 已有的压测用户登记 3000 人，bench 提前截止，等 FixedBeacon 抽签公布、`fd_order_issue` 出现这一场。
-3. `POST /api/admin/bench/payments` 给 2000 张订单各建一笔支付。
-4. 每笔支付安排回调：`arriveAtMs` 在 `expireAtMs − 200` 到 `expireAtMs + 200` 之间均匀分布，`repeat=3`，`force=true`。
-5. 关单扫描间隔 100 毫秒。递补消息：等 outbox 出现 `BACKFILL` 行以后，每行用 `POST /api/admin/outbox/{id}/replay` 再发 2 次（加上转发的那次，一共 3 次）。
-6. 模拟渠道不给递补订单付款：它们到期关单，继续递补，直到候补用完或过了递补截止。
+2. 配置：关单扫描 100 毫秒，主动查询每 2 秒一轮、一轮最多 5000 条，`FAIRDROP_PAYMENT_BACKFILL_WINDOW=PT3M`，递补消费者 4 个（bench 的默认）。打开故障开关（`PUT /api/admin/bench/payment-faults`）：`closeAfterUpdate = 0.05`、`relayAfterConfirm = 0.05`、`extraCopies = 2`、`refundFailRate = 0.2`。故障用开关注入，不用 `kill -9`：模拟渠道的支付和排好的回调都在内存里，一杀就没了。
+3. 造一场发售：一个款式，名额 2000，价格 599 元，付款窗口 1 分钟。用 bench 已有的压测用户登记 3000 人，bench 提前截止，等 FixedBeacon 抽签公布、`fd_order_issue` 出现这一场。
+4. **中签订单的支付**：`POST /api/admin/bench/payments?dropId=` 给 2000 张订单各建一笔。按订单号的哈希分三组（脚本里固定种子，三次运行分组一样）：
+   - 80%：回调的 `arriveAtMs` 在 `expireAtMs − 200` 到 `expireAtMs + 200` 之间均匀分布，`repeat=3`，`force=true`；
+   - 10%：再建第二笔支付（带 `orderNo`），两笔的回调都在到期前 3 到 1 秒之间到，`repeat=1`。先到的入账，后到的退款，原因 `DUPLICATE_PAYMENT`；
+   - 10%：`repeat=0`，只在渠道里记成功、不发回调。主动查询在建支付 30 秒后来问（14.2），比付款窗口短，入账。
+5. **递补订单也付一部分**：脚本每 2 秒调一次 `POST /api/admin/bench/payments?dropId=`，给新出现的递补订单建支付。其中 30% 安排回调，`arriveAtMs` 同样在到期前后 ±200 毫秒，`repeat=3`，`force=true`；其余不付，到期关单。这样后面几轮也有回调和关单的竞争（审计第 4 项）。
+6. 重复投递不靠脚本：转发在 outbox 行还是 `NEW` 时就把同一条消息发 3 份（`extraCopies = 2`），4 个消费者同时处理；`relayAfterConfirm` 再让一部分消息在下一轮又发一遍。
 7. **结束条件**（写进脚本，10 分钟没满足判失败）：
    - `fd_outbox` 没有 `NEW`；
    - 没有 `PENDING_PAYMENT` 的名额订单；
    - 退款都是 `SUCCEEDED`；
-   - 递补队列和死信队列都为空。
-8. 跑 `bench/audit_payment.py`，输出 `audit.json`；`timeline.json` 记每笔回调的到达时间（`notified_at`）和订单的 `expire_at`。
+   - 递补队列和死信队列都为空；
+   - 模拟渠道没有排着没发的回调（`callbacksPending = 0`），并且最后一笔支付建好以后已经过了 40 秒：建支付 30 秒后第一次问，一轮 2 秒、最多 5000 条，40 秒时不发回调的那些支付都至少被问过一次。
+
+   不拿「渠道成功的支付在库里都是 `SUCCEEDED`」当结束条件：那是审计第 3 项要查的，拿它当结束条件，第 3 项就永远是 0。
+8. 导出模拟渠道的账（`GET /api/admin/bench/channel`）到 `channel.json`，注入的次数（`GET /api/admin/bench/payment-faults`）到 `faults.json`。跑 `bench/audit_payment.py`，输出 `audit.json`；`timeline.json` 记每笔回调的到达时间（`notified_at`）和订单的 `expire_at`。
 9. 跑 3 次，结果在 `bench/results/<窗口>/payment/run-<n>/`。
 
 ### 21.2 `bench/audit_payment.py`
 
-直接查库（审计脚本可以查任何表）。7 项，每项是违例的行数，都应该是 0。每项都写了哪种 bug 会让它不为 0：唯一索引和 CHECK 本来就保证的事，不放进来。
+直接查库（审计脚本可以查任何表），第 3 项再读 `channel.json`。7 项，每项是违例的行数，都应该是 0。每项都写了哪种 bug 会让它不为 0、演练里靠哪一步让这种 bug 有机会露出来。唯一索引和 CHECK 本来就保证的事，不放进来。
 
-| # | 检查 | 哪种 bug 会让它不为 0 |
-|---|---|---|
-| 1 | **晚到的钱入了账**：订单是被一笔支付付的（`paid_payment_id`），而这笔支付的 `notified_at >= expire_at` | 入账的 UPDATE 漏了 `expire_at > NOW(3)`，或者用了应用的时钟 |
-| 2 | **钱没着落**：`SUCCEEDED` 的支付，既不是哪张订单的 `paid_payment_id`，也没有退款记录 | 回调某个分支忘了记退款；主动查询走了另一段代码 |
-| 3 | **退款没退完或退错**：退款不是 `SUCCEEDED`，或者退款金额不等于支付金额 | 退款任务漏了重试；金额取错 |
-| 4 | **一个名额同时有两张活订单**：同一个（发售, 桶, 名额）有两张以上 `PENDING_PAYMENT` 或 `PAID` | 上一轮没关就递补了（比如对已付款的订单发了递补事件） |
-| 5 | **名额超了**：每个桶，活的名额订单数 + 已释放的名额数 > 名额 | 发订单发了两遍；名额还有活订单就释放了 |
-| 6 | **递补乱序**：每个桶的 `BACKFILL` 订单按 id 排，名次不是严格递增，或者有名次 `<= quota` 的 | 游标没锁，两个消费者交错 |
-| 7 | **关了单却没递补**：`CLOSED` 的名额订单，这个名额既没有下一轮的订单，也不在 `fd_slot_release` 里 | 关单和 outbox 不在一个事务里；消费者丢了事件 |
+| # | 检查 | 哪种 bug 会让它不为 0 | 演练里靠什么 |
+|---|---|---|---|
+| 1 | **晚到的钱入了账**：订单是被一笔支付付的（`paid_payment_id`），而这笔支付的 `notified_at >= expire_at` | 用应用的时钟判到期或写 `paid_at`（应用和 MySQL 的时钟有偏差）。入账的 UPDATE 漏了 `expire_at > NOW(3)` 的，已经被 `chk_order_paid_before_expire` 拦住、直接报错，不靠这一项 | 回调落在到期前后 ±200 毫秒（第 4、5 步） |
+| 2 | **钱没着落**：`SUCCEEDED` 的支付，既不是哪张订单的 `paid_payment_id`，也没有退款记录 | 回调某个分支忘了记退款；主动查询走了另一段代码 | 一张订单两笔支付、只靠主动查询入账的支付（第 4 步） |
+| 3 | **和渠道对不上账**：渠道说成功的支付，库里不是 `SUCCEEDED`，或者流水号、金额不同；渠道执行过的退款和库里 `SUCCEEDED` 的退款不是一一对应（退款号、支付号、金额都相同；一笔支付在渠道最多一个退款号） | 回调丢了、主动查询没补上；回调处理出错没重试；退款失败后换了退款号重试，渠道退了两次；库里记了退款成功、渠道没退 | 不发回调的支付（第 4 步）；退款调用按 20% 失败（第 2 步） |
+| 4 | **一个名额的轮次重叠**：同一个名额，第 r+1 轮订单的 `created_at` 早于第 r 轮的 `closed_at`，或者第 r 轮不是 `CLOSED` | 上一轮没关就递补了（比如对已付款的订单发了递补事件） | 递补订单也有一部分在到期前后付款（第 5 步），每一轮都有回调和关单的竞争 |
+| 5 | **名额超了**：每个桶，活的名额订单数 + 已释放的名额数 > 名额 | 发订单发了两遍；名额还有活订单就释放了 | 跑完时每个名额要么已付款、要么已释放，多算一个就超 |
+| 6 | **递补乱序**：每个桶的 `BACKFILL` 订单按 id 排，名次不是严格递增，或者有名次 `<= quota` 的 | 游标没锁，几个消费者交错 | 4 个消费者，同一条消息 3 份同时投递（第 6 步） |
+| 7 | **关了单却没递补**：`CLOSED` 的名额订单，这个名额既没有下一轮的订单，也不在 `fd_slot_release` 里 | 关单和写 outbox 不在一个事务里；消费者丢了事件 | `closeOne` 在关单之后、写 outbox 之前按 5% 抛异常（第 2 步）：拆成两个事务的实现会留下这种名额 |
 
-**有效性**：按 MySQL 时间统计，第一次成功回调在到期前到的（`notified_at < expire_at`）和到期后到的都要大于 0，这一次才算数。输出 `valid: true/false`。
+**有效性**：下面每种情况这一次都至少发生过一次才算数，否则 `valid: false`，并列出缺了哪种：
 
-第 7 项就是简历里「关单和递补事件在同一个本地事务里」要证明的那件事。
+- 第一次成功回调在到期前到的（`notified_at < expire_at`），和到期后到的；
+- `DUPLICATE_PAYMENT` 的退款；
+- 只靠主动查询入账的支付（`channel.json` 里 `callbacks = 0`，库里 `SUCCEEDED`）；
+- 付了款的递补订单，和递补订单上关单以后才到账的退款；
+- 注入的故障：`closeAfterUpdate`、`relayAfterConfirm`、退款失败各大于 0 次，`extraCopies` 多发的消息大于 0 条。
+
+`audit.json` 里写出每项的违例数和每种情况的次数。
+
+第 7 项能查出「关单和写 outbox 拆成两个事务」，靠的是故障注入；直接证明两者在同一个事务里的，是第 20 节第 7 条的集成测试。简历里那句话由两者一起撑着。
 
 ### 21.3 接进统一压测
 
@@ -971,7 +1043,7 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
 - v1 快照的发售照样能抽签、复算；v2 的复算通过。
 - 架构测试过；payment 的 domain 不 import Spring Web、MyBatis Mapper、AMQP。
 - 第 16 节的接口和实现一致，有出入的写进 PR「说明里的缺口」。
-- 前端（Claude 做）用到的接口都能调通：我的订单、付款页、模拟收银台、管理端订单页和递补页。
+- 前端（Claude 做）用到的接口都能调通：我的订单、付款页、模拟收银台、管理端订单页和递补页、管理端发售编辑页的价格。
 
 ## 23. 给前端的页面要点
 
@@ -984,11 +1056,13 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
    - 「放弃这个名额」要二次确认，文案写明「放弃以后名额马上给下一位候补，不能撤回」；
    - 递补来的订单写「你从候补递补上来，第 N 轮」。
 3. **模拟收银台** `/mock-cashier/:paymentNo`（只在 dev 下有入口）：页面上标明「模拟渠道，不会真的扣钱」；「模拟支付成功」按钮。
-4. **抽签结果**（draw-web）：用 `GET /api/orders/me?dropId=` 查本人在这场的订单。中签的、递补上的显示订单状态和「去付款」；`LOST` 显示「候补没有轮到，名额已转先到先得」；其余候补照 draw-api 的文案。
-5. **管理端发售详情**：
-   - 订单页：按状态计数、列表、退款卡住的数量；
-   - 递补页：每个桶的名额、游标、截止时间、释放数，每个名额现在第几轮。
-6. 文案放 `skins/`，不放假数据。Playwright 走查：中签 → 付款成功；中签 → 放弃 → 候补的人收到订单。
+4. **抽签结果**（draw-web）：用 `GET /api/orders/me?dropId=` 查本人在这场的订单。中签的、递补上的显示订单状态和「去付款」；`LOST` 显示「候补没有轮到」，下面一行小字「名额已转先到先得」（和 draw-api 8.7 同一句）；其余候补照 draw-api 的文案。
+5. **管理端**：
+   - 发售详情的订单页：按状态计数、列表、退款卡住的数量；
+   - 发售详情的递补页：每个桶的名额、游标、截止时间、释放数，每个名额现在第几轮；
+   - **发售编辑页**（`web/src/pages/admin/DropEditPage.tsx`）：款式加「价格（元）」，读草稿时带出来（`priceCents / 100`），保存时换成分带上（`priceCents`）。现在这一页只发 `name`、`totalQuota`：不改的话，从页面建的发售价格都是 0；先用接口设好价格、再在页面里改一下草稿，价格也会被清成 0（草稿的款式整组替换，第 15 节）。
+6. **用户端发售详情**：每个款式显示价格（`DropView` 的 `priceCents`，0 显示「免费」）。
+7. 文案放 `skins/`，不放假数据。Playwright 走查：中签 → 付款成功；中签 → 放弃 → 候补的人收到订单；管理端编辑草稿、保存以后，价格还在。
 
 ## 24. 要改的文档
 
@@ -997,11 +1071,12 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
   - 4.3、4.4 照第 7 节改：订单表加名额四列和约束；去掉 `fd_slot_assignment`，写上「名额记在订单上」的理由（第 7 节那一段）；`fd_backfill_cursor` 照第 7 节；新表 `fd_order_issue`、`fd_slot_release`；
   - 第 3 节：`fd_drop.backfill_deadline` 那一行删掉（截止时间在 `fd_order_issue`）；`fd_drop_sku.price_cents` 写成已实现；
   - 5.2 的 ER 图去掉 `fd_slot_assignment`，加上新表；第 6 节的对照表加 PAY-5。
-- `docs/design.md`：到期规则、关单为什么扫描、Outbox、递补、释放给先到先得、价格进快照。
+- `docs/design.md`：到期规则、关单为什么扫描、Outbox、递补、递补截止按处理时间判（第 13 节）、释放给先到先得、价格进快照。
 - `docs/architecture.md`：payment 模块，draw 的两个新接口，payment 实现 draw 扩展点这条边。
 - `docs/api.md`、`docs/testing.md`、`docs/benchmark.md`（演练和审计）、`docs/frontend.md`、`CHANGELOG.md`。
 - `README.md`「功能」：「中签支付与递补」挪到「已实现」。
 - `docs/handoff/changes/payment.md`：含「用到的模式」；第 15 章（中签支付与递补）的要点；第 26 节七条各自的理由，课程要讲，尤其是关单为什么用扫描、不用延迟消息（面试常问）。
+- 已在说明的 PR 里改了的：`docs/handoff/build/draw-api.md`（8.2 的 `bucketRank` 注释、8.7 和 9.1 的 LOST 文案，9.3、第 17 节、验收里「我的登记」的 SQL 条数）；`docs/handoff/build/_architecture.md`（第二节「定时任务和线程池」，第三节价格列的例外）。
 - 不改 `course/`。
 
 ## 25. 简历和面试
@@ -1024,6 +1099,8 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
 - 候补用完或过了递补截止怎么办？——名额释放给先到先得，没轮到的候补显示「没有轮到」。
 - 审计的 7 项为什么不查「同一个流水号两笔成功」？——那是唯一索引保证的，审计永远是 0，证明不了什么。7 项都是跨行的，每一项都对应一种真实会犯的 bug。
 - 回调丢了怎么办？退款失败怎么办？——主动查询兜底；退款退避重试，渠道按退款号幂等。
+- 7 项都是 0，怎么知道不是演练根本没走到那些情况？——每一项都对应演练里造出来的一种情况：两笔支付、不发回调、递补订单也付款、按比例注入的故障。这一次每种情况都至少发生一次才算有效。第 3 项拿模拟渠道的账和库对，不只看库自己。
+- 怎么证明关单和递补事件在同一个事务里？——审计只看数据，证明不了事务边界。演练让关单在 UPDATE 之后、写消息表之前按比例抛异常：在一个事务里的实现整体回滚、下一轮再关；拆成两个事务的会留下关了单却没递补的名额，第 7 项不为 0。直接证明的是集成测试。
 
 ## 26. 主人定了的做法（2026-11-30）
 
