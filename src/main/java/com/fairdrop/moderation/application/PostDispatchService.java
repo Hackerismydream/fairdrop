@@ -72,7 +72,7 @@ public class PostDispatchService {
                     var p = entry.getKey();
                     var result = entry.getValue();
                     try {
-                        publisher.send(p.id(), p.dispatchCount() + 1).whenComplete((ack, error) ->
+                        publisher.send(p.id(), p.dispatchCount() + 1, end).whenComplete((ack, error) ->
                                 result.complete(error == null && Boolean.TRUE.equals(ack)
                                         && System.nanoTime() - end < 0));
                     } catch (RuntimeException e) {

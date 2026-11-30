@@ -396,7 +396,7 @@ class ModerationIntegrationTest extends ModerationTestBase {
         var relay =
                 new PostDispatchService(
                         posts,
-                        (postId, dispatch) -> {
+                        (postId, dispatch, deadline) -> {
                             deliveries.add(postId);
                             return CompletableFuture.completedFuture(true);
                         },

@@ -29,7 +29,7 @@ class PostDispatchDeadlineTest {
         var retryWritten = new CountDownLatch(1);
         doAnswer(i -> { retryWritten.countDown(); return null; }).when(posts)
                 .dispatched(eq(row), any(), isNotNull());
-        PostPublisher broker = (id, seq) -> {
+        PostPublisher broker = (id, seq, deadline) -> {
             int attempt = attempts.incrementAndGet();
             if (attempt == 1) {
                 entered.countDown();

@@ -29,7 +29,7 @@ public class RabbitPostPublisher implements PostPublisher {
         this.copies = bench == null ? 0 : bench.count();
     }
 
-    public CompletableFuture<Boolean> send(long id, int dispatch) {
+    public CompletableFuture<Boolean> send(long id, int dispatch, long deadlineNanos) {
         var properties = new MessageProperties();
         properties.setMessageId("post:" + id + ":" + dispatch);
         properties.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
@@ -40,7 +40,13 @@ public class RabbitPostPublisher implements PostPublisher {
         var futures = new ArrayList<CompletableFuture<Boolean>>();
         for (int i = 0; i <= copies; i++) {
             var confirm = new CorrelationData();
-            rabbit.send(config.rabbit().exchange(), config.rabbit().routingKey(), message, confirm);
+            boolean published = Boolean.TRUE.equals(rabbit.execute(channel -> {
+                if (System.nanoTime() - deadlineNanos >= 0) return false;
+                rabbit.doSend(channel, config.rabbit().exchange(), config.rabbit().routingKey(),
+                        message, rabbit.isMandatoryFor(message), confirm);
+                return true;
+            }));
+            if (!published) return CompletableFuture.completedFuture(false);
             futures.add(
                     confirm.getFuture().thenApply(c -> c.isAck() && confirm.getReturned() == null));
         }
