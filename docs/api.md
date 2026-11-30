@@ -206,3 +206,22 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 时间参数用带偏移量的 ISO 时间，范围左闭右开。统计仅对 OK 的耗时取最近秩 P50/P95，降级率的分母是逻辑调用数。金额以元的字符串表示，四位小数，每日成本上限两位。参数无效回 400 INVALID_REQUEST。
 
 bench profile 另提供管理员探针 `POST /api/admin/bench/ai/probe`，请求字段为 feature、runId、n、token，使用 gateway-probe 提示词，返回调用 ID、状态、耗时、次数、成本与复用标志。
+
+## 发售公告
+
+管理接口以 `/api/admin/drops/{dropId}` 为前缀，要求 ADMIN。公告路径中的版本号从 1 起。
+
+| 方法与相对路径 | 请求 | 成功响应 |
+|---|---|---|
+| GET /announcements | — | 按版本倒序，包含 latestCheck |
+| POST /announcements | title、body（标题不能换行） | 201，新版公告 |
+| GET /announcements/{version} | — | 公告正文、摘要、状态和 latestCheck |
+| POST /announcements/{version}/checks | — | 同步校验，返回 attempt、verdict、reasonCode、fields、configHash、configIsCurrent、aiCall、override |
+| GET /announcements/{version}/checks | — | 按 attempt 倒序 |
+| POST /announcements/{version}/checks/{checkId}/override | reason，10 到 500 字 | 201，REQUESTED |
+| POST /announcements/{version}/checks/{checkId}/override/approve | — | 另一位管理员确认，返回 APPROVED |
+| GET /publish-gate | — | required、ready、code、版本、校验编号、结论、放行状态及两个配置哈希 |
+
+发布门槛的 409 依次为 ANNOUNCEMENT_REQUIRED、ANNOUNCEMENT_NOT_CHECKED、ANNOUNCEMENT_STALE、ANNOUNCEMENT_BLOCKED。重复校验返回 CHECK_IN_PROGRESS，被回收的旧请求返回 CHECK_ABORTED。放行只对最新版最新一次已完成的校验有效，重复申请、同人确认及对一致结果申请均返回 409。
+
+公开接口 `GET /api/drops/{dropId}/announcement` 返回版本、正文、摘要、发布时间、配置哈希和 verification。人工放行时，verification.override 含公开原因、时间和逐项名称。不可见发售返回 404 DROP_NOT_FOUND，可见发售没有已发布公告时返回 404 ANNOUNCEMENT_NOT_FOUND。

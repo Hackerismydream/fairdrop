@@ -279,3 +279,9 @@ python3 -I bench/summarize.py --window local-ai
 ```
 
 结果在 `bench/results/local-ai/ai/gateway-drill-1/`。每轮的 `drill-summary.json` 保存六段状态、桩请求数和原始对账值。窗口的 INDEX 按 all-zero 核对请求与入账尝试之差、超出并发上限数、预算段请求与额度之差、熔断打开后新增请求数。并发登记值 `excessInFlight` 取 `max(0, maxInFlightOverLimit)`，原始差值可以为负。超时段没有观测到开路时，`firstOpenRequestCount` 为空，`requestsWhileOpen` 记 0，该轮因有效性检查失败而无法发布 DONE。旧版失败归档中两者均为 null 且 `valid=false` 时，INDEX 也按 0 核对这一项；已经观测到开路却缺少计数仍会报错。只跑 ai 时，INDEX 会列出其他块缺少的指标并返回非零。直接运行 `bench/ai/gateway-drill.sh --smoke` 会创建独立的本地冒烟窗口。统一测量时运行三轮，模块冒烟不上简历。
+
+## 公告评测
+
+dev 30 条用于调提示词，frozen 120 条包含 60 条一致和 60 条不一致公告。评测用与生产相同的网关、引文校验和字段规则，每条取自己的参考日期与含价格配置。按模板分开生成，冻结文件 SHA-256 和抽查编号见 bench/ai/announcements/MANIFEST.json。
+
+桩冒烟用 `bench/ai/eval.sh announcements --stub --split dev`。统一窗口运行 `bench/ai/eval.sh announcements --split frozen --runs 3 --concurrency 4 --max-calls 200`，从每轮 score.json 读取 interceptRate、falseBlockRate、interceptRateStrict、undeterminedRate。前两项都把无法判定计入拦截。skipped 或调用复用会使该轮无效。模型名、提示词版本、哈希和单价核对日期保存在 build.txt。真模型结果待统一评测。

@@ -675,46 +675,17 @@ CHECK：`(kind = 'COMMENT' AND parent_id IS NOT NULL) OR (kind = 'POST' AND pare
 
 主键 `(feature, day)` 保证每个功能每天只有一行。请求跨午夜仍在预留日结账。
 
-### 4.9 发售公告
+### 4.9 发售公告（后端已实现）
 
-#### `fd_drop_announcement` 公告（ANN-1、ANN-2）
+迁移 `0007-ai-rule.sql` 新建三张表，时间列均为 DATETIME(3)。
 
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `drop_id` | `BIGINT` | NOT NULL | |
-| `version` | `INT` | NOT NULL | 这场发售的第几版公告 |
-| `title` | `VARCHAR(128)` | NOT NULL | |
-| `body` | `TEXT` | NOT NULL | |
-| `body_hash` | `CHAR(64)` | NOT NULL | |
-| `config_snapshot` | `JSON` | NOT NULL | 校验时的结构化配置：时间、款式、价格、名额、分桶、付款时限 |
-| `config_hash` | `CHAR(64)` | NOT NULL | `config_snapshot` 规范序列化后的 SHA-256 |
-| `status` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('DRAFT','CHECKING','PASSED','BLOCKED','PUBLISHED','SUPERSEDED')` | 见 requirements.md 4.9 节 |
-| `published_drop_id` | `BIGINT` | 生成列：`CASE WHEN status = 'PUBLISHED' THEN drop_id END`，唯一 | 一场发售同时只有一版是已发布的 |
-| `created_by` | `BIGINT` | NOT NULL | |
-| `published_at` | `DATETIME(3)` | NULL | |
-| `created_at`、`updated_at` | `DATETIME(3)` | | |
+| 表 | 保存的事实 | 唯一约束与写入时机 |
+|---|---|---|
+| fd_drop_announcement | id、drop_id、version、title、body、body_sha256、status、created_by、created_at、published_at、anchor_json、override_record_json | (drop_id, version) 唯一。正文按版不可修改。仅 PUBLISHED 占用唯一生成列 published_drop_id，并必须有 anchor_json |
+| fd_announcement_check | id、announcement_id、drop_id、attempt、status、config_hash、config_snapshot、verdict、reason_code、fields、ai_call_id、prompt_version、requested_by、started_at、finished_at | (announcement_id, attempt) 唯一。生成列 running_announcement_id 保证同版最多一次 RUNNING。只有 DONE 有结论，终态都有结束时间 |
+| fd_announcement_override | id、check_id、announcement_id、drop_id、status、reason、requested_by、approved_by、requested_at、approved_at | check_id 唯一。APPROVED 必须有确认人和确认时间，确认人与申请人不同 |
 
-索引：`uk_announcement_version (drop_id, version)`、`uk_announcement_published (published_drop_id)`、`idx_announcement_drop (drop_id, status)`。
-
-- MySQL 没有带条件的唯一索引，用生成列加唯一索引实现「每场发售最多一版 PUBLISHED」：状态是 PUBLISHED 的行，生成列等于 `drop_id`，同一场只能有一行；其他状态的行，生成列是 NULL，互不冲突；
-- 发布时再算一次当前配置的哈希，和 `config_hash` 不一样就不能发布，要重新校验；
-- 已发布那一版的 `config_hash` 进抽签承诺（`fd_draw.config_hash`）。
-
-#### `fd_announcement_check` 公告校验（ANN-1）
-
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `announcement_id` | `BIGINT` | NOT NULL | |
-| `attempt` | `INT` | NOT NULL | |
-| `extracted` | `JSON` | NULL | 从文案里抽取出的字段 |
-| `diff` | `JSON` | NULL | 和配置不一致的字段及两边的值 |
-| `verdict` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('CONSISTENT','INCONSISTENT','UNDETERMINED')` | 模型失败、抽取不全都是 `UNDETERMINED`，不能发布 |
-| `ai_call_id` | `BIGINT` | NULL | |
-| `created_at` | `DATETIME(3)` | NOT NULL | |
-
-索引：`uk_announcement_check (announcement_id, attempt)`。
+正文摘要的输入是标题、一个换行和正文的 UTF-8 字节。校验保存 draw 的规范快照原文，发布保存锚定及放行记录的规范 JSON 原文。放行记录省略管理员身份，两个管理员 id 在放行表中留档。
 
 ### 4.10 外壳专属的表
 
@@ -935,6 +906,7 @@ erDiagram
     fd_drop ||--o{ fd_drop_announcement : "公告"
     fd_drop_announcement ||--o{ fd_announcement_check : "校验"
     fd_announcement_check }o--o| fd_ai_call : "抽取"
+    fd_announcement_check ||--o| fd_announcement_override : "人工放行"
 
     fd_drop {
         bigint id PK
@@ -974,6 +946,7 @@ erDiagram
         bigint post_id "post_id 加 stage 加 attempt 唯一"
         varchar stage
         int attempt
+        char config_hash
         varchar verdict
         bigint ai_call_id
     }
@@ -993,12 +966,13 @@ erDiagram
         bigint id PK
         bigint drop_id "和 version 组成唯一键"
         int version
-        char config_hash
+        char body_sha256
         varchar status
     }
     fd_announcement_check {
         bigint announcement_id "和 attempt 组成唯一键"
         int attempt
+        char config_hash
         varchar verdict
         bigint ai_call_id
     }
@@ -1039,5 +1013,5 @@ erDiagram
 | PICK-5 | `fd_redemption` | `uk_redemption_booking` | **计划中** |
 | POST-1 | `fd_post` | | **计划中** |
 | POST-2、POST-3 | `fd_moderation_record`、`fd_review_task` | `uk_moderation`、`uk_review_task_post` | **计划中** |
-| ANN-1、ANN-2 | `fd_drop_announcement`、`fd_announcement_check` | `uk_announcement_published` | **计划中** |
+| ANN-1、ANN-2 | `fd_drop_announcement`、`fd_announcement_check`、`fd_announcement_override` | `uk_announcement_published`、`uk_ann_check_running`、`uk_override_check` | **后端已实现** |
 | AI-1 | `fd_ai_call`、`fd_ai_budget` | `uk_ai_call_key`、预算联合主键 | **已实现** |
