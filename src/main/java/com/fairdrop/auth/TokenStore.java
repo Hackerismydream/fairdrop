@@ -58,7 +58,7 @@ public class TokenStore {
         return ENCODER.encodeToString(bytes);
     }
 
-    /** 查 token 对应的用户；查到就把有效期续满。 */
+    /** 查 token 对应的用户，读到身份后尝试续期。 */
     public Optional<LoginUser> findAndRefresh(String token) {
         String key = RedisKeys.loginToken(token);
         Map<Object, Object> hash = redis.opsForHash().entries(key);

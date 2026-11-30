@@ -13,7 +13,7 @@ make test MVN_ARGS="-s <settings 文件>"
 
 > `~/.m2/settings.xml` 配了内网镜像、下载很慢或卡住的话，换一份只连 Maven Central 的 settings 跑，写法见 [faq.md](faq.md#maven-下载卡住或者走了内网镜像)。下面的命令都一样，加上 `-s <settings 文件>` 就行。
 
-默认运行 307 项，包含单元、架构和集成测试。参数化测试按每组参数计数。另有 4 项 stress 测试和 3 项 slow 测试单独运行（见[登记压力测试](#登记压力测试)和 [slow 测试](#slow-测试)）。
+默认运行 311 项，包含单元、架构和集成测试。参数化测试按每组参数计数。另有 4 项 stress 测试和 3 项 slow 测试单独运行（见[登记压力测试](#登记压力测试)和 [slow 测试](#slow-测试)）。
 
 门店和发售管理用例包括 `AdminStoreIntegrationTest` 30 项、`AdminDropIntegrationTest` 36 项和 `PublishRulesTest` 7 项。`SkinApiIntegrationTest` 的 24 项中有 8 项通过真实 HTTP 发送原始路径，覆盖 Tomcat 的路径处理。`MyRegistrationVerifyingIntegrationTest` 的 2 项覆盖 `/me` 的 `verifying` 字段。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
 

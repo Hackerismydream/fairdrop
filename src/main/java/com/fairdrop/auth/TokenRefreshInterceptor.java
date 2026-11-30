@@ -13,7 +13,7 @@ import org.springframework.web.servlet.AsyncHandlerInterceptor;
 /**
  * 第一层拦截器，拦所有请求，只做两件事，从不拦截：
  * <ol>
- *   <li>带了有效 token：把用户放进 {@link UserContext}，并把 token 有效期续满；</li>
+ *   <li>带了有效 token：读到身份后尝试续期，把用户放进 {@link UserContext}；</li>
  *   <li>请求结束（无论成功还是异常）：清掉 ThreadLocal。</li>
  * </ol>
  * 要不要登录由第二层 {@link LoginRequiredInterceptor} 判断。拆成两层是为了让公开接口也能续期：
