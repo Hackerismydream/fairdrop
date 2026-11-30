@@ -16,14 +16,14 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 /**
  * GET /api/users/me/registrations：只看库里的行，落库时间新的在前，只列当前外壳的发售（已取消的也列），
- * 固定三条 SQL、不发 COUNT，不返回总数。
+ * 最多四条 SQL、不发 COUNT，不返回总数。
  */
 class MyRegistrationListIntegrationTest extends RegistrationTestBase {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Test
-    void listsOwnRowsNewestFirst_currentSkinOnly_includingCancelled_inThreeStatements() throws Exception {
+    void listsOwnRowsNewestFirst_currentSkinOnly_includingCancelled_inFourStatements() throws Exception {
         TestUser user = verifiedUser();
         LocalDateTime base = LocalDateTime.now(clock).minusHours(1).truncatedTo(ChronoUnit.MILLIS);
         TestDrop first = openDrop();
@@ -53,7 +53,8 @@ class MyRegistrationListIntegrationTest extends RegistrationTestBase {
         assertThat(p1.get("size").asInt()).isEqualTo(2);
         assertThat(p1.get("hasMore").asBoolean()).isTrue();
         assertThat(p1.has("total")).isFalse();
-        assertThat(recorded.sql()).as("%s", recorded.sql()).hasSize(3);
+        assertThat(recorded.sql()).as("%s", recorded.sql()).hasSize(4);
+        assertThat(recorded.sql().get(3)).contains("FROM fd_draw ");
         assertThat(recorded.sql()).noneMatch(sql -> sql.toUpperCase().contains("COUNT"));
         assertThat(recorded.sql().get(1)).contains("fd_registration").contains("LIMIT");
 

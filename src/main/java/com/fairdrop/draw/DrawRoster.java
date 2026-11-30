@@ -154,9 +154,10 @@ public class DrawRoster {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void freeze(long id, boolean automatic) {
         Drop drop = lock(id);
-        if (frozen(id)) return;
+        if (drop.getStatus() == DropStatus.DRAWN && frozen(id)) return;
         if (drop.getStatus() != DropStatus.PUBLISHED)
             throw BizException.conflict("DRAW_NOT_OPEN", "只有已发布的发售可以开抽");
+        if (frozen(id)) return;
         var snapshot = configurations.load(drop);
         if (automatic && clock.instant().isBefore(snapshot.freezeAt().minus(properties.freezeMargin()))) return;
         var check = readiness.check(id);

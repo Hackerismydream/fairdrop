@@ -45,9 +45,10 @@ class PublicDrawController {
     }
 
     @GetMapping(value = "/api/draws/log", produces = "application/x-ndjson;charset=UTF-8")
-    String log(@RequestParam(defaultValue = "0") long after) {
+    String log(@RequestParam(defaultValue = "0") long after, @RequestParam(required = false) Long dropId) {
         if (after < 0) throw BizException.badRequest("INVALID_REQUEST", "after 不能小于零");
-        return log.after(skins.activeSkin(), after).stream()
+        if (dropId != null && dropId <= 0) throw BizException.badRequest("INVALID_REQUEST", "dropId 必须大于零");
+        return log.after(skins.activeSkin(), after, dropId).stream()
                 .map(line -> DropConfigSnapshot.json(line) + "\n")
                 .collect(Collectors.joining());
     }
