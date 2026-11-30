@@ -236,11 +236,11 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 
 | 归档现场 | 同一窗口续跑成功后，INDEX 如何处理 |
 |---|---|
-| 演练既无 `failover.json`，也无对账清单或汇总 | 列出现场，标记「切主前中断，不作证据」。普通模式等不切主的块在对账前中断，同样只留记录。 |
+| 演练在切主前中断，尚未写出 HTTP 结果、`failover.json` 或对账证据 | 列出现场，标记「切主前中断，不作证据」。普通模式等不切主的块在对账前中断，同样只留记录。 |
 | 已有 `failover.json`，尚无 `summary.json` | 隔离尝试已开始，最终名单尚无法确认。对应断言及整窗索引失败。已写出的清单须均可读取且没有数据行，已落盘的 HTTP 计数也须通过，才允许按现场和原因豁免这个缺口。 |
 | 普通模式或演练已写出对账清单，还没有 `summary.json` | INDEX 逐份链接 `lost-users.csv`、`switch-lost-users.csv`、`sku-mismatch.csv` 并列出数据行数。任一清单有数据行或无法核对，都会阻止豁免，包括 REDIS_STREAM 演练。若进程在创建清单到写出表头的几毫秒内中断，留下的 0 字节文件也会阻止豁免。只有表头完整且无数据行的清单才计为零条明细。 |
 | 已写 `summary.json` | 直接从 `reconcile` 核对丢人、换款式缺席、款式不符及确认入库人数，即使来不及写 `drill-summary.json` 或 `FAILED` 也能追到原值。核对的项目取决于该模式的指标约定。 |
-| 主轮、补登或换款式汇总已记录其他 5xx 或 `503:ASYNC_TIMEOUT` | 单轮检查先记下已知次数，再记录缺失的证据。INDEX 从归档的 `summary.json` 和 `failover.json` 补查，分段或 FAILED 尚未写出、后续重跑成功，窗口仍然失败。 |
+| 主轮、补登或换款式已记录其他 5xx 或 `503:ASYNC_TIMEOUT` | 对账前先写主轮 `timeline.csv`，再写各轮 `requests.csv`。单轮检查和 INDEX 都从这两份 CSV、`failover.json` 和 `summary.json` 核对已知次数。同一轮的同类错误取已知最大次数，再跨轮相加。旧时间线的 `http5xx` 含 503，只有分列了 `http503` 的时间线才能证明其他 5xx。即使对账前中断、成功重跑，已记录的 HTTP 失败仍使窗口失败。 |
 | 仅因切主时机、零丢位或环境问题被淘汰，实际对账通过 | 列出失败原因。实际丢位等有效性门槛由最终纳入的每次运行重新满足。索引保留 FAILED 和原始汇总中已记录的不变量失败。 |
 
 从本版起，LoadGen 在发出第一条隔离请求前先将 `isolationStartedAtMsSinceMainStart` 写入 `failover.json`。若请求失败或进程中断，这份记录仍在。完整演练结束后再原子替换文件，保留开始时刻并补上应用代理确认隔离的时刻、快照和换款式结果。主轮 202 的分段仍使用隔离请求成功后的 `isolatedAtMsSinceMainStart`。旧版本在演练后段才写文件，历史现场缺文件时，仍须结合当时日志判断隔离是否开始。

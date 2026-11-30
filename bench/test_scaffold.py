@@ -508,6 +508,88 @@ redis_master() { echo 1; }; redis_replica() { echo 1; }; log() { :; }; sleep() {
             self.assertEqual(summarize.window_index(root), 1)
             self.assertIn("ASYNC_TIMEOUT 共 1 次", (root / "INDEX.md").read_text())
 
+    def test_http_failures_survive_both_csv_checkpoints_before_reconciliation(self):
+        with self.completed_window() as (root, _, mode):
+            mode.mkdir(parents=True)
+            timeline = mode / "timeline.csv"
+            timeline.write_text("second,http200,http202,http4xx,http503,http5xx,exception\n0,0,0,0,1,1,0\n")
+            expected = ["503 以外的 5xx 共 1 次，要求 0"]
+            for name in ("timeline.csv", "requests.csv"):
+                with self.subTest(checkpoint=name):
+                    if name == "requests.csv":
+                        (mode / name).write_text(
+                            "userId,round,startMs,latencyMs,http,status,code,acceptedAt,error,switchPass,requestedSku,toldSku\n"
+                            "1,0,0,2,500,,INTERNAL_ERROR,,,false,1,\n"
+                            "2,0,0,2,503,,SERVICE_BUSY,,,false,1,\n"
+                            "1,1,4000,2,503,,ASYNC_TIMEOUT,,,false,1,\n")
+                        expected.append("ASYNC_TIMEOUT 共 1 次，要求 0")
+                    result = subprocess.run([sys.executable, "-IB", schedule.HERE / "check-run.py", "modes",
+                                             mode, "SYNC_DB", "--load-exit", "1"], capture_output=True)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(json.loads((mode / "FAILED").read_text())["invariant"], expected)
+                    (mode / "FAILED").unlink()  # 归档只能从原始 CSV 补查。
+                    self.assertEqual(summarize.window_index(root), 1)
+                    index = (root / "INDEX.md").read_text()
+                    self.assertIn(str((mode / name).relative_to(root)), index)
+                    for reason in expected:
+                        self.assertIn(reason, index)
+
+    def test_legacy_combined_5xx_bucket_cannot_identify_other_5xx_or_async_timeouts(self):
+        with self.completed_window() as (root, _, mode):
+            mode.mkdir(parents=True)
+            (mode / "timeline.csv").write_text("second,http200,http202,http4xx,http5xx,exception\n0,0,0,0,3,0\n")
+            result = subprocess.run([sys.executable, "-IB", schedule.HERE / "check-run.py", "modes",
+                                     mode, "SYNC_DB"], capture_output=True)
+            self.assertEqual(result.returncode, 1)  # 缺对账汇总。
+            self.assertEqual(json.loads((mode / "FAILED").read_text())["invariant"], [])
+            self.assertEqual(summarize.window_index(root), 0)
+            # 旧明细没有 switchPass，但 http 和 code 仍能识别实际错误。
+            (mode / "requests.csv").write_text("userId,round,startMs,latencyMs,http,status,code,acceptedAt,error\n"
+                                               "1,0,0,2,502,,,,\n2,0,0,2,503,,SERVICE_BUSY,,\n")
+            self.assertEqual(summarize.window_index(root), 1)
+            index = (root / "INDEX.md").read_text()
+            self.assertIn("503 以外的 5xx 共 1 次", index)
+            self.assertNotIn("ASYNC_TIMEOUT 共", index)
+
+    def test_switch_main_and_retry_counts_overlap_only_with_their_own_round(self):
+        with self.completed_window() as (root, drill, _):
+            drill.mkdir(parents=True)
+            (drill / "timeline.csv").write_text("second,http200,http202,http4xx,http503,http5xx,exception\n"
+                                                "0,0,0,0,1,1,0\n1,0,0,0,0,1,0\n")
+            (drill / "requests.csv").write_text(
+                "userId,round,startMs,latencyMs,http,status,code,acceptedAt,error,switchPass,requestedSku,toldSku\n"
+                "1,0,0,2,500,,INTERNAL_ERROR,,,false,1,\n"
+                "1,0,3,2,500,,INTERNAL_ERROR,,,true,2,\n"
+                "2,0,3,2,503,,ASYNC_TIMEOUT,,,true,2,\n"
+                "1,1,4000,2,503,,ASYNC_TIMEOUT,,,false,1,\n"
+                "1,2,8000,2,502,,,,false,1,\n")
+            switch = {"byStatus": {"500": 1, "503:ASYNC_TIMEOUT": 1}}
+            (drill / "failover.json").write_text(json.dumps({"skuSwitch": switch}))
+            summary = dict(main={"byStatus": {"503:ASYNC_TIMEOUT": 1}, "http5xxOther": 2},
+                           retryRounds=[{"byStatus": {"503:ASYNC_TIMEOUT": 1}}],
+                           asyncTimeouts=2, failover={"skuSwitch": switch})
+            for has_summary, timeouts in ((False, 2), (True, 3)):
+                if has_summary:
+                    (drill / "summary.json").write_text(json.dumps(summary))
+                result = subprocess.run([sys.executable, "-IB", schedule.HERE / "check-run.py", "drill", drill,
+                                         "BROKER_CONFIRM", "--sku-switch"], capture_output=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(json.loads((drill / "FAILED").read_text())["invariant"],
+                                 ["503 以外的 5xx 共 4 次，要求 0", f"ASYNC_TIMEOUT 共 {timeouts} 次，要求 0"])
+
+    def test_partial_last_request_retains_observed_status_without_doubling_the_timeline(self):
+        with self.completed_window() as (root, _, mode):
+            mode.mkdir(parents=True)
+            path = mode / "requests.csv"
+            path.write_text("userId,round,startMs,latencyMs,http,status,code,acceptedAt,error,switchPass,requestedSku,toldSku\n"
+                            "1,0,0,2,500,,INTERNAL_ERROR,,,false,1,\n2,0,3,2,500,")
+            for has_timeline in (False, True):
+                if has_timeline:
+                    (mode / "timeline.csv").write_text("second,http200,http202,http4xx,http503,http5xx,exception\n"
+                                                       "0,0,0,0,0,2,0\n")
+                self.assertEqual(summarize.window_index(root), 1)
+                self.assertIn("503 以外的 5xx 共 2 次", (root / "INDEX.md").read_text())
+
     def test_zero_lost_bits_invalidates_a_zero_loss_drill(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = pathlib.Path(tmp)

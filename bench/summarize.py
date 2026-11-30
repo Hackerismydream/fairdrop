@@ -328,7 +328,8 @@ def archive_evidence(root, registry, lines, errors):
             raw_failures = [reason for _, ok, reason in http_checks(path, drill=block == "drill", archive=True)
                             if not ok]
         if raw_failures:
-            sources = [p for p in (path / "summary.json", path / "failover.json") if p.exists()]
+            sources = [path / f for f in ("timeline.csv", "requests.csv", "failover.json", "summary.json")
+                       if (path / f).is_file()]
             links = "、".join(f"[{p.name}]({p.relative_to(root)})" for p in sources)
             notes.append(f"{links}：{'；'.join(raw_failures)}")
             for reason in raw_failures:
@@ -359,7 +360,9 @@ def archive_evidence(root, registry, lines, errors):
         if raw or (path / "DONE").is_file() or any((path / f).is_file() for f in evidence_files.get(block, ())):
             evidence.append((name, path))
         elif not switched:
-            if lists:
+            if raw_failures:
+                notes.append("已写 HTTP 证据，尚无对账汇总")
+            elif lists:
                 notes.append("已写对账清单，尚无对账汇总")
             else:
                 notes.append("切主前中断，不作证据" if is_drill else "对账前中断，不作证据")
