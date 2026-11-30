@@ -99,3 +99,25 @@ it('零元订单直接已付款时可查看订单', async () => {
   expect(await screen.findByRole('link', { name: '查看订单' })).toHaveAttribute('href', '/orders/PAID1');
   expect(screen.queryByRole('link', { name: '查看订单并去付款' })).toBeNull();
 });
+
+it('预留补偿后可以再买，新预留会替换旧单号的提示', async () => {
+  let purchases = 0;
+  mockFetch({
+    ...base,
+    'POST /api/drops/1/fcfs/purchases': () => {
+      purchases++;
+      return { status: 202, body: { orderNo: purchases === 1 ? 'OLD' : 'NEW', skuId: 2, result: 'PROCESSING' } };
+    },
+    'GET /api/drops/1/fcfs/me': () => ({
+      body: { rejected: [], compensated: purchases ? [{ orderNo: 'OLD', skuName: '白熊' }] : [] },
+    }),
+    'GET /api/orders/me': () =>
+      purchases < 2 ? empty : { body: { page: { items: [] }, pending: [{ orderNo: 'NEW', status: 'CREATING' }] } },
+  });
+  show();
+  await clickPurchase();
+  expect(await screen.findByText(/OLD.*名额已经退回.*可以再抢一次/)).toBeVisible();
+  await clickPurchase();
+  expect(await screen.findByText(/订单生成中/)).toBeVisible();
+  expect(screen.queryByText(/OLD/)).toBeNull();
+});

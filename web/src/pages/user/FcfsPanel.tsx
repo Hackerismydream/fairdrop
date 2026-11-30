@@ -11,7 +11,7 @@ import { fcfsCopy as copy } from '../../skins/copy/fcfs';
 
 export function FcfsPanel({ id }: { id: number }) {
   const session = useSession();
-  return <BuyerPanel key={session.me?.id ?? 'guest'} id={id} session={session} />;
+  return <BuyerPanel key={`${id}:${session.me?.id ?? 'guest'}`} id={id} session={session} />;
 }
 
 function BuyerPanel({ id, session }: { id: number; session: ReturnType<typeof useSession> }) {
@@ -83,7 +83,7 @@ function BuyerPanel({ id, session }: { id: number; session: ReturnType<typeof us
             continue;
           }
           if (err instanceof ApiError && err.code === 'ALREADY_HAS_ORDER') setExisting(err.orderNo);
-          setMessage(err instanceof Error ? err.message : '购买失败，请重试');
+          setMessage(err instanceof Error ? err.message : copy.failed);
           await Promise.all([orders.refetch(), visible.refetch()]);
           break;
         }
@@ -97,7 +97,7 @@ function BuyerPanel({ id, session }: { id: number; session: ReturnType<typeof us
   const compensated = !session.loggedIn || order || pending ? [] : (mine.data?.compensated ?? []);
   const rejected = session.loggedIn ? (mine.data?.rejected ?? []) : [];
   if (!sale && !rejected.length && !compensated.length && !result) {
-    return visible.isError ? <Button onClick={() => void visible.refetch()}>重新加载先到先得场次</Button> : null;
+    return visible.isError ? <Button onClick={() => void visible.refetch()}>{copy.reload}</Button> : null;
   }
   const serverNow = Date.parse(visible.data?.serverTime ?? '') + Math.max(0, now - visible.dataUpdatedAt);
   const countdown = sale ? Math.max(0, Math.ceil((Date.parse(sale.opensAt) - serverNow) / 1000)) : 0;
@@ -130,34 +130,35 @@ function BuyerPanel({ id, session }: { id: number; session: ReturnType<typeof us
       <div aria-live="polite">
         {message} {retryAt > now && `${Math.ceil((retryAt - now) / 1000)} 秒`}
       </div>
-      {existing && !order && <Link to={`/orders/${existing}`}>查看已有订单</Link>}
+      {existing && !order && <Link to={`/orders/${existing}`}>{copy.existingOrder}</Link>}
       {order && (
         <p>
-          {result?.orderNo === order.orderNo ? copy.purchased : '你在这场已经有订单'} ·{' '}
+          {result?.orderNo === order.orderNo ? copy.purchased : copy.existing} ·{' '}
           <Link to={`/orders/${order.orderNo}`}>
-            {order.status === 'PENDING_PAYMENT' ? '查看订单并去付款' : '查看订单'}
+            {order.status === 'PENDING_PAYMENT' ? copy.pay : copy.viewOrder}
           </Link>
         </p>
       )}
       {pending && (
         <p>
           {result?.result === 'PURCHASED' && copy.purchased + ' · '}
-          {result && !polling ? copy.timeout : copy.pending} · <Link to="/me/orders">我的订单</Link>
+          {result && !polling ? copy.timeout : copy.pending} · <Link to="/me/orders">{copy.myOrders}</Link>
         </p>
       )}
       {result && !order && !pending && !resolved && (
         <p>
-          {orders.isError || mine.isError ? '订单状态暂时无法查询' : polling ? copy.processing : '没有抢到'} ·{' '}
-          <Link to="/me/orders">我的订单</Link>
+          {result.result === 'PURCHASED' && polling && copy.purchased + ' · '}
+          {orders.isError || mine.isError ? copy.unavailable : polling ? copy.processing : copy.missed} ·{' '}
+          <Link to="/me/orders">{copy.myOrders}</Link>
         </p>
       )}
       {rejected.map((f) => (
         <p key={f.orderNo}>
-          {f.skuName} · {f.orderNo} · 很抱歉，这一单没有成交。{f.reason && copy.rejected[f.reason]}
+          {f.skuName} · {f.orderNo} · {copy.notCompleted}{f.reason && copy.rejected[f.reason]}
           {f.reason === 'HAS_ORDER' && order && (
             <>
               {' '}
-              · <Link to={`/orders/${order.orderNo}`}>查看已有订单</Link>
+              · <Link to={`/orders/${order.orderNo}`}>{copy.existingOrder}</Link>
             </>
           )}
         </p>
