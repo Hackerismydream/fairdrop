@@ -64,10 +64,6 @@ public class DropQueryService {
         return PublishingDrop.of(drop, skuMapper.selectByDropId(drop.getId()));
     }
 
-    public List<Long> publishedClosedIds() {
-        return publishedClosedIds(now());
-    }
-
     /** 截止和冻结用同一次扫描采样的应用时间。 */
     public List<Long> publishedClosedIds(LocalDateTime asOf) {
         return dropMapper.publishedClosedIds(skins.activeSkin(), asOf);
