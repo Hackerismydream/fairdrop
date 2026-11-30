@@ -11,6 +11,7 @@ export class ApiError extends Error {
   readonly code: string | undefined;
   readonly fieldErrors: FieldError[];
   readonly retryAfterSeconds: number | undefined;
+  readonly orderNo: string | undefined;
   readonly skuId: number | undefined;
   readonly skuName: string | undefined;
 
@@ -20,6 +21,7 @@ export class ApiError extends Error {
     message: string;
     fieldErrors?: FieldError[];
     retryAfterSeconds?: number;
+    orderNo?: string;
     skuId?: number;
     skuName?: string;
   }) {
@@ -29,6 +31,7 @@ export class ApiError extends Error {
     this.code = init.code;
     this.fieldErrors = init.fieldErrors ?? [];
     this.retryAfterSeconds = init.retryAfterSeconds;
+    this.orderNo = init.orderNo;
     this.skuId = init.skuId;
     this.skuName = init.skuName;
   }
@@ -94,6 +97,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     message: problem?.detail ?? defaultMessage(response.status),
     fieldErrors: problem?.errors,
     retryAfterSeconds: parseRetryAfter(response.headers.get('Retry-After')),
+    orderNo: problem?.orderNo,
     skuId: problem?.skuId,
     skuName: problem?.skuName,
   });
@@ -129,6 +133,7 @@ async function readBody(response: Response): Promise<unknown> {
 }
 
 interface Problem {
+  orderNo?: string;
   code?: string;
   detail?: string;
   errors?: FieldError[];
@@ -142,6 +147,7 @@ function asProblem(body: unknown): Problem | undefined {
   }
   const b = body as Record<string, unknown>;
   return {
+    orderNo: typeof b.orderNo === 'string' ? b.orderNo : undefined,
     code: typeof b.code === 'string' ? b.code : undefined,
     detail: typeof b.detail === 'string' ? b.detail : undefined,
     errors: Array.isArray(b.errors) ? (b.errors as FieldError[]) : undefined,

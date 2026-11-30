@@ -1,3 +1,4 @@
+import {FcfsPanel} from './FcfsPanel';
 import { useCallback } from 'react';
 import { Link, useParams } from 'react-router';
 import { Breadcrumb, Skeleton } from 'antd';
@@ -101,6 +102,7 @@ export function DropDetailPage() {
               </p>
             </div>
           </div>
+          {drop.status==='DRAWN' && <FcfsPanel key={drop.id} id={drop.id}/>}
           <section className="fd-card fd-section" aria-labelledby="rules-title">
             <h2 id="rules-title" className="fd-section-title">
               {skin.copy.detailRulesTitle}
