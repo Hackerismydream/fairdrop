@@ -21,9 +21,8 @@ public record DrawProperties(
         if (commitLead == null || commitLead.toMillis() <= 0) {
             throw new IllegalArgumentException("抽签承诺提前量至少为 1 毫秒");
         }
-        if (freezeMargin == null || freezeMargin.toMillis() <= 0
-                || freezeMargin.compareTo(commitLead) >= 0) {
-            throw new IllegalArgumentException("自动冻结余量至少为 1 毫秒，且必须小于承诺提前量");
+        if (freezeMargin == null || freezeMargin.compareTo(Duration.ZERO) <= 0) {
+            throw new IllegalArgumentException("自动冻结余量必须大于零");
         }
     }
 }

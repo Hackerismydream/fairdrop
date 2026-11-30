@@ -8,6 +8,8 @@ import com.fairdrop.registration.readiness.DrawReadinessService;
 import com.fairdrop.skin.QuotaBucketing.BucketingInput;
 import com.fairdrop.skin.SkinRegistry;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -29,6 +31,7 @@ import javax.crypto.Mac;
 
 @Service
 public class DrawRoster {
+    private static final Logger timing = LoggerFactory.getLogger("com.fairdrop.draw.timing");
     private final JdbcClient db;
     private final JdbcTemplate batches;
     private final DrawBatchMapper inserts;
@@ -163,6 +166,7 @@ public class DrawRoster {
                     .with("reasons", check.reasons());
         }
 
+        long started = System.nanoTime();
         Mac mac = DrawAlgorithm.hmac(DrawAlgorithm.bytes(properties.entryPepper()));
         Set<Long> excludedIds = new HashSet<>();
         Set<String> refs = new HashSet<>();
@@ -188,6 +192,8 @@ public class DrawRoster {
                                         1));
                     }
                 });
+        long cursorFinished = System.nanoTime();
+        timing.debug("roster-read drop={} nanos={}", id, cursorFinished - started);
         entries.sort(Comparator.comparing(DrawAlgorithm.Entry::entryRef));
         excluded.sort(Comparator.comparing(Excluded::ref));
         var listCsv = new StringBuilder();
@@ -212,6 +218,8 @@ public class DrawRoster {
                     s.setLong(2, id);
                     s.setLong(3, e.userId);
                 });
+
+        timing.debug("roster-written drop={} nanos={}", id, System.nanoTime() - cursorFinished);
 
         Instant frozen = clock.instant();
         var head = log.lock(drop.getSkin());
@@ -260,6 +268,7 @@ public class DrawRoster {
                         committed)
                 .update();
         log.append(drop.getSkin(), head, c, committed);
+        timing.debug("freeze drop={} automatic={} nanos={}", id, automatic, System.nanoTime() - started);
     }
 
     private static String uniqueRef(Mac mac, long id, long userId, Set<String> refs) {
