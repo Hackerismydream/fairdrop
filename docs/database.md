@@ -872,7 +872,9 @@ erDiagram
     }
 ```
 
-### 5.3 先到先得、社区、AI、公告（计划中）
+### 5.3 先到先得、社区、AI、公告
+
+社区审核与 AI 网关已落库，先到先得和公告表属于后续模块。
 
 ```mermaid
 erDiagram
@@ -985,7 +987,7 @@ erDiagram
 | DROP-5 | `fd_fcfs_sale`（发售统一先登记抽签；递补结束后剩余的名额由 fcfs 按场次卖，`fd_drop` 不加玩法字段） | `uk_fcfs_sale_active` | 先到先得计划中 |
 | REG-1～5、CLOSE-1～2 | `fd_registration`（加 Redis、RabbitMQ） | `uk_registration_drop_user` | **已实现** |
 | REG-6 | — | — | **不做** |
-| DRAW-1 | `fd_draw_exclusion` | `uk_draw_exclusion` | 人工剔除已实现，黄牛线索复核待接入 |
+| DRAW-1 | `fd_draw_exclusion` | `uk_draw_exclusion` | 人工剔除和黄牛线索复核剔除均已实现 |
 | DRAW-2、DRAW-3、DRAW-5 | `fd_draw` | `uk_draw_drop` | 承诺和 FixedBeacon 已实现，drand 待接入 |
 | DRAW-4、DRAW-6 | `fd_draw_result`、款式配置快照 | `uk_draw_result_user`、`uk_draw_result_rank` | 后端排名与承诺已实现 |
 | PAY-1、PAY-3 | `fd_order`、`fd_outbox` | 条件更新；`idx_order_status_expire` | **计划中** |
