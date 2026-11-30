@@ -3,6 +3,8 @@ import contextlib
 import datetime as dt
 import io
 import json
+import shutil
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -71,13 +73,28 @@ class DrawBenchTest(unittest.TestCase):
         self.finish(1)
         self.assertIn("缺少", (self.out / "checks.txt").read_text())
 
-    def test_foreign_freeze_or_results_invalidates_run(self):
+    def test_foreign_draw_timing_invalidates_run(self):
         self.document()
-        for line in (self.lines[0], self.lines[1]):
+        for line in (self.lines[0], self.lines[1], "roster-read drop=7 nanos=2000",
+                     "roster-written drop=7 nanos=3000"):
             with self.subTest(line=line):
                 self.log.write_text("\n".join([*self.lines, line.replace("drop=7", "drop=70")]))
                 self.finish(1)
                 self.assertIn("70", (self.out / "checks.txt").read_text())
+
+    def test_tampering_reports_the_verifiers_specific_failure_for_each_file(self):
+        sample = Path(__file__).resolve().parents[1] / "src/test/resources/draw/late-v1"
+        for name in bench.FILES:
+            shutil.copyfile(sample / name, self.out / name)
+        self.assertEqual(bench.replay(self.out, 42).returncode, 0)
+        bench.check_tampering(self.out, 42)
+        evidence = json.loads((self.out / "tamper.json").read_bytes())
+        self.assertEqual(set(evidence), {"results.csv", "entries.csv", "draw.json", "log.ndjson"})
+        self.assertTrue(all(check["exitCode"] == 1 for check in evidence.values()))
+        # 同样的退出码如果来自其他故障，不能算作检出本项篡改。
+        with patch.object(bench, "replay", return_value=subprocess.CompletedProcess([], 1, "无法读取文件")):
+            with self.assertRaisesRegex(bench.InvariantError, "results.csv 篡改未按预期检出"):
+                bench.check_tampering(self.out, 42)
 
     def test_commitment_and_log_must_be_public_before_actual_round(self):
         doc = self.document("1970-01-01T00:01:41.001+00:00", True)
