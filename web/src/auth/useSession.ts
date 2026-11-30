@@ -50,7 +50,8 @@ export function useSession(): Session {
     } catch {
       // 登出失败（比如 token 已经过期）也照样清掉本地的
     }
-    if (getToken() === token) {
+    const current = getToken();
+    if (current === null || current === token) {
       clearPrivateQueries(queryClient);
       clearToken();
     }

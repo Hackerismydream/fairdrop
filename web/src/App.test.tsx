@@ -60,6 +60,8 @@ describe('应用入口', () => {
     await user.click(screen.getByRole('button', { name: '加载更多' }));
     await waitFor(() => expect(calls.some(c => c.url.includes('page=2'))).toBe(true));
     await act(() => client.invalidateQueries({ queryKey: queryKeys.me }));
+    await screen.findByRole('heading', { name: '登录' });
+    expect(window.location.search).toContain('expired=1');
     expect(await screen.findByText('登录已失效，请重新登录')).toBeVisible();
     await user.type(screen.getByLabelText('手机号'), '17000000002');
     await user.type(screen.getByLabelText('验证码'), '123456');

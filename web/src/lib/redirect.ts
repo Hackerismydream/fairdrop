@@ -7,6 +7,6 @@ export function safeRedirect(value: string | null | undefined): string {
 }
 
 /** 登录页地址，登录后回到 from。 */
-export function loginPath(from: string): string {
-  return `/login?redirect=${encodeURIComponent(from)}`;
+export function loginPath(from: string, expired = false): string {
+  return `/login?${expired ? 'expired=1&' : ''}redirect=${encodeURIComponent(from)}`;
 }

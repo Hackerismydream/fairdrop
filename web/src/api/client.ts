@@ -103,7 +103,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     skuName: problem?.skuName,
   });
   if (response.status === 401 && getToken() === token) {
-    clearToken();
+    clearToken('expired');
     unauthorizedHandler?.();
   }
   throw error;

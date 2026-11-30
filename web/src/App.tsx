@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { Spin } from 'antd';
 import { type QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { loginPath } from './lib/redirect';
 import { setUnauthorizedHandler } from './api/client';
 import { clearPrivateQueries } from './auth/useSession';
 import { RequireAdmin, RequireLogin } from './auth/guards';
@@ -34,7 +35,7 @@ function UnauthorizedBridge() {
       clearPrivateQueries(queryClient);
       if (location.pathname === '/login') return;
       const from = location.pathname + location.search;
-      void navigate(`/login?expired=1&redirect=${encodeURIComponent(from)}`, { replace: true });
+      void navigate(loginPath(from, true), { replace: true });
     });
     return () => setUnauthorizedHandler(null);
   }, [navigate, location, queryClient]);
