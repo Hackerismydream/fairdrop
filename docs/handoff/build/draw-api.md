@@ -204,7 +204,7 @@ type ExclusionReason = 'MULTI_ACCOUNT' | 'RATE_ABUSE' | 'MANUAL';
 interface DrawResult {
   /** LOST 本模块不返回，留给 payment（见 8.3 最后一条） */
   outcome: 'WON' | 'WAITLIST' | 'EXCLUDED' | 'LOST';
-  /** WON、WAITLIST 才有：款式内的名次，从 1 开始，等于 results.csv 的 bucket_rank */
+  /** WON、WAITLIST、LOST 才有：款式内的名次，从 1 开始，等于 results.csv 的 bucket_rank */
   bucketRank?: number;
   /** WAITLIST 才有：候补第几位，从 1 开始 = bucketRank − quota */
   waitlistPosition?: number;
@@ -331,7 +331,7 @@ WHERE x.drop_id = :dropId AND x.round_no = 1
 | `WON` | 「中签」和款式名；付款入口等 payment |
 | `WAITLIST` | 「候补第 {waitlistPosition} 位」 |
 | `EXCLUDED` | 「未进入抽签名单」和原因：MULTI_ACCOUNT 多账号，RATE_ABUSE 异常频繁请求，MANUAL 人工审核 |
-| `LOST` | 「未中签」 |
+| `LOST` | 「候补没有轮到」，下面一行小字「名额已转先到先得」（和 payment 第 23 节同一句） |
 
 有 `entryRef` 时加一句：「在 results.csv 里找你的编号，可以自己核对」。
 
@@ -363,6 +363,7 @@ interface MyRegistrationItem {
 | PUBLISHED 或 DRAWN | 有 | EXCLUDED | 未进入抽签名单 |
 | DRAWN | 有 | WON | 中签 |
 | DRAWN | 有 | WAITLIST | 候补第 {waitlistPosition} 位 |
+| DRAWN | 有 | LOST | 候补没有轮到（payment 加，见 `build/payment.md` 17.1） |
 | DRAWN | 没有 | 没有 | 未进入抽签名单（正常不会出现：开抽前检查保证冻结时库里的登记都进了入围或剔除名单） |
 
 ### 9.2 扩展点
