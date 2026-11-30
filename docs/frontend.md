@@ -141,7 +141,7 @@ npm run dev                            # http://127.0.0.1:5173
 | `npm run dev` | 开发服务器，5173 端口 |
 | `npm run lint` | ESLint，警告也算失败。`no-console` 和 `@typescript-eslint/no-deprecated` 都设成报错（Ant Design 6 改了名的旧属性不能用） |
 | `npm run typecheck` | `tsc -b --noEmit` |
-| `npm test` | Vitest + Testing Library，覆盖订单、支付、递补与价格展示相关页面，以及登录页、登记面板、「我的登记」页、实名页、开抽前检查面板、用户端外框、管理端的权限守卫，加上时间、服务端时钟、登记结果映射、外壳、接口客户端、查询的自动重试、管理端导航 |
+| `npm test` | Vitest + Testing Library，覆盖订单、支付、递补页面，以及登录页、登记面板、「我的登记」页、实名页、开抽前检查面板、用户端外框、管理端的权限守卫，加上时间、服务端时钟、登记结果映射、外壳、接口客户端、查询的自动重试、管理端导航 |
 | `npm run build` | 类型检查后打包到 `web/dist/` |
 | `npm run e2e` | Playwright 走查，同时截图，见下文 |
 | `npm run e2e -- registration-retry.spec.ts` | 验证换发售、离线离场和整页离开后恢复后退缓存三种情况。浏览器拦截 API，统计实际发出的登记请求 |
@@ -203,4 +203,4 @@ npm run dev                            # http://127.0.0.1:5173
 bench/with-compose-lock.sh bash bench/payment-web-smoke.sh
 ```
 
-脚本使用本机 dev、bench 后端和模拟渠道。三人登记两个名额，一人从收银台付款，一人二次确认放弃，候补收到第 1 轮订单。另一场免费发售检查已付款及连续名额释放。草稿在浏览器填写 2.30、19.99 元，保存后从 API 读取 230、1999 分，并重新打开表单核对。截图在 `docs/screenshots/payment-*.png`。
+脚本使用本机 dev、bench 后端和模拟渠道。三人登记两个名额，一人从收银台付款，一人二次确认放弃，候补收到第 1 轮订单。另一场免费发售检查已付款及连续名额释放。草稿在浏览器填写 2.30、19.99 元，保存后从 API 读取 230、1999 分，并重新打开表单核对。截图在 `docs/screenshots/payment-*.png`。重复走查时可用 `FAIRDROP_PAYMENT_SCREENSHOTS` 指定本地回执目录，保留已提交的截图。

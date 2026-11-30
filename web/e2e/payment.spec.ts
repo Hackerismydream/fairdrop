@@ -4,6 +4,7 @@ import { expect, test, type APIRequestContext, type Browser, type Page } from '@
 import type { MyOrders, OrderView } from '../src/payment/domain/order';
 
 const accounts = process.env.FAIRDROP_PAYMENT_E2E_ACCOUNTS;
+const screenshots = process.env.FAIRDROP_PAYMENT_SCREENSHOTS ?? path.resolve(import.meta.dirname, '../../docs/screenshots');
 test.skip(!accounts, '使用 bench/payment-web-smoke.sh 准备三个本地实名账号和管理员');
 test.use({ trace: 'off' });
 
@@ -31,7 +32,7 @@ async function shot(page: Page, name: string, width = 1280) {
   await page.setViewportSize({ width, height: width === 375 ? 812 : 800 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   await page.screenshot({
-    path: path.resolve(import.meta.dirname, '../../docs/screenshots', 'payment-' + name + '.png'),
+    path: path.join(screenshots, 'payment-' + name + '.png'),
     animations: 'disabled',
   });
 }
@@ -86,7 +87,8 @@ test('真实中签付款、放弃后递补、空名额区间和管理端流水',
   await buyer.getByRole('link', { name: '返回订单' }).click();
   await expect(buyer.getByText('付款时间', { exact: true })).toBeVisible();
   await expect(buyer.getByRole('button', { name: '去付款' })).toHaveCount(0);
-  expect((await mine(paying.token))?.status).toBe('PAID');
+  const paid = await mine(paying.token);
+  expect(paid?.status).toBe('PAID');
   await buyer.close();
 
   const giving = winners[1];
@@ -99,7 +101,8 @@ test('真实中签付款、放弃后递补、空名额区间和管理端流水',
   await owner.getByRole('button', { name: '放弃这个名额' }).click();
   await dialog.getByRole('button', { name: '确认放弃' }).click();
   await expect(owner.getByText('已关单', { exact: true })).toBeVisible();
-  expect((await mine(giving.token))?.closeReason).toBe('FORFEIT');
+  const closed = await mine(giving.token);
+  expect(closed).toMatchObject({ status: 'CLOSED', closeReason: 'FORFEIT' });
   await owner.close();
   await expect.poll(async () => (await mine(candidate.token))?.source, { timeout: 30_000 }).toBe('BACKFILL');
   const replacement = (await mine(candidate.token))!;
@@ -123,6 +126,7 @@ test('真实中签付款、放弃后递补、空名额区间和管理端流水',
   await adminPage.goto(`/admin/drops/${sparseId}/backfill`);
   const released = adminPage.getByRole('row').filter({ hasText: '2–4' });
   await expect(released).toContainText('已释放');
+  const range = await released.getByRole('cell').first().innerText();
   await shot(adminPage, 'release-range');
   await adminPage.close();
   const free = (await mine(users[0], sparseId))!;
@@ -131,6 +135,10 @@ test('真实中签付款、放弃后递补、空名额区间和管理端流水',
   await expect(freePage.getByText('已付款', { exact: true })).toBeVisible();
   await expect(freePage.getByRole('button', { name: '去付款' })).toHaveCount(0);
   await freePage.close();
+  console.log(JSON.stringify({
+    dropId: id, paid: paid?.status, closed: closed?.closeReason, backfillRound: replacement.slotRound,
+    freeDropId: sparseId, freeAmount: free.amountCents, freeStatus: free.status, releasedSlots: range,
+  }));
 });
 
 test('编辑草稿以元录入，保存并重新进入得到 230 和 1999 分', async ({ browser, request }) => {
@@ -158,6 +166,8 @@ test('编辑草稿以元录入，保存并重新进入得到 230 和 1999 分', 
   await page.getByRole('button', { name: '保存草稿' }).click();
   await expect(page).toHaveURL(/\/admin\/drops$/);
   const renamed = await json<typeof saved>(request, admin, 'GET', `/api/admin/drops/${id}`);
-  expect(renamed.skus.map(s => s.priceCents)).toEqual([230, 1999]);
+  const cents = renamed.skus.map(s => s.priceCents);
+  expect(cents).toEqual([230, 1999]);
+  console.log(JSON.stringify({ draftId: id, savedPriceCents: cents }));
   await page.close();
 });

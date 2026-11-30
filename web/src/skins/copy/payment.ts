@@ -18,6 +18,6 @@ export const paymentCopy = {
   rank: '名次', round: '轮次', payments: '支付流水', refunds: '退款记录', noTransactions: '暂无记录',
   attempts: '重试次数', created: '待渠道确认', succeeded: '已到账', issued: '发单时间', deadline: '递补截止',
   dead: '全队列死信', lastRank: '最后名次', nextRank: '下一候补名次', released: '已释放', quota: '名额总数',
-  noIssue: '这场发售尚未发单', openBucket: '候补中', noSlots: '暂无名额记录',
+  noIssue: '这场发售尚未发单', noSlots: '暂无名额记录',
   noOrder: '找不到这张订单', expiredCashier: '支付已到期，请返回订单查看状态',
 };

@@ -57,7 +57,7 @@ export function AdminBackfillPage() {
       <dl className="fd-order-facts"><dt>{c.issued}</dt><dd>{paymentTime(d.issuedAt)}</dd>
         <dt>{c.deadline}</dt><dd>{paymentTime(d.backfillDeadline)}</dd><dt>{c.dead}</dt><dd>{d.deadLetters}</dd></dl>
       {d.buckets.map(b => <section className="fd-card fd-section" key={b.bucketKey}><h2>{b.skuName ?? b.bucketKey}</h2>
-        <Tag>{b.exhaustedReason ? c.exhausted[b.exhaustedReason] : c.openBucket}</Tag> {b.exhaustedAt && paymentTime(b.exhaustedAt)}
+        {b.exhaustedReason && <Tag>{c.exhausted[b.exhaustedReason]}</Tag>} {b.exhaustedAt && paymentTime(b.exhaustedAt)}
         <p>{c.quota} {b.quota} · {c.released} {b.released}</p>
         <p>{c.lastRank} {b.lastRank} · {c.nextRank} {b.nextRank}</p>
         {b.slots.length ? <table className="fd-slot-table"><thead><tr><th>{c.slot}</th><th>{c.round}</th><th>{c.state}</th></tr></thead>
