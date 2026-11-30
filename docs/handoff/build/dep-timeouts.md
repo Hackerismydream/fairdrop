@@ -90,7 +90,7 @@
 - `TokenRefreshInterceptor`：`findAndRefresh` 抛第 3 节的异常时不往外抛。请求按「没认出用户」往下走，同时在 request 上记一个属性（常量放 auth，比如 `AUTH_UNAVAILABLE`），记 warn（照 4.1 的格式）。别的异常照旧抛。
 - `LoginRequiredInterceptor`：现在没有用户就回 401。改成：没有用户、并且有这个属性，回 503 `SERVICE_BUSY` 加 `Retry-After: 1`，不回 401。写法跟现在的 `reject` 一样直接写响应，另加 `Retry-After` 头。前端收到 401 会清掉登录态，Redis 慢一下不能把人踢下线。只做第 4.1 节、不做这一条，就会出这个问题。
 - 公开接口（`@PublicApi`）照常按匿名处理。现在的公开接口都不读当前用户，按匿名处理返回的内容一样。前端的登录态是本地有没有 token（`useSession`），只有 401 才清 token，所以 503 不会把人踢下线。`/api/users/me` 只提供用户信息和角色；它要登录，Redis 超时时回 503，前端要把这个错误当成「服务繁忙」，不能当成「不是管理员」「没实名」（第 6 节）。以后哪个公开接口要读「可能有的当前用户」，也要看这个属性，有就回 503，不能按匿名回 200。
-- `findAndRefresh` 里 `HGETALL` 成功、续期的 `EXPIRE` 超时：这次请求照样认出用户，token 保持原来的过期时间。`TokenStore` 接住续期的异常，用 `DependencyFailures.classify` 判断：是依赖暂时不可用就记 warn（照 4.1 的格式），别的照旧抛。
+- `findAndRefresh` 里 `HGETALL` 成功、续期的 `EXPIRE` 超时：这次请求继续使用已读身份。Redis 可能已执行续期，只是回复晚到，客户端无法据此判断实际过期时间。`TokenStore` 接住续期的异常，用 `DependencyFailures.classify` 判断：是依赖暂时不可用就记 warn（照 4.1 的格式），别的照旧抛。
 - 管理接口（`/api/admin`）也一样：没有用户、有这个属性，回 503，不回 401。
 
 ### 4.3 登记
@@ -222,10 +222,10 @@
 
 报告的数由 `bench/LoadGen.java` 写的 `summary.json` 出，`bench/summarize.py` 生成报告的表，`bench/check-run.py` 判一次运行能不能用。现在这几处 503 和 500 都混在一起：`errorRate` 把所有非 2xx 都算进去，报告的「错误率」一列用的就是它；`check-run.py` 没有一条管 500。要改这几处：
 
-- `LoadGen.passSummary` 加 `http503`、`http5xxOther`（503 以外的 5xx）、`errorRateExcl503`（503 以外的非 2xx 占比）、`rate503`。`errorRate` 留着，旧结果只有它。
+- `LoadGen.passSummary` 加 `http503`、`http5xxOther`（503 以外的 5xx）、`errorRateExcl503`（503 以外的非 2xx 请求数除以全部请求数，含 4xx 和未收到响应的客户端异常）、`rate503`。`errorRate` 留着，旧结果只有它。
 - `summary.json` 加 `still503AfterRetries`：补登轮结束以后，`latest[]` 里还是 503 的人数；加 `asyncTimeouts`：主轮和补登里 `503:ASYNC_TIMEOUT` 的次数。
 - `timeline.csv` 现在只有一列 `http5xx`。改成 `second,http200,http202,http4xx,http503,http5xx,exception`，`http5xx` 只算 503 以外的。现在没有脚本读这个文件，改列不影响别处。
-- `summarize.py` 的 `load_table` 把「错误率」拆成「500 等」和「503」两列。旧结果没有新字段，从 `byStatus` 算（键的开头是状态码）。
+- `summarize.py` 的 `load_table` 把「错误率」拆成「其他错误率（除 503）」和「503（主轮）」两列。旧结果没有新字段，从 `byStatus` 算（键的开头是状态码）。
 - `check-run.py` 的 `mode_checks` 和 `drill_checks` 都加两条 invariant：503 以外的 5xx 是 0；`asyncTimeouts` 是 0。`mode_checks` 算主轮加补登。`drill_checks` 还要算上切主演练里换款式的那一轮（LoadGen 的 `switchSkuForLostUsers`）：它就在切主前后，最可能碰上 `READONLY`，它的 `byStatus` 记在 `failover.json` 的 `skuSwitch` 里，不在 `summary.json` 的主轮和补登里。`byStatus` 的键开头是状态码，后面可能带 `:code`，`ASYNC_TIMEOUT` 按 `503:ASYNC_TIMEOUT` 数；没开换款式的演练没有这一段，只算主轮加补登。已提交的 13 次演练，主轮和补登都没有 500；切主时的 `READONLY`、`LOADING` 这次算成 503（第 3 节），所以演练也加。
 - `bench/drill.sh` 的日志模式表加 4.1 那条 warn 的固定前缀「依赖暂时不可用」。原来按类名数的 `RedisCommandTimeoutException`、`RedisConnectionFailureException` 照样能数：warn 里带着认出来的那一层的类名。
 - 重试不改：LoadGen 的补登轮本来就让没拿到 200 的人等 `retry-wait-ms`（3.5 秒，比 `Retry-After` 和冷却都长）再交，最多 3 轮，503 的人和 503 之后拿到 202 的人都在里面。

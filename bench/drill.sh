@@ -88,15 +88,18 @@ sleep 2
 load_rc=0
 BENCH_LOAD_DIR="$dir" "$BENCH_DIR/load.sh" "$label" "$concurrency" "$users" --failover-at-s "$at" --redis-db "$REDIS_DB" ${extra[@]+"${extra[@]}"} || load_rc=$?
 # 主轮按隔离前后切两段的 QPS、延迟，和最后一个人第一次拿到 200 的时刻（requests.csv 不进 git，这份进）
-if [[ -f "$dir/failover.json" && -s "$dir/requests.csv" ]]; then
-  python3 -I "$BENCH_DIR/failover_windows.py" "$dir" >"$dir/windows.json" || log "隔离前后分段失败，保留现场供检查"
+if python3 -I "$BENCH_DIR/failover_windows.py" "$dir" >"$dir/windows.json.tmp"; then
+  mv "$dir/windows.json.tmp" "$dir/windows.json"
+else
+  rm -f "$dir/windows.json.tmp" "$dir/windows.json"
+  log "隔离前后分段失败，单轮检查仍会核对已落盘的 HTTP 计数并记录缺失证据"
 fi
 
 # 应用日志里和这次切主有关的几类行，记个数
 app_log="$(cat "$OUT_DIR/app.log.path")"
 {
   echo "复制延迟 ${latency}ms，主轮第 ${at} 秒切主，并发 ${concurrency}，用户 ${users}"
-  for pattern in 'Reconnecting' 'Reconnected' '未处理的异常' 'RedisCommandTimeoutException' 'RedisConnectionFailureException' \
+  for pattern in 'Reconnecting' 'Reconnected' '未处理的异常' '依赖暂时不可用' 'RedisCommandTimeoutException' 'RedisConnectionFailureException' \
                  '未得到 broker 确认' 'Stream 登记消费出错' '从别的 Stream 消费者接手' '进死信' \
                  '登记进入核对模式' '登记退出核对模式'; do
     printf '%s\t%s\n' "$pattern" "$(grep -c -- "$pattern" "$app_log" || true)"
