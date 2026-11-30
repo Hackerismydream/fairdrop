@@ -193,6 +193,8 @@ Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带
 
 后端测试用 FixedBeacon 和真实时间，按两秒周期等待下一轮。DrawIntegrationTest 通过数据库约束让冻结、取种、写结果和公布各失败一次，然后检查整笔回滚和重试。它用十个并发调用冻结同一场次，检查 lease 竞争，并用 Python 复算 HTTP 导出的文件。ScheduledDrawIntegrationTest 验证到期才 ready 的发售顺延，还验证扫描提前进入余量后自动使用原轮次，按信标时钟记录取种和公布。独立算法测试在 Java 和 Python 共用四条已知结果。单独运行 Python 向量检查可执行 `python3 -m unittest discover -s tools/draw-verify`。
 
+一万条登记的窗口冒烟包含冻结前后的公开观察、逐条复算、四项独立篡改和另一场的十请求竞争。运行方法和证据目录见 [抽签用时](benchmark.md#抽签用时)。
+
 ## 模型网关
 
 `make test` 包含 AiArchitectureTest、DeepSeekModelClientTest 和 GatewayIntegrationTest。HTTP 适配器用本机 HttpServer 核对报文、鉴权头、usage 和超时；守卫测试使用真实 MySQL、可控 Clock 和进程内桩，检查并发同键、预算竞争、熔断探测、逐请求结账、跨天和调用方回滚。test profile 选择 stub，各功能启用。六段端到端演练另见 [benchmark.md](benchmark.md)。
