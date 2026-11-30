@@ -347,9 +347,10 @@ public class SwitchLoss {
             self.assertEqual(failures["validity"], [])
             self.assertFalse((d / "DONE").exists())
 
-    def drill_check(self, directory, bits, switch_lost=None):
+    def drill_check(self, directory, bits, switch_lost=None, switch_status=None):
         s = {"ackMode": "BROKER_CONFIRM", "users": 4, "mainDurationMs": 80, "afterClose": {"ready": True},
-             "main": {"requests": 4, "http200": 2, "http202": 2},
+             "main": {"requests": 4, "http200": 2, "http202": 2, "byStatus": {"200:REGISTERED": 2, "202:PROCESSING": 2}},
+             "retryRounds": [{"byStatus": {"200:REGISTERED": 2}}],
              "reconcile": {"toldSuccessButNotInDb": 0, "dbRows": 4, "switchToldSuccessButNotInDb": 0,
                            "toldSkuDiffersFromDb": 0}}
         args = []
@@ -358,8 +359,10 @@ public class SwitchLoss {
             s["reconcile"]["switchToldSuccessButNotInDb"] = switch_lost
             (directory / "switch-lost-users.csv").write_text("userId\n" + "1\n"*switch_lost)
         (directory / "summary.json").write_text(json.dumps(s))
-        (directory / "failover.json").write_text(json.dumps({"isolatedAtMsSinceMainStart": 50,
-                          "lostOnFailover": {"bitsOnOldMasterNotOnNewMaster": bits}}))
+        failover = {"isolatedAtMsSinceMainStart": 50, "lostOnFailover": {"bitsOnOldMasterNotOnNewMaster": bits}}
+        if switch_lost is not None:
+            failover["skuSwitch"] = {"byStatus": switch_status or {}}
+        (directory / "failover.json").write_text(json.dumps(failover))
         for name in ("lost-users.csv", "sku-mismatch.csv"):
             (directory / name).write_text("userId\n")
         (directory / "verify-mode.log").write_text("登记进入核对模式\n")
@@ -390,6 +393,36 @@ redis_master() { echo 1; }; redis_replica() { echo 1; }; log() { :; }; sleep() {
         (directory / "tokens.csv").write_text("id,token\n1,x\n")
         return subprocess.run(["bash", scripts / "drill.sh", "BROKER_CONFIRM", "1000", "1", "1", "4", "fixture", *args],
                               env=dict(os.environ, TEST_DIR=str(directory)), capture_output=True, text=True)
+
+    def test_legacy_load_summary_counts_503_separately_and_checks_retries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp)
+            main = dict(requests=5, seconds=1, qps=5, http202=0,
+                        byStatus={"200:REGISTERED": 1, "503:SERVICE_BUSY": 3, "409:CLOSED": 1},
+                        latencyMs={"p50": 5, "p95": 5, "p99": 5, "max": 5})
+            s = dict(main=main, ackMode="BROKER_CONFIRM", users=5, concurrency=5, afterClose={"ready": True},
+                     retryRounds=[{"byStatus": {"200": 1, "503:ASYNC_TIMEOUT": 1, "502": 2}}],
+                     reconcile={"dbRowsEqualsUsers": True, "toldSuccessButNotInDb": 0, "dbRows": 5},
+                     cpu={"appCpuMillis": 10})
+            (d / "summary.json").write_text(json.dumps(s))
+            (d / "db-cost.json").write_text('{"requests":5}')
+            report = io.StringIO()
+            with patch.object(summarize, "RESULTS", d.parent), contextlib.redirect_stdout(report):
+                summarize.load_table([d.name])
+            self.assertIn("20.00% | 3（60.00%） | 1 |", report.getvalue())
+            check = subprocess.run([sys.executable, schedule.HERE / "check-run.py", "modes", d, "BROKER_CONFIRM"],
+                                   capture_output=True, text=True)
+            self.assertEqual(check.returncode, 1)
+            failed = json.loads((d / "FAILED").read_text())
+            self.assertEqual(failed["invariant"], ["503 以外的 5xx 共 2 次，要求 0", "ASYNC_TIMEOUT 共 1 次，要求 0"])
+
+    def test_switch_responses_count_toward_both_http_invariants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp)
+            statuses = {"503:SERVICE_BUSY": 2, "503:ASYNC_TIMEOUT": 1, "500:INTERNAL_ERROR": 3}
+            self.assertEqual(self.drill_check(d, 2, switch_lost=0, switch_status=statuses).returncode, 1)
+            failures = json.loads((d / "FAILED").read_text())
+            self.assertEqual(failures["invariant"], ["503 以外的 5xx 共 3 次，要求 0", "ASYNC_TIMEOUT 共 1 次，要求 0"])
 
     def test_zero_lost_bits_invalidates_a_zero_loss_drill(self):
         with tempfile.TemporaryDirectory() as tmp:

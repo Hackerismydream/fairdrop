@@ -96,7 +96,7 @@ fi
 app_log="$(cat "$OUT_DIR/app.log.path")"
 {
   echo "复制延迟 ${latency}ms，主轮第 ${at} 秒切主，并发 ${concurrency}，用户 ${users}"
-  for pattern in 'Reconnecting' 'Reconnected' '未处理的异常' 'RedisCommandTimeoutException' 'RedisConnectionFailureException' \
+  for pattern in 'Reconnecting' 'Reconnected' '未处理的异常' '依赖暂时不可用' 'RedisCommandTimeoutException' 'RedisConnectionFailureException' \
                  '未得到 broker 确认' 'Stream 登记消费出错' '从别的 Stream 消费者接手' '进死信' \
                  '登记进入核对模式' '登记退出核对模式'; do
     printf '%s\t%s\n' "$pattern" "$(grep -c -- "$pattern" "$app_log" || true)"

@@ -17,9 +17,27 @@ def data_rows(path):
         return sum(1 for _ in rows)
 
 
+def other_5xx(batch):
+    return sum(n for key, n in batch["byStatus"].items()
+               if key.startswith("5") and key.partition(":")[0] != "503")
+
+
+def http_checks(summary, switch_round=None):
+    rounds = [summary["main"], *summary["retryRounds"]]
+    other = sum(batch["http5xxOther"] if "http5xxOther" in batch else other_5xx(batch) for batch in rounds)
+    async_timeouts = (summary["asyncTimeouts"] if "asyncTimeouts" in summary
+                      else sum(batch["byStatus"].get("503:ASYNC_TIMEOUT", 0) for batch in rounds))
+    if switch_round is not None:
+        other += other_5xx(switch_round)
+        async_timeouts += switch_round["byStatus"].get("503:ASYNC_TIMEOUT", 0)
+    yield "invariant", other == 0, f"503 以外的 5xx 共 {other} 次，要求 0"
+    yield "invariant", async_timeouts == 0, f"ASYNC_TIMEOUT 共 {async_timeouts} 次，要求 0"
+
+
 def drill_checks(d, s, mode, switch):
     w = read(d, "windows.json")
     f = read(d, "failover.json")
+    yield from http_checks(s, f["skuSwitch"] if switch else f.get("skuSwitch"))
     main, r = s["main"], s["reconcile"]
     isolated = f["isolatedAtMsSinceMainStart"]
     bits = f["lostOnFailover"]["bitsOnOldMasterNotOnNewMaster"]
@@ -61,6 +79,7 @@ def zero_check(d, filename, count, label):
 
 
 def mode_checks(d, s):
+    yield from http_checks(s)
     r = s["reconcile"]
     ok = r["dbRowsEqualsUsers"] and r["toldSuccessButNotInDb"] == 0
     yield "invariant", ok, f"确认后缺席 {r['toldSuccessButNotInDb']} 人，要求 0；名单 {r['dbRows']} 人，要求 {s['users']} 人"
