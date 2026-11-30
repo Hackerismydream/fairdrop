@@ -1,12 +1,12 @@
 """用真实发帖、登记和复核接口对账。所有模型响应来自回环地址的桩。"""
 
-import collections
+import base64
 import concurrent.futures
 import csv
 import json
 import os
-import signal
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -15,11 +15,12 @@ import uuid
 from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen, build_opener, install_opener, ProxyHandler
+from urllib.request import ProxyHandler, Request, build_opener, install_opener, urlopen
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "posts")]
-from gateway_drill import Drill as GatewayProbe, POST
+from gateway_drill import POST
+from gateway_drill import Drill as GatewayProbe
 from gen_posts import prompt_key
 
 COUNTERS = (
@@ -92,8 +93,7 @@ class Drill:
                 "-e",
                 statement,
             ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             check=True,
             text=True,
         )
@@ -122,6 +122,7 @@ class Drill:
         token.unlink(missing_ok=True)
         settings = {
             "spring.profiles.active": "dev,bench",
+            "fairdrop.moderation.workers-enabled": str(not preload).lower(),
             "fairdrop.registration.ack-mode": "BROKER_CONFIRM",
             "fairdrop.ratelimit.registration-enabled": "false",
             "fairdrop.cache.enabled": "false",
@@ -202,18 +203,18 @@ class Drill:
 
     def drop(self, stage, opens=-7200, draw=10800):
         args = urlencode(
-            dict(
-                title=f"审核演练-{self.run_id}-{stage}",
-                opensInSeconds=opens,
-                drawInSeconds=draw,
-            )
+            {
+                "title": f"审核演练-{self.run_id}-{stage}",
+                "opensInSeconds": opens,
+                "drawInSeconds": draw,
+            }
         )
         return self.api("/api/admin/bench/drops?" + args, {})
 
     def post(self, drop, user, body):
         return self.api(
             f"/api/drops/{drop}/posts",
-            dict(clientRequestId=str(uuid.uuid4()), content=body),
+            {"clientRequestId": str(uuid.uuid4()), "content": body},
             user,
         )["id"]
 
@@ -291,16 +292,33 @@ class Drill:
             if stage == "2" and not self.stages[stage]["degraded"]:
                 raise RuntimeError("模型故障没有引发降级")
         self.load_window()
-        self.leads()
+        for attempt in range(1, 4):
+            if self.leads(attempt):
+                break
+        else:
+            raise RuntimeError("三次准备线索场景均错过提前冻结时限")
         self.save()
         if any(self.counters.values()):
             raise RuntimeError("演练对账有差异")
+
+    def broker_consumers(self):
+        header = base64.b64encode(b"fairdrop:fairdrop").decode()
+        req = Request(
+            "http://127.0.0.1:15674/api/queues/%2F/fairdrop.moderation.bench",
+            headers={"Authorization": "Basic " + header},
+        )
+        with urlopen(req, timeout=3) as response:
+            return int(json.load(response)["consumers"])
 
     def load_window(self):
         self.start("4-preload", preload=True)
         drop = self.drop("4", opens=60)
         did = drop["dropId"]
         ids = self.batch(did, 300)
+        if self.number(
+            f"SELECT COUNT(*) FROM fd_post WHERE drop_id={did} AND status LIKE 'QUEUED%'"
+        ) != len(ids):
+            raise RuntimeError("开售前没有积满 300 条帖子")
         delay = self.number(
             f"SELECT GREATEST(TIMESTAMPDIFF(SECOND,NOW(),opens_at)-29,0) FROM fd_drop WHERE id={did}"
         )
@@ -308,7 +326,7 @@ class Drill:
         self.start("4")
         stats = lambda: self.api("/api/admin/moderation/stats")["throttle"]
         wait(
-            lambda: stats()["mode"] == "SENSITIVE" and stats()["consumers"] == 1,
+            lambda: stats()["mode"] == "SENSITIVE" and self.broker_consumers() == 1,
             "进入开售窗口",
         )
         wait(
@@ -348,7 +366,10 @@ class Drill:
             ][0]["value"]
             samples.append(value)
             time.sleep(0.5)
-        assert stats()["consumers"] == 4
+        wait(
+            lambda: stats()["consumers"] == 4 and self.broker_consumers() == 4,
+            "窗口后 broker 恢复四个消费者",
+        )
         if load.wait(360):
             raise RuntimeError("LoadGen 退出非零")
         self.reconcile("4", ids)
@@ -368,12 +389,14 @@ class Drill:
             registrationP99Ms=summary["latencyMs"]["p99"],
             registrationErrors=summary["errors"],
             hikariPending=samples,
+            consumersInWindow=1,
+            consumersAfterWindow=4,
         )
         if summary["errors"]:
             raise RuntimeError("登记错误")
         self.save()
 
-    def leads(self):
+    def leads(self, attempt):
         candidates = self.sql("""SELECT id,phone FROM fd_user u WHERE phone BETWEEN '17000002011' AND '17000006000'
                AND NOT EXISTS (SELECT 1 FROM fd_scalper_link l WHERE l.user_id=u.id)
                AND NOT EXISTS (SELECT 1 FROM fd_post p WHERE p.author_id=u.id) ORDER BY phone LIMIT 26""")
@@ -411,11 +434,11 @@ class Drill:
             "这个名额我可以代为安排",
             f"稍后联系 {variant(8)}",
         ]
-        oracle = self.result / "lead-oracle.jsonl"
+        oracle = self.result / f"lead-oracle-{attempt}.jsonl"
         oracle.write_text(
             "".join(
                 json.dumps(
-                    dict(content=t, label="SCALPER", promptKey=prompt_key(t)),
+                    {"content": t, "label": "SCALPER", "promptKey": prompt_key(t)},
                     ensure_ascii=False,
                 )
                 + "\n"
@@ -465,11 +488,11 @@ class Drill:
         for l in leads:
             self.api(
                 route + f"/{l['id']}/decision",
-                dict(
-                    expectedStatus="PENDING",
-                    evidenceLinkId=l["latestLinkId"],
-                    decision="EXCLUDE" if l["userId"] in r[:3] else "DISMISS",
-                ),
+                {
+                    "expectedStatus": "PENDING",
+                    "evidenceLinkId": l["latestLinkId"],
+                    "decision": "EXCLUDE" if l["userId"] in r[:3] else "DISMISS",
+                },
             )
         wait(lambda: self.api(prefix + "/draw-readiness")["ready"], "复核通过可冻结")
         if (
@@ -478,7 +501,11 @@ class Drill:
             )
             < 60
         ):
-            raise RuntimeError("冻结距出随机数不足 60 秒，本段无效")
+            self.stages.setdefault("5-invalid", []).append(
+                {"dropId": did, "reason": "距出随机数不足 60 秒"}
+            )
+            self.save()
+            return False
         frozen = self.api(prefix + "/draw", {})["commitment"]["frozenAt"]
         ids.extend([self.post(did, r[7], text[7]), self.post(did, s[0], text[8])])
         self.drain(ids)
@@ -516,15 +543,22 @@ class Drill:
             ],
             capture_output=True,
             text=True,
+            check=False,
+            env={
+                **os.environ,
+                "no_proxy": "localhost,127.0.0.1",
+                "NO_PROXY": "localhost,127.0.0.1",
+            },
         )
         self.counters["verifyFailures"] = int(verify.returncode != 0)
-        self.stages["5"] = dict(
-            frozenAt=frozen,
-            expectedLeads=len(expected),
-            actualLeads=len(actual),
-            verify=verify.stdout + verify.stderr,
-        )
+        self.stages["5"] = {
+            "frozenAt": frozen,
+            "expectedLeads": len(expected),
+            "actualLeads": len(actual),
+            "verify": verify.stdout + verify.stderr,
+        }
         self.reconcile("5", ids)
+        return True
 
     def save(self):
         (self.result / "drill-summary.json").write_text(

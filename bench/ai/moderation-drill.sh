@@ -4,9 +4,9 @@ set -euo pipefail
 unset DEEPSEEK_API_KEY
 source "$(dirname "$0")/../lib.sh"
 cd "$REPO_DIR"
+export BENCH_WINDOW="${BENCH_WINDOW:-local-ai-moderation-$(date +%Y%m%d-%H%M%S)-$$}"
 if bench_smoke_option "${1:-}"; then shift; fi
 [[ $# == 0 ]] || exit 2
-export BENCH_WINDOW="${BENCH_WINDOW:-local-ai-moderation-$(date +%Y%m%d-%H%M%S)-$$}"
 compose_lock_hold "bench/ai/moderation-drill.sh"
 trap 'bench_stop_monitor; compose_lock_release' EXIT
 bench_begin ai "${BENCH_RUN_NAME:-moderation-drill-1}" ${smoke_args[@]+"${smoke_args[@]}"}

@@ -7,8 +7,12 @@ from pathlib import Path
 
 def load(folder):
     score = json.loads((folder / "score.json").read_text())
-    if not score["valid"] or score["split"] == "human":
-        raise ValueError("对比需要有效的开发集或冻结集结果")
+    if (
+        not score["valid"]
+        or score["split"] == "human"
+        or score.get("timeouts", {}).get("profile") == "prod"
+    ):
+        raise ValueError("对比需要评测超时下有效的开发集或冻结集结果")
     rows = {
         r["itemId"]: r
         for r in map(json.loads, (folder / "results.jsonl").read_text().splitlines())
