@@ -459,6 +459,10 @@ def window_index(root):
                                 raise ValueError("缺少已完成的配对回执")
                             if published and not (attempt / "DONE").is_file():
                                 raise ValueError("缺少 DONE")
+                            if op == "range" and group.get("rangeRequiresAllTrue"):
+                                for gate, aggregate_op in group["metrics"].values():
+                                    if aggregate_op == "all-true" and read_metric(path, (gate,)) is not True:
+                                        raise ValueError(f"用时前提 {gate} 未通过")
                             value = read_metric(path, fields, archived_gateway=(
                                 not published and glob.parts[0] == "ai" and glob.name == "drill-summary.json"))
                         except (OSError, KeyError, TypeError, ValueError) as e:

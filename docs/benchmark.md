@@ -135,7 +135,19 @@ docker compose up -d --wait --force-recreate toxiproxy redis-replica
 
 ## 抽签用时
 
-正式指标记录十万条登记的 seeded_at 到 published_at，不含等信标的时间。冻结、打分排序和写结果单独计时，三种固定种子分别复算。逐行一致、篡改能检出、承诺早于实际轮次是记录用时的前提。本次交付验证功能。抽签后端合入后，独立 PR 接入统一窗口并跑一万条冒烟。
+`bench/window.sh --window w1 --only draw` 在第二段按 s1、s2、s3 各启动一次 FixedBeacon 应用，每次十万条登记。先按仓库说明运行 `make package`，让窗口记录当前提交和 jar 摘要。单次一万条冒烟用：
+
+```sh
+bench/window.sh --window local-draw-smoke --only draw --smoke --users 10000 --rounds 1 --cooldown 0
+```
+
+结果在 `bench/results/<窗口>/draw/seed-<序号>/`。脚本在 `fairdrop_bench` 复用实名压测用户，两个款式交替分配。名单由调度器自动冻结。客户端在轮次产生前从公示接口读出承诺和日志，保存到 `commit-observation.json` 和 `log.ndjson`。公布后可在仓库根目录执行 `python3 -I tools/draw-verify/verify_draw.py <结果目录> --log` 核对四个文件和当时的日志。`tamper.json` 记录分别改结果、名单、种子和日志后复算器的退出码与错误。另一场两人发售让十个管理员请求同时开抽，核对只有一场抽签、一条日志和两条名单记录。
+
+`summary.json` 的 `seededToPublishedSeconds` 取自 `fd_draw.seeded_at` 至 `published_at`，含两次 1 秒扫描间隔和中间的事务提交，排除等待随机数。冻结、打分排序和写结果分别用单调时钟计时，均在事务提交前结束。冻结从开抽前检查通过计到写入承诺日志。DEBUG 行 `roster-read` 记录从冻结开始到读完游标的耗时，`roster-written` 记录此后排序、计算名单哈希和写完名单的耗时。打分排序计 `DrawAlgorithm.rank`，写结果计结果批次及 DRAWN 状态更新。
+
+登记压测和抽签压测共用 2 GB 堆、4 个可见 CPU。登记压测关闭自动抽签。抽签压测的承诺提前量保留 5 秒，自动冻结余量为 120 秒，与正式环境的余量一致。造数截止时间为建场后 30 秒加每万条 5 秒（不足一万向上取整）。两场发售等待公布的超时均为 240 秒加运行时冻结余量。
+
+每个种子都须逐行复算一致、检出四种篡改、在实际轮次产生前读到公开承诺，并命中发布时定的原轮次。摘要记录实际配置 `freezeMarginMillis`、`hitOriginalRound = !lateCommit` 及 `originalRoundSlackMillis = R 的产生时间 − 承诺提前量 − committedAt`。等于截止毫秒时业务仍可使用原轮次，指标要求余裕严格大于零。十个并发请求的两人场也须对账成功。JVM 停止后检查整份计时日志，出现这两场以外的发售，或计时缺失，就在 `FAILED.validity` 写下原因。顺延、零余裕及受干扰的跑次保留诊断，不写用时。INDEX 对已完成的每个种子复查四项前提，正式窗口取三个合格样本的最小到最大。一万条的运行标「冒烟，不上简历」。
 
 ## 统一窗口怎么跑
 
@@ -244,7 +256,7 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 
 ### 后面的模块怎么加块
 
-以新增 `draw` 为例：
+接入新块时可参考 `draw`：
 
 1. 在 `bench/schedule.py` 的 `SEGMENTS` 将块名加入对应段。块名同时是窗口下的目录名。在 `BLOCKS` 注册生成配对的 `plan(options)` 和生成子命令参数的 `command(run, options)`。plan 每次 yield 时间上必须相邻的一组 Run，命名包含场景、并发及轮次；command 返回脚本名和位置参数组成的列表。调度器会在脚本名后插入可选的第一个参数 `--smoke`。
 2. 块脚本 source `bench/lib.sh`，先处理 `bench_smoke_option`，持共享 compose 锁，使用调度器传入的 `BENCH_RUN_NAME` 调用 `bench_begin draw <运行名> [--smoke]`。已有 DONE 时跳过。bench_begin 自动消费 `BENCH_HOST_BEFORE`，`BENCH_WARMUP_USERS` 是当次预热人数。使用函数设置的 `dir` 写数据，处理 HUP、INT、TERM 并在退出时恢复资源。检查失败时在 checks.txt 记明原因，并将各项原因按 `{"invariant":[],"validity":[]}` 写入 FAILED，保留 .partial、返回非零。检查和恢复全部成功后才调用 `bench_end`。

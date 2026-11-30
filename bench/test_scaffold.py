@@ -21,6 +21,37 @@ import summarize
 
 
 class ScaffoldTest(unittest.TestCase):
+    def test_draw_window_requires_all_three_seeds_even_with_one_formal_round(self):
+        block = schedule.BLOCKS["draw"]
+        options = SimpleNamespace(rounds=1, users=100000, smoke=False)
+        runs = [run for run, in block.plan(options)]
+        self.assertEqual([(r.name, r.mode) for r in runs], [("seed-1", "s1"), ("seed-2", "s2"), ("seed-3", "s3")])
+        for run in runs:
+            self.assertEqual(block.command(run, options), ["draw-bench.sh", "--seed", run.mode, "--users", "100000"])
+        options.users = 10000
+        with self.assertRaises(SystemExit):
+            list(block.plan(options))
+        options.smoke = True
+        smoke, = list(block.plan(options))
+        self.assertEqual([r.mode for r in smoke], ["s1"])
+
+    def test_draw_index_withholds_range_when_old_or_late_run_has_a_duration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            root = base / "results/local-draw"
+            run = root / "draw/seed-1"
+            run.mkdir(parents=True)
+            (run / "DONE").write_text("{}")
+            registry = json.loads((schedule.HERE / "resume-metrics.yaml").read_text())
+            (base / "resume-metrics.yaml").write_text(json.dumps({"draw-replay": registry["draw-replay"]}))
+            summary = dict(seededToPublishedSeconds=5.383, replayVerified=True, commitBeforeRound=True, tamperDetected=True)
+            with patch.object(summarize, "RESULTS", root.parent), contextlib.redirect_stderr(io.StringIO()):
+                for flags, rc in [({}, 1), ({"hitOriginalRound": False}, 1), ({"hitOriginalRound": True}, 0)]:
+                    (run / "summary.json").write_text(json.dumps(dict(summary, **flags)))
+                    self.assertEqual(summarize.window_index(root), rc)
+                    row = next(l for l in (root / "INDEX.md").read_text().splitlines() if "| range |" in l)
+                    self.assertIn("失败" if rc else "5.383–5.383", row)
+
     def test_gateway_rounds_audit_each_receipt_and_keep_archived_overruns(self):
         options = SimpleNamespace(rounds=3)
         groups = list(schedule.BLOCKS["ai"].plan(options))

@@ -110,6 +110,19 @@
       }
     }
   ],
+  "draw-replay": [
+    {
+      "glob": "draw/seed-*/summary.json",
+      "rangeRequiresAllTrue": true,
+      "metrics": {
+        "取种至公布（秒）": ["seededToPublishedSeconds", "range"],
+        "逐条复算一致": ["replayVerified", "all-true"],
+        "四类篡改均检出": ["tamperDetected", "all-true"],
+        "承诺先于实际轮次": ["commitBeforeRound", "all-true"],
+        "承诺先于发布时定的轮次": ["hitOriginalRound", "all-true"]
+      }
+    }
+  ],
   "ai-gateway": [
     {
       "glob": "ai/gateway-drill-*/drill-summary.json",
