@@ -57,6 +57,7 @@
 | `skin.trendytoy` | 潮玩外壳的三个实现 | |
 | `config` | `FairdropProperties`、`ClockConfig`、`WebMvcConfig` | |
 | `common` | `BizException`、`ErrorCodes`、`GlobalExceptionHandler`、`PageResult` | |
+| `draw` | 冻结名单、承诺、取公开随机数、按桶排序、导出公示文件 | `/api/drops/{id}/draw`、`/api/draws/log` |
 | `dev` | dev profile 的种子数据：4 家门店、一个管理员、一场带两个款式的发售 | |
 | `bench` | bench profile：批量准备压测用户和 token、建发售、提前截止。只用于压测 | `/api/admin/bench/drops/*` |
 
@@ -64,7 +65,6 @@
 
 | 包 | 内容 | 需求 |
 |---|---|---|
-| `draw` | 冻结名单、承诺、取公开随机数、按桶打分排序、结果查询、复算数据导出 | DRAW-1～6 |
 | `order` | 订单、模拟支付渠道、支付回调、到期关单、退款 | PAY-1～4 |
 | `backfill` | 递补：候补游标、名额分配 | BACK-1～3 |
 | `fcfs` | 先到先得：库存桶、扣减、调拨、对账 | FCFS-1～6 |
@@ -79,10 +79,14 @@
 
 ### 3.1 现在的依赖（已实现）
 
-下图是按 `import` 统计出来的包之间的依赖，只看 `src/main`，子包并进上一级（`registration.broker` 算 `registration`）。`auth`、`user`、`store`、`drop`、`registration` 都依赖 `common`，图里没画。
+下图是按 `import` 统计出来的包之间的依赖，只看 `src/main`，子包并进上一级（`registration.broker` 算 `registration`）。`auth`、`user`、`store`、`drop`、`registration`、`draw` 都依赖 `common`，图里没画。
 
 ```mermaid
 flowchart LR
+    draw --> drop
+    draw --> registration
+    draw --> skin
+    draw --> auth
     auth --> user
     user --> auth
     auth --> config
@@ -101,7 +105,7 @@ flowchart LR
     registration --> config
 ```
 
-`dev` 和 `bench` 没画：它们只在各自的 profile 下加载，`dev` 依赖 `config`、`drop`、`skin`、`store`、`user`，`bench` 依赖 `auth`、`config`、`drop`、`registration`、`skin`、`user`，没有包依赖它们。
+`dev` 和 `bench` 没画：它们只在各自的 profile 下加载，`dev` 依赖 `config`、`draw`、`drop`、`skin`、`store`、`user`，`bench` 依赖 `auth`、`config`、`draw`、`drop`、`registration`、`skin`、`user`，没有包依赖它们。
 
 有四对互相依赖：
 
@@ -125,7 +129,7 @@ flowchart LR
     skin["skin（已实现）"]
     store["store（已实现）"]
     user["user（已实现）"]
-    draw["draw"]
+    draw["draw（已实现）"]
     announcement["announcement"]
     order["order"]
     backfill["backfill"]
@@ -135,10 +139,10 @@ flowchart LR
     ai["ai"]
     outbox["outbox"]
 
-    draw -.-> registration
-    draw -.-> drop
-    draw -.-> skin
-    draw -.-> announcement
+    draw --> registration
+    draw --> drop
+    draw --> skin
+    announcement -.-> draw
     announcement -.-> drop
     announcement -.-> ai
     order -.-> draw
@@ -158,7 +162,7 @@ flowchart LR
     community -.-> ai
 
     classDef planned stroke-dasharray: 5 5
-    class draw,announcement,order,backfill,fcfs,pickup,community,ai,outbox planned
+    class announcement,order,backfill,fcfs,pickup,community,ai,outbox planned
 ```
 
 计划中的几条规矩：
@@ -379,7 +383,9 @@ sequenceDiagram
 
 ### 7.2 抽签
 
-发布事务记录配置快照与原轮次，用户可立即下载。DrawRunner 每秒扫描到期发售；管理员也可提前请求冻结。DrawRoster 锁发售行、检查 readiness、读取剔除名单及 EntrySource 游标，写入 fd_draw_entry 后追加承诺日志，一起提交。其他管理员修改剔除名单时须取得相同的锁。
+`AdminDropService.publish` 在发售行锁内检查发布条件，按顺序调用 `PublishHook`。draw 的 `DrawPinHook` 固定配置快照与原轮次，后续钩子若拒绝发布，快照与发售状态一起回滚。提交后用户可下载快照。
+
+`DrawRunner` 每秒扫描到期发售，管理员也可提前请求冻结。`DrawRoster` 先锁发售行，检查 readiness 和剔除名单，再通过 `EntrySource` 调用 `RegistrationScanService`，在同一事务里流式读取登记、写入 `fd_draw_entry` 并追加承诺日志。其他管理员修改剔除名单时须取得相同的锁。
 
 | 已提交状态 | 谁推进 | 事务内的操作 |
 |---|---|---|
