@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.MessageBuilder;
@@ -29,15 +30,25 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
     // ---------- 一人一签 ----------
 
     @Test
+    void sameUser_concurrentRequests_leaveExactlyOneRow() throws Exception {
+        assertSameUserLeavesOneRow(16);
+    }
+
+    @Test
+    @Tag("stress")
     void sameUser_200ConcurrentRequests_leaveExactlyOneRow() throws Exception {
+        assertSameUserLeavesOneRow(200);
+    }
+
+    private void assertSameUserLeavesOneRow(int concurrency) throws Exception {
         TestDrop drop = openDrop();
         TestUser user = verifiedUser();
 
         List<Callable<Response>> tasks = new ArrayList<>();
-        for (int i = 0; i < 200; i++) {
+        for (int i = 0; i < concurrency; i++) {
             tasks.add(() -> register(user, drop));
         }
-        List<Response> responses = concurrently(200, tasks);
+        List<Response> responses = concurrently(concurrency, tasks);
 
         Map<String, Long> byStatus = countByStatus(responses);
         // 只有一个请求拿到「新登记」。其余的去重位已存在：库里有行就是「已登记」；没有行时，
@@ -54,22 +65,32 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
     }
 
     @Test
+    void distinctUsers_registerConcurrently_oneRowPerUser() throws Exception {
+        assertDistinctUsersRegistered(50, 16);
+    }
+
+    @Test
+    @Tag("stress")
     void thousandDistinctUsers_registerConcurrently_exactlyThousandRows() throws Exception {
+        assertDistinctUsersRegistered(1000, 200);
+    }
+
+    private void assertDistinctUsersRegistered(int userCount, int concurrency) throws Exception {
         TestDrop drop = openDrop();
-        List<TestUser> users = verifiedUsers(1000);
+        List<TestUser> users = verifiedUsers(userCount);
 
         List<Callable<Response>> tasks = new ArrayList<>();
         for (TestUser u : users) {
             tasks.add(() -> register(u, drop));
         }
-        List<Response> responses = concurrently(200, tasks);
+        List<Response> responses = concurrently(concurrency, tasks);
 
         assertThat(responses).as("%s", countByStatus(responses))
                 .allMatch(r -> r.status() == 200 && "REGISTERED".equals(r.text("status")));
-        awaitDbCount(drop, 1000);
+        awaitDbCount(drop, userCount);
         awaitMainQueueEmpty();
-        assertThat(dbCount(drop)).isEqualTo(1000);
-        assertThat(gate.bitCount(drop.id())).isEqualTo(1000);
+        assertThat(dbCount(drop)).isEqualTo(userCount);
+        assertThat(gate.bitCount(drop.id())).isEqualTo(userCount);
 
         // 落库的受理时间就是 Redis 受理时的时间（接口返回的 acceptedAt），不是落库时间
         Registration row = registrationMapper.findOne(drop.id(), users.get(0).id());
@@ -200,13 +221,14 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
 
     @Test
     void drawReadiness_isFalseWhileQueueNotDrained_trueAfterDrain() {
-        TestDrop drop = dropClosingIn(Duration.ofSeconds(4));
         TestUser admin = admin();
         List<TestUser> users = verifiedUsers(20);
 
         registrationListenerContainer.stop();
+        TestDrop drop;
         try {
             Await.until(Duration.ofSeconds(30), "主队列没有消费者", this::mainQueueConsumers, n -> n == 0);
+            drop = dropClosingIn(Duration.ofSeconds(4));
             for (TestUser u : users) {
                 assertThat(register(u, drop).text("status")).isEqualTo("REGISTERED");
             }
