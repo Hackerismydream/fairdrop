@@ -1,10 +1,14 @@
 package com.fairdrop.drop;
 
-/**
- * 发布检查通过后按顺序调用。抛出业务异常可否决发布，发售和之前钩子的写入一起回滚。
- * 钩子必须加入当前事务，另开 REQUIRES_NEW 可能等待外层事务已经持有的发售行锁。
- * 同时操作发售和本模块的数据时，所有入口都须先锁发售行，再锁本模块的行。
- */
+/** 发布事务中按顺序调用的扩展点。 */
 public interface PublishHook {
+    /**
+     * 在 AdminDropService.publish 的事务里调用：草稿条件更新成 PUBLISHED、checkPublishable 通过以后，
+     * 事务提交之前。提交以后才预热登记窗口（现状）。
+     * 抛 BizException 就回滚整个发布，错误码原样回给前端。
+     * 不能调模型、不能发外部 HTTP（第四节）。
+     * 必须加入发布事务，不能 REQUIRES_NEW：新事务改 fd_drop 或锁发售行，会等外层持有的锁到超时。
+     * 要锁自己的表时，发售行在前、自己的行在后；别的事务同时锁两者也照这个顺序，免得和发布事务成环。
+     */
     void onPublishing(PublishingDrop drop);
 }
