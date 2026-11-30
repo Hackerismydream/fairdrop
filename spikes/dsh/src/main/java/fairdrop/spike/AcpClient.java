@@ -124,9 +124,12 @@ final class AcpClient implements AutoCloseable {
                     }
                 }
                 case "tool_call_update" -> {
-                    if (allowedCalls.remove(callId) && "completed".equals(update.path("status").asText())) {
+                    String status = update.path("status").asText();
+                    if ("completed".equals(status) && allowedCalls.remove(callId)) {
                         completed = true;
                         System.out.println("ACP tool_call_update completed");
+                    } else if ("failed".equals(status)) {
+                        allowedCalls.remove(callId);
                     }
                 }
                 case "agent_message_chunk" -> answer.append(update.at("/content/text").asText());

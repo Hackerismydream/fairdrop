@@ -17,17 +17,19 @@
 
 ## 复现
 
-从仓库根目录执行。需要 Node **>=24.9.0**、JDK 17+、Maven；RSS 脚本使用 Python 3 和支持 `ps -axo` 的宿主。下面的 Maven 私有配置路径用环境变量传入。
+从仓库根目录执行。需要 Node **>=24.9.0**、JDK 17+、Maven；RSS 脚本使用 Python 3 和支持 `ps -axo` 的宿主。使用自定义 Maven 配置时，把 `<settings 文件>` 换成实际路径。测试省略 `MVN_ARGS`、打包省略 `-s` 参数即可使用默认 Maven 配置。
 
 ```sh
 (cd spikes/dsh && npm ci --registry=https://registry.npmjs.org --no-audit --no-fund)
-bench/with-compose-lock.sh make -C spikes/dsh test
-mvn -s "$FAIRDROP_MAVEN_SETTINGS" -f spikes/dsh/pom.xml -DskipTests package
-DEEPSEEK_API_KEY="$(sed -n 's/^DEEPSEEK_API_KEY=//p' ~/code/personal-agent/.env)" bench/with-compose-lock.sh spikes/dsh/run.sh
+bench/with-compose-lock.sh make -C spikes/dsh test MVN_ARGS="-s <settings 文件>"
+mvn -s "<settings 文件>" -f spikes/dsh/pom.xml -DskipTests package
+DEEPSEEK_API_KEY=… bench/with-compose-lock.sh spikes/dsh/run.sh
 bench/with-compose-lock.sh python3 spikes/dsh/rss.py
 ```
 
-本机命令中 `FAIRDROP_MAVEN_SETTINGS` 取交接说明指定的 Maven settings。每次运行分配独立的 dsh home、工作目录和会话文件，结束时清理；dsh 的 stdout 专供换行分隔的 JSON-RPC。客户端在等待同号响应期间继续处理通知和反向请求。验收条件包含同一会话的指定工具、单次批准、Java 端实际调用一次、ACP 完成事件、`end_turn` 及最终回答中的随机回执。
+DeepSeek key 从环境变量传，只放在运行 `run.sh` 的这一条命令上，不写进文件。
+
+每次运行分配独立的 dsh home、工作目录和会话文件，结束时清理；dsh 的 stdout 专供换行分隔的 JSON-RPC。客户端在等待同号响应期间继续处理通知和反向请求。验收条件包含同一会话的指定工具、单次批准、Java 端实际调用一次、ACP 完成事件、`end_turn` 及最终回答中的随机回执。
 
 ## 二次开发接点
 
@@ -50,7 +52,13 @@ bench/with-compose-lock.sh python3 spikes/dsh/rss.py
 
 插件的入口可写作 `export function apply(ctx) { new MysqlSessionPersistence(ctx) }`。类继承 `SessionPersistence` 并实现 `create/open/flush/stat/list`，返回的句柄实现 `read/append/flush/close` 和异步释放。在 MySQL 里，写句柄需要跨进程互斥，按会话和连续 seq 追加，已有事件不可覆写。提交成功才能确认 flush。单纯按 sessionId 覆盖一列 JSON 会丢失这些保证。[默认 provider 注册入口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/session/session-persistence-jsonl/src/index.ts)
 
-**预算和审计的口径。** 本例把 3 个完成步骤或 100,000 token 设为拒绝下一步的阈值，禁用模型失败重试。下一次输出长度、实际输入用量和提供方漏报会影响最终计费，pre-step 只能做准入。生产若需硬上限，还要限制输出并给在途请求预留额度。`sessionStats.llmMs` 累计 step 开始到助手消息落入日志的耗时，`toolMs` 累计匹配的工具调用到结果的耗时。脚本打印会话累计数，每条记录不能再相加。[预算和审计实现](policy.mjs)
+MySQL 后端还要按会话 ID 将 `session/event` 路由给持有写权的句柄，按序缓冲并分批写入。收到 `session/flush` 时立即排空缓冲，等待提交成功再返回。后台写失败时保留待写事件的顺序，暂停自动写入，下次 flush 重试并向调用方报告仍存在的错误。收到 `session/disposed` 时做最后一次排空，再关闭句柄释放写权。可复用 `storage-contract` 校验记录格式和连续序号。实现后从锁定 tag 的 `tests/` 取两套契约测试运行，npm 包不含这些测试。[上游写入契约](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/session/session-persistence/README.md) · [runPersistenceContract](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/session/session-persistence/tests/contract.ts) · [runLiveWritePathContract](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/session/session-persistence/tests/live-write-contract.ts)
+
+**预算。** 本例的 `sessionStats.steps` 累计整个会话已完成的步数。按当前策略，满 3 步后，同一会话之后的每轮提问都会在第一步前被拒。ai-cs 如需每轮最多 3 步，应检查 `agent/pre-step` 载荷中的 `step > 3`（每轮从 1 开始），另按会话控制累计 token。pre-step 拒绝会让该轮以 `blocked` 结束；ACP 把 `blocked` 和正常完成都映射为 `stopReason: end_turn`，前端仅凭该字段无法区分两者。[步骤循环](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/core/agent-loop/src/agent.ts) · [ACP 结束原因映射](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/acp/acp/src/codec.ts)
+
+本例用已报告的会话用量加上下一次输入估算量，与 100,000 token 的准入阈值比较，并禁用模型失败重试。下一次输出长度、实际输入用量和提供方漏报会影响最终计费。生产若需硬上限，还要限制输出并给在途请求预留额度。[预算实现](policy.mjs)
+
+**审计。** `sessionStats.llmMs` 累计 step 开始到助手消息落入日志的耗时，`toolMs` 累计匹配的工具调用到结果的耗时。脚本打印会话累计数，每条记录不能再相加。[审计实现](policy.mjs)
 
 需要逐次模型审计时可在插件里监听如下事件。这里的 `audit` 代表业务方的审计写入函数。
 
@@ -79,11 +87,20 @@ ctx.on('agent/assistant-stream', ({ agent, frame }) => {
 {"jsonrpc":"2.0","id":7,"result":{"outcome":{"outcome":"selected","optionId":"allow-once"}}}
 ```
 
+ACP 审批和 MCP 执行分属两条连接。dsh 发 MCP `tools/call` 时只传工具名和参数，未传 ACP 的 `toolCallId`。Java 的 MCP 服务仅凭来包无法核对它对应哪一次批准。ai-cs 的写操作有两个候选方案，留待模块设计时决定。[MCP 客户端调用](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/mcp/mcp-client/src/tools.ts)
+
+1. 给每个会话的 MCP 请求带上会话令牌。Java 批准时记录会话、工具名和参数，执行时核对令牌和参数，原子消费一条匹配的一次性批准记录。
+2. 把写操作拆成两步。先为用户生成带操作参数的待确认单，用户确认后，执行端凭单号核对归属和确认状态，只执行一次。
+
+## 风险
+
+**默认工具和角色。** ACP profile 叠加在 `dsh-base` 上。按锁定版的插件清单，模型可见的工具包括 bash、文件、web、subagent 和 workflow，ACP 的 `system-prompt.personaPrefix` 将角色设为 coding agent。ai-cs 应在 Cordis patch 中禁用客服不需要的工具插件，并将 persona 改为粉丝客服。工具注册清单决定模型看见什么，`tools/pre-execute` 的拒绝只作为执行前的第二道防线。[基础工具清单](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/bundle/base/cordis.patch.yml) · [ACP persona](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/bundle/acp-app/cordis.patch.yml)
+
 **认证边界。** RC 的 `initialize` 声明 `authMethods: []`，`authenticate` 实现直接成功。持有这条 stdio 管道的一端被视作可信；用户身份、会话归属、MCP 工具鉴权须由宿主实现。DeepSeek 模型访问单独使用 API key。这个试验只给可信本地进程使用，业务系统没有新增客服入口。[ACP 源码](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/acp/acp/src/index.ts)
 
 ## 实测（冒烟，不上简历）
 
-2026-11-30，macOS arm64，Node 26.4.0、npm 11.17.0、JDK 21.0.11。Java MCP 工具在本机运行，提示发送给真正的 DeepSeek。一次完整往返的控制台摘要如下，回执按示例缩短。
+2026-11-30 在提交 `d3f787d` 上实测，环境为 macOS arm64、Node 26.4.0、npm 11.17.0、JDK 21.0.11。Java MCP 工具在本机运行，提示发送给真正的 DeepSeek。一次完整往返的控制台摘要如下，回执按示例缩短。
 
 ```text
 ACP initialize OK (v1, MCP HTTP)

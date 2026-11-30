@@ -1,4 +1,7 @@
+MVN ?= mvn
+MVN_ARGS ?=
+
 .PHONY: test
 test:
-	mvn -s "$${FAIRDROP_MAVEN_SETTINGS:?set FAIRDROP_MAVEN_SETTINGS to the Maven settings file}" test
+	$(MVN) $(MVN_ARGS) test
 	node --test policy.test.mjs
