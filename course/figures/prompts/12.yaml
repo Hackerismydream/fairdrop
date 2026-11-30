@@ -1,8 +1,8 @@
-# 第 12 章机制图。甲、乙、丙是发售 1 的三位示例用户，四图均跟随丙的 A 款登记。
+# 第 12 章机制图。甲、乙、丙是发售 1 的三位示例用户，都选了 A 款。
 # T 表示 Redis 给这条登记的受理时间。演练人数来自 bench/REPORT.md 第 4.4 节。
 - id: 12-replication
-  goal: 主节点已给三人回了成功。乙和丙的去重位都没复制到新主。乙的登记已经投递，照常落库。丙的登记还留在旧主 Stream 里，没投递也没复制，名单里少了丙。
-  alt: 发售 1 的旧主上，甲、乙、丙的去重位都是 1，Stream 里甲、乙已投递，丙的 A 款登记未投递。从节点只收到了甲的写入。切主后新主上只有甲的位和登记，乙已交给消费者，只有丙的登记丢失。
+  goal: 切主后只丢了丙的登记，因为它既没投递给消费者，也没复制到从节点。
+  alt: 旧主给三人都回了登记成功，Stream 里甲和乙已投递，丙还在排队。切主时从节点只收到了甲的写入，乙的登记由消费者写进了库。
   layout: |
     Three conceptual zones across the landscape. In the old master show the request step directly above its inventory and the immediate successful reply directly below, numbered one and two. Old master inventory on the left. In the center draw the replication connection with its in-flight payload ABOVE the replica snapshot. New master and the outcome ledger on the right. Distinguish the arrived prefix from the interrupted tail. No icon, no extra numbers. Use rules inside each inventory, not extra boxes for each row. The interrupted tail must not have an arrowhead entering the replica. Exactly the quoted text, no quotation marks.
   layout_m: |
@@ -17,24 +17,30 @@
     The final outcome ledger directly below the new master reads "乙　已投递，照常落库", "丙　没投递也没复制，丢失". Only the final loss line is red.
 
 - id: 12-confirm-point
-  goal: 并发 200、复制链路加 1 秒延迟的三次切主演练中，对照组分别丢了 20、113、23 人。这个项目等 RabbitMQ 写盘才回成功，同步写库则等到 MySQL 提交。
-  alt: 发售 1 中丙的 A 款登记有四种确认点。Redis 主节点受理就回成功，三次切主演练丢了 20、113、23 人。WAIT 等到从节点收到，仍不保证切主不丢。RabbitMQ 写盘和 MySQL 提交后的登记都能保住。WAIT 没写，SYNC_DB 已实现、没有压过。
+  goal: 项目等 RabbitMQ 写盘才回成功，这样 Redis 切主也能保住已确认的登记。
+  alt: 四个确认点依次是 Redis 主节点内存、从节点内存、RabbitMQ 磁盘和 MySQL，蓝框标出项目选用的 RabbitMQ 磁盘。对照组三次切主分别丢了 20、113、23 人，WAIT 没写，SYNC_DB 已实现但没有压过。
   layout: |
-    Landscape. Four equal-width alternatives resting on a single horizontal comparison axis with four ticks. No arrows between cards. Place the shared example above the axis as its label. Within each card separate mode, receipt and failover outcome with understated rules. Set type large; the loss figures are one line. Only the WAIT card has a dashed border. Exactly quoted text, no quotation marks.
+    Landscape. Four equal-width alternatives resting on a single horizontal comparison axis with four ticks. No arrows between cards. Center the direction label under the right-pointing axis. Within each card separate mode, receipt and failover outcome with understated rules. Set type large; the loss figures are one line. Only the WAIT card has a dashed border. Exactly quoted text, no quotation marks.
   layout_m: |
-    One vertical comparison axis along the left with four ticks. Example label at its head, then four wide cards from top to bottom. Each card aligns text on the left; use line breaks between the fields. No arrows between cards. Only WAIT has a dashed border. Exactly quoted text, no quotation marks.
+    One vertical comparison axis along the left with four ticks. Direction label at its head, then four wide cards from top to bottom. Each card aligns text on the left; use line breaks between the fields. No arrows between cards. Only WAIT has a dashed border. Exactly quoted text, no quotation marks.
   accent: [RabbitMQ 磁盘卡片的边框和名称]
   red: [20、113、23 人的丢失结果行]
   content: |
-    Shared axis label "发售 1 · 丙 · A 款".
+    Axis label "越往右，回成功越晚".
+    First card, four lines: "Redis 主节点内存", "REDIS_STREAM", "Stream 已写入", "切主丢了 20、113、23 人".
+    Second card, four lines: "Redis 从节点内存", "WAIT　没写，没测", "至少一个从节点收到", "切主仍可能丢".
+    Third card, four lines: "RabbitMQ 磁盘", "BROKER_CONFIRM", "持久化消息已写盘", "Redis 切主，消息还在".
+    Fourth card, four lines: "MySQL", "SYNC_DB", "登记行已提交", "Redis 切主，行还在". Add one final implementation-status line to this card: "已实现，没有压过".
+  content_m: |
+    Axis label "越往下，回成功越晚".
     First card, four lines: "Redis 主节点内存", "REDIS_STREAM", "Stream 已写入", "切主丢了 20、113、23 人".
     Second card, four lines: "Redis 从节点内存", "WAIT　没写，没测", "至少一个从节点收到", "切主仍可能丢".
     Third card, four lines: "RabbitMQ 磁盘", "BROKER_CONFIRM", "持久化消息已写盘", "Redis 切主，消息还在".
     Fourth card, four lines: "MySQL", "SYNC_DB", "登记行已提交", "Redis 切主，行还在". Add one final implementation-status line to this card: "已实现，没有压过".
 
 - id: 12-architecture
-  goal: 丙的 A 款和首次受理时间从 Redis 带到消息和登记行。发送线程池只发消息，broker 写盘后，确认回调完成 future，Spring 才给丙回 200。
-  alt: 发售 1 中丙选择 A 款。Redis 把丙的去重位设成 1，记下 A 款和受理时间 T。向发送线程池提交任务后，Controller 返回 CompletableFuture，请求线程还给 Tomcat。RabbitMQ 持久化队列收到丙的消息，写盘后的确认回调完成 future，Spring 回 200。另一条路上，批量消费者把同一条登记写进 fd_registration，提交后 ack。
+  goal: 请求线程交出 future 就还给 Tomcat，写盘确认触发回调后，Spring 才回 200。
+  alt: Redis 记下丙的去重位、A 款和受理时间 T，请求线程提交发送任务后返回 CompletableFuture。发送线程池把消息发到 RabbitMQ，写盘确认由回调处理，批量消费者另将同一条登记写进 fd_registration，提交后才 ack。
   layout: |
     Use six connected nodes. On the left, a tall request panel: example, then a visibly inset Redis data record, then three actions performed by the request thread after the script returns. A connector from the task submission goes to sender; sender points to RabbitMQ. On the right the broker line splits, one short blue branch ends at the callback panel, the other goes to consumer then to its own MySQL panel. Render only the quoted content. All arrows here are UNLABELLED, without numbers. No line from Redis to sender or from broker back to sender. Make the left request panel wide enough to set its Redis rows at full body size. In the first-acceptance row the separator after the user is a FULL-WIDTH COLON with two vertically stacked dots, unlike the centered dots of the payload. Keep all labels large and use the height of the canvas.
   layout_m: |
@@ -50,8 +56,8 @@
     Render every string literally on its designated card. Arrows are silent connectors, no text, numerals or circles on them.
 
 - id: 12-draw-ready
-  goal: 截止时还在队列里的甲、乙、丙可以在静置期里落库。15 秒覆盖确认期限、管理 API 的统计延迟和余量，五项检查全部通过才能开抽。
-  alt: 发售 1 截止时，队列里还有甲、乙、丙的 A 款登记，消费者把它们写进 fd_registration，提交以后才 ack。15 秒静置期包含 3 秒确认期限、当前 compose 配置下管理 API 实测最长 5.33 秒的统计延迟和余量。开抽前逐项检查 Redis 时钟、静置期、主队列和死信队列、对照组 Stream 和统计是否查得到。
+  goal: 截止时还在排队的登记也算进名单，要等静置期过了、队列排空才能开抽。
+  alt: 15 秒静置期包含 3 秒确认期限、当前配置下管理 API 实测最长 5.33 秒的统计延迟和余量，甲、乙、丙的登记在这段时间落库。开抽前检查截止时间、静置期、主队列和死信队列、对照组 Stream，以及这些状态是否都查得到。
   layout: |
     Upper half is one wide five-row readiness checklist. Set the result in a distinct right-hand cell attached to the checklist. Lower half is a left-to-right time ruler with three adjacent segments of lengths in approximate proportion to 3, 5.33 and the remaining time. Inside each segment or directly under it place its one label; wrap at word boundaries. Under the ruler show the queue inventory at the beginning, batch commit in the middle, and MySQL rows within the settling window. No fixed timestamp on the commit. Exactly quoted text, no quotation marks.
   layout_m: |
