@@ -16,7 +16,7 @@ python3 -B "$exp/tools/style_distance.py" --out "$exp/results/style-baseline.jso
 python3 -B "$exp/tools/reader.py" --chapter "$chapter" --bank "$exp/tools/smoke.json" --out "$exp/results/reader-smoke.json"
 ```
 
-测新稿时，将 chapter 换为 `course/drafts/12-registration.md`，文体比较用 `--v3 "$chapter" --out "$exp/results/style-v3.json"`。冻结题和试通题分开保存。正式 V2 用冻结题生成一份新的读者结果，V3 传入同一题库和 `--control-from <正式 V2 结果>`，复用无正文对照和剔题分母。迁移题单独使用 `--sealed`，完整答卷和题库仅留在临时目录，指定的输出只存摘要。
+改写稿已经转成正式章，上面的 `chapter` 读到的就是它；转正前的正式章用 `git show 74cd1ae:course/chapters/12-registration.md` 取出来另存。文体比较用 `--v3 "$chapter" --out "$exp/results/style-v3.json"`。冻结题和试通题分开保存。正式 V2 用冻结题生成一份新的读者结果，V3 传入同一题库和 `--control-from <正式 V2 结果>`，复用无正文对照和剔题分母。迁移题单独使用 `--sealed`，完整答卷和题库仅留在临时目录，指定的输出只存摘要。
 
 ## 核对口径
 
