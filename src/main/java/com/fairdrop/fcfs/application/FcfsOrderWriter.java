@@ -88,8 +88,8 @@ public class FcfsOrderWriter {
 
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
     public void closed(OrderClosed e) {
-        if (e.source().equals("FCFS") && ledger.enqueueReturn(e.orderId()) == 0)
-            log.error("抢购订单缺少归属或已经退库 {}", e.orderId());
+        if (e.source().equals("FCFS") && !ledger.enqueueReturn(e.orderId()))
+            log.error("抢购订单缺少场次归属 {}", e.orderId());
     }
 
     public void returnOnce() {

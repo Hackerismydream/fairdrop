@@ -32,7 +32,7 @@ public interface SaleRepository {
 
     void warmed(long sale);
 
-    void cancel(long sale);
+    boolean cancel(long sale);
 
     boolean settle(long sale);
 

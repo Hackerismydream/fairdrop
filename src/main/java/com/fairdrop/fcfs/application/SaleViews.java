@@ -240,7 +240,7 @@ public class SaleViews {
 
     public void cancel(long id) {
         var s = service.requireActive(id);
-        sales.cancel(id);
+        if (!sales.cancel(id)) service.requireActive(id);
         try {
             stock.cancel(s);
         } catch (RuntimeException e) {

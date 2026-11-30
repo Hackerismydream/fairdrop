@@ -26,7 +26,7 @@ public interface Ledger {
 
     boolean hasPurchase(long user, long drop);
 
-    int enqueueReturn(long orderId);
+    boolean enqueueReturn(long orderId);
 
     record Return(long orderId, String status, Reservation order) {}
 

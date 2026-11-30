@@ -94,12 +94,13 @@ class JdbcSales implements SaleRepository {
                 .update();
     }
 
-    public void cancel(long sale) {
-        db.sql(
-                        "UPDATE fd_fcfs_sale SET cancelled_at=COALESCE(cancelled_at,NOW(3)) WHERE"
-                                + " id=? AND status='ACTIVE'")
-                .param(sale)
-                .update();
+    public boolean cancel(long sale) {
+        return db.sql(
+                                "UPDATE fd_fcfs_sale SET cancelled_at=COALESCE(cancelled_at,NOW(3))"
+                                    + " WHERE id=? AND status='ACTIVE'")
+                        .param(sale)
+                        .update()
+                > 0;
     }
 
     public boolean settle(long sale) {

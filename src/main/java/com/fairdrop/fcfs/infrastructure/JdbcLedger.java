@@ -113,13 +113,19 @@ class JdbcLedger implements Ledger {
                 .single();
     }
 
-    public int enqueueReturn(long id) {
+    public boolean enqueueReturn(long id) {
         return db.sql(
-                        "INSERT INTO fd_fcfs_return(order_id,sale_id) SELECT p.order_id,p.sale_id"
-                            + " FROM fd_fcfs_purchase p WHERE order_id=? ON DUPLICATE KEY UPDATE"
-                            + " finished_at=fd_fcfs_return.finished_at")
-                .param(id)
-                .update();
+                                        "INSERT INTO fd_fcfs_return(order_id,sale_id) SELECT"
+                                            + " p.order_id,p.sale_id FROM fd_fcfs_purchase p WHERE"
+                                            + " order_id=? ON DUPLICATE KEY UPDATE"
+                                            + " finished_at=fd_fcfs_return.finished_at")
+                                .param(id)
+                                .update()
+                        > 0
+                || db.sql("SELECT EXISTS(SELECT 1 FROM fd_fcfs_return WHERE order_id=?)")
+                        .param(id)
+                        .query(Boolean.class)
+                        .single();
     }
 
     public List<Return> returns() {
