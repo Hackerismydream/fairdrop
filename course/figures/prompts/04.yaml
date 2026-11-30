@@ -57,32 +57,3 @@
     Bracket label from "受理" to "写进库": "中间可能要排队、凑一批".
     Gray note under the timeline: "算不算截止前登记的，只看 accepted_at".
     No circled numbers anywhere.
-
-- id: 04-no-fk
-  goal: 登记表以后按 user_id 拆到两个库里，发售表在另一个库；外键只能指向同一个库里的表，登记表的 drop_id 没法用外键指向别的库里的发售表
-  alt: 左边两个库，各放着一部分用户的登记表；右边一个库放着发售表；从两张登记表各有一根红色虚线箭头指向发售表，箭头上写着外键跨不了库。
-  layout: |
-    Three containers, each labeled at its top-left.
-    Left half: two containers stacked vertically, each holding one box.
-    Right half: one container, vertically centered, holding one box.
-    Two red dashed arrows, one from the box in each left container to the box in the right container.
-    Both arrows share one red label, placed once, between the two arrows near the middle of the canvas.
-    No other arrows and no numbers.
-  layout_m: |
-    Single column, top to bottom: the first left container, then the second left container, then the right container, each about 75% of the canvas width and left-aligned, with gaps between them.
-    The right quarter of the canvas, to the right of all three containers, is an empty margin used only by the two arrows.
-    Two red dashed arrows in the margin, in two separate vertical lanes that never touch each other:
-    the arrow from the first box uses the outer lane (far right); the arrow from the second box uses the inner lane.
-    The inner lane starts only at the height of the second box; above the second box there is only the outer lane.
-    Each arrow leaves its box through the right edge, goes right to its lane, down the lane, then left, and ends with an arrowhead at the right edge of the box in the last container.
-    The arrows only cross the border of their own container and of the last container; they never cross or touch any other container or box.
-    The shared red label sits once, on its own line, in the gap above the last container.
-    Put every label on its own line, at least 32px tall.
-  accent: []
-  red: [两根虚线箭头, 标签 "外键跨不了库"]
-  content: |
-    First left container label "库 1". Its box: monospace name "fd_registration", gray subtitle "一部分用户的登记".
-    Second left container label "库 2". Its box: monospace name "fd_registration", gray subtitle "另一部分用户的登记".
-    Right container label "库 3". Its box: monospace name "fd_drop", gray subtitle "全部发售".
-    The single red label shared by both arrows: "外键跨不了库".
-    No circled numbers anywhere.
