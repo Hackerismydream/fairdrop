@@ -1,6 +1,7 @@
 package com.fairdrop.draw;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fairdrop.drop.Drop;
 import com.fairdrop.drop.DropSku;
@@ -93,6 +94,9 @@ class DrawAlgorithmTest {
         assertThat(json).isEqualTo(expected);
         assertThat(DrawAlgorithm.hash(json)).isEqualTo("43e7daeddb46a0b0c4412dd7382d55764c613b576e7aeb6fb59ab67a1c590384");
         assertThat(DropConfigSnapshot.parse(json)).isEqualTo(snapshot);
+        assertThatThrownBy(() -> DropConfigSnapshot.parse("{"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("发售的配置快照损坏");
 
         var unordered = new PublishingDrop(view.id(), view.skin(), view.opensAt(), view.closesAt(),
                 view.drawAt(), view.paymentWindowMinutes(), List.of(view.skus().get(1), view.skus().get(0)));

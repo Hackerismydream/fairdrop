@@ -65,6 +65,10 @@ public record DropConfigSnapshot(
     }
 
     public static DropConfigSnapshot parse(String json) {
-        return DrawJson.parse(json, DropConfigSnapshot.class);
+        try {
+            return DrawJson.parse(json, DropConfigSnapshot.class);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("发售的配置快照损坏", e);
+        }
     }
 }
