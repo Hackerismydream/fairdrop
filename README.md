@@ -39,6 +39,7 @@
 - **同步写库**：最朴素的登记（判阶段、判资格、INSERT，唯一索引一人一签，截止看应用的时钟）保留成 `SYNC_DB` 模式，课程第 10、11 章拿它做基线。
 - **压测和切主演练**：压测客户端、Toxiproxy 注入复制延迟和切主的脚本、原始结果，都在 `bench/`。
 - **演示前端**：用户端（发售列表、详情和登记、验证码登录、实名、我的登记）和管理端（门店、发售、开抽前检查面板）。
+- **模型调用网关**已实现，按功能限并发和每日预算，记录提示词版本、耗时、四个 token 桶和成本。规则检查、黄牛帖识别、粉丝客服计划中。
 
 ### 计划中
 
@@ -51,7 +52,6 @@
 - 门店分时提货：按门店、日期、时段管理提货名额，改约和核销码
 - 分布式 ID 与分库分表
 - 反黄牛：限流和一次性的资格 token
-- AI：黄牛帖识别、发售规则一致性检查
 - 演唱会、校园两个外壳
 
 每一项的需求编号、库表和流程见 [docs/requirements.md](docs/requirements.md)、[docs/database.md](docs/database.md) 和 [docs/architecture.md](docs/architecture.md)，那里每一条都标了「已实现」或「计划中」。
@@ -199,13 +199,14 @@ fairdrop/
 ## 测试
 
 ```bash
-make unit-test      # 只跑单元测试，不需要中间件：mvn test -DexcludedGroups=integration
-make test           # 全部测试（不含 slow），先拿 compose 锁、起中间件：docker compose up -d --wait && mvn test
+make unit-test      # 只跑普通单元测试，不需要中间件
+make test           # 默认的单元和集成测试（不含 slow 和 stress），先拿 compose 锁、起中间件：docker compose up -d --wait && mvn test
+make stress-test    # 单独跑 4 个登记压力用例，包括 200 并发提交 1000 个不同用户
 make test-slow      # 真的重启 Redis 主节点、真的提升从节点的 slow 测试，单独跑
 make web-test       # 前端：lint、类型检查、Vitest
 ```
 
-后端一共 226 个测试：53 个单元测试，173 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个），另有 2 个真的重启、切换 Redis 的 slow 测试，默认不跑（`make test-slow`）。集成测试连 compose 起的真实 MySQL、Redis 和 RabbitMQ，用单独的测试库、Redis db 和队列，不碰开发数据；故障注入的测试经 Toxiproxy 断开 broker、加延迟，或者把库改成只读。前端有 60 个 Vitest 测试，另有一个 Playwright 走查脚本。
+后端默认运行 226 个测试：53 个单元测试，173 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个），另有 4 个登记压力测试（`make stress-test`）和 2 个真实 Redis 重启、切换测试（`make test-slow`）。集成测试连 compose 起的真实 MySQL、Redis 和 RabbitMQ，用单独的测试库、Redis db 和队列，不碰开发数据；故障注入的测试经 Toxiproxy 断开 broker、加延迟，或者把库改成只读。前端有 60 个 Vitest 测试，另有一个 Playwright 走查脚本。
 
 推到 main 和每个 pull request 都会跑 [CI](.github/workflows/ci.yml)：后端先跑单元测试，再起中间件跑集成测试；前端跑 lint、类型检查、测试和打包；另外构建两个镜像。
 

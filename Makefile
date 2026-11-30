@@ -14,7 +14,7 @@
 #   COMPOSE_DIR  在哪个目录执行 compose，默认是正在跑的 fairdrop 容器起的那个目录（见 bench/lib.sh 的 compose_dir）。
 #             从 git worktree 里执行时不会在 worktree 里起 compose：项目名一样、挂载路径不同，会把容器重建掉
 #   COMPOSE_LOCK compose 锁的目录，默认 $(HOME)/.cache/fairdrop-compose.lock（锁的做法见 bench/lib.sh）。
-#             test、integration-test、test-slow、e2e 先拿锁再起 compose 和跑测试；等锁的间隔和上限是环境变量
+#             test、integration-test、stress-test、test-slow、e2e 先拿锁再起 compose 和跑测试；等锁的间隔和上限是环境变量
 #             FAIRDROP_LOCK_INTERVAL（秒，默认 10）、FAIRDROP_LOCK_TIMEOUT（秒，默认 1800）
 #   FAIRDROP_REAL_NAME_PEPPER  make run 用的实名 HMAC 密钥。默认是 .env.example 里的演示值，只能在本机开发用
 
@@ -34,8 +34,8 @@ LOCKED := bench/with-compose-lock.sh
 FAIRDROP_REAL_NAME_PEPPER ?= dev-only-pepper-do-not-use-outside-local-machine
 
 .DEFAULT_GOAL := help
-.PHONY: help up down full-up test unit-test integration-test test-slow run package web-install web-dev web-build web-test \
-	e2e bench db-migrate lock-shell _test _integration-test _test-slow _e2e
+.PHONY: help up down full-up test unit-test integration-test stress-test test-slow run package web-install web-dev web-build web-test \
+	e2e bench db-migrate lock-shell _test _integration-test _stress-test _test-slow _e2e
 
 help: ## 列出所有 target
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z][a-zA-Z_-]*:.*## / {printf "  make %-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -49,20 +49,26 @@ down: ## 停掉 compose 起的所有容器，包括 full profile 的 app 和 web
 full-up: ## 中间件加容器里的后端和前端（full profile），前端 http://127.0.0.1:8081，后端 127.0.0.1:8080
 	cd "$(COMPOSE_DIR)" && FAIRDROP_REAL_NAME_PEPPER="$(FAIRDROP_REAL_NAME_PEPPER)" $(COMPOSE) --profile full up -d --build --wait
 
-test: ## 后端测试（单元 + 集成，不含 slow），先拿 compose 锁、起中间件：mvn test
+test: ## 后端测试（单元 + 集成，不含 slow 和 stress），先拿 compose 锁、起中间件：mvn test
 	$(LOCKED) $(MAKE) --no-print-directory up _test
 
 _test:
 	$(MVN) $(MVN_ARGS) test
 
-unit-test: ## 后端单元测试，不需要中间件，也不拿锁：mvn test -DexcludedGroups=integration
-	$(MVN) $(MVN_ARGS) test -DexcludedGroups=integration
+unit-test: ## 后端单元测试，不需要中间件，也不拿锁：mvn test -DexcludedGroups='integration | slow | stress'
+	$(MVN) $(MVN_ARGS) test -DexcludedGroups='integration | slow | stress'
 
-integration-test: ## 后端集成测试（不含 slow），先拿 compose 锁、起中间件：mvn test -Dgroups=integration
+integration-test: ## 后端集成测试（不含 slow 和 stress），先拿 compose 锁、起中间件：mvn test -Dgroups=integration
 	$(LOCKED) $(MAKE) --no-print-directory up _integration-test
 
 _integration-test:
 	$(MVN) $(MVN_ARGS) test -Dgroups=integration
+
+stress-test: ## 只跑登记压力测试，保留原并发数与确认时限；先拿 compose 锁
+	$(LOCKED) $(MAKE) --no-print-directory up _stress-test
+
+_stress-test:
+	$(MVN) $(MVN_ARGS) test -Dgroups=stress -DexcludedGroups=slow
 
 test-slow: ## 只跑 @Tag("slow") 的测试（真的重启 Redis 主节点、真的提升从节点），先拿 compose 锁。不要和别的测试一起跑
 	$(LOCKED) $(MAKE) --no-print-directory up _test-slow

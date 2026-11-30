@@ -319,7 +319,8 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
                     return task.call();
                 }));
             }
-            ready.await(30, TimeUnit.SECONDS);
+            assertThat(ready.await(30, TimeUnit.SECONDS))
+                    .as("同时起跑前，仍有 %d 个任务未就位", ready.getCount()).isTrue();
             go.countDown();
             List<T> results = new ArrayList<>(tasks.size());
             for (Future<T> f : futures) {

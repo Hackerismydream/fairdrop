@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.Callable;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
@@ -91,18 +92,28 @@ class SyncDbAckModeIntegrationTest extends RegistrationTestBase {
     }
 
     @Test
+    void distinctUsersConcurrently_allRegistered_andTheAcceptedTimeIsTheRow() throws Exception {
+        assertUsersRegisteredWithStoredTime(50, 16);
+    }
+
+    @Test
+    @Tag("stress")
     void manyUsersConcurrently_allRegistered_andTheAcceptedTimeIsTheRow() throws Exception {
+        assertUsersRegisteredWithStoredTime(200, 50);
+    }
+
+    private void assertUsersRegisteredWithStoredTime(int userCount, int concurrency) throws Exception {
         TestDrop drop = openDrop();
-        List<TestUser> users = verifiedUsers(200);
+        List<TestUser> users = verifiedUsers(userCount);
         List<Callable<Response>> tasks = new ArrayList<>();
         for (TestUser u : users) {
             tasks.add(() -> register(u, drop));
         }
 
-        List<Response> responses = concurrently(50, tasks);
+        List<Response> responses = concurrently(concurrency, tasks);
 
-        assertThat(countByStatus(responses)).isEqualTo(Map.of("200 REGISTERED", 200L));
-        assertThat(dbCount(drop)).isEqualTo(200);
+        assertThat(countByStatus(responses)).isEqualTo(Map.of("200 REGISTERED", (long) userCount));
+        assertThat(dbCount(drop)).isEqualTo(userCount);
         Registration row = registrationMapper.findOne(drop.id(), users.get(7).id());
         assertThat(row.getAcceptedAt()).isEqualTo(LocalDateTime.parse(responses.get(7).text("acceptedAt")));
         assertThat(row.getSkuId()).isEqualTo(drop.skuId());
