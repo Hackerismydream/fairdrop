@@ -678,19 +678,53 @@ CHECK：`(kind = 'COMMENT' AND parent_id IS NOT NULL) OR (kind = 'POST' AND pare
 
 ### 4.8 AI 调用记录与预算（已实现）
 
-迁移 `0006-ai-gateway.sql` 新建两张表。完整列定义、CHECK 和索引见 [迁移 SQL](../db/migrations/0006-ai-gateway.sql)。
+迁移 0006 新建调用账本和每日预算表。金额单位为微元，1 元等于 1,000,000 微元。[迁移 SQL](../db/migrations/0006-ai-gateway.sql)
 
-| 表 | 字段 | 用途 |
-|---|---|---|
-| `fd_ai_call` | 自增 `id`、唯一 `call_key VARCHAR(128)` | 每次逻辑调用一行；同键查已有结果 |
-| | `feature`、`ref_type`、`ref_key`、`eval_run_id` | 功能、业务引用、可选评测批次 |
-| | `provider`、`model`、`prompt_id`、`prompt_version`、`prompt_sha256`、`input_sha256` | 追溯模型和输入；输入只留摘要 |
-| | `status`、`error_code`、`attempts`、`output_summary JSON` | 状态、原因、实际 HTTP 次数、通过结构校验的结果 |
-| | `uncached_input_tokens`、`cache_read_tokens`、`cache_write_tokens`、`output_tokens` | 各请求累加；供应商未报的桶为 NULL |
-| | `cost_micro_yuan`、`cost_estimated`、`latency_ms`、`started_at`、`finished_at` | 微元、估算标志、总耗时与起止时刻；只有 PENDING 的结束时间为空 |
-| `fd_ai_budget` | 联合主键 `(feature, day)`、`calls_used`、`cost_micro_yuan`、`updated_at` | 天按上海时区划分；金额含在途预留，次数含重试 |
+#### `fd_ai_call` 调用账本
 
-调用表按功能和开始时间、业务引用、状态和开始时间、评测批次建索引。功能取 ANNOUNCEMENT_CHECK、POST_MODERATION、CS_AGENT；进行中的同键调用向调用方返回 IN_FLIGHT，库中仍是 PENDING。
+| 字段 | 类型 | 约束 | 用途 |
+|---|---|---|---|
+| id | BIGINT | 主键，自增，非空 | 调用编号 |
+| call_key | VARCHAR(128) | 非空，唯一索引 uk_ai_call_key，排序规则 utf8mb4_0900_bin | 区分大小写的幂等键 |
+| feature | VARCHAR(32) | 非空，chk_ai_call_feature | 调用所属功能 |
+| ref_type | VARCHAR(32) | 非空 | 业务引用类型 |
+| ref_key | VARCHAR(64) | 非空 | 业务引用键 |
+| eval_run_id | VARCHAR(64) | 可空 | 评测批次 |
+| provider | VARCHAR(32) | 非空 | 客户端提供方 |
+| model | VARCHAR(64) | 非空 | 模型名 |
+| prompt_id | VARCHAR(64) | 非空 | 提示词标识 |
+| prompt_version | VARCHAR(32) | 非空 | 已锁定的提示词版本 |
+| prompt_sha256 | CHAR(64) | 非空 | 提示词文件摘要 |
+| input_sha256 | CHAR(64) | 非空 | 首轮 messages 摘要 |
+| status | VARCHAR(24) | 非空，chk_ai_call_status | 当前状态 |
+| error_code | VARCHAR(64) | 可空 | 失败或降级原因 |
+| attempts | INT | 非空，默认 0 | 已结账的模型请求次数 |
+| output_summary | JSON | 可空 | 通过校验的结构化结果 |
+| uncached_input_tokens | INT | 可空 | 未命中输入，含仅有输入总数时的估算 |
+| cache_read_tokens | INT | 可空 | 缓存读 |
+| cache_write_tokens | INT | 可空 | 缓存写 |
+| output_tokens | INT | 可空 | 输出 |
+| cost_micro_yuan | BIGINT | 可空 | 逐次累加的成本，缺少有效桶单价时为 NULL |
+| cost_estimated | BOOLEAN | 非空，默认 FALSE | 有请求采用估算 |
+| latency_ms | INT | 可空 | 逻辑调用总耗时，毫秒 |
+| started_at | DATETIME(3) | 非空 | 开始时刻 |
+| finished_at | DATETIME(3) | 可空，chk_ai_call_pending | 结束时刻 |
+
+`chk_ai_call_feature` 只允许 ANNOUNCEMENT_CHECK、POST_MODERATION、CS_AGENT。`chk_ai_call_status` 只允许 PENDING、OK、TIMEOUT、ERROR、PARSE_FAILED、CIRCUIT_OPEN、CONCURRENCY_LIMITED、BUDGET_EXCEEDED、DISABLED、ABANDONED。遇到同键在途请求，调用方收到 IN_FLIGHT，行状态仍是 PENDING。`chk_ai_call_pending` 要求 PENDING 当且仅当 finished_at 为 NULL。
+
+查询索引为 `idx_ai_call_feature (feature, started_at)`、`idx_ai_call_ref (ref_type, ref_key)`、`idx_ai_call_status (status, started_at)` 和 `idx_ai_call_eval (eval_run_id)`。
+
+#### `fd_ai_budget` 每日预算
+
+| 字段 | 类型 | 约束 | 用途 |
+|---|---|---|---|
+| feature | VARCHAR(32) | 非空，联合主键，chk_ai_budget_feature | 取值与 fd_ai_call.feature 相同 |
+| day | DATE | 非空，联合主键 | 请求预留时的上海日期 |
+| calls_used | INT | 非空，默认 0，CHECK (calls_used >= 0) | 已使用的请求次数，含重试 |
+| cost_micro_yuan | BIGINT | 非空，默认 0，CHECK (cost_micro_yuan >= 0) | 已结账成本加在途预留 |
+| updated_at | DATETIME(3) | 非空 | 最近一次调整时刻 |
+
+主键 `(feature, day)` 保证每个功能每天只有一行。请求跨午夜仍在预留日结账。
 
 ### 4.9 发售公告
 

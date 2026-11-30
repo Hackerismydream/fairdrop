@@ -15,11 +15,12 @@ POST = "POST_MODERATION"
 
 
 class Drill:
-    def __init__(self, app_port, stub_port, token_file, run_id, result):
+    def __init__(self, app_port, stub_port, token_file, run_id, result, mysql_container):
         self.app = f"http://127.0.0.1:{int(app_port)}/api/admin"
         self.stub = f"http://127.0.0.1:{int(stub_port)}"
         self.token = Path(token_file).read_text().strip()
         self.run_id = run_id
+        self.mysql_container = mysql_container
         self.result = Path(result)
         self.sequence = itertools.count(1)
         self.sections = []
@@ -120,7 +121,7 @@ class Drill:
         if not re.fullmatch(r"gateway-[0-9-]+", self.run_id):
             raise ValueError("演练编号格式错误")
         query = f"SELECT COALESCE(SUM(attempts),0) FROM fd_ai_call WHERE call_key LIKE 'PROBE:{self.run_id}:%'"
-        total = int(subprocess.check_output(["docker", "exec", "fairdrop-mysql-1", "mysql",
+        total = int(subprocess.check_output(["docker", "exec", self.mysql_container, "mysql",
                     "-ufairdrop", "-pfairdrop", "-NB", "fairdrop_bench", "-e", query], stderr=subprocess.DEVNULL))
         invariants = dict(unrecordedRequests=sum(s["stub"]["requests"] for s in self.sections) - total,
                           maxInFlightOverLimit=limited["stub"]["maxInFlight"] - 2,

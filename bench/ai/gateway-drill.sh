@@ -49,4 +49,4 @@ for _ in {1..240}; do
 done
 [[ -s "$work/admin.token" ]]
 mysql_bench -e "DELETE FROM fd_ai_budget WHERE day=CURRENT_DATE AND feature IN ('ANNOUNCEMENT_CHECK','POST_MODERATION')"
-python3 bench/ai/gateway_drill.py "$app_port" "$stub_port" "$work/admin.token" "$run_id" "$result"
+python3 bench/ai/gateway_drill.py "$app_port" "$stub_port" "$work/admin.token" "$run_id" "$result" "$MYSQL"
