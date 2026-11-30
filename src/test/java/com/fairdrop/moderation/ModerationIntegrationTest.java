@@ -34,6 +34,9 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.*;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -144,7 +147,7 @@ class ModerationIntegrationTest extends ModerationTestBase {
     }
 
     @Test
-    void noInfrastructureCycleAndValidConfiguration() {
+    void noInfrastructureCycleAndValidConfiguration() throws IOException {
         Set<String> seen = new HashSet<>();
         var work = new ArrayDeque<>(List.of("scalperLeadReadiness"));
         var bf = ctx.getBeanFactory();
@@ -156,6 +159,28 @@ class ModerationIntegrationTest extends ModerationTestBase {
         assertThat(Arrays.stream(bf.getDependenciesForBean("drawExclusionQuery")).map(ctx::getType))
                 .allMatch(JdbcClient.class::isAssignableFrom);
         assertThat(bf.getDependenciesForBean("drawExclusionQuery")).hasSize(1);
+        // Lazy injection could hide a dependency from the instantiated bean graph.
+        try (var sources = Files.walk(Path.of("src/main/java"))) {
+            for (var file : sources.filter(p -> p.toString().endsWith(".java")).toList()) {
+                assertThat(Files.readString(file))
+                        .as(file.toString())
+                        .doesNotContain("@Lazy", "@org.springframework.context.annotation.Lazy");
+            }
+        }
+        try (var configs = Files.walk(Path.of("src"))) {
+            for (var file :
+                    configs.filter(
+                                    p ->
+                                            p.getFileName()
+                                                    .toString()
+                                                    .matches(
+                                                            "application(?:-.*)?\\.(?:ya?ml|properties)"))
+                            .toList()) {
+                assertThat(Files.readString(file))
+                        .as(file.toString())
+                        .doesNotContain("allow-circular-references");
+            }
+        }
         var f = ai.features().get(LlmFeature.POST_MODERATION);
         assertThat(config.modelClaimLease()).isGreaterThan(f.deadline());
         assertThat(config.inFlightRedispatchAfter()).isGreaterThan(ai.pendingStaleAfter());
