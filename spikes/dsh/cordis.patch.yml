@@ -1,0 +1,8 @@
+- id: llm-retry
+  disabled: true
+
+- insert:
+    - id: session-stats
+      name: '@deepseek-ai/dsh-session-stats'
+    - id: spike-policy
+      name: './policy.mjs'
