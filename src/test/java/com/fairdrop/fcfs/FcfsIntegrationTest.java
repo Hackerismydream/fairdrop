@@ -938,4 +938,21 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
         assertThat(repo.skus(f.sale.id()).get(0).sold()).isOne();
         assertThat(messages.deadLetters()).isZero();
     }
+
+    @Test
+    void rolledBackTransferSequenceCannotReplayAnEarlierDebit() {
+        var f = open(10);
+        long u = 2 * users.incrementAndGet();
+        for (int i = 0; i < 4; i++) reserve(f, u + 2 * i);
+        String prefix = f.sale.id() + ":" + f.sku + ":0:";
+        var old = new StockStore.Transfer(prefix + "1", f.sale.id(), f.sku, "pool", "0", 50);
+        assertThat(repo.start(old)).isTrue();
+        repo.done(old.transferNo(), 0);
+        redis.opsForValue().set("fcfs:{" + f.sale.id() + ":0}:xseq", "0");
+        assertThat(purchases.buy(f.sale.dropId(), u + 20, f.sku).join().result())
+                .isEqualTo("PURCHASED");
+        assertThat(repo.lastSequence(f.sale.id(), "0")).isEqualTo(2);
+        assertThat(left(f)).isEqualTo(5);
+        assertThat(repo.transfers(f.sale.id(), "DONE")).isEqualTo(2);
+    }
 }

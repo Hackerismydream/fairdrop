@@ -34,6 +34,8 @@ public interface StockStore {
 
     void unlock(long sale, String bucket, long sku, String token);
 
+    String nextSequence(Sale sale, String targetBucket, long minimum);
+
     long take(Transfer transfer);
 
     void give(Transfer transfer, long taken);

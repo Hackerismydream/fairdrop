@@ -235,6 +235,16 @@ class RedisStockStore implements StockStore {
                 action);
     }
 
+    private static final RedisScript<String> SEQUENCE = script("sequence", String.class);
+
+    public String nextSequence(Sale sale, String bucket, long minimum) {
+        return redis.execute(
+                SEQUENCE,
+                List.of(base(sale.id(), bucket) + "xseq"),
+                Long.toString(minimum),
+                Long.toString(sale.expiry()));
+    }
+
     public long take(Transfer t) {
         return transfer(
                 t,

@@ -36,7 +36,9 @@ public interface SaleRepository {
 
     boolean settle(long sale);
 
-    void start(StockStore.Transfer transfer);
+    boolean start(StockStore.Transfer transfer);
+
+    long lastSequence(long sale, String targetBucket);
 
     List<StockStore.Transfer> stalled(long sale);
 

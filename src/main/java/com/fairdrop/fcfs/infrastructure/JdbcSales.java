@@ -97,7 +97,7 @@ class JdbcSales implements SaleRepository {
     public boolean cancel(long sale) {
         return db.sql(
                                 "UPDATE fd_fcfs_sale SET cancelled_at=COALESCE(cancelled_at,NOW(3))"
-                                    + " WHERE id=? AND status='ACTIVE'")
+                                        + " WHERE id=? AND status='ACTIVE'")
                         .param(sale)
                         .update()
                 > 0;
@@ -112,19 +112,35 @@ class JdbcSales implements SaleRepository {
                 == 1;
     }
 
-    public void start(Transfer t) {
-        db.sql(
-                        "INSERT INTO"
-                            + " fd_stock_transfer(transfer_no,sale_id,sku_id,from_bucket,to_bucket,requested)"
-                            + " VALUES(?,?,?,?,?,?)")
-                .params(
-                        t.transferNo(),
-                        t.saleId(),
-                        t.skuId(),
-                        t.fromBucket(),
-                        t.toBucket(),
-                        t.requested())
-                .update();
+    public boolean start(Transfer t) {
+        try {
+            db.sql(
+                            "INSERT INTO"
+                                + " fd_stock_transfer(transfer_no,sale_id,sku_id,from_bucket,to_bucket,requested)"
+                                + " VALUES(?,?,?,?,?,?)")
+                    .params(
+                            t.transferNo(),
+                            t.saleId(),
+                            t.skuId(),
+                            t.fromBucket(),
+                            t.toBucket(),
+                            t.requested())
+                    .update();
+            return true;
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            return false;
+        }
+    }
+
+    public long lastSequence(long sale, String bucket) {
+        return db.sql(
+                        """
+SELECT COALESCE(MAX(CAST(SUBSTRING_INDEX(transfer_no,':',-1) AS UNSIGNED)),0)
+FROM fd_stock_transfer WHERE sale_id=? AND to_bucket=?
+""")
+                .params(sale, bucket)
+                .query(Long.class)
+                .single();
     }
 
     public List<Transfer> stalled(long sale) {

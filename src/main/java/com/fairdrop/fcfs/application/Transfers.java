@@ -41,12 +41,7 @@ class Transfers {
             for (String source :
                     StockBuckets.sources(sale.stockBuckets(), Integer.parseInt(bucket))) {
                 if (Objects.requireNonNullElse(stock.remaining(id, source, sku), 0L) == 0) continue;
-                // A durable random identity cannot collide with an earlier transfer after Redis
-                // rollback.
-                var t =
-                        new StockStore.Transfer(
-                                UUID.randomUUID().toString(), id, sku, source, bucket, batch);
-                sales.start(t);
+                var t = start(sale, sku, source, bucket);
                 if (finish(t) > 0) return;
             }
             stock.soldOutBriefly(id, sku);
@@ -54,6 +49,19 @@ class Transfers {
         } finally {
             stock.unlock(id, bucket, sku, token);
         }
+    }
+
+    private StockStore.Transfer start(Sale sale, long sku, String source, String target) {
+        long minimum = 0;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            var seq = stock.nextSequence(sale, target, minimum);
+            String no = sale.id() + ":" + sku + ":" + target + ":" + seq;
+            var t = new StockStore.Transfer(no, sale.id(), sku, source, target, batch);
+            if (sales.start(t)) return t;
+            // 切主可能回退了 xseq；绝不把上一次的取货凭据当成新调拨。
+            minimum = sales.lastSequence(sale.id(), target);
+        }
+        throw BizException.serviceBusy();
     }
 
     long finish(StockStore.Transfer t) {
