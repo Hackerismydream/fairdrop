@@ -13,7 +13,9 @@ make test MVN_ARGS="-s <settings 文件>"
 
 > `~/.m2/settings.xml` 配了内网镜像、下载很慢或卡住的话，换一份只连 Maven Central 的 settings 跑，写法见 [faq.md](faq.md#maven-下载卡住或者走了内网镜像)。下面的命令都一样，加上 `-s <settings 文件>` 就行。
 
-默认运行 226 个测试：53 个单元测试，173 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个），另有 4 个 stress 测试和 2 个 slow 测试单独运行（见[登记压力测试](#登记压力测试)和 [slow 测试](#slow-测试)）。其中管理接口占 73 个：`AdminStoreIntegrationTest` 30 个、`AdminDropIntegrationTest` 36 个、单元测试 `PublishRulesTest` 7 个。还是 90 个测试的时候，在作者机器上删掉 `target/` 之后跑一次 `mvn test` 用了 117 秒，含编译（2026-11-29，Apple M1 Pro，compose 已起好，依赖已下载）；加了管理接口的测试之后没有重新计时。前端加了 26 个集成测试：`SkinApiIntegrationTest` 24 个（外壳接口不用登录，带上路径花招也进不了管理接口；其中 8 个用真实 HTTP 发原样的路径，经过 Tomcat 自己的 URL 处理，MockMvc 测不到这一层），`MyRegistrationVerifyingIntegrationTest` 2 个（`/me` 的 `verifying` 字段）。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
+默认运行 283 项，其中 212 项是集成测试，71 项是单元和架构测试。参数化测试按每组参数计数。另有 4 项 stress 测试和 2 项 slow 测试单独运行（见[登记压力测试](#登记压力测试)和 [slow 测试](#slow-测试)）。
+
+门店和发售管理用例包括 `AdminStoreIntegrationTest` 30 项、`AdminDropIntegrationTest` 36 项和 `PublishRulesTest` 7 项。`SkinApiIntegrationTest` 的 24 项中有 8 项通过真实 HTTP 发送原始路径，覆盖 Tomcat 的路径处理。`MyRegistrationVerifyingIntegrationTest` 的 2 项覆盖 `/me` 的 `verifying` 字段。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
 
 集成测试起真实端口的 Tomcat，用 MockMvc 或 HTTP 调接口；MySQL、Redis、RabbitMQ 都是 compose 起的真实实例：
 
@@ -192,6 +194,8 @@ Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带
 ## 可复算抽签
 
 后端测试用 FixedBeacon 和真实时间，按两秒周期等待下一轮。DrawIntegrationTest 通过数据库约束让冻结、取种、写结果和公布各失败一次，然后检查整笔回滚和重试。它用十个并发调用冻结同一场次，检查 lease 竞争，并用 Python 复算 HTTP 导出的文件。ScheduledDrawIntegrationTest 验证到期才 ready 的发售顺延，还验证扫描提前进入余量后自动使用原轮次，按信标时钟记录取种和公布。独立算法测试在 Java 和 Python 共用四条已知结果。单独运行 Python 向量检查可执行 `python3 -m unittest discover -s tools/draw-verify`。
+
+`PublishHookIntegrationTest` 验证后续钩子能在发布事务内读到固定哈希，拒绝发布会连同快照一起回滚。`DrawLayeringArchitectureTest` 用 ArchUnit 检查 draw 的七个直接或间接依赖包。快照金样分别从实体和乱序发布视图构造。`DrawIntegrationTest` 直接检查扫描的候选集合、跨模块入口对事务的要求、种子重复固定和 bench 截止失败时的状态。`ScheduledDrawIntegrationTest` 使用可控时钟检查余量起点前 1 毫秒与起点的候选差异。
 
 ## 模型网关
 
