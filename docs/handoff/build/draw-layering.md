@@ -67,7 +67,7 @@ public record PublishingDrop(long id, String skin, LocalDateTime opensAt, LocalD
 }
 ```
 
-- `skus` 在 `of` 里按 id 升序排好，下游不用再排。
+- `PublishingDrop.of` 里按 id 升序排一次，方便钩子读。`DropConfigSnapshot.of` 照旧自己再排，不依赖调用方排好：record 的构造器谁都能调。
 - `AdminDropService` 构造参数里的 `DrawConfiguration` 换成 `List<PublishHook> hooks`。Spring 注入 `List` 时按 `@Order` 排序；没有实现时是空列表。
 - `publish` 事务里，`checkPublishable(drop, skus, now())` 通过以后，原来调 `drawConfiguration.pin(drop, skus)` 的那一行改成：
   ```java
@@ -100,7 +100,8 @@ public boolean markDrawn(long dropId)       // UPDATE fd_drop SET status='DRAWN'
 | 方法 | 做什么 | 给谁用 |
 |---|---|---|
 | `Drop requireInActiveSkin(long dropId)` | 存在且属于当前外壳，任何状态都行；否则 404 `DROP_NOT_FOUND` | `AdminDrawController.exclusions`（4.10） |
-| `PublishingDrop publishingView(long dropId)` | 读发售行和款式，`PublishingDrop.of` 建好返回。任何状态都行，草稿也行；没有这场发售时 404 `DROP_NOT_FOUND`。不加锁，要锁的调用方先调 `lockForUpdate` | `DrawConfiguration` 的 `preview`、`pinPublished`、`load`（4.3） |
+| `PublishingDrop publishingView(long dropId)` | 读发售行和款式，`PublishingDrop.of` 建好返回。任何状态都行，草稿也行；没有这场发售时 404 `DROP_NOT_FOUND`。不加锁 | `DrawConfiguration.preview(long)`、`pinPublished`（4.3） |
+| `PublishingDrop publishingView(Drop drop)` | 用调用方手里的发售行（比如刚 `lockForUpdate` 出来的）加上款式建视图，不再读发售行 | `DrawConfiguration.load`（4.3） |
 | `List<Long> publishedClosedIds()` | 当前外壳、`PUBLISHED`、`closes_at <= NOW(3)` 的发售 id | `DrawRunner.tick` 的到期扫描（4.4） |
 | `Map<Long, DropStatus> statusesInActiveSkin(Collection<Long> ids)` | 这些 id 里属于当前外壳的，各自的状态；不在当前外壳或不存在的不出现在结果里；`ids` 为空返回空表、不查库 | `DrawRunner.tick` 的待办扫描（4.4） |
 
@@ -120,20 +121,21 @@ public static DropConfigSnapshot of(PublishingDrop drop, BeaconSource.Chain chai
 
 - 原来收 `(Drop, List<DropSku>, …)` 的那个删掉，`DropConfigSnapshot` 不再 import drop 的实体。
 - 算法不变：款式按 id 排序，`Sku(id, name, quota)` 的 `quota` 取 `totalQuota`；时间格式、轮次算法都不动。
-- **金样不变。** `DrawAlgorithmTest` 里那条快照测试改成用 `PublishingDrop` 建同样的输入。期望的 JSON 原文和哈希 `43e7daeddb46a0b0c4412dd7382d55764c613b576e7aeb6fb59ab67a1c590384` 一个字节都不改。这条过了，说明发布出去的配置哈希和改之前一样。
+- **金样不变。** `DrawAlgorithmTest` 里那条快照测试改成用 `PublishingDrop` 建同样的输入，款式照旧按 `[乙, 甲]` 的乱序传进去，用来测 `DropConfigSnapshot.of` 自己会排序。期望的 JSON 原文和哈希 `43e7daeddb46a0b0c4412dd7382d55764c613b576e7aeb6fb59ab67a1c590384` 一个字节都不改。这条过了，说明发布出去的配置哈希和改之前一样。
 
-`DrawConfiguration` 的四个入口，都经 `DropConfigSnapshot.of(PublishingDrop, …)` 这一个构造入口：
+`DrawConfiguration` 的入口，都经 `DropConfigSnapshot.of(PublishingDrop, …)` 这一个构造入口：
 
 | 方法 | 可见性 | 谁调 | 做什么 |
 |---|---|---|---|
-| `pin(PublishingDrop drop)` | 包内 | `DrawPinHook` | 用当前的链参数和 `commit-lead` 建快照并写三列。和现在的 `pin` 一样 |
-| `DropConfigSnapshot preview(long dropId)` | public | ai-rule 校验草稿时 | 只算不写：`drops.publishingView(dropId)` 读出来，用当前的链参数和 `commit-lead` 建快照返回。`pin` 和它共用同一段构造代码 |
+| `DropConfigSnapshot preview(PublishingDrop drop)` | public | ai-rule 的发布门槛（从钩子拿到的 `PublishingDrop` 算当前哈希） | 只算不写：用当前的链参数和 `commit-lead` 建快照返回 |
+| `DropConfigSnapshot preview(long dropId)` | public | ai-rule 校验草稿时 | `drops.publishingView(dropId)` 读出来，转给 `preview(PublishingDrop)` |
+| `pin(PublishingDrop drop)` | 包内 | `DrawPinHook` | `preview(drop)` 算出快照，再写三列。和现在的 `pin` 一样 |
 | `pinPublished(long dropId)` | public | bench、dev 的种子数据（4.8） | `drops.publishingView(dropId)` 读出来，再调 `pin` |
-| `load(long dropId)` | 包内 | `DrawRoster.freeze`、`DrawPublication.document` | 照旧：有完整快照就校验后返回；`config_hash` 被 bench 置空的，按新截止时间、原链参数和原提前量重建；从没固定过的，调 `pin`。读款式改用 `drops.publishingView(dropId)`，不再用 `DropSkuMapper` |
+| `load(Drop locked)` | 包内 | `DrawRoster.freeze`、`DrawPublication.document` | 照旧：有完整快照就校验后返回；`config_hash` 被 bench 置空的，按新截止时间、原链参数和原提前量重建；从没固定过的，调 `pin`。后两种的视图用 `drops.publishingView(locked)` 建，不再用 `DropSkuMapper` |
 
-- `load` 原来收 `Drop`、只用了 `getId()`，改成收 `long`。调用方照旧先持有发售行锁。
+- `load` 仍然收调用方锁出来的 `Drop`，用这一行建视图，不按 id 重读。原因：`DrawPublication.document` 在加锁之前已经用 `requireVisible` 读过同一行，同一个事务里 MyBatis 的一级缓存会把同一条语句、同样参数的结果再返回一次，按 id 重读拿到的是加锁前的旧行。
 - `DrawConfiguration` 构造参数里的 `DropSkuMapper` 换成 `DropQueryService`。
-- **为什么要一个构造入口、`preview` 为什么在这里加**（#9、#13 复核第五节第 3 条）：ai-rule 校验草稿时算的配置哈希，要和发布时 draw 写进 `fd_drop.config_hash` 的一样，否则每次发布都回 `ANNOUNCEMENT_STALE`。两边如果一条从 `PublishingDrop` 算、一条从 `Drop`、`DropSku` 算，排序或字段只要差一处就对不上。所以只留一个构造入口，`preview` 也在这次加上。`ai-rule.md` 第 1 节原来写「ai-rule 在 draw 里加 `preview`」，ai-rule 派单前的小 PR 里改成直接用这里的。
+- **为什么要一个构造入口、`preview` 为什么在这里加**（#9、#13 复核第五节第 3 条）：ai-rule 校验草稿时算的配置哈希，要和发布时 draw 写进 `fd_drop.config_hash` 的一样，否则每次发布都回 `ANNOUNCEMENT_STALE`。两边如果一条从 `PublishingDrop` 算、一条从 `Drop`、`DropSku` 算，排序或字段只要差一处就对不上。所以只留一个构造入口，两个 `preview` 也在这次加上：ai-rule 校验草稿时用 `preview(long)`，发布门槛里用 `preview(PublishingDrop)`。`ai-rule.md` 第 1 节原来写「ai-rule 在 draw 里加 `preview`」，ai-rule 派单前的小 PR 里改成直接用这里的。
 
 ### 4.4 `DrawRunner` 的三条 SQL（第 4 处）
 
@@ -167,7 +169,7 @@ public static DropConfigSnapshot of(PublishingDrop drop, BeaconSource.Chain chai
 
 候选集只有「还没走完」的抽签，量级是同时在抽的发售数。取消后留在 `COMMITTED` 的抽签行会一直出现在候选里、在第 3 步被滤掉，和原来一样不推进。
 
-**`step` 读输入**（`step` 里的 `FOR UPDATE`）。这条 JOIN `fd_drop` 只读 `config_snapshot`，是 draw 自己加的列，符合第 2 处的规矩，不改。
+**`step` 读输入**（`step` 里的 `FOR UPDATE`）。这条 JOIN `fd_drop` 只读 `config_snapshot`，是 draw 自己加的列，符合第 2 处的规矩，不改。`FOR UPDATE` 顺带也锁了 `fd_drop` 那一行，但前面 `roster.lock` 已经经 drop 的方法锁过它，这里是重复的锁，不算第 5 处说的「draw 自己锁发售行」。
 
 改完以后 draw 的 SQL 里出现 `fd_drop` 的地方，只碰 `id`、`config_snapshot`、`config_hash`、`draw_freeze_at` 四列。第 9 节的验收用 grep 核对。
 
@@ -274,11 +276,11 @@ bench、dev    ──►  drop、draw、registration、skin   （全局包）
 |---|---|---|
 | drop | `PublishHook`、`PublishingDrop` | draw（100）、ai-rule（200）、以后要在发布时检查或固定东西的模块 |
 | drop | `DropStateService.lockForUpdate`、`markDrawn` | draw |
-| drop | `DropQueryService.requireInActiveSkin`、`publishingView`、`publishedClosedIds`、`statusesInActiveSkin` | draw |
+| drop | `DropQueryService.requireInActiveSkin`、`publishingView`（两个重载）、`publishedClosedIds`、`statusesInActiveSkin` | draw |
 | drop | `DropMapper.benchShortenClose`（取代 `benchClose`） | bench |
 | registration | `RegistrationScanService.scan`、`ScannedRegistration` | draw |
 | skin | `QuotaBucketing.quotaOf(List<SkuQuota>, String)`、`SkuQuota` | draw |
-| draw | `DrawConfiguration.preview(long)` | ai-rule（校验草稿时算配置哈希） |
+| draw | `DrawConfiguration.preview(long)`、`preview(PublishingDrop)` | ai-rule（校验草稿、发布门槛算配置哈希） |
 | draw | `DrawConfiguration.pinPublished(long)` | bench、dev |
 | draw | `DrawRoster.releaseSnapshotForBench(long)` | bench |
 
@@ -328,6 +330,7 @@ draw-core 的测试原样跑过，只改两处调用：
 - **bench 截止**：已冻结时回 409 `BENCH_ALREADY_CLOSING`；发售不是 `PUBLISHED` 时也回 409，`config_hash` 保持原值（回滚了）。
 - **架构测试** `DrawLayeringArchitectureTest`（ArchUnit）：
   - `com.fairdrop.drop..`、`com.fairdrop.skin..`、`com.fairdrop.registration..` 都不依赖 `com.fairdrop.draw..`。
+  - 只导入 main 的类（`ImportOption.DoNotIncludeTests`）：drop、registration 的测试类可以 import draw。
   - 只查这几条，draw 内部不查。
   - pom 里还没有 ArchUnit 就加 `com.tngtech.archunit:archunit-junit5`（test 范围）；ai-gateway 先合进来、已经加了，就用它的版本。
 
