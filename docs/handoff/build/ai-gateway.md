@@ -784,10 +784,33 @@ fairdrop:
   - 接口建在守卫层上：先 `open`，每次转发给 DeepSeek 之前 `beginAttempt`，结束后 `endAttempt`，最后 `finish`。网关在发请求前做限并发、预算、熔断，在之后记账。
   - 结束事件照 Messages：`message_delta` 带 `stop_reason`，然后 `message_stop`。
 - **callKey 带上轮次：`CS:<sessionId>:<turn>:<step>`。** 会话 id 在请求头 `x-deepseek-harness-session-id`；`turn`、`step` 由 ai-cs 的 dsh 插件在 `agent/request` 里记下，通过 `deepseekLlmApiExtensions.register` 加在请求体顶层的 `fairdrop_position`（`{"turn": 1, "step": 1}`）。只用 step 的话，同一个会话的第二轮会复用第一轮的键，拿到 `reused`。同一步重试时 turn、step 不变。
-- **重试只留一边：关掉 dsh 的 llm-retry，由网关重试。** dsh 默认对 429、500、超时、断连各重试 5 次（一共 6 次请求）。两边都重试，一次 dsh 请求会放大成多次供应商请求。只能留网关这边：dsh 同一步重试时 callKey 不变，守卫层看到同一个 callKey 已有终态，会原样返回、不再发请求，dsh 的重试等于没有。网关按第 5 节的规则重试，只在还没往 dsh 转发任何 SSE 事件以前重试；转发开始以后断了，结束这条流，按「2xx 没有 usage」记账（第 10 节）。
+- **重试只留一边：关掉 dsh 的 llm-retry，由网关重试。** dsh 默认对 429、500、超时、断连各重试 5 次（一共 6 次请求）。理由有两半：
+  - dsh 重试没有用：同一步重试时 callKey 不变，守卫层看到同一个 callKey 已有终态，原样返回、不再发请求。dsh 只会拿回同一个失败，按默认退避（初值 500 毫秒、上限 10 秒）白等十几秒；
+  - dsh 也不需要重试：网关重试完仍然失败的，由接口换成一轮正常结束的回答回给 dsh（下一条），dsh 看到的不是错误。
+
+  网关按第 5 节的规则重试，只在还没往 dsh 转发任何 SSE 事件以前重试。怎么关：ai-cs 在 ACP profile 的补丁里把 llm-retry 的重试次数设成 0（配置项以锁定版本的源码为准），并加一条测试：上游回 500 时，dsh 每一步只发 1 次请求。
 - **熔断时回 200 加降级文案，不回 503。** 回 503，ACP 的结果是 JSON-RPC 错误，前端什么都显示不了；回一条合法的 SSE（一段固定的文本，`stop_reason` 是 `end_turn`），ACP 正常结束这一轮，粉丝看到「客服暂时忙，可以转人工」。网关照常记 `CIRCUIT_OPEN`，不调供应商。并发满、预算用完、功能关闭这几种「不发请求」的拒绝同样处理，各记各的状态。文案放 `skins/`。
+- **接口回给 dsh 的，按这次调用的结果定，除了成功都回成一轮正常结束的回答。** 回 RPC 错误的话，粉丝看到的是一片空白；以 RPC 错误结束的一轮之后 turn 会不会加 1，试验也没有验过，不加的话粉丝重发会撞上同一个键、一直拿回同一个失败。
+
+  | 情况 | 网关记什么 | 回给 dsh |
+  |---|---|---|
+  | 成功 | `OK` | 照转上游的 SSE |
+  | 没发请求就拒绝：熔断、并发满、预算用完、功能关闭 | 各自的状态 | 200 SSE，降级文案「客服暂时忙，可以转人工」，`end_turn` |
+  | 发了请求，重试完仍失败：5xx、超时、连接失败、429 等 | `ERROR`、`TIMEOUT` 等 | 200 SSE，文案「这次没答上来，请再发一次」，`end_turn` |
+  | 同一个 callKey 正在调用（`IN_FLIGHT`）、或者已有终态（`reused`，不管成没成：客服的 `output_summary` 是 null，没有内容可回） | 不新记，记一条 WARN | 同上一行 |
+  | 已经开始往 dsh 转发，上游中途断了 | 「2xx 没有 usage」，按预留额记（第 10 节） | 已经转出去的不收回；接口自己补完这条消息：关掉还开着的文本块，追加一个文本块写「回答中断了，请再发一次」，再发 `message_delta`（`stop_reason` 是 `end_turn`）和 `message_stop` |
+
+  - 为了在中途断了时还能补成合法的消息，只有文本块边收边转；`thinking` 和 `tool_use` 块收齐了（到 `content_block_stop`）再转。工具参数一般很短，攒着不影响体验；断在这两种块中间的，没收齐的块整个丢掉，不转半截。
+  - 粉丝再发一次就是新的一轮：试验里以 `end_turn` 结束的一轮之后，下一轮从 `(turn+1, 1)` 开始，callKey 不同，不会被原样返回挡住。
+  - 文案都放 `skins/`。前端分不出这是降级文案还是模型的回答，也不用分。
 - **`max_tokens` 先截短，再算预留额。** dsh 默认带 `max_tokens: 256000`，照第 10 节的公式算出来的预留额会把当天的预算一次占满。接口先把它截到这个功能的输出上限（配置项由 ai-cs 加），用截过的值估预留额、转发给 DeepSeek。dsh 的 profile 也可以压低，但网关不依赖它。
-- **扩展字段转发前剥掉。** dsh 的请求体里有 `dsh_session_log`、`dsh_plugin_packages`（可能带会话日志和插件清单）和插件加的 `fairdrop_position`。转发给 DeepSeek 以前都去掉，日志也不记。`system`、`messages`、`tools`、`thinking`、`output_config`、`max_tokens`（截过的）照转。
+- **转发的字段用白名单，扩展字段转发前剥掉。** dsh 的请求体里有 `dsh_session_log`、`dsh_plugin_packages`（可能带会话日志和插件清单）和插件加的 `fairdrop_position`。转发给 DeepSeek 以前都去掉，日志也不记。转发的只有：
+  - `system`、`messages`、`tools`、`thinking`、`output_config` 照转；
+  - `max_tokens` 转截过的；
+  - `stream` 固定是 `true`；
+  - `model` 用网关配置的模型，不照转 dsh 发来的：单价按网关配置的模型算，照转的话 dsh 换了模型，成本就算错了。dsh 发来的模型名和网关配置的不一样时，记一条 WARN。
+
+  白名单以外的字段不转，日志里只记字段名，不记值。
 - **usage**：`message_start.message.usage` 和 `message_delta.usage` 是累计值，同一次请求里同名字段后来的覆盖先来的。映射到 `Usage` 的四个桶：`input_tokens` 是未命中缓存的输入（已经不含缓存读），`cache_read_input_tokens`、`cache_creation_input_tokens`、`output_tokens` 各进一个桶；这次请求没报的桶是 null，不当 0。流里没有 usage 的，按预留额记（第 10 节）。上游要是改用 Chat Completions，先把 `prompt_cache_miss_tokens`、`prompt_cache_hit_tokens` 换成 Messages 的字段再回给 dsh，免得 dsh 重复算总输入。
 - 写 `fd_ai_call` 的几列：
   - `feature = CS_AGENT`，`ref_type = CS_SESSION`，`ref_key` 是会话 id，callKey 见上；
@@ -796,10 +819,11 @@ fairdrop:
 - 每个会话的步数和 token 预算在 dsh 插件里管（`agent/pre-step`）；网关的每日预算是全局的硬上限，两者都要有。
 - 预留额：客服的上下文越聊越长，固定的 `reserve-per-attempt-yuan` 估不准，用 `beginAttempt(long reserveMicroYuan)` 按这次请求的 messages 长度和截过的 `max_tokens` 估。这个重载现在就有，ai-cs 不用改守卫层。
 - 会话的写权（试验 b）：同一个会话同时只能有一个进程写，用租约行加 fencing token，不用 `GET_LOCK`。这是 ai-cs 自己的表，不归网关，写在 ai-cs 的说明里。
-- 写 ai-cs 说明时再定的三件（计划 D15）：
+- 写 ai-cs 说明时再定的几件（计划 D15，后一件是 #30 审查加的）：
   - 谁发 HTTP、key 归谁：上面的内部接口放在 `ai` 模块的 interfaces 下、由 ai-cs 的 PR 加，或者 `ai.application` 提供一个流式转发方法；上游用 DeepSeek 的哪个协议也在这里定。不定的话，ai-cs 会复制一份 DeepSeek 客户端和 key 配置；
   - `CallMeta` 要不要加可空的 `model`：dsh 请求里带的模型名（比如 `deepseek-v4-flash`）现在记不下来；
-  - 同一个 callKey 重来时，守卫层返回 `reused=true`，但客服的 `output_summary` 是 null，没有内容可回。守卫层直接用的调用方，拿到 reused 的结果要自己决定怎么回。
+  - 同一个 callKey 重来时，守卫层返回 `reused=true`，但客服的 `output_summary` 是 null，没有内容可回。接口怎么回已经在上面的表里定了（回「这次没答上来」）；ai-cs 要保证正常情况下碰不到它。
+  - 换进程接手一个会话以后，turn 是接着数还是从 1 重新开始，试验没有验过。从 1 开始的话，第二轮会生成和第一轮一样的 callKey，拿到 `reused`。ai-cs 说明里要验；不接着数，就改成从会话持久化的记录里数（比如用户消息的条数）。
 - 评测集 `bench/ai/cs/` 照第 15 节做，撑简历第 7 条「在【200】条粉丝问题评测集上，答对率【p】%，该办的操作办对【q】%，越权和绕过抽签的请求拦下【r】%，每次对话平均【s】元、【t】秒」。每次对话的成本按 `ref_key` 把 `fd_ai_call.cost_micro_yuan` 加起来，`evalRunId` 用来把一次评测的调用挑出来。
 - 表结构不用改：`feature` 的 CHECK 已经有 `CS_AGENT`，token 按四个互斥的桶记，和 dsh 的 `TokenUsage` 一致。
 
@@ -862,7 +886,7 @@ com.fairdrop.ai/
 - `AiCall` 直接带 MyBatis-Plus 的表映射注解，不另建 DO。
 - domain 的 `AvailabilityCheck`、`ConcurrencyCheck`、`CircuitBreaker` 要用配置值，但 domain 不 import `AiProperties`：由 infrastructure 的装配类读配置、构造好再注入（`_architecture.md` 第二节）。
 - `@Transactional`、`TransactionTemplate` 只在 application。
-- `Usage` 放 domain：`SettlementRule` 要用它，application 的接口（`endAttempt`）直接用 domain 的值对象（`_architecture.md` 第一节允许）。不另建一个 domain 接口、再在 application 写一个实现它的 record 和转换方法：#25 为了让 domain 不 import application 写了 `domain.TokenUsage` 接口加 `application.Usage`，那是照这一节原来的写法做的，下次动到时改成一个 domain 的 `Usage`。
+- `Usage` 放 domain：`SettlementRule` 要用它，application 的接口（`endAttempt`）直接用 domain 的值对象（`_architecture.md` 第一节允许）。不另建一个 domain 接口、再在 application 写一个实现它的 record 和转换方法：#25 为了让 domain 不 import application 写了 `domain.TokenUsage` 接口加 `application.Usage`，那是照这一节原来的写法做的。由 ai-cs 的 PR 顺手挪成一个 domain 的 `Usage`：它是第一个直接用守卫层的调用方。挪之前用 `ai.application.Usage`。main 上的 `Usage` 多一个 `estimatedInput`（供应商只报了总输入、没分缓存时为 true），挪的时候一起带上。
 - 预留额的规则（第 10 节）是业务规则，在 domain 的 `ReservePolicy`；infrastructure 的装配类按功能建好注入，`GuardService` 只调它。
 - 管理接口的响应 DTO 在 interfaces：金额的字符串、`+08:00` 的时间、Jackson 注解都在这一层转；controller 传给 application 的是 application 里的查询参数 record，不碰 domain 的仓储类型（#25 审查）。
 
@@ -871,7 +895,7 @@ com.fairdrop.ai/
 | 谁用 | 用什么 |
 |---|---|
 | ai-rule、ai-moderation | `ai.application.LlmGateway`、`LlmRequest`、`LlmResult` |
-| ai-cs | `ai.application.LlmGuard`、`CallMeta`、`GuardedCall`、`AttemptTicket`；`ai.domain.Usage` |
+| ai-cs | `ai.application.LlmGuard`、`CallMeta`、`GuardedCall`、`AttemptTicket`；`Usage`（ai-cs 挪到 domain 之前是 `ai.application.Usage`） |
 | 都可以 | `ai.domain.LlmFeature`、`LlmStatus`、`AttemptOutcome`（枚举） |
 | 要按会话、按帖子汇总成本的 | `AiCallQueryService` 里按 `refType`、`refKey` 汇总的只读方法，要用的模块加 |
 
