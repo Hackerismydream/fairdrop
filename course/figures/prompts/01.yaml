@@ -61,7 +61,7 @@
 
 - id: 01-skins
   goal: 核心机制每个外壳都一样；三个扩展点由外壳各写一个实现，一个部署只用配置选中的那一个外壳
-  alt: 上面一个大框是共用的核心机制，里面是登记、抽签、付款与递补、先到先得、核销；中间一行是三个扩展点 EligibilityPolicy、QuotaBucketing、FulfillmentMethod；下面三个外壳潮玩、演唱会、校园，配置选中的潮玩用强调色连到三个扩展点，另外两个是灰色虚线框。
+  alt: 上面一个大框是共用的核心机制，里面是登记、抽签、付款与递补、先到先得、核销；中间一行是三个扩展点 EligibilityPolicy、QuotaBucketing、FulfillmentMethod；下面三个外壳潮玩、演唱会、校园，配置选中的潮玩用强调色连到三个扩展点，另外两个是灰色虚线框，写着参考项目不写。
   layout: |
     Three horizontal rows, top to bottom.
     Row 1: one wide container "核心机制" spanning the full width, holding five small boxes in a row, in the order given in Content.
@@ -86,7 +86,7 @@
     Its five small boxes, name only, no subtitle: "登记", "抽签", "付款与递补", "先到先得", "核销".
     Extension-point boxes, bold name in monospace and gray subtitle in Chinese:
     "EligibilityPolicy" / "谁能登记"; "QuotaBucketing" / "名额怎么分"; "FulfillmentMethod" / "怎么履约".
-    Skin boxes: "潮玩 trendy-toy" with gray subtitle "默认"; "演唱会" with gray subtitle "第 22 章"; "校园" with gray subtitle "第 23 章".
+    Skin boxes: "潮玩 trendy-toy" with gray subtitle "默认"; "演唱会" with gray subtitle "参考项目不写"; "校园" with gray subtitle "参考项目不写".
     Small label "fairdrop.skin".
     Every connecting line in this picture is a plain line or plain arrow with NO circled number and NO words on it;
     the only text in the picture is the quoted labels above.

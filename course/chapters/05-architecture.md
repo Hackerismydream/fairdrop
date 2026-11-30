@@ -290,7 +290,7 @@ public class ClockConfig {
 
 ### 2.7 外壳的三个扩展点
 
-第 01 章说过，这个项目有三个外壳：潮玩、演唱会、校园。登记、截止、抽签、付款这些核心流程三个外壳一样，不一样的是三个问题：
+第 01 章说过，这个项目拿潮玩、演唱会、校园三个外壳举例。登记、截止、抽签、付款这些核心流程三个外壳一样，不一样的是三个问题：
 
 - 谁能登记：潮玩要求实名；演唱会要求本人和同行人都实名；校园要求学号认证；
 - 名额怎么分桶：同一个桶里的登记一起抽签、共享名额。潮玩按款式分，演唱会按场次和票档分，校园按院系分配；
@@ -298,7 +298,7 @@ public class ClockConfig {
 
 把这三个问题各写成一个 Java 接口，叫**扩展点**。核心流程只调接口，不判断现在是哪个外壳；每个外壳为三个接口各写一个实现类。换外壳，就是换一套实现。
 
-三个接口是 `EligibilityPolicy`（谁能登记）、`QuotaBucketing`（名额怎么分桶）、`FulfillmentMethod`（怎么履约）。参考项目里现在只有潮玩的三个实现，演唱会和校园的在第 22、23 章写。应用启动时，`SkinRegistry` 按配置 `fairdrop.skin` 挑出一个外壳的三个实现，2.8 节讲。
+三个接口是 `EligibilityPolicy`（谁能登记）、`QuotaBucketing`（名额怎么分桶）、`FulfillmentMethod`（怎么履约）。参考项目里只有潮玩的三个实现，演唱会和校园的这门课不写。应用启动时，`SkinRegistry` 按配置 `fairdrop.skin` 挑出一个外壳的三个实现，2.8 节讲。
 
 这一节和下一节的代码，现在先读懂，不放进你的工程。第一个接口的 `check` 方法要传进一场发售，参数类型是发售的实体类 `Drop`，它在第 07 章才写，现在放进去编译不过。第 07 章写完 `Drop`、第一次用到 `SkinRegistry` 时，那一章会让你把整个 `skin` 包放进工程。
 
@@ -548,7 +548,7 @@ public class SkinRegistry {
 这段代码里第一次出现的东西：
 
 - `@Value("${fairdrop.skin}")` 把配置项 `fairdrop.skin` 的值作为参数传进来。这一项单独用 `@Value` 读，没有放进 `FairdropProperties`；
-- 构造方法的参数 `List<EligibilityPolicy> eligibilityPolicies`：参数是一个接口的 `List` 时，Spring 会找出所有实现了这个接口、交给它管理的对象，装成一个 `List` 传进来。潮玩、演唱会、校园的实现都写好以后，这个 `List` 里就有三个；
+- 构造方法的参数 `List<EligibilityPolicy> eligibilityPolicies`：参数是一个接口的 `List` 时，Spring 会找出所有实现了这个接口、交给它管理的对象，装成一个 `List` 传进来。有几个外壳写了实现，这个 `List` 里就有几个；
 - `pick` 是一个泛型方法，`<T>` 让同一段代码能用在三个接口上。`Function<T, String> skinOf` 是「给一个实现，取出它的外壳 id」的函数，调用时传的 `EligibilityPolicy::skin` 就是调每个实现的 `skin()` 方法；
 - `Logger` 是打日志用的，`log.info(...)` 打一行 INFO 级别的日志，`{}` 依次换成后面的参数。
 
@@ -558,9 +558,9 @@ public class SkinRegistry {
 
 :::widget widgets/05-skin-pick.html height=760
 
-日志那一行你在第 02 章启动参考项目时见过。核心流程里要用规则的地方，比如第 09 章的资格检查，只写 `skins.eligibility().check(...)`，不写 `if (skin.equals("concert"))` 这样的判断。第 22 章加演唱会外壳，新建一个 `concert` 包，为三个接口各写一个实现，再把配置改成 `concert`，核心流程不用改。
+日志那一行你在第 02 章启动参考项目时见过。核心流程里要用规则的地方，比如第 09 章的资格检查，只写 `skins.eligibility().check(...)`，不写 `if (skin.equals("concert"))` 这样的判断。这门课不写演唱会外壳，要加的话，新建一个 `concert` 包，为三个接口各写一个实现，再把配置改成 `concert`，核心流程不用改。
 
-扩展点也有包不住的差别。演唱会登记要带上同行人，登记的消息格式、去重的方式都要改；校园要按签到记录降低爽约的人下次的中签权重，抽签的打分要改。这些要动核心流程，到时候可能还要加新的扩展点，第 22、23 章再讲。
+扩展点也有包不住的差别。演唱会登记要带上同行人，登记的消息格式、去重的方式都要改；校园要按签到记录降低爽约的人下次的中签权重，抽签的打分要改。这些要动核心流程，可能还要加新的扩展点，这门课不做。
 
 ## 三、跑起来验证
 
