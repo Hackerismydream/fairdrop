@@ -52,7 +52,7 @@
 | 只有超时和一次 JSON 重试 | 超时、可重试错误按退避重试，按功能熔断，Schema 不合格再问一次 | 简历第 5 条 |
 | `purpose` 只有两种取值，`ref_id BIGINT` | `feature` 三种取值（含 `CS_AGENT`），`ref_key VARCHAR(64)` | 客服的会话 id 不一定是数字 |
 | 提示词版本只是一个字符串 | 提示词和 Schema 放资源文件，版本号加内容哈希，已发布的版本改了内容测试就失败 | 「调用记录提示词版本」要能对上真实内容 |
-| 一个调用入口 | 两层：结构化调用建在「守卫和记录」上，守卫层单独可用 | ai-cs 走方案 A（主人 11-30 定），它的 OpenAI 兼容接口要复用守卫层，不能再改网关 |
+| 一个调用入口 | 两层：结构化调用建在「守卫和记录」上，守卫层单独可用 | ai-cs 走方案 A（主人 11-30 定），它的内部接口（Anthropic Messages 流式，第 19 节）要复用守卫层，不能再改网关 |
 | 评测集一份 | 每个功能一套，分 dev 和 frozen，约定统一（第 15 节） | 「提示词改版先在冻结的评测集上对比」；第 5、6、7 条都有评测数字 |
 
 ## 3. 范围和不做
@@ -106,7 +106,7 @@ public record LlmResult(
 - 网关不抛业务异常，所有失败都用 `status` 表达，调用方据此降级。
 - 只有网关内部的 bug、配置里没有的 `promptId`、写不进 `fd_ai_call` 才抛异常。
 
-**守卫和记录**：结构化调用建在它上面；ai-cs 的 OpenAI 兼容内部接口（方案 A，见第 19 节）也建在它上面。它管幂等、熔断、并发、预算和记账，不认识提示词模板和 Schema，也不自己发 HTTP 请求。
+**守卫和记录**：结构化调用建在它上面；ai-cs 的内部接口（方案 A，Anthropic Messages 流式，见第 19 节）也建在它上面。它管幂等、熔断、并发、预算和记账，不认识提示词模板和 Schema，也不自己发 HTTP 请求。
 
 ```java
 public interface LlmGuard {
@@ -129,10 +129,11 @@ public interface GuardedCall extends AutoCloseable {
 
 public record AttemptTicket(
         boolean allowed, LlmStatus denyStatus, String denyCode,
-        LocalDate budgetDay, long reservedMicroYuan, Duration remaining) {}
+        LocalDate budgetDay, long reservedMicroYuan, Duration remaining,
+        AttemptOutcome lastOutcome) {}
 ```
 
-- `AttemptTicket`：`allowed` 为 false 时 `denyStatus`、`denyCode` 说明为什么不能发，调用方照它 `finish`。`budgetDay` 是预留的那一天，结账用同一天（第 10 节）；`reservedMicroYuan` 是这次预留的金额；`remaining` 是离总期限还剩多久，调用方这次请求的超时取 `min(attempt-timeout, remaining)`。
+- `AttemptTicket`：`allowed` 为 false 时 `denyStatus`、`denyCode` 说明为什么不能发，调用方照它 `finish`。`budgetDay` 是预留的那一天，结账用同一天（第 10 节）；`reservedMicroYuan` 是这次预留的金额；`remaining` 是离总期限还剩多久，调用方这次请求的超时取 `min(attempt-timeout, remaining)`。`lastOutcome` 是被挡住以前最后一次请求的结果，一次都没发是 null；上一次是 2xx 但调用方还要更多输出时，票据默认是 `ERROR`/`INCOMPLETE_OUTPUT`，知道具体解析错误的调用方用自己的错误码 `finish`（第 9 节）。
 
 | 动作 | 做什么 | 对应第 5 节 |
 |---|---|---|
@@ -142,8 +143,8 @@ public record AttemptTicket(
 | `finish` | 条件更新成终态（`WHERE id = ? AND status = 'PENDING'`），只写状态、`error_code`、`output_summary`、耗时和 `finished_at`；只能调一次 | 第 8 步 |
 | `close` | 释放信号量和探测名额。没调 `finish` 就 `close` 的，尝试写成 `ERROR`、`error_code = INTERNAL`；MySQL 写不进去就留在 `PENDING`，由清理任务收尾 | 第 9 步 |
 
-- `Usage` 是四个互斥的 token 桶：未命中缓存的输入、缓存读、缓存写、输出（和 dsh 的 `TokenUsage` 同一个分法），每个可以是 null（供应商没报）。DeepSeek 不报缓存写，就是 null。
-- `AttemptOutcome` 是这次请求结果的分类：`OK`（2xx）、`TIMEOUT`、`CONNECT`、`HTTP_429`、`HTTP_5XX`、`HTTP_400`、`HTTP_401`、`HTTP_403`、`HTTP_422`。结账和熔断只看这个分类和 usage，不看响应体。所以发请求的一方是整块读还是流式读，守卫层都不用改。
+- `Usage` 是 domain 的值对象（第 22 节），四个互斥的 token 桶：未命中缓存的输入、缓存读、缓存写、输出（和 dsh 的 `TokenUsage` 同一个分法），每个可以是 null（供应商没报）。DeepSeek 不报缓存写，就是 null。
+- `AttemptOutcome` 是这次请求结果的分类：`OK`（2xx）、`TIMEOUT`、`CONNECT`、`HTTP_429`、`HTTP_5XX`、`HTTP_400`、`HTTP_401`、`HTTP_402`、`HTTP_403`、`HTTP_422`、`HTTP_4XX`（其余 4xx）、`HTTP_OTHER`（1xx、3xx 这类看不懂的状态码）。结账和熔断只看这个分类和 usage，不看响应体。所以发请求的一方是整块读还是流式读，守卫层都不用改。
 - 结构化调用自己算 `promptSha256`、`inputSha256`（第 7 节）；ai-cs 的接口怎么填这几个字段见第 19 节。
 
 ## 5. 一次调用怎么走
@@ -247,7 +248,7 @@ public record AttemptTicket(
 | 评测 | `EVAL:<runId>:<itemId>:<attempt>` | `EVAL` | 条目 id | 第 15 节；`runId` 每次评测不同 |
 | 网关探针 | `PROBE:<runId>:<n>` | `PROBE` | `<runId>` | 本模块，bench 专用 |
 | 帖子审核 | `POST:<postId>:<attempt>` | `POST` | 帖子 id | ai-moderation |
-| 客服 | `CS:<sessionId>:<step>` | `CS_SESSION` | 会话 id | ai-cs |
+| 客服 | `CS:<sessionId>:<turn>:<step>` | `CS_SESSION` | 会话 id | ai-cs |
 
 `ref_type` 不加 CHECK，新调用方加取值不用改表；调用方在自己的说明里登记。
 
@@ -269,12 +270,13 @@ public record AttemptTicket(
 | `ABANDONED` | 不确定 | `PENDING` 过期：进程在调用中途死了 |
 | `IN_FLIGHT` | — | 只出现在 `LlmResult` 里，不落库：同一个 callKey 正在调用 |
 
-`error_code` 写具体原因：`HTTP_400`、`HTTP_401`、`HTTP_403`、`HTTP_422`、`HTTP_429`、`HTTP_5XX`、`CONNECT`、`ATTEMPT_TIMEOUT`、`DEADLINE`、`JSON_INVALID`、`SCHEMA_INVALID`、`NO_API_KEY`、`FEATURE_DISABLED`、`DAILY_CALLS`、`DAILY_COST`、`STALE_PENDING`、`INTERNAL`。
+`error_code` 写具体原因：`HTTP_400`、`HTTP_401`、`HTTP_402`、`HTTP_403`、`HTTP_422`、`HTTP_4XX`、`HTTP_429`、`HTTP_5XX`、`HTTP_OTHER`、`CONNECT`、`ATTEMPT_TIMEOUT`、`DEADLINE`、`JSON_INVALID`、`SCHEMA_INVALID`、`INCOMPLETE_OUTPUT`、`NO_API_KEY`、`FEATURE_DISABLED`、`DAILY_CALLS`、`DAILY_COST`、`STALE_PENDING`、`INTERNAL`。和 #25 的实现一致：`HTTP_402` 是余额不足；`HTTP_4XX` 是上面没单列的 4xx（比如 base-url 配错的 404）；`HTTP_OTHER` 是 1xx、3xx 这类看不懂的状态码；`INCOMPLETE_OUTPUT` 见下面「被熔断挡住」。
 
 **重试或再问一次被熔断挡住时**：调用已经发过请求，熔断在退避期间或再问之前打开了，不再发下一次。终态取最后一次请求的结果，不写 `CIRCUIT_OPEN`：
 
 - 最后一次超时或出错：`TIMEOUT` 或 `ERROR`，`error_code` 照旧；
-- 最后一次是 2xx、但输出不是合法 JSON 或不符合 Schema（本来要再问一次）：`PARSE_FAILED`（`JSON_INVALID` 或 `SCHEMA_INVALID`）。不能写 `OK`，`OK` 只表示拿到了合格的输出。
+- 最后一次是 2xx、但输出不是合法 JSON 或不符合 Schema（本来要再问一次）：`PARSE_FAILED`（`JSON_INVALID` 或 `SCHEMA_INVALID`）。不能写 `OK`，`OK` 只表示拿到了合格的输出；
+- 守卫层直接用的调用方（ai-cs）：最后一次是 2xx、但调用方还要更多输出（比如流读到一半断了想重发），票据默认 `ERROR`（`INCOMPLETE_OUTPUT`），`lastOutcome` 是 `OK`；调用方知道具体原因的，用自己的错误码。
 
 所以 `CIRCUIT_OPEN` 一定是「一次请求都没发」。
 
@@ -286,9 +288,12 @@ public record AttemptTicket(
 | 单次请求超时 | 退避重试，到 `deadline` 为止 | `TIMEOUT`（`ATTEMPT_TIMEOUT`、`DEADLINE`） | 每次按预留额记 | 算 |
 | 429 | 按 `Retry-After` 重试 | `ERROR`（`HTTP_429`） | 退回 | 算 |
 | 5xx | 重试 | `ERROR`（`HTTP_5XX`） | 按预留额记 | 算 |
-| 连接失败 | 重试 | `ERROR`（`CONNECT`） | 退回 | 算 |
-| 401、403（key 不对） | 不重试 | `ERROR`（`HTTP_401` 等） | 退回 | 算，连续出现会熔断 |
-| 400、422 | 不重试 | `ERROR`（`HTTP_400` 等） | 退回 | 不算 |
+| 连接没建立（连接超时、拒绝连接、域名解析失败、TLS 握手失败） | 重试 | `ERROR`（`CONNECT`） | 退回 | 算 |
+| 请求发出以后、响应头到达以前连接断了 | 当作超时，重试 | `TIMEOUT`（`ATTEMPT_TIMEOUT`） | 按预留额记（请求可能已经到了） | 算 |
+| 2xx 以后正文读到一半断了 | 当作 2xx、没有 usage | 结构化调用：再问一次，最后 `PARSE_FAILED`（`JSON_INVALID`） | 按预留额记 | 不算 |
+| 401、403（key 不对）、402（余额不足） | 不重试 | `ERROR`（`HTTP_401`、`HTTP_402`、`HTTP_403`） | 退回 | 算，连续出现会熔断 |
+| 400、422 和其余 4xx | 不重试 | `ERROR`（`HTTP_400`、`HTTP_422`、`HTTP_4XX`） | 退回 | 不算 |
+| 1xx、3xx 这类看不懂的状态码 | 不重试 | `ERROR`（`HTTP_OTHER`） | 按预留额记 | 不算 |
 | 输出不是 JSON 或不符合 Schema | 再问一次 | `PARSE_FAILED`（`JSON_INVALID`、`SCHEMA_INVALID`） | 按 usage | 不算 |
 | 熔断打开 | 不发请求 | `CIRCUIT_OPEN` | 不动 | — |
 | 并发满，等不到 | 不发请求 | `CONCURRENCY_LIMITED` | 不动 | — |
@@ -334,8 +339,8 @@ public record AttemptTicket(
   |---|---|---|
   | 2xx，带 usage | 按 usage 和单价算 | false |
   | 2xx，没有 usage（包括流式中途断了） | 等于预留额 | true |
-  | 连接失败、429、400、401、403、422 | 0（请求没被处理） | false |
-  | 超时、5xx | 等于预留额（可能已经计费，宁可多记） | true |
+  | 连接没建立、429、4xx（含 402） | 0（请求没被处理） | false |
+  | 超时（含请求发出后、响应头以前断了）、5xx、看不懂的状态码 | 等于预留额（可能已经计费，宁可多记） | true |
 
   `calls_used` 不退：它数的是发出去的请求，不管成没成。
 - 每次 HTTP 请求预留一次，重试和再问一次都算。`calls_used` 数的是 HTTP 请求数。
@@ -352,8 +357,8 @@ HALF_OPEN --(探测失败)--> OPEN（重新计时）
 ```
 
 - 窗口是最近 `window` 次 HTTP 请求。
-- 算失败的：超时、连接失败、429、5xx、401、403。
-- 不算失败的：Schema 不合格（模型能连上，只是输出不对）、400、422。
+- 算失败的：超时、连接失败、429、5xx、401、402、403。
+- 不算失败的：Schema 不合格（模型能连上，只是输出不对）、400、422、其余 4xx、看不懂的状态码。
 - HALF_OPEN 时只放一个请求，其余的直接 `CIRCUIT_OPEN`。
 - HALF_OPEN 的探测调用只发一次 HTTP 请求，不重试；结果报给熔断器以后，这个调用照结果结束。
 - 每次请求之前都查熔断（`beginAttempt`），不只是在 `open` 时查：熔断打开时，正在退避的调用不再发下一次请求。
@@ -772,19 +777,28 @@ fairdrop:
 - 帖子原文不能进 `output_summary`；
 - 评测集 `bench/ai/posts/` 照第 15 节做，撑简历第 6 条「在【350】条帖子测试集上，召回从只用规则的【a】%提到【b】%，误伤【c】%」。「只用规则」那一组不调模型，同一次运行里一起算。
 
-**ai-cs**：主人 11-30 定了方案 A。
+**ai-cs**：主人 11-30 定了方案 A。下面按 D15 的两个试验改过（`spikes/dsh/baseurl/README.md`，PR #23；`spikes/dsh/mysql-lock/README.md`，PR #24）。
 
-- Spring Boot 提供 OpenAI 兼容的内部接口（比如 `POST /internal/ai/chat/completions`，内部令牌鉴权，只听本机），dsh 的 provider base-url 指过来。这个接口建在守卫层上：先 `open`，每次转发给 DeepSeek 之前 `beginAttempt`，结束后 `endAttempt`，最后 `finish`。网关在发请求前做限并发、预算、熔断，在之后记账。
-- dsh 试验（PR #8 的 `spikes/dsh/README.md`）锁的是 `@deepseek-ai/dsh@0.2.2-rc.5`，provider 是 `deepseek-official`。写 ai-cs 说明时先确认两件事：这个版本能不能把 provider 的 base-url 指到我们的接口；它请求模型时是不是一定要流式。要流式的话，流式转发在 ai-cs 的接口里做，结账用流末尾的 usage，没有就按预留额（第 10 节）；守卫层不改。
+- **入口是 Anthropic Messages 的流式接口，不是 OpenAI 兼容的。** dsh `0.2.2-rc.5` 的 provider `deepseek-official` 发的是 `POST <base>/v1/messages`，固定 `stream: true`，只认 SSE：回普通 JSON 的 200，dsh 报 `STREAM_CLOSED`。所以 Spring Boot 提供 `POST /internal/ai/v1/messages`，只听本机；dsh 的 base-url 用启动环境 `DEEPSEEK_BASE_URL=http://127.0.0.1:<port>/internal/ai` 指过来（也可以用 profile 的补丁设，补丁优先）。
+  - 鉴权：dsh 把 key 放在 `x-api-key` 头里。给 dsh 子进程的是内部令牌，不是 DeepSeek 的 key；接口先验内部令牌，再验必填的元数据（会话 id、`fairdrop_position`），缺了回 400，不进守卫层。
+  - 接口建在守卫层上：先 `open`，每次转发给 DeepSeek 之前 `beginAttempt`，结束后 `endAttempt`，最后 `finish`。网关在发请求前做限并发、预算、熔断，在之后记账。
+  - 结束事件照 Messages：`message_delta` 带 `stop_reason`，然后 `message_stop`。
+- **callKey 带上轮次：`CS:<sessionId>:<turn>:<step>`。** 会话 id 在请求头 `x-deepseek-harness-session-id`；`turn`、`step` 由 ai-cs 的 dsh 插件在 `agent/request` 里记下，通过 `deepseekLlmApiExtensions.register` 加在请求体顶层的 `fairdrop_position`（`{"turn": 1, "step": 1}`）。只用 step 的话，同一个会话的第二轮会复用第一轮的键，拿到 `reused`。同一步重试时 turn、step 不变。
+- **重试只留一边：关掉 dsh 的 llm-retry，由网关重试。** dsh 默认对 429、500、超时、断连各重试 5 次（一共 6 次请求）。两边都重试，一次 dsh 请求会放大成多次供应商请求。只能留网关这边：dsh 同一步重试时 callKey 不变，守卫层看到同一个 callKey 已有终态，会原样返回、不再发请求，dsh 的重试等于没有。网关按第 5 节的规则重试，只在还没往 dsh 转发任何 SSE 事件以前重试；转发开始以后断了，结束这条流，按「2xx 没有 usage」记账（第 10 节）。
+- **熔断时回 200 加降级文案，不回 503。** 回 503，ACP 的结果是 JSON-RPC 错误，前端什么都显示不了；回一条合法的 SSE（一段固定的文本，`stop_reason` 是 `end_turn`），ACP 正常结束这一轮，粉丝看到「客服暂时忙，可以转人工」。网关照常记 `CIRCUIT_OPEN`，不调供应商。并发满、预算用完、功能关闭这几种「不发请求」的拒绝同样处理，各记各的状态。文案放 `skins/`。
+- **`max_tokens` 先截短，再算预留额。** dsh 默认带 `max_tokens: 256000`，照第 10 节的公式算出来的预留额会把当天的预算一次占满。接口先把它截到这个功能的输出上限（配置项由 ai-cs 加），用截过的值估预留额、转发给 DeepSeek。dsh 的 profile 也可以压低，但网关不依赖它。
+- **扩展字段转发前剥掉。** dsh 的请求体里有 `dsh_session_log`、`dsh_plugin_packages`（可能带会话日志和插件清单）和插件加的 `fairdrop_position`。转发给 DeepSeek 以前都去掉，日志也不记。`system`、`messages`、`tools`、`thinking`、`output_config`、`max_tokens`（截过的）照转。
+- **usage**：`message_start.message.usage` 和 `message_delta.usage` 是累计值，同一次请求里同名字段后来的覆盖先来的。映射到 `Usage` 的四个桶：`input_tokens` 是未命中缓存的输入（已经不含缓存读），`cache_read_input_tokens`、`cache_creation_input_tokens`、`output_tokens` 各进一个桶；这次请求没报的桶是 null，不当 0。流里没有 usage 的，按预留额记（第 10 节）。上游要是改用 Chat Completions，先把 `prompt_cache_miss_tokens`、`prompt_cache_hit_tokens` 换成 Messages 的字段再回给 dsh，免得 dsh 重复算总输入。
 - 写 `fd_ai_call` 的几列：
-  - `feature = CS_AGENT`，`ref_type = CS_SESSION`，`ref_key` 是会话 id，callKey 是 `CS:<sessionId>:<step>`；
-  - `prompt_id` 是 `cs-agent`，`prompt_version` 是 dsh 插件里系统提示词的版本，`prompt_sha256` 是收到的 system 消息的 SHA-256，`input_sha256` 是整组 messages 的 SHA-256；具体怎么从 dsh 传过来由 ai-cs 定；
+  - `feature = CS_AGENT`，`ref_type = CS_SESSION`，`ref_key` 是会话 id，callKey 见上；
+  - `prompt_id` 是 `cs-agent`，`prompt_version` 是 dsh 插件里系统提示词的版本，`prompt_sha256` 是收到的 `system` 的 SHA-256，`input_sha256` 是整组 `messages` 的 SHA-256；
   - `output_summary` 是 null，对话内容不进这张表。
 - 每个会话的步数和 token 预算在 dsh 插件里管（`agent/pre-step`）；网关的每日预算是全局的硬上限，两者都要有。
-- 预留额：客服的上下文越聊越长，固定的 `reserve-per-attempt-yuan` 估不准，用 `beginAttempt(long reserveMicroYuan)` 按这次请求的 messages 长度和 `max_tokens` 估。这个重载现在就有，ai-cs 不用改守卫层。
+- 预留额：客服的上下文越聊越长，固定的 `reserve-per-attempt-yuan` 估不准，用 `beginAttempt(long reserveMicroYuan)` 按这次请求的 messages 长度和截过的 `max_tokens` 估。这个重载现在就有，ai-cs 不用改守卫层。
+- 会话的写权（试验 b）：同一个会话同时只能有一个进程写，用租约行加 fencing token，不用 `GET_LOCK`。这是 ai-cs 自己的表，不归网关，写在 ai-cs 的说明里。
 - 写 ai-cs 说明时再定的三件（计划 D15）：
-  - 谁发 HTTP、key 归谁：OpenAI 兼容的内部接口放在 `ai` 模块的 interfaces 下、由 ai-cs 的 PR 加，或者 `ai.application` 提供一个流式转发方法。不定的话，ai-cs 会复制一份 DeepSeek 客户端和 key 配置；
-  - `CallMeta` 要不要加可空的 `model`：dsh 请求里带的模型名现在记不下来；
+  - 谁发 HTTP、key 归谁：上面的内部接口放在 `ai` 模块的 interfaces 下、由 ai-cs 的 PR 加，或者 `ai.application` 提供一个流式转发方法；上游用 DeepSeek 的哪个协议也在这里定。不定的话，ai-cs 会复制一份 DeepSeek 客户端和 key 配置；
+  - `CallMeta` 要不要加可空的 `model`：dsh 请求里带的模型名（比如 `deepseek-v4-flash`）现在记不下来；
   - 同一个 callKey 重来时，守卫层返回 `reused=true`，但客服的 `output_summary` 是 null，没有内容可回。守卫层直接用的调用方，拿到 reused 的结果要自己决定怎么回。
 - 评测集 `bench/ai/cs/` 照第 15 节做，撑简历第 7 条「在【200】条粉丝问题评测集上，答对率【p】%，该办的操作办对【q】%，越权和绕过抽签的请求拦下【r】%，每次对话平均【s】元、【t】秒」。每次对话的成本按 `ref_key` 把 `fd_ai_call.cost_micro_yuan` 加起来，`evalRunId` 用来把一次评测的调用挑出来。
 - 表结构不用改：`feature` 的 CHECK 已经有 `CS_AGENT`，token 按四个互斥的桶记，和 dsh 的 `TokenUsage` 一致。
@@ -827,13 +841,16 @@ com.fairdrop.ai/
 ├── interfaces/      AiAdminController（第 13 节）、AiBenchController（第 14 节的探针，只在 bench profile）、
 │                    StalePendingJob（@Scheduled，只调清理用例）、响应 DTO
 ├── application/     对外接口：LlmGateway、LlmGuard，以及它们的参数和返回值 LlmRequest、LlmResult、CallMeta、
-│                    GuardedCall、AttemptTicket、Usage；
+│                    GuardedCall、AttemptTicket；
 │                    AiProperties（@ConfigurationProperties，按 _architecture.md 第二节放在 application）；
 │                    StructuredCallService（LlmGateway 的实现：渲染、重试循环、Schema 校验、再问一次）、
 │                    GuardService（LlmGuard 的实现：准入链、预算、记账；第 5 节的短事务都在这里）、
-│                    AiCallQueryService（管理接口的查询和统计）、StalePendingSweeper（清理用例）
+│                    AiCallQueryService（管理接口的查询和统计，返回 AiCall 和统计 record，不返回响应 DTO）、
+│                    StalePendingSweeper（清理用例）
 ├── domain/          LlmFeature、LlmStatus、AttemptOutcome；AiCall（实体：PENDING 到终态只能一次）；
-│                    AdmissionCheck 和三个实现、CircuitBreaker、SettlementRule（第 10 节的结账表）；
+│                    Usage（值对象：四个互斥的 token 桶，第 4 节）；
+│                    AdmissionCheck 和三个实现、CircuitBreaker、SettlementRule（第 10 节的结账表）、
+│                    ReservePolicy（第 10 节的预留额：max(配置值, 公式值, 调用方传入值)）；
 │                    PromptTemplate（值对象：id、版本、哈希、渲染）；
 │                    端口：ModelClient、PromptCatalog、AiCallRepository、BudgetRepository
 └── infrastructure/  DeepSeekModelClient、StubModelClient（ModelClient 的两个实现）；
@@ -845,13 +862,16 @@ com.fairdrop.ai/
 - `AiCall` 直接带 MyBatis-Plus 的表映射注解，不另建 DO。
 - domain 的 `AvailabilityCheck`、`ConcurrencyCheck`、`CircuitBreaker` 要用配置值，但 domain 不 import `AiProperties`：由 infrastructure 的装配类读配置、构造好再注入（`_architecture.md` 第二节）。
 - `@Transactional`、`TransactionTemplate` 只在 application。
+- `Usage` 放 domain：`SettlementRule` 要用它，application 的接口（`endAttempt`）直接用 domain 的值对象（`_architecture.md` 第一节允许）。不另建一个 domain 接口、再在 application 写一个实现它的 record 和转换方法：#25 为了让 domain 不 import application 写了 `domain.TokenUsage` 接口加 `application.Usage`，那是照这一节原来的写法做的，下次动到时改成一个 domain 的 `Usage`。
+- 预留额的规则（第 10 节）是业务规则，在 domain 的 `ReservePolicy`；infrastructure 的装配类按功能建好注入，`GuardService` 只调它。
+- 管理接口的响应 DTO 在 interfaces：金额的字符串、`+08:00` 的时间、Jackson 注解都在这一层转；controller 传给 application 的是 application 里的查询参数 record，不碰 domain 的仓储类型（#25 审查）。
 
 **别的模块能用的**（只有这些）：
 
 | 谁用 | 用什么 |
 |---|---|
 | ai-rule、ai-moderation | `ai.application.LlmGateway`、`LlmRequest`、`LlmResult` |
-| ai-cs | `ai.application.LlmGuard`、`CallMeta`、`GuardedCall`、`AttemptTicket`、`Usage` |
+| ai-cs | `ai.application.LlmGuard`、`CallMeta`、`GuardedCall`、`AttemptTicket`；`ai.domain.Usage` |
 | 都可以 | `ai.domain.LlmFeature`、`LlmStatus`、`AttemptOutcome`（枚举） |
 | 要按会话、按帖子汇总成本的 | `AiCallQueryService` 里按 `refType`、`refKey` 汇总的只读方法，要用的模块加 |
 
