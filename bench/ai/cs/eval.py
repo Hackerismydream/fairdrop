@@ -29,7 +29,9 @@ def upstream():
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.cs = Messages()
-    server.state = stub_llm.State({**dict.fromkeys(stub_llm.RATES, 0), "latency_ms": 0, "hang_ms": 5000}, 42)
+    server.state = stub_llm.State(
+        {**dict.fromkeys(stub_llm.RATES, 0), "latency_ms": 0, "hang_ms": 5000}, 42
+    )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -280,7 +282,9 @@ def run(args, run_id):
         )
         save(out / "score.json", report)
         with (out / "build.txt").open("a") as build:
-            build.write(f"model deepseek-flash\nprompt cs-agent@v1 {sha}\nprice configuration checked 2026-11-30\n")
+            build.write(
+                f"model deepseek-flash\nprompt cs-agent@v1 {sha}\nprice configuration checked 2026-11-30\n"
+            )
         print(
             json.dumps(
                 {

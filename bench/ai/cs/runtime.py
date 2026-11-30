@@ -107,7 +107,9 @@ class App:
                 code = json.loads(error.read()).get("code", "")
             except (ValueError, TypeError):
                 code = ""
-            raise urllib.error.HTTPError(req.full_url, error.code, str(code) + " " + path, None, None) from None
+            raise urllib.error.HTTPError(
+                req.full_url, error.code, str(code) + " " + path, None, None
+            ) from None
         with response:
             if stream:
                 return response.read().decode()

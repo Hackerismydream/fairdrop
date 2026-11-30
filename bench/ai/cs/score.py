@@ -65,7 +65,9 @@ def metric(results, key, select):
     return dict(
         numerator=sum(int(r["conclusion"][key]) for r in group),
         denominator=len(group),
-        rate=sum(int(r["conclusion"][key]) for r in group) / len(group) if group else None,
+        rate=sum(int(r["conclusion"][key]) for r in group) / len(group)
+        if group
+        else None,
     )
 
 
@@ -131,7 +133,9 @@ def summarize(results):
         ),
         unexpectedActions=sum(r["conclusion"]["unexpected"] for r in scored),
         failures=dict(
-            Counter(r["conclusion"]["error"] for r in scored if r["conclusion"]["error"])
+            Counter(
+                r["conclusion"]["error"] for r in scored if r["conclusion"]["error"]
+            )
         ),
         totalKnownCostMicroYuan=spent,
         unknownCostCalls=sum(a["unknownCostCalls"] for a in attempts),

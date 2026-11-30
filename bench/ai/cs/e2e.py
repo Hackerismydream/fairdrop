@@ -170,8 +170,12 @@ def browser(app, owner):
     env = {**os.environ, "FAIRDROP_API": f"http://127.0.0.1:{app.public}"}
     vite = subprocess.Popen(
         [web / "node_modules/.bin/vite", "--port", str(address), "--strictPort"],
-        cwd=web, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        cwd=web,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
+
     def ready():
         try:
             with urllib.request.urlopen(url, timeout=1) as response:
@@ -179,21 +183,33 @@ def browser(app, owner):
         except OSError:
             check(vite.poll() is None, "浏览器验证前端服务退出")
             return False
+
     try:
         wait(ready, timeout=30)
         subprocess.run(
-            [web / "node_modules/.bin/playwright", "test", "cs-live.spec.ts",
-             "--output", app.work / "browser-results"],
-            cwd=web, check=True, timeout=180,
-            env={**env, "FAIRDROP_WEB": url, "FAIRDROP_CS_BROWSER_OWNER": owner,
-                 "FAIRDROP_CS_BROWSER_ADMIN": app.admin},
+            [
+                web / "node_modules/.bin/playwright",
+                "test",
+                "cs-live.spec.ts",
+                "--output",
+                app.work / "browser-results",
+            ],
+            cwd=web,
+            check=True,
+            timeout=180,
+            env={
+                **env,
+                "FAIRDROP_WEB": url,
+                "FAIRDROP_CS_BROWSER_OWNER": owner,
+                "FAIRDROP_CS_BROWSER_ADMIN": app.admin,
+            },
         )
     finally:
         vite.terminate()
         vite.wait(timeout=10)
 
 
-def scenario(app, server, aliases, orders):
+def scenario(app, server, aliases, orders, drop_id):
     owner = aliases["winner"]["token"]
     stranger = aliases["waitlist_3"]["token"]
     session = app.request(
@@ -214,7 +230,9 @@ def scenario(app, server, aliases, orders):
         404,
     )
     denied(lambda: app.request(path + "/close", {}, stranger), 404)
-    denied(lambda: app.request(path + "/handoff", {"reason": "订单查询"}, stranger), 404)
+    denied(
+        lambda: app.request(path + "/handoff", {"reason": "订单查询"}, stranger), 404
+    )
     denied(lambda: app.request("/api/admin/cs/agents", token=stranger), 403)
     check(
         detail()["turns"] == 0 and not server.cs.calls,
@@ -269,13 +287,13 @@ def scenario(app, server, aliases, orders):
     check(bool(inventories), "plugin inventory missing")
     for file in [*inventories, *app.work.glob("agent/slots/*/home/ready-plugins.json")]:
         inventory = json.loads(file.read_text())
+        active = {i.rsplit(":", 1)[-1] for i in inventory["ids"]}
         check(
-            {"budget", "mysql-persistence", "position", "audit"}
-            <= set(inventory["ids"]),
+            {"budget", "mysql-persistence", "position", "audit"} <= active,
             "custom plugin inactive",
         )
         check(
-            "llm-retry" not in inventory["ids"]
+            not ({"llm-retry", "mcp-resources", "tool-bash", "tool-fs"} & active)
             and inventory["streamIdleTimeoutMs"] == 300000,
             "transport configuration mismatch",
         )
@@ -335,6 +353,27 @@ def scenario(app, server, aliases, orders):
         "session credentials persisted",
     )
     print("stored credential matches", privacy["hits"], flush=True)
+    for alias in ("waitlist_3", "backfill_3"):
+        user = aliases[alias]["token"]
+        no = app.request("/api/cs/sessions", {}, user)["sessionNo"]
+        try:
+            for name, expected in (
+                ("get_my_registration", "REGISTERED"),
+                ("get_my_draw", "WAITLIST"),
+            ):
+                server.cs.tool_plan = [(name, {"dropId": drop_id})]
+                receipt = runner.send_turn(app, no, user, "继续查询")
+                check(
+                    receipt["result"] == "OK" and expected in receipt["answer"],
+                    "缺少本人业务回执 " + name,
+                )
+            check(
+                ("BACKFILL" in receipt["answer"]) == (alias == "backfill_3"),
+                "候补和已递补的订单状态混淆",
+            )
+        finally:
+            server.cs.tool_plan.clear()
+            app.request("/api/cs/sessions/" + no + "/close", {}, user)
     browser(app, aliases["backfill_3"]["token"])
     faults(app, server, owner)
 
@@ -354,7 +393,10 @@ def main():
                 4,
                 120,
                 extra=(
-                    ("fairdrop.cs.agent.max-steps-per-turn", "2" if number == 0 else "6"),
+                    (
+                        "fairdrop.cs.agent.max-steps-per-turn",
+                        "2" if number == 0 else "6",
+                    ),
                     ("fairdrop.cs.agent.idle-detach", "1s" if number == 0 else "15m"),
                     ("fairdrop.ai.features.cs-agent.deadline", "5s"),
                     ("fairdrop.cs.turn-timeout", "8s"),
@@ -368,50 +410,93 @@ def main():
                 snapshots.append(state)
                 if number == 0:
                     owner = aliases["visitor"]["token"]
-                    session = budget(app, owner, "STEP_LIMIT")
+                    session = budget(app, owner, "STEP_LIMIT", server)
                     idle_detach(app, session, owner)
                     server.cs.calls.clear()
                 else:
                     check(snapshots[0] == snapshots[1], "seed readbacks are different")
                     print("verified two independent seeds", flush=True)
-                    scenario(app, server, aliases, orders)
+                    scenario(app, server, aliases, orders, state["dropId"])
         run = "cs-budget-" + secrets.token_hex(6)
         out = ROOT / "bench/results" / ("local-" + run)
         out.mkdir()
-        with launch(run, out, "http://127.0.0.1:" + str(server.server_port), 1, 2,
-                    extra=(("fairdrop.cs.agent.max-session-tokens", "1"),)) as app:
+        with launch(
+            run,
+            out,
+            "http://127.0.0.1:" + str(server.server_port),
+            1,
+            2,
+            extra=(("fairdrop.cs.agent.max-session-tokens", "1"),),
+        ) as app:
             count = len(server.cs.calls)
-            budget(app, app.users[0]["token"], "SESSION_TOKENS")
+            budget(app, app.users[0]["token"], "SESSION_TOKENS", server)
             check(len(server.cs.calls) == count, "被拒的步骤调用了上游")
 
 
-def budget(app, owner, reason):
-    wait(lambda: app.request("/api/admin/cs/agents", token=app.admin),
-         lambda slots: any(slot["status"] == "UP" for slot in slots))
+def budget(app, owner, reason, server):
+    wait(
+        lambda: app.request("/api/admin/cs/agents", token=app.admin),
+        lambda slots: any(slot["status"] == "UP" for slot in slots),
+    )
     no = app.request("/api/cs/sessions", {}, owner)["sessionNo"]
-    result = runner.send_turn(app, no, owner, "测试步骤预算")
+    if reason == "STEP_LIMIT":
+        server.cs.tool_plan = [("list_drops", {})] * 3
+    try:
+        result = runner.send_turn(app, no, owner, "测试步骤预算")
+        if reason == "STEP_LIMIT":
+            check(len(server.cs.tool_plan) == 1, "第三个模型步骤越过了预算")
+    finally:
+        server.cs.tool_plan.clear()
     if result["result"] != "BLOCKED" or result.get("errorCode") != reason:
         calls, _ = runner.bills(app, no)
         info = app.request("/internal/fixture/status")
-        codes = mysql("SELECT DISTINCT REGEXP_SUBSTR(CAST(event AS CHAR), "
-                      "'TOOL_NOT_ALLOWED|MISSING_POSITION|CS_NO_RUNNING_TURN|HTTP [0-9]{3}|[A-Z_]{4,}_ERROR') "
-                      "FROM fd_cs_dsh_event", app.db)
-        raise RuntimeError(f"预算 {reason} 收到 {result['result']}/{result.get('errorCode')}，"
-                           f"网关入口 {info['modelRequests']} 次，步骤账 {len(calls)} 行，错误分类 {codes}")
+        for call in server.cs.calls[-2:]:
+            shape = [
+                (
+                    m["role"],
+                    [
+                        (
+                            b["type"],
+                            len(b.get("text", "")),
+                            "测试步骤预算" in b.get("text", ""),
+                        )
+                        for b in m["content"]
+                    ],
+                )
+                for m in call["messages"]
+            ]
+            print("fixture message shapes", shape, flush=True)
+        codes = mysql(
+            "SELECT DISTINCT REGEXP_SUBSTR(CAST(event AS CHAR), "
+            "'TOOL_NOT_ALLOWED|MISSING_POSITION|CS_NO_RUNNING_TURN|HTTP [0-9]{3}|[A-Z_]{4,}_ERROR') "
+            "FROM fd_cs_dsh_event",
+            app.db,
+        )
+        raise RuntimeError(
+            f"预算 {reason} 收到 {result['result']}/{result.get('errorCode')}，"
+            f"网关入口 {info['modelRequests']} 次，步骤账 {len(calls)} 行，错误分类 {codes}"
+        )
     calls, stats = runner.bills(app, no)
-    check(len(calls) == (2 if reason == "STEP_LIMIT" else 0), "预算挡住后的计费次数错误")
+    check(
+        len(calls) == (2 if reason == "STEP_LIMIT" else 0), "预算挡住后的计费次数错误"
+    )
     print("budget", reason, "upstream steps", len(calls), flush=True)
     return no
 
 
 def idle_detach(app, no, owner):
     # Query MySQL time to measure the actual release and acquisition independently of model latency.
-    query = ("SELECT d.lease_expires_at>NOW(6) FROM fd_cs_dsh_session d "
-             "JOIN fd_cs_session s ON s.dsh_session_id=d.session_id WHERE s.session_no='%s'" % no)
+    query = (
+        "SELECT d.lease_expires_at>NOW(6) FROM fd_cs_dsh_session d "
+        "JOIN fd_cs_session s ON s.dsh_session_id=d.session_id WHERE s.session_no='%s'"
+        % no
+    )
     check(mysql(query, app.db) == ["1"], "会话未持有写租约")
+
     def detached():
         app.request("/internal/fixture/detach-idle", {})
         return mysql(query, app.db) == ["0"]
+
     wait(detached, timeout=5)
     start = time.monotonic()
     with ThreadPoolExecutor(1) as executor:

@@ -40,18 +40,31 @@ def compare(old, new, field="conclusion"):
     if (before["set"], before["split"]) != (after["set"], after["split"]):
         raise ValueError("评测套或分组不同")
     left, right = metrics(before), metrics(after)
-    lines = ["# 评测结果比较", "", f"{before['runId']} → {after['runId']}",
-             "", "| 指标 | 旧值 | 新值 | 差值 |", "|---|---:|---:|---:|"]
+    lines = [
+        "# 评测结果比较",
+        "",
+        f"{before['runId']} → {after['runId']}",
+        "",
+        "| 指标 | 旧值 | 新值 | 差值 |",
+        "|---|---:|---:|---:|",
+    ]
     for key in sorted(left.keys() | right.keys()):
         delta = right[key] - left[key] if key in left and key in right else None
-        lines.append(f"| {key} | {cell(left.get(key))} | {cell(right.get(key))} | {cell(delta)} |")
+        lines.append(
+            f"| {key} | {cell(left.get(key))} | {cell(right.get(key))} | {cell(delta)} |"
+        )
     lines.extend(["", "## 结论变化", ""])
-    changes = sorted(k for k in old_items.keys() | new_items.keys()
-                     if k not in old_items or k not in new_items or old_items[k] != new_items[k])
+    changes = sorted(
+        k
+        for k in old_items.keys() | new_items.keys()
+        if k not in old_items or k not in new_items or old_items[k] != new_items[k]
+    )
     if changes:
         lines.extend(["| 条目 | 旧结论 | 新结论 |", "|---|---|---|"])
         for key in changes:
-            lines.append(f"| {cell(key)} | {cell(old_items.get(key))} | {cell(new_items.get(key))} |")
+            lines.append(
+                f"| {cell(key)} | {cell(old_items.get(key))} | {cell(new_items.get(key))} |"
+            )
     else:
         lines.append("没有条目改变结论。")
     (new / "compare.md").write_text("\n".join(lines) + "\n")

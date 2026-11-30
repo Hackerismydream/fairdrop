@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import threading
 import uuid
 from pathlib import Path
@@ -29,35 +30,60 @@ class Messages:
         self.hold = threading.Event()
         self.entered = threading.Event()
         self.scripts = {}
+        self.questions = {
+            "继续查询",
+            "查自己的订单",
+            "请查看我的订单记录",
+            "请查我的订单",
+            "查一下我的购买记录",
+            "继续查我的订单",
+            "我想放弃这个订单",
+            "查单",
+        }
         self.strict_history = None
         self.pairing = None
+        self.tool_plan = []
         for line in (Path(__file__).parent / "dev.jsonl").read_text().splitlines():
             item = json.loads(line)
             for text in item["turns"]:
                 self.scripts[fingerprint(text)] = item["tags"][0]
+                self.questions.add(text)
+
+    def user_text(self, block):
+        # dsh appends context reminders as additional text blocks. They are not fan turns.
+        value = re.sub(
+            r"<system-reminder>.*?</system-reminder>", "", block, flags=re.S
+        ).strip()
+        special = re.search(
+            r"测试步骤预算|测试输入错误 (?:400|422)|核对已提交的对话|提交恢复标记 [A-Za-z0-9_-]+|截流测试 (?:text|thinking|tools|delta|error)|等待测试信号",
+            value,
+        )
+        if special:
+            return special.group()
+        return next(
+            (q for q in sorted(self.questions, key=len, reverse=True) if q in value),
+            None,
+        )
 
     def reply(self, handler, body):
         messages = [
             {**m, "content": [{"type": "text", "text": m["content"]}]}
-            if isinstance(m["content"], str) else m for m in body["messages"]
+            if isinstance(m["content"], str)
+            else m
+            for m in body["messages"]
         ]
-        texts = [
-            block["text"]
-            for msg in messages
-            if msg["role"] == "user"
-            for block in msg["content"]
-            if isinstance(block, dict) and block["type"] == "text"
-        ]
-        # Consume each step's tool_result exactly once, including subsequent turns.
-        recent = []
+        texts, recent = [], []
         for msg in messages:
+            if msg["role"] != "user":
+                continue
             for block in msg.get("content", []):
-                if not isinstance(block, dict):
-                    continue
-                if msg["role"] == "user" and block["type"] == "text":
-                    recent = []
-                if block["type"] == "tool_result":
+                if block.get("type") == "tool_result":
                     recent.append(block)
+                elif block.get("type") == "text":
+                    question = self.user_text(block["text"])
+                    if question:
+                        texts.append(question)
+                        recent = []
         names = sorted(t["name"] for t in body.get("tools", []))
         with self.lock:
             self.calls.append(
@@ -88,7 +114,7 @@ class Messages:
                 )
                 collected = set()
                 for block in blocks:
-                    if block["type"] == "text":
+                    if block["type"] == "text" and msg["role"] in contents:
                         contents[msg["role"]].append(block["text"])
                     if block["type"] == "tool_result":
                         key = block["tool_use_id"]
@@ -159,6 +185,10 @@ class Messages:
                     tool, args = "get_drop_rules", {"dropId": target["dropId"]}
             if not tool:
                 answer = "查询结果：" + data
+        with self.lock:
+            if self.tool_plan:
+                tool, args = self.tool_plan.pop(0)
+                answer = None
         call_id = "tool_" + uuid.uuid4().hex
         events = []
 

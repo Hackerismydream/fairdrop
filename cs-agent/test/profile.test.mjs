@@ -166,6 +166,16 @@ test('真实 ACP 入口只请求一次 500，关闭遥测，并在 Java 退出�
     fail = false;
     const normal = await newSession();
     assert.equal((await prompt(normal)).result?.stopReason, 'end_turn');
+    for (const snapshot of ['ready-plugins.json', 'active-plugins.json']) {
+      const inventory = JSON.parse(await readFile(join(home, snapshot), 'utf8'));
+      console.log(snapshot, JSON.stringify(inventory));
+      const active = inventory.ids.map((id) => id.split(':').at(-1));
+      for (const id of ['budget', 'position', 'audit', 'mysql-persistence'])
+        assert.ok(active.includes(id), id + ' inactive');
+      for (const id of ['llm-retry', 'mcp-resources', 'tool-bash', 'tool-fs', 'session-telemetry-otel'])
+        assert.ok(!active.includes(id), id + ' unexpectedly active');
+      assert.equal(inventory.streamIdleTimeoutMs, 300000);
+    }
     await rpc('session/close', { sessionId: normal });
     assert.equal((await expiry(normal)).expired, 1);
     const orphan = await newSession();
