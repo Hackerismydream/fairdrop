@@ -3,8 +3,8 @@
 在仓库根目录运行：
     python3 -B course/notes/experiments/12/tools/density_check.py --old-ref ccf2fab
 
---old-ref 是压密度之前的提交，旧稿从这个提交的 course/drafts/12-registration.md 读。
-新稿默认读工作区里的 course/drafts/12-registration.md，代码摘录和 main 比。
+--old-ref 是压密度之前的提交，旧稿从这个提交的 course/drafts/12-registration.md 读（草稿转正以前的提交里才有这个文件）。
+新稿默认读工作区里的正式章 course/chapters/12-registration.md，代码摘录和 main 比。
 """
 import argparse
 import glob
@@ -119,7 +119,7 @@ def code_blocks(new, ref):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--old-ref', required=True)
-    ap.add_argument('--new', default='course/drafts/12-registration.md')
+    ap.add_argument('--new', default='course/chapters/12-registration.md')
     ap.add_argument('--code-ref', default='main')
     a = ap.parse_args()
     old = git_show(f'{a.old_ref}:course/drafts/12-registration.md')
