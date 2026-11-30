@@ -142,7 +142,7 @@ python3 -I bench/summarize.py --window w1
 
 ### 宿主机、虚拟机与空闲基线
 
-`bench/with-compose-lock.sh bench/hostcheck.sh --baseline 10` 采十分钟，每次记第二个 `top -l 2` 样本的 idle、两次 `ps` 采样的其他进程 CPU 合计，以及 Colima 中 compose 项目标签不等于 fairdrop 的运行容器数。进程采样扣除本次入口及后代、bench JVM 和 `hostcheck.conf` 列出的进程名。进程合计 100% 对应一核。运行前后另存 uptime、CPU 占用较高的进程名、fairdrop 容器 stats。
+`bench/with-compose-lock.sh bench/hostcheck.sh --baseline 10` 采十分钟，每次记第二个 `top -l 2` 样本的 idle、两次 `ps` 采样的其他进程 CPU 合计，以及 Colima 中 compose 项目标签不等于 fairdrop 的运行容器数。进程采样扣除本次入口及后代、bench JVM、`hostcheck.conf` 的默认进程和 `hostcheck.local.conf` 逐行列出的本机进程。进程合计 100% 对应一核。运行前后另存 uptime、CPU 占用较高的进程名、fairdrop 容器 stats。
 
 在空闲的机器取 idle 的 P10 作下限，其他 CPU 的 P90 作上限，写入 `bench/hostcheck.conf`。若十分钟始终有其他运行容器，用观测到的最高 idle 和最低其他 CPU 给出候选门槛，正式测量前须在空闲机器复核。正式开跑要求其他运行容器为零。判忙每 30 秒复查，`--wait N` 最多等 N 分钟，默认 10，超时返回 2。时钟探针在同一 MySQL 会话查询五次 `UNIX_TIMESTAMP(NOW(3))`，取往返最短样本与宿主机发送、接收时刻的中点比较。每块开始前检查，绝对偏差超过 50 ms 返回 3。
 

@@ -18,6 +18,18 @@ import summarize
 
 
 class ScaffoldTest(unittest.TestCase):
+    def test_other_cpu_excludes_local_processes_in_addition_to_defaults(self):
+        processes = ("101 1 10.0 bin/System Console\n"
+                     "102 1 20.0 bin/Local Editor\n"
+                     "103 1 30.0 bin/Local Editor Helper")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(hostcheck, "HERE", pathlib.Path(tmp)), \
+                patch.object(hostcheck, "output", return_value=processes), \
+                patch.dict(hostcheck.CONF, ALLOW_NAMES="System Console"), \
+                patch.object(os, "getpid", return_value=100), patch.dict(os.environ, BENCH_ROOT_PID="100"):
+            self.assertEqual(hostcheck.other_cpu(), 50)
+            (pathlib.Path(tmp) / "hostcheck.local.conf").write_text("Local Editor\n")
+            self.assertEqual(hostcheck.other_cpu(), 30)
+
     def test_resume_replays_interrupted_pair_before_skipping_completed_pair(self):
         group = next(schedule.mode_groups(["SYNC_DB", "BROKER_CONFIRM"], [50], 1, 100))
         options = SimpleNamespace(smoke=False, warmup=20, cooldown=0)

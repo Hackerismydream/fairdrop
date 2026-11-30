@@ -26,6 +26,9 @@ def other_cpu():
     if pid_file.exists():
         ignored.add(int(pid_file.read_text()))
     allowed = set(CONF["ALLOW_NAMES"].split(","))
+    local = HERE / "hostcheck.local.conf"
+    if local.is_file():
+        allowed.update(name.strip() for name in local.read_text().splitlines() if name.strip())
     processes = [line.split(None, 3) for line in output("ps", "-axo", "pid=,ppid=,pcpu=,comm=").splitlines()]
     parents = {int(pid): int(ppid) for pid, ppid, _, _ in processes}
 

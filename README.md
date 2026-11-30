@@ -213,6 +213,8 @@ make web-test       # 前端：lint、类型检查、Vitest
 
 ## 压测和切主演练
 
+需要从宿主机 CPU 统计中额外排除本机进程时，在 `bench/hostcheck.local.conf` 中每行写一个可执行文件名，Git 会忽略此文件。
+
 2026-11-28 在作者机器上测。条件：
 
 - 宿主机 Apple M1 Pro 10 核 16GB；
