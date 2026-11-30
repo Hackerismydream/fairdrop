@@ -1,0 +1,113 @@
+{
+  "reg-confirm": [
+    {
+      "glob": "drill/{mode}-{kind}-r*/drill-summary.json",
+      "dimensions": {
+        "mode": ["BROKER_CONFIRM", "REDIS_STREAM"],
+        "kind": ["drill", "skuswitch"]
+      },
+      "validity": ["bitsReallyLost"],
+      "metrics": {
+        "主轮 200 人数": ["main200", "range"],
+        "主轮 202 人数": ["main202", "range"],
+        "主轮 202 占比（%）": ["main202Percent", "range"],
+        "提示成功却不在名单": ["lostUsers", "range"],
+        "补登后最终名单人数": ["finalRows", "range"],
+        "最后一次首次成功距主轮结束（秒）": ["lastFirst200AfterMainSeconds", "range"],
+        "回显款式与库不一致人数": ["skuMismatch", "range"],
+        "隔离前主轮 202 人数": ["main202BeforeIsolation", "range"],
+        "隔离前主轮 202 占该段响应（%）": ["main202BeforeIsolationPercent", "range"],
+        "隔离后主轮 202 人数": ["main202AfterIsolation", "range"],
+        "隔离后主轮 202 占该段响应（%）": ["main202AfterIsolationPercent", "range"],
+        "隔离后主轮 202 占全轮人数（%）": ["main202AfterIsolationPercentOfMain", "range"],
+        "新主少的去重位": ["bitsLostOnFailover", "range"],
+        "每轮实际丢位": ["bitsReallyLost", "all-true"]
+      }
+    },
+    {
+      "glob": "drill/BROKER_CONFIRM-{kind}-r*/drill-summary.json",
+      "dimensions": {
+        "kind": ["drill", "skuswitch"]
+      },
+      "metrics": {
+        "逐轮零丢人": ["lostUsers", "all-zero"],
+        "补登后每人均已确认且入库": ["allUsersConfirmed", "all-true"]
+      }
+    },
+    {
+      "glob": "drill/SYNC_DB-drill-r*/drill-summary.json",
+      "metrics": {
+        "主轮 200 人数": ["main200", "range"],
+        "主轮 202 人数": ["main202", "range"],
+        "提示成功却不在名单": ["lostUsers", "range"],
+        "补登后最终名单人数": ["finalRows", "range"],
+        "最后一次首次成功距主轮结束（秒）": ["lastFirst200AfterMainSeconds", "range"]
+      }
+    },
+    {
+      "glob": "drill/BROKER_CONFIRM-skuswitch-r*/drill-summary.json",
+      "metrics": {
+        "换款式收到成功却不在名单": ["switchToldSuccessButNotInDb", "all-zero"],
+        "款式回显错误": ["skuMismatch", "all-zero"]
+      }
+    },
+    {
+      "glob": "drill/REDIS_STREAM-skuswitch-r*/drill-summary.json",
+      "metrics": {
+        "换款式收到成功却不在名单": ["switchToldSuccessButNotInDb", "range"]
+      }
+    }
+  ],
+  "modes": [
+    {
+      "glob": "modes/{mode}-c{c}-r*/db-cost.json",
+      "dimensions": {
+        "mode": ["SYNC_DB", "BROKER_CONFIRM", "REDIS_STREAM"],
+        "c": [50, 200, 500]
+      },
+      "metrics": {
+        "每千次登记插入语句数": ["insertsPer1000", "range"],
+        "每千次登记 fsync": ["fsyncsPer1000", "range"],
+        "每千次登记 MySQL CPU 秒": ["mysqlCpuSecondsPer1000", "range"],
+        "每次请求应用 CPU 毫秒（主轮）": ["appCpuMillisPerRequest", "range"]
+      }
+    },
+    {
+      "glob": "modes/cpu0.5-{mode}-c200-r*/summary.json",
+      "dimensions": {
+        "mode": ["SYNC_DB", "BROKER_CONFIRM"]
+      },
+      "metrics": {
+        "半核主轮 QPS": ["main.qps", "range"],
+        "半核 P99 毫秒": ["main.latencyMs.p99", "range"],
+        "半核主轮 202 人数": ["main.http202", "range"]
+      }
+    },
+    {
+      "glob": "modes/aa*-BROKER_CONFIRM-c200-r*/summary.json",
+      "metrics": {
+        "A/A 主轮 QPS": ["main.qps", "range"],
+        "A/A P99 毫秒": ["main.latencyMs.p99", "range"]
+      }
+    },
+    {
+      "glob": "modes/*/summary.json",
+      "metrics": {
+        "提示成功却不在名单": ["reconcile.toldSuccessButNotInDb", "all-zero"],
+        "最终名单人数等于登记人数": ["reconcile.dbRowsEqualsUsers", "all-true"]
+      }
+    },
+    {
+      "glob": "modes/{mode}-c{c}-r*/summary.json",
+      "dimensions": {
+        "mode": ["SYNC_DB", "BROKER_CONFIRM", "REDIS_STREAM"],
+        "c": [50, 200, 500]
+      },
+      "metrics": {
+        "主轮 QPS": ["main.qps", "range"],
+        "主轮 P99 毫秒": ["main.latencyMs.p99", "range"],
+        "主轮错误数": ["main.errors", "range"]
+      }
+    }
+  ]
+}

@@ -7,6 +7,7 @@ source "$(dirname "$0")/lib.sh"
 
 [[ $# -gt 0 ]] || { echo "用法：$0 <命令> [参数...]" >&2; exit 2; }
 compose_lock_hold "$*"
+trap 'exit 129' HUP
 rc=0
 "$@" || rc=$?
 exit "$rc"
