@@ -11,6 +11,7 @@ import { ServerTimeChip } from '../../components/ServerTimeChip';
 import { drawDocument } from '../../draw/queries';
 import { ApiError } from '../../api/client';
 import { DrawSection } from '../../draw/interfaces/PublicDraw';
+import { useSession } from '../../auth/useSession';
 import { RegisterPanel } from './RegisterPanel';
 import { useServerNow } from '../../lib/serverClock';
 import { formatBusinessTime, phaseAt } from '../../lib/time';
@@ -19,6 +20,7 @@ import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 /** 发售详情：时间线、款式、登记。数据取自公开的发售列表（后端没有单独的公开详情接口）。 */
 export function DropDetailPage() {
+  const { loggedIn } = useSession();
   const { dropId } = useParams();
   const id = Number(dropId);
   const { skin } = useSkin();
@@ -109,7 +111,7 @@ export function DropDetailPage() {
           </section>
         </div>
         <aside className="fd-detail-side" aria-label="登记">
-          <RegisterPanel key={drop.id} drop={drop} phase={phase} />
+          <RegisterPanel key={`${drop.id}:${loggedIn}`} drop={drop} phase={phase} />
         </aside>
         <div className="fd-detail-main"><DrawSection query={draw} /></div>
       </div>

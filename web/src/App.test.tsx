@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from './App';
 import { createQueryClient } from './queryClient';
@@ -18,6 +18,62 @@ describe('应用入口', () => {
     await waitFor(() => expect(client.getQueryState(queryKeys.skin)?.status).toBe('error'), { timeout: 4000 });
     expect(calls.filter((c) => c.url === '/api/skin')).toHaveLength(1);
     expect(screen.getByText(/外壳 trendy-toy/)).toBeInTheDocument();
+  });
+
+  it('会话过期后用另一账号登录，旧页和迟到的翻页响应都不能进入新列表', async () => {
+    const first = { id: 1, nickname: '账号甲', role: 'USER', realNameVerified: true };
+    const second = { ...first, id: 2, nickname: '账号乙' };
+    const firstItem = {
+      dropId: 7, dropTitle: '甲的登记', dropStatus: 'DRAWN', phase: 'CLOSED', skuId: 12,
+      entryRef: 'aaaaaaaaaaaaaaaa', drawResult: { outcome: 'WAITLIST', waitlistPosition: 1 },
+    };
+    const firstPage = { items: [firstItem], page: 1, size: 20, hasMore: true };
+    let finishOldPage!: () => void;
+    let finishNewPage!: () => void;
+    const oldPage = new Promise<void>(resolve => { finishOldPage = resolve; });
+    const newPage = new Promise<void>(resolve => { finishNewPage = resolve; });
+    const { calls } = mockFetch({
+      'GET /api/skin': { body: { skin: 'trendy-toy' } },
+      'GET /api/drops': { body: { serverTime: '2026-12-01T08:00:00', drops: [] } },
+      'GET /api/users/me': [{ body: first }, problem(401, 'UNAUTHENTICATED', '请先登录')],
+      'POST /api/auth/login': { body: { token: 'second', user: second } },
+      'GET /api/users/me/registrations': async (init, url) => {
+        if (new Headers(init?.headers).get('Authorization') === 'Bearer second') {
+          await newPage;
+          return { body: { ...firstPage, hasMore: false, items: [{ ...firstItem, entryRef: 'bbbbbbbbbbbbbbbb',
+            dropTitle: '乙的登记', drawResult: { outcome: 'WON' } }] } };
+        }
+        if (url.includes('page=2')) {
+          await oldPage;
+          return { body: { ...firstPage, page: 2, hasMore: false } };
+        }
+        return { body: firstPage };
+      },
+    });
+    setToken('first');
+    const client = createQueryClient();
+    window.history.replaceState(null, '', '/me');
+    render(<App queryClient={client} />);
+    expect(await screen.findByText(firstItem.entryRef)).toBeVisible();
+    expect(screen.getByText('候补第 1 位')).toBeVisible();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '加载更多' }));
+    await waitFor(() => expect(calls.some(c => c.url.includes('page=2'))).toBe(true));
+    await act(() => client.invalidateQueries({ queryKey: queryKeys.me }));
+    expect(await screen.findByText('登录已失效，请重新登录')).toBeVisible();
+    await user.type(screen.getByLabelText('手机号'), '17000000002');
+    await user.type(screen.getByLabelText('验证码'), '123456');
+    await user.click(screen.getByRole('button', { name: /^登\s*录$/ }));
+    expect(await screen.findByRole('heading', { name: second.nickname })).toBeVisible();
+    await waitFor(() => expect(calls.some(c => c.url.includes('/registrations?') && c.headers.Authorization === 'Bearer second')).toBe(true));
+    expect(screen.queryByText(firstItem.entryRef)).toBeNull();
+    expect(screen.queryByText('候补第 1 位')).toBeNull();
+    await act(async () => { finishOldPage(); await oldPage; });
+    expect(screen.queryByText(firstItem.entryRef)).toBeNull();
+    await act(async () => { finishNewPage(); await newPage; });
+    expect(await screen.findByText('bbbbbbbbbbbbbbbb')).toBeVisible();
+    expect(screen.getByText('中签')).toBeVisible();
+    expect(screen.queryByText(firstItem.entryRef)).toBeNull();
   });
 
   it.each(['/me/real-name', '/admin'])('%s 刷新已有账号资料失败时，实名和权限判断都等待重试', async (url) => {

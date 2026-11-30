@@ -3,7 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from
 import { Spin } from 'antd';
 import { type QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { setUnauthorizedHandler } from './api/client';
-import { queryKeys } from './api/endpoints';
+import { clearPrivateQueries } from './auth/useSession';
 import { RequireAdmin, RequireLogin } from './auth/guards';
 import { LinkButton } from './components/LinkButton';
 import { EmptyState } from './components/PageStates';
@@ -31,7 +31,7 @@ function UnauthorizedBridge() {
   const queryClient = useQueryClient();
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      queryClient.removeQueries({ queryKey: queryKeys.me });
+      clearPrivateQueries(queryClient);
       if (location.pathname === '/login') return;
       const from = location.pathname + location.search;
       void navigate(`/login?expired=1&redirect=${encodeURIComponent(from)}`, { replace: true });

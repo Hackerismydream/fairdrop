@@ -34,8 +34,10 @@ export function MinePage() {
   const queryClient = useQueryClient();
   const now = useServerNow(5000);
 
+  const userId = meError ? undefined : me?.id;
   const list = useInfiniteQuery({
-    queryKey: queryKeys.myRegistrationList,
+    queryKey: [...queryKeys.myRegistrationList, userId],
+    enabled: userId !== undefined,
     queryFn: ({ pageParam, signal }) => fetchMyRegistrations(pageParam, MINE_PAGE_SIZE, signal),
     initialPageParam: 1,
     getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
@@ -43,10 +45,10 @@ export function MinePage() {
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
 
   const drops = useQuery({ queryKey: queryKeys.drops, queryFn: ({ signal }) => fetchDrops(signal) });
-  const openDrops = (drops.data?.drops ?? []).filter((d) => phaseAt(d, now) === 'OPEN');
+  const openDrops = (drops.data?.drops ?? []).filter((d) => userId !== undefined && phaseAt(d, now) === 'OPEN');
   const mines = useQueries({
     queries: openDrops.map((d) => ({
-      queryKey: queryKeys.myRegistration(d.id),
+      queryKey: [...queryKeys.myRegistration(d.id), userId],
       queryFn: ({ signal }: { signal: AbortSignal }) => fetchMyRegistration(d.id, signal),
       // 处理中的自动刷新，直到出结果
       refetchInterval: (q: { state: { data?: MyRegistration } }) =>
@@ -57,7 +59,7 @@ export function MinePage() {
     .map((drop, i) => ({ drop, mine: mines[i]?.data }))
     .filter((x): x is { drop: Drop; mine: MyRegistration } => x.mine !== undefined && isInFlight(x.mine));
 
-  const processingCount = drops.isSuccess && mines.every((query) => query.isSuccess)
+  const processingCount = userId !== undefined && drops.isSuccess && mines.every((query) => query.isSuccess)
     ? inFlight.filter((x) => x.mine.status === 'PROCESSING').length
     : '—';
 

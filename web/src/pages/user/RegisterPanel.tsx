@@ -108,16 +108,17 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
   }, []);
   const resultRef = useRef<HTMLDivElement>(null);
 
+  const userId = session.meError ? undefined : session.me?.id;
   const eligibility = useQuery({
-    queryKey: queryKeys.eligibility(drop.id),
+    queryKey: queryKeys.eligibility(drop.id, userId),
     queryFn: ({ signal }) => fetchEligibility(drop.id, signal),
-    enabled: session.loggedIn,
+    enabled: userId !== undefined,
   });
 
   const mine = useQuery({
-    queryKey: queryKeys.myRegistration(drop.id),
+    queryKey: [...queryKeys.myRegistration(drop.id), userId],
     queryFn: ({ signal }) => fetchMyRegistration(drop.id, signal),
-    enabled: session.loggedIn,
+    enabled: userId !== undefined,
     refetchInterval: (q) => {
       // 200 之后消费端还要一小会儿才写库，这期间「我的登记」是处理中：隔两秒再查，写进名单就停
       if (pollingSince === null) return q.state.data?.status === 'PROCESSING' ? 2000 : false;
@@ -175,7 +176,7 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
     setOutcome(next);
     setSlow(false);
     setPollingSince(next.poll ? Date.now() : null);
-    const registration = { queryKey: queryKeys.myRegistration(drop.id), exact: true };
+    const registration = { queryKey: queryKeys.myRegistration(drop.id) };
     if (next.poll) {
       // 202 以前的缓存和在途 GET 都不能结束这轮轮询。reset 会取消旧请求并重新读取。
       void queryClient.resetQueries(registration);
@@ -184,7 +185,7 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
     }
     void queryClient.invalidateQueries({ queryKey: queryKeys.myRegistrationList });
     if (next.kind === 'REAL_NAME_REQUIRED') {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.eligibility(drop.id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.eligibility(drop.id, userId) });
     }
     // 手机上结果卡片可能在屏幕外，滚过去；读屏由 aria-live 播报
     window.requestAnimationFrame(() => resultRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }));

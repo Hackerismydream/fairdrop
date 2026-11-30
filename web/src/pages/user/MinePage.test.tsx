@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MinePage } from './MinePage';
 import { renderPage } from '../../test/render';
@@ -146,7 +146,7 @@ describe('我的登记', () => {
       'GET /api/users/me/registrations': { body: { items: [item(3, '星夜')], page: 1, size: 20, hasMore: false } },
     });
     const { queryClient } = renderMine();
-    await waitFor(() => expect(queryClient.getQueryState(queryKeys.myRegistration(1))?.status).toBe('error'));
+    await waitFor(() => expect(queryClient.getQueryState([...queryKeys.myRegistration(1), 2])?.status).toBe('error'));
     expect(screen.getByText('星夜')).toBeVisible();
     expect(within(screen.getByRole('region', { name: '账号' })).getByText('—')).toBeVisible();
   });
@@ -154,16 +154,20 @@ describe('我的登记', () => {
   it('/me 回 503：账号卡片不当成没实名，不显示「去实名」', async () => {
     const { calls } = mockFetch({
       ...base,
-      'GET /api/users/me': busy('1'),
+      'GET /api/users/me': [busy('1'), busy('1'), busy('1'), base['GET /api/users/me']],
       'GET /api/drops': { body: { serverTime: '2026-11-29T09:00:00', drops: [] } },
       'GET /api/users/me/registrations': { body: { items: [], page: 1, size: 20, hasMore: false } },
     });
-    renderMine();
-    expect(await screen.findByText('还没有写进名单的登记。')).toBeInTheDocument();
+    const { queryClient } = renderMine();
     // 一次查询加两次自动重试都失败
     await waitFor(() => expect(calls.filter((c) => c.url === '/api/users/me')).toHaveLength(3), { timeout: 5000 });
+    expect(calls.some(c => c.url.startsWith('/api/users/me/registrations'))).toBe(false);
     expect(screen.queryByRole('link', { name: /去实名/ })).not.toBeInTheDocument();
     expect(screen.queryByText('已实名')).not.toBeInTheDocument();
+    expect(getToken()).toBe('t');
+    await act(() => queryClient.refetchQueries({ queryKey: queryKeys.me }));
+    expect(await screen.findByText('还没有写进名单的登记。')).toBeVisible();
+    expect(screen.getByText('已实名')).toBeVisible();
   });
 
   it('列表回 503：自动重试两次还是 503，显示服务端的原话和重试，不清 token；点重试再查', async () => {

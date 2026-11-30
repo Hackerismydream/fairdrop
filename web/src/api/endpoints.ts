@@ -23,7 +23,7 @@ export const queryKeys = {
   skin: ['skin'] as const,
   me: ['me'] as const,
   drops: ['drops'] as const,
-  eligibility: (dropId: number) => ['eligibility', dropId] as const,
+  eligibility: (dropId: number, userId: number | undefined) => ['eligibility', dropId, userId] as const,
   myRegistration: (dropId: number) => ['my-registration', dropId] as const,
   /** 所有「我的登记」：每场发售的 /me 和列表都在这个前缀下，登记以后一起失效 */
   myRegistrations: ['my-registration'] as const,
