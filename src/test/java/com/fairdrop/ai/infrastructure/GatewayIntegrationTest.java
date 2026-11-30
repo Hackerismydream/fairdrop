@@ -1,6 +1,7 @@
 package com.fairdrop.ai.infrastructure;
 
 import static com.fairdrop.ai.domain.LlmFeature.ANNOUNCEMENT_CHECK;
+import static com.fairdrop.ai.domain.LlmFeature.POST_MODERATION;
 import static com.fairdrop.ai.domain.LlmStatus.*;
 
 import static org.assertj.core.api.Assertions.*;
@@ -23,6 +24,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.URI;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -101,9 +105,13 @@ class GatewayIntegrationTest extends AdminApiTestBase {
     }
 
     void wire(AiProperties properties) {
+        wire(properties, stub);
+    }
+
+    void wire(AiProperties properties, ModelClient client) {
         guards = new AiConfiguration().featureGuards(properties, clock);
         guard = new GuardService(properties, guards, calls, budgets, json, clock, transactions);
-        gateway = new StructuredCallService(catalog, guard, stub, properties, json, clock);
+        gateway = new StructuredCallService(catalog, guard, client, properties, json, clock);
     }
 
     LlmRequest request(String key) {
@@ -157,6 +165,86 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                 Long.class,
                 ANNOUNCEMENT_CHECK.name(),
                 date);
+    }
+
+    @Test
+    void stalledTlsHandshakeRefundsPostModerationReservation() throws Exception {
+        try (var listener = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            listener.setSoTimeout(5000);
+            var local =
+                    deepSeekConfig(
+                            URI.create("https://127.0.0.1:" + listener.getLocalPort()),
+                            defaults.deepseek().connectTimeout());
+            wire(local, new DeepSeekModelClient(local, json, clock));
+            var request =
+                    new LlmRequest(
+                            POST_MODERATION,
+                            "tls-timeout",
+                            "PROBE",
+                            "tls",
+                            "gateway-probe",
+                            Map.of("token", "probe"),
+                            null);
+            var pending = CompletableFuture.supplyAsync(() -> gateway.call(request));
+            // 收到 TLS 握手记录，但不给 ServerHello。这个连接还不能发送 HTTP 正文。
+            try (var socket = listener.accept()) {
+                socket.setSoTimeout(5000);
+                assertThat(socket.getInputStream().read()).as("TLS handshake record").isEqualTo(22);
+                var result = pending.get(8, TimeUnit.SECONDS);
+                var row = calls.byId(result.callId());
+                var balance = budgets.balance(POST_MODERATION, day);
+                assertThat(
+                                tuple(
+                                        row.status,
+                                        row.errorCode,
+                                        row.attempts,
+                                        row.costMicroYuan,
+                                        row.costEstimated,
+                                        balance.callsUsed(),
+                                        balance.costMicroYuan()))
+                        .as("终态、错误码、尝试数、调用费用、估算标记、预算次数、预算费用")
+                        .isEqualTo(tuple(ERROR, "CONNECT", 1, 0L, false, 1, 0L));
+            }
+        }
+        // 两个 3 秒定时器也可能碰巧先返回 CONNECT，仍须确保默认配置留出建连判断时间。
+        defaults.features()
+                .forEach(
+                        (feature, policy) ->
+                                assertThat(defaults.deepseek().connectTimeout())
+                                        .as("%s 建连超时", feature)
+                                        .isLessThan(policy.attemptTimeout()));
+    }
+
+    private AiProperties deepSeekConfig(URI endpoint, Duration connectTimeout) {
+        return new AiProperties(
+                "deepseek",
+                defaults.pendingStaleAfter(),
+                new AiProperties.DeepSeek(
+                        endpoint,
+                        defaults.deepseek().model(),
+                        "local-stub-only",
+                        connectTimeout,
+                        false),
+                defaults.pricing(),
+                defaults.prompts(),
+                defaults.features());
+    }
+
+    @Test
+    void startupWarnsForFeaturesWithEqualOrShorterAttemptTimeout(
+            org.springframework.boot.test.system.CapturedOutput logs) {
+        var override = deepSeekConfig(URI.create("https://127.0.0.1"), Duration.ofSeconds(20));
+        new AiConfiguration().featureGuards(override, clock);
+        var warnings =
+                logs.getAll()
+                        .lines()
+                        .filter(line -> line.contains(" WARN "))
+                        .collect(java.util.stream.Collectors.joining("\n"));
+        assertThat(warnings)
+                .contains(
+                        "POST_MODERATION 的 connect-timeout=PT20S 不小于 attempt-timeout=PT3S",
+                        "CS_AGENT 的 connect-timeout=PT20S 不小于 attempt-timeout=PT20S")
+                .doesNotContain("ANNOUNCEMENT_CHECK 的 connect-timeout=PT20S");
     }
 
     @Test
