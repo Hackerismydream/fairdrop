@@ -2,6 +2,7 @@ package com.fairdrop.drop;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -32,11 +33,16 @@ public interface DropMapper extends BaseMapper<Drop> {
     int updateDraft(Drop drop);
 
     @Update("""
-            UPDATE fd_drop SET closes_at=#{closesAt},config_hash=NULL
+            UPDATE fd_drop SET closes_at=#{closesAt}
             WHERE id=#{id} AND status='PUBLISHED' AND closes_at>#{closesAt}
-              AND NOT EXISTS (SELECT 1 FROM fd_draw WHERE drop_id=#{id})
             """)
-    int benchClose(long id, java.time.LocalDateTime closesAt);
+    int benchShortenClose(long id, LocalDateTime closesAt);
+
+    @Update("UPDATE fd_drop SET status='DRAWN' WHERE id=#{id} AND status='PUBLISHED'")
+    int markDrawn(long id);
+
+    @Select("SELECT id FROM fd_drop WHERE skin=#{skin} AND status='PUBLISHED' AND closes_at<=#{asOf}")
+    List<Long> publishedClosedIds(String skin, LocalDateTime asOf);
 
     /** 草稿 → 已发布。 */
     @Update("UPDATE fd_drop SET status = 'PUBLISHED' WHERE id = #{id} AND status = 'DRAFT'")

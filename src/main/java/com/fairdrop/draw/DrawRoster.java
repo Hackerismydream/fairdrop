@@ -2,7 +2,7 @@ package com.fairdrop.draw;
 
 import com.fairdrop.common.BizException;
 import com.fairdrop.drop.Drop;
-import com.fairdrop.drop.DropMapper;
+import com.fairdrop.drop.DropStateService;
 import com.fairdrop.drop.DropStatus;
 import com.fairdrop.registration.readiness.DrawReadinessService;
 import com.fairdrop.skin.QuotaBucketing.BucketingInput;
@@ -32,7 +32,7 @@ public class DrawRoster {
     private final JdbcClient db;
     private final JdbcTemplate batches;
     private final DrawBatchMapper inserts;
-    private final DropMapper drops;
+    private final DropStateService drops;
     private final DrawReadinessService readiness;
     private final EntrySource registrations;
     private final DrawConfiguration configurations;
@@ -45,7 +45,7 @@ public class DrawRoster {
             JdbcClient db,
             JdbcTemplate batches,
             DrawBatchMapper inserts,
-            DropMapper drops,
+            DropStateService drops,
             DrawReadinessService readiness,
             EntrySource registrations,
             DrawConfiguration configurations,
@@ -67,11 +67,20 @@ public class DrawRoster {
     }
 
     Drop lock(long id) {
-        Drop drop = drops.lockById(id);
+        Drop drop = drops.lockForUpdate(id);
         if (drop == null || !skins.activeSkin().equals(drop.getSkin())) {
             throw BizException.notFound("DROP_NOT_FOUND", "发售不存在");
         }
         return drop;
+    }
+
+    /** 提前截止和清除哈希一起提交，与冻结按同一把发售行锁排队。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public boolean closeForBench(long dropId, LocalDateTime closesAt) {
+        if (drops.lockForUpdate(dropId) == null || frozen(dropId)) return false;
+        if (!drops.shortenCloseForBench(dropId, closesAt)) return false;
+        db.sql("UPDATE fd_drop SET config_hash=NULL WHERE id=?").param(dropId).update();
+        return true;
     }
 
     boolean frozen(long id) {
