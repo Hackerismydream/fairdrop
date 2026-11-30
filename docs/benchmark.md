@@ -272,4 +272,4 @@ bench/window.sh --window local-ai --only ai --rounds 1 --smoke --cooldown 0
 python3 -I bench/summarize.py --window local-ai
 ```
 
-结果在 `bench/results/local-ai/ai/gateway-drill-1/`。每轮的 `drill-summary.json` 保存六段状态、桩请求数和原始对账值。窗口的 INDEX 按 all-zero 核对请求与入账尝试之差、超出并发上限数、预算段请求与额度之差、熔断打开后新增请求数。并发登记值 `excessInFlight` 取 `max(0, maxInFlightOverLimit)`，原始差值可以为负。只跑 ai 时，INDEX 会列出其他块缺少的指标并返回非零。直接运行 `bench/ai/gateway-drill.sh --smoke` 会创建独立的本地冒烟窗口。统一测量时运行三轮，模块冒烟不上简历。
+结果在 `bench/results/local-ai/ai/gateway-drill-1/`。每轮的 `drill-summary.json` 保存六段状态、桩请求数和原始对账值。窗口的 INDEX 按 all-zero 核对请求与入账尝试之差、超出并发上限数、预算段请求与额度之差、熔断打开后新增请求数。并发登记值 `excessInFlight` 取 `max(0, maxInFlightOverLimit)`，原始差值可以为负。超时段没有观测到开路时，`firstOpenRequestCount` 为空，`requestsWhileOpen` 记 0，该轮因有效性检查失败而无法发布 DONE。旧版失败归档中两者均为 null 且 `valid=false` 时，INDEX 也按 0 核对这一项；已经观测到开路却缺少计数仍会报错。只跑 ai 时，INDEX 会列出其他块缺少的指标并返回非零。直接运行 `bench/ai/gateway-drill.sh --smoke` 会创建独立的本地冒烟窗口。统一测量时运行三轮，模块冒烟不上简历。

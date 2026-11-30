@@ -9,7 +9,7 @@ import java.time.LocalDate;
 
 @Mapper
 public interface BudgetMapper {
-    // 先拿排他行锁。并发 INSERT IGNORE 在重复键上拿共享锁，随后一起升级 UPDATE 容易死锁。
+    // 已有预算行时保留其计数和时间戳。
     @Insert(
             """
             INSERT INTO fd_ai_budget(feature,day,updated_at) VALUES(#{feature},#{day},NOW(3))

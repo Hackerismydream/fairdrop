@@ -127,7 +127,7 @@ class Drill:
         invariants = dict(unrecordedRequests=sum(s["stub"]["requests"] for s in self.sections) - total,
                           maxInFlightOverLimit=limited["stub"]["maxInFlight"] - 2,
                           budgetOverrun=budget["stub"]["requests"] - 30,
-                          requestsWhileOpen=timeout["stub"]["requests"] - first_open[0] if first_open else None)
+                          requestsWhileOpen=timeout["stub"]["requests"] - first_open[0] if first_open else 0)
         invariants["excessInFlight"] = max(0, invariants["maxInFlightOverLimit"])
         validity_checks = [
             (normal["statuses"] == {"OK": 50}, "正常段未全部成功"),
@@ -140,7 +140,7 @@ class Drill:
         ]
         failures = dict(invariant=[f"{k} = {invariants[k]}，要求为 0"
                                    for k in ("unrecordedRequests", "excessInFlight", "budgetOverrun", "requestsWhileOpen")
-                                   if invariants[k] is not None and invariants[k] != 0],
+                                   if invariants[k] != 0],
                         validity=[reason for ok, reason in validity_checks if not ok])
         valid = not any(failures.values())
         doc = dict(runId=self.run_id, scope="冒烟，不上简历" if self.window.startswith("local-") else "窗口演练",
