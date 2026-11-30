@@ -154,6 +154,19 @@ test('真实 ACP 入口只请求一次 500，关闭遥测，并在 Java 退出�
   const pidFile = join(root, 'pids/0.pid');
   let nodePid;
   try {
+    const dump = spawnSync(
+      process.execPath,
+      [join(home, 'node_modules/@deepseek-ai/dsh/lib/bin.js'), '--profile', 'acp', '--dump-config'],
+      { env, cwd: root, encoding: 'utf8', timeout: 10000 },
+    );
+    assert.equal(dump.status, 0, '无法读取组合后的 ACP 配置');
+    assert.ok(
+      ['mysql-persistence', 'position', 'budget', 'audit'].every((id) =>
+        dump.stdout.includes('./dist/' + id + '.mjs'),
+      ),
+      '组合配置缺少客服插件',
+    );
+    console.log('composed ACP configuration contains the four configured business plugins');
     await fetch(url + '/v1/logs', { method: 'POST' });
     assert.equal(telemetry, 1);
     telemetry = 0;
@@ -178,7 +191,16 @@ test('真实 ACP 入口只请求一次 500，关闭遥测，并在 Java 退出�
       const active = inventory.ids.map((id) => id.split(':').at(-1));
       for (const id of ['budget', 'position', 'audit', 'mysql-persistence'])
         assert.ok(active.includes(id), id + ' inactive');
-      for (const id of ['llm-retry', 'mcp-resources', 'tool-bash', 'tool-fs', 'session-telemetry-otel', 'deepseek-account', 'llm-pi-ai', 'remote-access'])
+      for (const id of [
+        'llm-retry',
+        'mcp-resources',
+        'tool-bash',
+        'tool-fs',
+        'session-telemetry-otel',
+        'deepseek-account',
+        'llm-pi-ai',
+        'remote-access',
+      ])
         assert.ok(!active.includes(id), id + ' unexpectedly active');
       assert.equal(inventory.streamIdleTimeoutMs, 300000);
     }
