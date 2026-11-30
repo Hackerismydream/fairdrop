@@ -12,5 +12,7 @@ export FAIRDROP_CS_DB_PASSWORD="$(docker exec "$MYSQL" printenv MYSQL_PASSWORD)"
 export FAIRDROP_CS_LEASE_MS=10000 FAIRDROP_CS_LEASE_WAIT_MS=12000 FAIRDROP_CS_PROCESS_ID=contract
 cd cs-agent
 npm run build
-node --test test/*.test.mjs
-node_modules/.bin/vitest run test/backend.spec.ts
+status=0
+node --test test/*.test.mjs || status=1
+node_modules/.bin/vitest run test/backend.spec.ts || status=1
+exit "$status"

@@ -68,6 +68,27 @@ test('weighted cache reads, projected context and the step cap determine admissi
     ],
   );
 });
+test('a failed BLOCK write still refuses the model step', async (t) => {
+  Object.assign(process.env, {
+    FAIRDROP_CS_MAX_STEPS_PER_TURN: '2',
+    FAIRDROP_CS_MAX_SESSION_TOKENS: '999',
+    FAIRDROP_CS_CACHE_READ_WEIGHT: '0.1',
+  });
+  const { ctx, emit } = harness();
+  ctx.tokenMeter = { measure: () => ({ totalTokens: 3 }) };
+  ctx.sessionProjections = { snapshot: () => ({ values: {} }) };
+  t.mock.method(pool, 'execute', async () => {
+    throw new Error('temporary datastore failure');
+  });
+  budget(ctx);
+  assert.deepEqual(
+    await emit('agent/pre-step', { agent: { session: { id: randomUUID() } }, turn: 1, step: 3 }, () =>
+      assert.fail('refused step reached the model'),
+    ),
+    { kind: 'reject' },
+  );
+});
+
 test('turn audit stores four independent buckets and retains null on a blocked turn', async () => {
   const { ctx, emit } = harness(),
     session = { id: randomUUID() };

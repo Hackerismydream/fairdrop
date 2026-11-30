@@ -1,9 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile, readdir } from 'node:fs/promises';
-import { storedJson } from '../dist/mysql-persistence.mjs';
+import { parentPresent, storedJson } from '../dist/mysql-persistence.mjs';
 import { pool } from '../dist/db.mjs';
 test.after(() => pool.end());
+test('a live PID with a different parent relationship cannot retain its writer', () => {
+  assert.equal(
+    parentPresent(103, 1, () => {}),
+    false,
+  );
+  assert.equal(
+    parentPresent(103, 103, () => {}),
+    true,
+  );
+  assert.equal(
+    parentPresent(103, 103, () => {
+      throw Object.assign(new Error(), { code: 'ESRCH' });
+    }),
+    false,
+  );
+});
 test('supplied MCP credentials stay out of persisted headers and nested events', () => {
   const fake = 'Bearer synthetic-session-only';
   const config = {

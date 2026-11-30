@@ -113,7 +113,7 @@ class Handle implements SessionHandle {
                 this.timer = undefined;
                 void this.serial(() => this.drain(false)).catch(() => {
                     this.paused = true;
-                    this.store.warn();
+                    this.store.warn('background write', this.id);
                 });
             }, batchDelay);
     }
@@ -203,12 +203,12 @@ export class Backend extends SessionPersistence {
             this.writers
                 .get(s.id)
                 ?.close()
-                .catch(() => this.warn()),
+                .catch(() => this.warn('final drain', s.id)),
         );
         ctx.effect(() => () => this.release());
     }
-    warn() {
-        this.ctx.logger.warn('客服会话日志写入失败');
+    warn(operation: 'background write' | 'final drain', id: SessionId) {
+        this.ctx.logger.warn(`${operation} for session "${id}" failed`);
     }
     async release() {
         await Promise.allSettled([...this.writers.values()].map((w) => w.close()));
@@ -328,6 +328,16 @@ export class Backend extends SessionPersistence {
         return rows.flatMap((r) => this.snapshot(r) ?? []);
     }
 }
+export function parentPresent(parent: number, currentParent: number, check: (pid: number) => void): boolean {
+    if (currentParent !== parent) return false;
+    try {
+        check(parent);
+        return true;
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+    }
+}
+
 export async function apply(ctx: Context) {
     const backend = new Backend(ctx);
     const parent = Number(process.env.FAIRDROP_CS_JAVA_PID);
@@ -361,12 +371,7 @@ export async function apply(ctx: Context) {
         recorded = true;
     });
     const parentCheck = setInterval(() => {
-        try {
-            process.kill(parent, 0);
-            if (process.ppid === parent) return;
-        } catch (e) {
-            if ((e as NodeJS.ErrnoException).code !== 'ESRCH') return;
-        }
+        if (parentPresent(parent, process.ppid, (pid) => process.kill(pid, 0))) return;
         clearInterval(parentCheck);
         setTimeout(() => process.exit(0), 1000).unref();
         void backend.release().finally(() => process.exit(0));

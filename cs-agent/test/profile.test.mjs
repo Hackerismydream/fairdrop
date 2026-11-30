@@ -41,8 +41,10 @@ test('真实 ACP 入口只请求一次 500，关闭遥测，并在 Java 退出�
   let requests = 0,
     telemetry = 0,
     fail = true;
-  const http = createServer((req, res) => {
-    req.resume();
+  let firstBody;
+  const http = createServer(async (req, res) => {
+    const parts = [];
+    for await (const chunk of req) parts.push(chunk);
     if (req.url === '/v1/logs') {
       telemetry++;
       res.writeHead(200).end();
@@ -53,6 +55,7 @@ test('真实 ACP 入口只请求一次 500，关闭遥测，并在 Java 退出�
       return;
     }
     requests++;
+    firstBody ??= JSON.parse(Buffer.concat(parts).toString());
     if (fail) {
       res
         .writeHead(500, { 'Content-Type': 'application/json' })
@@ -157,6 +160,8 @@ test('真实 ACP 入口只请求一次 500，关闭遥测，并在 Java 退出�
     const failed = await newSession();
     await prompt(failed);
     assert.equal(requests, 1);
+    assert.deepEqual((firstBody.tools ?? []).map((t) => t.name), []);
+    assert.deepEqual(firstBody.fairdrop_position, { turn: 1, step: 1, promptVersion: 'v1' });
     await rpc('session/close', { sessionId: failed });
     fail = false;
     const normal = await newSession();
