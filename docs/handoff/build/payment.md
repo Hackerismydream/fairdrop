@@ -113,7 +113,7 @@ com.fairdrop.payment
 │   ├── PaymentQueryService        主动查询（14.2）
 │   ├── OrderQueryService          我的订单、管理端
 │   ├── PaymentWaitlistLookup      实现 draw 的扩展点 WaitlistLookup（17.1）
-│   ├── ReleasedSlots、FcfsOrderService   给 fcfs（17.2）
+│   ├── FcfsOrders、PendingOrderSource   给 fcfs（17.2；后一个是本模块定义、fcfs 实现的扩展点）
 │   ├── OrderLookup、ForfeitService      给 ai-cs（17.3；ForfeitService 也是用户接口用的那一个）
 │   └── PaymentProperties          @ConfigurationProperties("fairdrop.payment")
 ├── domain/
@@ -302,7 +302,7 @@ CHECK：
 | `created_at` | `DATETIME(3)` | NOT NULL | |
 | `sent_at` | `DATETIME(3)` | NULL | |
 
-唯一键 `uk_outbox_event (event_type, event_key)`：同一个名额的同一轮只记一条，关单逻辑重跑也只有一条。索引 `idx_outbox_pending (status, next_attempt_at)`。`fd_outbox` 归本模块，以后的模块（fcfs）用本模块 application 的方法写，不直接写表。
+唯一键 `uk_outbox_event (event_type, event_key)`：同一个名额的同一轮只记一条，关单逻辑重跑也只有一条。索引 `idx_outbox_pending (status, next_attempt_at)`。`fd_outbox` 归本模块，只有本模块写。
 
 ### `fd_order_issue` 发订单记录
 
@@ -397,7 +397,8 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
    1. 再查一次 `fd_order_issue`，有了就跳过；
    2. `snapshot = drawOutcomes.pinnedSnapshot(dropId)`：每个款式的名额、价格、`paymentWindowMinutes` 都取它，不读 `fd_drop_sku` 的现值；
    3. `buckets(dropId)`，每个桶插一行 `fd_backfill_cursor`：`quota` 取快照，`last_rank` 取结果行数（`size`），`next_rank = quota + 1`；
-   4. **登记的人比名额少的桶**（`size < quota`）：名额号 `size + 1` 到 `quota` 没有人可给，在这个事务里直接释放给先到先得（第 13 节），原因 `WAITLIST_EXHAUSTED`，`last_round` 是 NULL；游标标上 `exhausted_at`。没人登记的款式 `size = 0`，整个桶都释放。不这样做，这些名额既没有订单、也不会关单，永远进不了先到先得；
+   4. **没有候补的桶**（`size <= quota`）：游标在这个事务里就标上 `exhausted_at`，原因 `WAITLIST_EXHAUSTED`。没有人可以递补，以后这个桶关单，名额直接释放（12.3 第 4 步）。不标的话，这场的递补永远不算结束，先到先得一直开不了（17.2）。
+      - 其中登记的人比名额少的（`size < quota`）：名额号 `size + 1` 到 `quota` 没有人可给，在这个事务里直接释放给先到先得（第 13 节），`last_round` 是 NULL。没人登记的款式 `size = 0`，整个桶都释放。不这样做，这些名额既没有订单、也不会关单，永远进不了先到先得；
    5. `winners(dropId)`，每个中签的人插一张订单：
       - `source = 'DRAW'`，`slot_no = bucket_rank`，`slot_round = 0`；
       - `amount_cents` 取快照里这个款式的价格；
@@ -416,7 +417,7 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
 
 本模块自己扫、自己幂等，和 draw 的循环没有耦合。代价是公布以后最多晚 2 秒发订单。
 
-**一个约束给 fcfs：** 一场发售的中签订单发完（`fd_order_issue` 有这一行）之前，fcfs 不能开卖这场的任何名额。这样发中签订单时，中签的人不会已经有这场的订单，`uk_order_drop_user` 不会让整个事务失败。fcfs 的说明照这个写，本模块给出 `OrderIssue.issued(dropId)`（17.2）。
+**给 fcfs 的门槛：** 一场发售的递补结束（`FcfsOrders.backfillFinished`，17.2）之前，fcfs 不能开卖这场。这样发中签订单时，中签的人不会已经有这场的订单；递补时，候补的人也不会已经有先到先得的订单。`uk_order_drop_user` 不会在这两处撞。理由见 17.2。
 
 ## 10. 付款
 
@@ -540,7 +541,7 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
    1. `rank = next_rank`。`rank > last_rank`：候补用完了。释放，原因 `WAITLIST_EXHAUSTED`，标游标。提交，结束。
    2. `next_rank = rank + 1`（写回游标）。
    3. `userId = drawOutcomes.userAt(dropId, bucketKey, rank)`。
-   4. 这个人在这场已经有订单（`uk_order_drop_user` 会撞）：跳过，回到 5.1。候补的人可能已经在先到先得里买到了这场的名额（补货批次，或者别的款式释放出来的名额）。跳过他是对的：一个人一场最多一张订单（第 26 节第 6 条），他已经买到了。
+   4. 这个人在这场已经有订单（`uk_order_drop_user` 会撞）：跳过，回到 5.1。有了 fcfs 的门槛（17.2），候补的人不会已经有先到先得的订单；一人一场只有一条登记，也不会在别的桶中签。所以正常走不到，留着是防御。万一走到了，跳过他是对的：一个人一场最多一张订单（第 26 节第 6 条）。
    5. 插订单：`source = 'BACKFILL'`，`slot_round = nextRound`，`bucket_rank = rank`，金额、付款窗口照快照，`expire_at = NOW(3) + window`；金额为 0 的直接 `PAID`（第 7 节）。提交，结束。
 6. 万一插订单撞了 `uk_order_slot_round`（两个消息同时过了第 2 步，不会发生，因为游标锁着）：回滚，ack。
 
@@ -623,7 +624,7 @@ D12：价格由本模块加，ai-rule 在快照里有价格时就比。
 
 | 方法和路径 | 请求 | 成功 | 错误 |
 |---|---|---|---|
-| `GET /api/orders/me?dropId=&page=&size=` | — | 200 `Page<OrderView>`，按 `created_at` 倒序，每页最多 50；`dropId` 可选，只看这一场（抽签结果页用） | — |
+| `GET /api/orders/me?dropId=&page=&size=` | — | 200 `MyOrdersView`：`page` 按 `created_at` 倒序，每页最多 50；`pending` 是还在生成的先到先得订单（17.2），不分页。`dropId` 可选，两部分都只看这一场（抽签结果页用） | — |
 | `GET /api/orders/{orderNo}` | — | 200 `OrderView` | 404 `ORDER_NOT_FOUND`（不存在、不是本人的） |
 | `POST /api/orders/{orderNo}/payments` | — | 201 `PaymentView` | 404 `ORDER_NOT_FOUND`；409 `ORDER_NOT_PAYABLE` |
 | `POST /api/orders/{orderNo}/forfeit` | — | 200 `OrderView` | 404 `ORDER_NOT_FOUND`；409 `ORDER_ALREADY_PAID` |
@@ -651,6 +652,23 @@ interface OrderView {
   backfillDeadline?: string;
   /** 服务端现在的时间（MySQL NOW(3)），倒计时用它校准 */
   serverTime: string;
+}
+
+interface MyOrdersView {
+  /** 已经抢到、订单还在生成的先到先得订单；没有时是空数组 */
+  pending: PendingOrderView[];
+  page: Page<OrderView>;
+}
+
+interface PendingOrderView {
+  orderNo: string;
+  dropId: number;
+  dropTitle: string;
+  skuId: number;
+  skuName: string;
+  status: 'CREATING';
+  /** 抢到的时间（Redis 时钟） */
+  acceptedAt: string;
 }
 
 interface PaymentView {
@@ -747,13 +765,50 @@ public interface WaitlistLookup {
 
 ### 17.2 fcfs
 
-fcfs 的说明照这些写，本模块先给出：
+fcfs 的说明（`build/fcfs.md`）照这些写。都在 application 里，fcfs 不碰本模块的表。
 
-- `OrderIssue.issued(long dropId)`：这场的中签订单发完没有。没发完前 fcfs 不开卖这场（第 9 节）。
-- `ReleasedSlots.countByBucket(long dropId)`：`Map<String, Integer>`，每个桶已经释放的名额数。fcfs 能卖的「释放名额」不超过它。
-- 领域事件 `SlotReleased`：在释放的事务里发。fcfs 要和释放一起生效的，用 `BEFORE_COMMIT` 监听；提交以后才做的，用 `AFTER_COMMIT`。fcfs 也可以只靠 `countByBucket` 轮询，事件只当提醒。
-- 领域事件 `OrderClosed`：先到先得的订单关单时，fcfs 要把数量还回去，用 `BEFORE_COMMIT` 在同一个事务里记它自己的补偿。
-- `FcfsOrderService.create(long dropId, long userId, long skuId)`：建一张先到先得的订单，金额和付款窗口照快照。按 `uk_order_drop_user` 幂等：这个人已经有这场的订单，返回已有的那张。具体签名 fcfs 写说明时可以改，改了在 fcfs 的 PR 里同时改本模块。
+**开卖的门槛。** 一场发售还可能产生新的中签订单或递补订单时，fcfs 不能开卖这场。否则会有这样的顺序：粉丝在 Redis 里抢到了，订单还没落库；递补读库，看他没有订单，给他发了递补订单；他的先到先得订单落库时撞上 `uk_order_drop_user`，他被告诉抢到了，却没有这张订单。门槛按整场算，不按款式：一人一场一张订单是整场的约束。代价是补货也要等递补结束才能开卖，最长等一个递补窗口（72 小时）；这也合 D9 的「候补优先」。
+
+```java
+public interface FcfsOrders {   // com.fairdrop.payment.application
+    /** 发过订单，并且过了递补截止，或者每个桶的游标都标了。之后本模块不会再给这场建中签、递补订单。 */
+    boolean backfillFinished(long dropId);
+
+    /** 每个款式已经释放给先到先得的名额数（第 13 节）。键是 skuId，桶的键由本模块换算。 */
+    Map<Long, Integer> releasedBySku(long dropId);
+
+    /** 每个款式活着的（待付款、已付款）先到先得订单数，键是 skuId。 */
+    Map<Long, Integer> liveFcfsOrdersBySku(long dropId);
+
+    /** 这场有订单的所有用户，不论来源、不论状态。fcfs 开卖前把他们写进一人一单的去重位。 */
+    List<Long> usersWithOrders(long dropId);
+
+    /** 新单号，格式同第 7 节。fcfs 在 Redis 里预留时就要给出单号。 */
+    String newOrderNo();
+
+    /**
+     * 建一张先到先得的订单。金额、付款窗口照快照，expire_at 从落库时的 NOW(3) 算；金额为 0 的直接 PAID（第 7 节）。
+     * 必须在调用方的事务里（Propagation.MANDATORY）：fcfs 在同一个事务里记它自己的一行。
+     */
+    CreateResult create(String orderNo, long dropId, long userId, long skuId);
+
+    /** 本人在这场的订单。 */
+    Optional<OrderView> orderOf(long userId, long dropId);
+
+    sealed interface CreateResult {
+        record Created(long orderId) implements CreateResult {}
+        /** 同一个单号已经落过库：消息重复投递。 */
+        record AlreadyCreated(long orderId) implements CreateResult {}
+        /** 这个人在这场已经有另一张订单。fcfs 的门槛和去重位会挡住，正常走不到。 */
+        record UserHasOtherOrder(String existingOrderNo) implements CreateResult {}
+    }
+}
+```
+
+- `create` 先按 (drop_id, user_id) 查：有订单，单号相同是 `AlreadyCreated`，不同是 `UserHasOtherOrder`；没有就插。两个消费者同时处理同一条消息、插入撞了唯一键，就再查一次，按上面判。重复键的异常在方法里接住，不让它穿过事务代理，免得把调用方的事务标成只能回滚。
+- 领域事件 `OrderClosed`：先到先得的订单关单时，fcfs 要把库存还回去，用 `BEFORE_COMMIT` 在关单的事务里记它自己的一行。
+- 领域事件 `SlotReleased`：在释放的事务里发。fcfs 不靠它（开卖时按 `releasedBySku` 算），留给以后要即时提醒的功能。
+- 扩展点 `PendingOrderSource`：本模块定义，fcfs 实现。`List<PendingOrderView> pending(long userId)` 返回 Redis 里已经预留、还没落库的先到先得订单。`GET /api/orders/me` 带上它（16.1），这就是 FCFS-4 的「订单生成中」。没有实现时返回空。
 - 审计第 5 项（第 21 节）只管名额订单和释放的名额；先到先得卖掉的，fcfs 自己对账。
 
 ### 17.3 ai-cs
@@ -833,7 +888,7 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
    - 调两次只发一次；两个线程同时发同一场，只有一个成功；
    - 订单的金额、付款窗口取快照：发布以后（测试里）直接改 `fd_drop_sku.price_cents`，订单金额不变；
    - 游标的 `quota`、`last_rank`、`next_rank` 对；
-   - 名额 5、登记 3 人的款式：发 3 张订单，名额 4、5 直接释放（`last_round` 是 NULL），游标标上 `WAITLIST_EXHAUSTED`；没人登记的款式整个桶释放。
+   - 名额 5、登记 3 人的款式：发 3 张订单，名额 4、5 直接释放（`last_round` 是 NULL），游标标上 `WAITLIST_EXHAUSTED`；没人登记的款式整个桶释放；名额 5、登记 5 人的款式：游标也标上，不释放名额。
 7. 关单的事务里 outbox 行和订单状态一起提交、一起回滚（在写 outbox 之后抛异常，两者都不在）。
 8. 转发：broker 确认以后、改 `SENT` 以前抛异常，下次再发，消费端只建一张订单。
 9. 递补：
@@ -855,6 +910,10 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
 14. 价格：草稿不带价格照样能建（第 07 章的请求）；带价格的发布以后快照是 v2，`verify_draw.py` 通过；本模块合并前发布的 v1 发售照样能抽签、复算。
 15. 测试 profile 里五个定时任务都不跑（断言 bean 的开关），递补队列是 `.test` 的，`TestStateReset` 会清。另有一个打开定时任务的测试类（`@DirtiesContext`）：断言本模块的任务跑在 `payment-` 开头的线程上，不在 Spring 默认的调度线程上。
 16. 架构测试 `PaymentArchitectureTest`：`_architecture.md` 第二节的两条（domain 不依赖别的层和不允许的框架；别的模块不 import `payment.infrastructure`）。
+17. 给 fcfs 的接口（17.2）：
+    - `backfillFinished`：没发订单是 false；有候补、没过截止是 false；过了截止，或者每个桶都没有候补（`size <= quota`）、或者候补都用完了，是 true；
+    - `create` 的三种结果：新建；同一个单号再调一次是 `AlreadyCreated`；这个人已经有别的订单是 `UserHasOtherOrder`，调用方的事务照样能提交；不在事务里调直接抛异常；
+    - `GET /api/orders/me` 有 `PendingOrderSource` 的实现时带上 `pending`，没有时是空数组。
 
 ## 21. 到期边界演练和审计
 
@@ -917,7 +976,7 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
 
 前端由 Claude 照这一节和第 16 节做，Codex 不用做。
 
-1. **我的订单** `/me/orders`：列表，状态标签；待付款的显示倒计时（用 `serverTime` 校准），到期以后按钮不可用。
+1. **我的订单** `/me/orders`：列表，状态标签；`pending` 里的排在最前面，标「订单生成中」，几秒刷新一次；待付款的显示倒计时（用 `serverTime` 校准），到期以后按钮不可用。
 2. **订单详情和付款**：
    - 金额、款式、付款截止；
    - 「去付款」调建支付，跳到模拟收银台；
@@ -975,4 +1034,4 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
 4. **「进候补」改成「查候补位次」**：没中签的人自动在候补里，本模块没有「申请进候补」这个动作。ai-cs 的这个工具做成「查候补位次」；计划第二节简历第 7 条和 requirements 的 CS-2 已经跟着改。要真做「进候补」（比如候补要本人确认才算数），要另加需求。
 5. **`fd_drop_sku.price_cents` 由 drop 的表单写**（第 15 节），是「加列的模块写」的例外。另一种是价格单独一个接口、由本模块写，草稿要两步才建完，第 07 章的流程也要改。
 6. **超时被关单、放弃了的人，这场不能再买**：`uk_order_drop_user` 保证一个人一场最多一张订单，先到先得也不能再买。想让他们能在先到先得里再买，要把唯一键改成只管活订单，审计和先到先得都要跟着改。
-7. **候补的下一位已经有这场的订单就跳过他**（12.3）。他在先到先得里已经买到了这场的名额（补货批次，或者别的款式释放出来的名额）才会这样。另一种是让他再拿一张，要先放宽第 6 条的唯一键。
+7. **候补的下一位已经有这场的订单就跳过他**（12.3）。有了 fcfs 的门槛（17.2）以后正常走不到，留作防御。另一种是让他再拿一张，要先放宽第 6 条的唯一键。
