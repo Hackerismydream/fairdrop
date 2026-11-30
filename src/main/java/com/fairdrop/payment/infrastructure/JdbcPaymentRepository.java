@@ -52,7 +52,7 @@ WHERE payment_no=? AND status='CREATED' AND amount_cents=?
     public List<String> dueQueries(int limit) {
         return db.sql(
                         "SELECT payment_no FROM fd_payment WHERE status='CREATED' AND"
-                            + " next_query_at<=NOW(3) ORDER BY next_query_at LIMIT ?")
+                                + " next_query_at<=NOW(3) ORDER BY next_query_at LIMIT ?")
                 .param(limit)
                 .query(String.class)
                 .list();
@@ -101,7 +101,7 @@ WHERE r.status='PENDING' AND r.next_attempt_at<=NOW(3) ORDER BY r.next_attempt_a
     public void refundSucceeded(long id) {
         db.sql(
                         "UPDATE fd_refund SET status='SUCCEEDED',finished_at=NOW(3) WHERE id=? AND"
-                            + " status='PENDING'")
+                                + " status='PENDING'")
                 .param(id)
                 .update();
     }
@@ -118,21 +118,40 @@ WHERE id=? AND status='PENDING'
     }
 
     @Override
-    public List<Payment> payments(long orderId) {
-        return db.sql("SELECT * FROM fd_payment WHERE order_id=? ORDER BY id")
-                .param(orderId)
+    public Map<Long, List<Payment>> payments(List<Long> orderIds) {
+        if (orderIds.isEmpty()) return Map.of();
+        return db
+                .sql("SELECT * FROM fd_payment WHERE order_id IN (:ids) ORDER BY id")
+                .param("ids", orderIds)
                 .query(Payment.class)
-                .list();
+                .list()
+                .stream()
+                .collect(java.util.stream.Collectors.groupingBy(Payment::orderId));
     }
 
     @Override
-    public List<RefundState> refunds(long orderId) {
+    public Map<Long, List<RefundState>> refunds(List<Long> orderIds) {
+        if (orderIds.isEmpty()) return Map.of();
         return db.sql(
-                        "SELECT refund_no,reason,status,attempts FROM fd_refund WHERE order_id=?"
-                            + " ORDER BY id")
-                .param(orderId)
-                .query(RefundState.class)
-                .list();
+                        "SELECT order_id,refund_no,reason,status,attempts FROM fd_refund WHERE"
+                            + " order_id IN (:ids) ORDER BY id")
+                .param("ids", orderIds)
+                .query(
+                        rs -> {
+                            Map<Long, List<RefundState>> result = new HashMap<>();
+                            while (rs.next()) {
+                                var refund =
+                                        new RefundState(
+                                                rs.getString("refund_no"),
+                                                rs.getString("reason"),
+                                                rs.getString("status"),
+                                                rs.getInt("attempts"));
+                                result.computeIfAbsent(
+                                                rs.getLong("order_id"), id -> new ArrayList<>())
+                                        .add(refund);
+                            }
+                            return result;
+                        });
     }
 
     @Override

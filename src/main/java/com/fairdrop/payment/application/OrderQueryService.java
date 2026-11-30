@@ -93,6 +93,9 @@ public class OrderQueryService {
             throw BizException.badRequest("INVALID_REQUEST", "订单状态无效");
         var rows = orders.page(dropId, null, status, PageResult.offsetOf(page, size), size);
         var summaries = lookup.summaries(rows);
+        var ids = rows.stream().map(Order::id).toList();
+        var attempts = payments.payments(ids);
+        var refunds = payments.refunds(ids);
         var items = new ArrayList<Detail>();
         for (int i = 0; i < rows.size(); i++) {
             var o = rows.get(i);
@@ -102,8 +105,8 @@ public class OrderQueryService {
                             o.userId(),
                             o.bucketRank(),
                             o.slotNo(),
-                            payments.payments(o.id()),
-                            payments.refunds(o.id())));
+                            attempts.getOrDefault(o.id(), List.of()),
+                            refunds.getOrDefault(o.id(), List.of())));
         }
         long total =
                 status == null

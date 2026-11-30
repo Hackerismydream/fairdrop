@@ -26,9 +26,9 @@ public interface PaymentRepository {
 
     void retryRefund(long id);
 
-    List<Payment> payments(long orderId);
+    Map<Long, List<Payment>> payments(List<Long> orderIds);
 
-    List<RefundState> refunds(long orderId);
+    Map<Long, List<RefundState>> refunds(List<Long> orderIds);
 
     RefundCounts counts(long dropId);
 }
