@@ -44,9 +44,10 @@ public class BackfillService {
         String reason =
                 backfill.deadlinePassed(drop) ? "DEADLINE_PASSED" : cursor.exhaustedReason();
         if (reason == null) {
-            for (int rank = cursor.nextRank(); rank <= cursor.lastRank(); rank++) {
+            for (long next = cursor.nextRank(); next <= cursor.lastRank(); next++) {
+                int rank = Math.toIntExact(next);
                 long user = draw.userAt(drop, bucket, rank).orElseThrow();
-                backfill.advance(drop, bucket, rank + 1);
+                backfill.advance(drop, bucket, next + 1);
                 if (orders.byUser(drop, user, false).isPresent()) continue;
                 var snapshot = draw.pinnedSnapshot(drop);
                 var sku =
@@ -82,7 +83,7 @@ public class BackfillService {
             reason = "WAITLIST_EXHAUSTED";
         }
         backfill.exhaust(drop, bucket, reason);
-        backfill.release(drop, bucket, e.slotNo(), e.nextRound() - 1, reason);
-        events.publishEvent(new SlotReleased(drop, bucket, e.slotNo(), reason));
+        backfill.release(drop, bucket, e.slotNo(), 1, e.nextRound() - 1, reason);
+        events.publishEvent(new SlotReleased(drop, bucket, e.slotNo(), 1, reason));
     }
 }

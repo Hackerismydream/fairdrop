@@ -224,5 +224,5 @@ bench profile 另提供管理员探针 `POST /api/admin/bench/ai/probe`，请求
 | POST `/api/payments/callbacks/mock` | X-Mock-Signature 验签；JSON 包含 paymentNo、channelTxnId、amountCents、paidAt。成功返回 200。签名错 401，格式或金额错 400，支付不存在 404 |
 | POST `/api/mock-channel/payments/{paymentNo}/succeed` | dev、test、bench 的模拟收银台，202 返回渠道流水号。可传 delayMs、arriveAtMs、repeat、force |
 | GET `/api/admin/drops/{id}/orders` | ADMIN，订单按状态计数，退款 pending/succeeded/stuck 计数，附支付及退款记录的分页列表。支持 status、page、size |
-| GET `/api/admin/drops/{id}/backfill` | ADMIN，发单与递补截止时间、死信数、各桶游标与名额轮次。尚未发单返回 404 ORDERS_NOT_ISSUED |
+| GET `/api/admin/drops/{id}/backfill` | ADMIN，发单与递补截止时间、死信数、各桶游标与名额轮次。slots 每项从 slotNo 起连续 slotCount 个名额，共用该项的轮次和状态。初始连续空位合为一项，released 是名额总数。尚未发单返回 404 ORDERS_NOT_ISSUED |
 | POST `/api/admin/outbox/{id}/replay` | ADMIN，重新发送递补消息并等待确认，成功返回 204 |

@@ -59,6 +59,10 @@ class PaymentIntegrationTest extends IntegrationTestBase {
     record Fixture(long drop, long sku, String bucket, List<Long> users) {}
 
     Fixture fixture(int quota, int size, int cents) {
+        return fixture(quota, size, cents, 2);
+    }
+
+    Fixture fixture(int quota, int size, int cents, int emptyQuota) {
         var now = LocalDateTime.now(OrderSummary.OFFSET);
         var d =
                 drops.publish(
@@ -71,7 +75,7 @@ class PaymentIntegrationTest extends IntegrationTestBase {
                                                 4,
                                                 List.of(
                                                         new DropForm.SkuForm("甲", quota, cents),
-                                                        new DropForm.SkuForm("空桶", 2, 0))))
+                                                        new DropForm.SkuForm("空桶", emptyQuota, 0))))
                                 .id());
         long sku = d.skus().get(0).id();
         String bucket = DrawOutcomes.bucketKey(sku);
@@ -156,7 +160,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         assertThat(number("SELECT COUNT(*) FROM fd_order WHERE drop_id=?", f.drop())).isEqualTo(3);
         assertThat(
                         number(
-                                "SELECT COUNT(*) FROM fd_slot_release WHERE drop_id=? AND"
+                                "SELECT SUM(slot_count) FROM fd_slot_release WHERE drop_id=? AND"
                                         + " last_round IS NULL",
                                 f.drop()))
                 .isEqualTo(4);
@@ -168,6 +172,35 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         assertThat(order(free, 1).status()).isEqualTo(OrderStatus.PAID);
         assertThat(order(free, 1).paidAt()).isBefore(order(free, 1).expireAt());
         assertThat(backfill.releaseCount(free.drop(), free.bucket())).isZero();
+    }
+
+    @Test
+    void maximumPublishedQuotaReleasesOneRangeAlongsideTheOtherWinner() {
+        var f = fixture(1, 1, 230, Integer.MAX_VALUE);
+        issuer.issueOnce();
+        issuer.issueOnce();
+        assertThat(order(f, 1).amountCents()).isEqualTo(230);
+        var empty =
+                draw.buckets(f.drop()).stream()
+                        .filter(b -> b.size() == 0)
+                        .findFirst()
+                        .orElseThrow();
+        var bucket =
+                queries.backfill(f.drop()).buckets().stream()
+                        .filter(b -> b.cursor().bucketKey().equals(empty.bucketKey()))
+                        .findFirst()
+                        .orElseThrow();
+        assertThat(bucket.cursor().nextRank()).isEqualTo(2147483648L);
+        assertThat(bucket.slots())
+                .containsExactly(
+                        new BackfillRepository.SlotState(1, Integer.MAX_VALUE, 0, "RELEASED"));
+        assertThat(fcfs.releasedBySku(f.drop())).containsEntry(empty.skuId(), Integer.MAX_VALUE);
+        assertThat(
+                        consumer.handled(
+                                new BackfillEvent(
+                                        f.drop(), empty.bucketKey(), Integer.MAX_VALUE, 1)))
+                .isTrue();
+        assertThat(fcfs.backfillFinished(f.drop())).isTrue();
     }
 
     @Test

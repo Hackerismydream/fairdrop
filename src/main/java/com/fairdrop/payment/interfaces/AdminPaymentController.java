@@ -37,7 +37,7 @@ public class AdminPaymentController {
             String skuName,
             int quota,
             int lastRank,
-            int nextRank,
+            long nextRank,
             String exhaustedAt,
             String exhaustedReason,
             int released,

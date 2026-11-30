@@ -3,7 +3,7 @@ package com.fairdrop.payment.domain;
 import java.util.*;
 
 public interface BackfillRepository {
-    record SlotState(int slotNo, int round, String status) {}
+    record SlotState(int slotNo, int slotCount, int round, String status) {}
 
     record LostRank(long dropId, String bucketKey, int bucketRank) {}
 
@@ -25,11 +25,12 @@ public interface BackfillRepository {
 
     void awaitInFlight(long dropId);
 
-    void advance(long dropId, String bucket, int next);
+    void advance(long dropId, String bucket, long next);
 
     void exhaust(long dropId, String bucket, String reason);
 
-    void release(long dropId, String bucket, int slot, Integer lastRound, String reason);
+    void release(
+            long dropId, String bucket, int slot, int slotCount, Integer lastRound, String reason);
 
     boolean released(BackfillEvent e);
 

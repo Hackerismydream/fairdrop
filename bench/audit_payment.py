@@ -57,7 +57,7 @@ def audit(drop, directory):
             WHERE n.drop_id={drop} AND n.slot_round>0 AND (p.id IS NULL OR p.status<>'CLOSED' OR n.created_at<p.closed_at)"""),
         "overQuota": scalar(f"""SELECT COUNT(*) FROM fd_backfill_cursor c WHERE c.drop_id={drop} AND c.quota <
             (SELECT COUNT(*) FROM fd_order o WHERE o.drop_id=c.drop_id AND o.bucket_key=c.bucket_key AND o.status<>'CLOSED')
-            +(SELECT COUNT(*) FROM fd_slot_release r WHERE r.drop_id=c.drop_id AND r.bucket_key=c.bucket_key)"""),
+            +(SELECT COALESCE(SUM(r.slot_count),0) FROM fd_slot_release r WHERE r.drop_id=c.drop_id AND r.bucket_key=c.bucket_key)"""),
         "rankOrder": scalar(f"""SELECT COUNT(*) FROM (
             SELECT o.bucket_rank,c.quota,LAG(o.bucket_rank) OVER(PARTITION BY o.bucket_key ORDER BY o.id) prior_rank
             FROM fd_order o JOIN fd_backfill_cursor c ON c.drop_id=o.drop_id AND c.bucket_key=o.bucket_key

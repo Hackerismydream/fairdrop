@@ -379,7 +379,7 @@ CREATE TABLE IF NOT EXISTS fd_backfill_cursor (
     bucket_key VARCHAR(64) CHARACTER SET ascii NOT NULL,
     quota INT NOT NULL,
     last_rank INT NOT NULL,
-    next_rank INT NOT NULL,
+    next_rank BIGINT NOT NULL,
     exhausted_at DATETIME(3),
     exhausted_reason VARCHAR(32),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
@@ -396,6 +396,8 @@ CREATE TABLE IF NOT EXISTS fd_slot_release (
     last_round INT,
     reason VARCHAR(32) NOT NULL,
     released_at DATETIME(3) NOT NULL,
+    slot_count INT NOT NULL DEFAULT 1,
+    CONSTRAINT chk_release_range CHECK (slot_count > 0 AND (last_round IS NULL OR slot_count = 1)),
     UNIQUE KEY uk_slot_release (drop_id,bucket_key,slot_no),
     CHECK (reason IN ('WAITLIST_EXHAUSTED','DEADLINE_PASSED'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

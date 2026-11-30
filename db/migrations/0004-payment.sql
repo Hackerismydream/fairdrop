@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS fd_backfill_cursor (
     bucket_key VARCHAR(64) CHARACTER SET ascii NOT NULL,
     quota INT NOT NULL,
     last_rank INT NOT NULL,
-    next_rank INT NOT NULL,
+    next_rank BIGINT NOT NULL,
     exhausted_at DATETIME(3),
     exhausted_reason VARCHAR(32),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
@@ -129,6 +129,18 @@ CREATE TABLE IF NOT EXISTS fd_slot_release (
     last_round INT,
     reason VARCHAR(32) NOT NULL,
     released_at DATETIME(3) NOT NULL,
+    slot_count INT NOT NULL DEFAULT 1,
+    CONSTRAINT chk_release_range CHECK (slot_count > 0 AND (last_round IS NULL OR slot_count = 1)),
     UNIQUE KEY uk_slot_release (drop_id,bucket_key,slot_no),
     CHECK (reason IN ('WAITLIST_EXHAUSTED','DEADLINE_PASSED'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Earlier payment schemas stored each release separately and used a signed INT cursor.
+CALL fd_mig_add_column('fd_slot_release', 'slot_count', 'INT NOT NULL DEFAULT 1');
+CALL fd_mig_add_check('fd_slot_release', 'chk_release_range', 'slot_count > 0 AND (last_round IS NULL OR slot_count = 1)');
+
+SET @fd_cursor_ddl = IF(EXISTS (
+    SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()
+    AND table_name='fd_backfill_cursor' AND column_name='next_rank' AND data_type='int'),
+    'ALTER TABLE fd_backfill_cursor DROP CHECK fd_backfill_cursor_chk_1, MODIFY next_rank BIGINT NOT NULL, ADD CONSTRAINT fd_backfill_cursor_chk_1 CHECK (quota>0 AND last_rank>=0 AND next_rank>quota)', 'DO 0');
+CALL fd_mig_exec(@fd_cursor_ddl);

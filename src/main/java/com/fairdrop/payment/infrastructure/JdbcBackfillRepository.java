@@ -49,7 +49,7 @@ VALUES (?,?,TIMESTAMPADD(MICROSECOND,?,NOW(3)),NOW(3))
 INSERT INTO fd_backfill_cursor(drop_id,bucket_key,quota,last_rank,next_rank,exhausted_at,exhausted_reason)
 VALUES (?,?,?,?,?,IF(?,NOW(3),NULL),IF(?,'WAITLIST_EXHAUSTED',NULL))
 """)
-                .params(dropId, bucket, quota, size, quota + 1, size <= quota, size <= quota)
+                .params(dropId, bucket, quota, size, (long) quota + 1, size <= quota, size <= quota)
                 .update();
     }
 
@@ -100,7 +100,7 @@ OR NOT EXISTS (SELECT 1 FROM fd_backfill_cursor WHERE drop_id=? AND exhausted_at
     }
 
     @Override
-    public void advance(long dropId, String bucket, int next) {
+    public void advance(long dropId, String bucket, long next) {
         db.sql("UPDATE fd_backfill_cursor SET next_rank=? WHERE drop_id=? AND bucket_key=?")
                 .params(next, dropId, bucket)
                 .update();
@@ -116,12 +116,13 @@ OR NOT EXISTS (SELECT 1 FROM fd_backfill_cursor WHERE drop_id=? AND exhausted_at
     }
 
     @Override
-    public void release(long dropId, String bucket, int slot, Integer lastRound, String reason) {
+    public void release(
+            long dropId, String bucket, int slot, int slotCount, Integer lastRound, String reason) {
         db.sql(
                         "INSERT INTO"
-                            + " fd_slot_release(drop_id,bucket_key,slot_no,last_round,reason,released_at)"
-                            + " VALUES (?,?,?,?,?,NOW(3))")
-                .params(dropId, bucket, slot, lastRound, reason)
+                            + " fd_slot_release(drop_id,bucket_key,slot_no,slot_count,last_round,reason,released_at)"
+                            + " VALUES (?,?,?,?,?,?,NOW(3))")
+                .params(dropId, bucket, slot, slotCount, lastRound, reason)
                 .update();
     }
 
@@ -129,7 +130,7 @@ OR NOT EXISTS (SELECT 1 FROM fd_backfill_cursor WHERE drop_id=? AND exhausted_at
     public boolean released(BackfillEvent e) {
         return db.sql(
                         "SELECT EXISTS(SELECT 1 FROM fd_slot_release WHERE drop_id=? AND"
-                            + " bucket_key=? AND slot_no=?)")
+                            + " bucket_key=? AND ? BETWEEN slot_no AND slot_no + slot_count - 1)")
                 .params(e.dropId(), e.bucketKey(), e.slotNo())
                 .query(Boolean.class)
                 .single();
@@ -149,11 +150,11 @@ OR NOT EXISTS (SELECT 1 FROM fd_backfill_cursor WHERE drop_id=? AND exhausted_at
     public List<SlotState> slots(long dropId, String bucket) {
         return db.sql(
                         """
-SELECT slot_no,slot_round AS round,status FROM (
+SELECT slot_no,1 AS slot_count,slot_round AS round,status FROM (
   SELECT slot_no,slot_round,status,ROW_NUMBER() OVER(PARTITION BY slot_no ORDER BY slot_round DESC) seq
   FROM fd_order WHERE drop_id=? AND bucket_key=?) o WHERE seq=1
-  AND NOT EXISTS(SELECT 1 FROM fd_slot_release r WHERE r.drop_id=? AND r.bucket_key=? AND r.slot_no=o.slot_no)
-UNION ALL SELECT slot_no,COALESCE(last_round,0),'RELEASED' FROM fd_slot_release WHERE drop_id=? AND bucket_key=?
+  AND NOT EXISTS(SELECT 1 FROM fd_slot_release r WHERE r.drop_id=? AND r.bucket_key=? AND o.slot_no BETWEEN r.slot_no AND r.slot_no+r.slot_count-1)
+UNION ALL SELECT slot_no,slot_count,COALESCE(last_round,0),'RELEASED' FROM fd_slot_release WHERE drop_id=? AND bucket_key=?
 ORDER BY slot_no
 """)
                 .params(dropId, bucket, dropId, bucket, dropId, bucket)
@@ -163,7 +164,9 @@ ORDER BY slot_no
 
     @Override
     public int releaseCount(long dropId, String bucket) {
-        return db.sql("SELECT COUNT(*) FROM fd_slot_release WHERE drop_id=? AND bucket_key=?")
+        return db.sql(
+                        "SELECT COALESCE(SUM(slot_count),0) FROM fd_slot_release WHERE drop_id=?"
+                            + " AND bucket_key=?")
                 .params(dropId, bucket)
                 .query(Integer.class)
                 .single();

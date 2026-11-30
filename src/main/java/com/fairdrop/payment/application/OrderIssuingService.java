@@ -70,10 +70,13 @@ public class OrderIssuingService {
         snapshot.skus().forEach(s -> skus.put(DrawOutcomes.bucketKey(s.id()), s));
         for (var bucket : buckets) {
             backfill.addCursor(id, bucket.bucketKey(), bucket.quota(), bucket.size());
-            for (int i = bucket.size() + 1; i <= bucket.quota(); i++) {
-                backfill.release(id, bucket.bucketKey(), i, null, "WAITLIST_EXHAUSTED");
+            if (bucket.size() < bucket.quota()) {
+                int first = bucket.size() + 1;
+                int count = bucket.quota() - bucket.size();
+                backfill.release(id, bucket.bucketKey(), first, count, null, "WAITLIST_EXHAUSTED");
                 events.publishEvent(
-                        new SlotReleased(id, bucket.bucketKey(), i, "WAITLIST_EXHAUSTED"));
+                        new SlotReleased(
+                                id, bucket.bucketKey(), first, count, "WAITLIST_EXHAUSTED"));
             }
         }
         List<NewOrder> batch = new ArrayList<>(500);
