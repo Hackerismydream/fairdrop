@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 
@@ -6,11 +6,14 @@ const accounts = process.env.FAIRDROP_FCFS_ACCOUNTS;
 test.skip(!accounts, '由 bench/fcfs-web-smoke.sh 启动隔离的本地应用');
 test.use({ trace: 'off' });
 test('管理员开放剩余名额，粉丝买到、在支付详情付款，售罄后停止购买', async ({ browser, request }) => {
-  const users = readFileSync(path.join(accounts!, 'users.csv'), 'utf8')
+  const evidence = process.env.FAIRDROP_FCFS_BROWSER_RECEIPT;
+  const screenshots = evidence ?? path.resolve(import.meta.dirname, '../../docs/screenshots');
+  const accountsCsv = readFileSync(path.join(accounts!, 'users.csv'), 'utf8')
     .trim()
     .split('\n')
     .slice(1)
-    .map((r) => r.split(',')[1]);
+    .map((r) => r.split(','));
+  const users = accountsCsv.map(row => row[1]!);
   const admin = readFileSync(path.join(accounts!, 'admin.token'), 'utf8').trim();
   async function api<T = unknown>(path: string, token: string, method = 'GET', data?: unknown) {
     const response = await request.fetch(path, { method, headers: { Authorization: 'Bearer ' + token }, data });
@@ -52,7 +55,7 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
   await manage.locator('summary').filter({ hasText: '有效订单' }).click();
   await expect(manage.getByRole('cell', { name: '待预热' })).toHaveCount(0, { timeout: 20000 });
   await manage.screenshot({
-    path: path.resolve(import.meta.dirname, '../../docs/screenshots/fcfs-admin.png'),
+    path: path.join(screenshots, 'fcfs-admin.png'),
     fullPage: true,
   });
   await manage.close();
@@ -73,6 +76,7 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
   await pendingLink.click();
   const card = buyer.locator('article').filter({ hasText: orderNo });
   await expect(card.getByText('订单生成中', { exact: true })).toBeVisible();
+  if (evidence) await buyer.screenshot({path: path.join(evidence, 'pending.png')});
   console.log('FCFS browser', id, orderNo, 'CREATING');
   await api('/api/admin/bench/fcfs-consumer/start', admin, 'POST');
   await expect(card.getByText('待付款', { exact: true })).toBeVisible();
@@ -83,10 +87,11 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
   await buyer.goto(`/drops/${id}`);
   const orderLink = buyer.getByRole('link', { name: '查看订单并去付款' });
   await expect(orderLink).toHaveAttribute('href', `/orders/${orderNo}`);
-  await buyer.screenshot({ path: path.resolve(import.meta.dirname, '../../docs/screenshots/fcfs-purchase.png') });
+  await buyer.screenshot({ path: path.join(screenshots, 'fcfs-purchase.png') });
   await orderLink.click();
   await buyer.getByRole('button', { name: '去付款' }).click();
   await expect(buyer).toHaveURL(/\/mock-cashier\//);
+  const cashier = new URL(buyer.url()).pathname;
   await buyer.getByRole('button', { name: '模拟支付成功' }).click();
   await expect
     .poll(
@@ -101,6 +106,15 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
   await expect(buyer.getByText('已付款', { exact: true })).toBeVisible();
   const later = await visit(users[2], `/drops/${id}`);
   await expect(later.getByRole('button', { name: '已售罄' })).toBeDisabled();
+  if (evidence) {
+    await buyer.screenshot({path: path.join(evidence, 'paid.png')});
+    writeFileSync(path.join(evidence, 'browser.json'), JSON.stringify({
+      fcfs: process.env.FAIRDROP_FCFS_REVISION, paymentWeb: process.env.FCFS_PAYMENT_WEB_SHA,
+      dropId: id, skuId: drop.skuIds[0], buyerId: Number(accountsCsv[1]![0]), orderNo,
+      states: ['CREATING', 'PENDING_PAYMENT', 'PAID'], cashier,
+      returnedTo: new URL(buyer.url()).pathname, soldOutForNextBuyer: true,
+    }, null, 2));
+  }
   await later.close();
   await buyer.close();
 });
