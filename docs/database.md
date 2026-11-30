@@ -4,7 +4,7 @@
 
 **状态标注**：
 
-- 第 2 节的 5 张业务表、第 4.2 节的 7 张抽签表和第 4.8 节的 2 张网关表**已实现**，唯一的表结构文件是 [`src/main/resources/db/schema.sql`](../src/main/resources/db/schema.sql)，本文和它不一致时以它为准；
+- 第 2 节的 5 张业务表、第 4.2 节的 7 张抽签表、第 4.3–4.4 节的 7 张支付递补表和第 4.8 节的 2 张网关表**已实现**，唯一的表结构文件是 [`src/main/resources/db/schema.sql`](../src/main/resources/db/schema.sql)，本文和它不一致时以它为准；
 - 第 3 节对现有表的变更和第 4 节其余的表均为**计划中**，`schema.sql` 里没有。字段、索引是现在的设计意图，实现到对应章节时可能会改。
 
 ---
@@ -134,7 +134,7 @@
 - **改草稿时款式整组替换**（先删后插，和改发售在一个事务里）：草稿还没有人登记，没有记录引用款式 id，换掉没关系。发布之后款式不能再改。[design.md 的「管理接口的设计」](design.md#管理接口的设计)记了一个代价：两个管理员同时改两场 id 相邻的草稿时，删除在索引上加的间隙锁可能互相等待，MySQL 判成死锁、回滚其中一个，现在回 500，没有测；
 - 一场发售最多 20 个款式，这是接口校验，表上没有约束；
 - `total_quota` 是现在唯一的名额配置，抽签时就是每个桶的 K。抽签只按款式分桶，不按门店分（REG-6 不做）；
-- **没有价格**：订单要用，计划中加 `price_cents`（第 3 节）。
+- `price_cents` 是非负整数，旧草稿默认 0。随款式整组保存，发布时固定进 v2 配置快照。
 
 ### 2.5 `fd_registration` 登记
 
@@ -221,9 +221,7 @@
 |---|---|---|---|
 | `fd_user` | `role` 的 CHECK 加上 `'STORE_CLERK'` | AUTH-5 | `UserRole` 枚举；拦截器加店员接口的路由规则 |
 | `fd_drop` | 加 `pickup_starts_on DATE`、`pickup_ends_on DATE` | PICK-2 | 提货期；时段只能落在这个范围内 |
-| `fd_drop` | 加 `backfill_deadline DATETIME(3) NULL` | BACK-3 | 过了这个时间不再递补。规则待定 |
 | `fd_drop` | 索引 `idx_drop_status_opens` 改成 `(skin, status, opens_at)` | DROP-1 | 发售多了以后才需要 |
-| `fd_drop_sku` | 加 `price_cents INT NOT NULL`，CHECK `>= 0` | PAY-1 | 订单金额取自它；发布之后不能改（进配置哈希，ANN-2） |
 
 登记表不加门店：REG-6 不做（2026-11-30），抽签只按款式分桶。pickup 真做的话，中签以后预约提货时再选门店。
 
@@ -285,157 +283,26 @@
 
 付款模块可以扫描 PUBLISHED 轮次，按 won 读取首轮中签者，再按桶和名次取完整候补。抽签结果只插入一次，生成订单在付款模块进行。
 
-### 4.3 订单和支付
+### 4.3 订单和支付（已实现）
 
-#### `fd_order` 订单（PAY-1、PAY-3、FCFS-3、FCFS-4）
+| 表 | 用途 | 关键约束 |
+|---|---|---|
+| `fd_order` | 抽签、递补、先到先得的订单。金额和付款窗口取固定快照 | 单号唯一，一人一场最多一单。同一名额同一轮、同桶同一名次各自唯一 |
+| `fd_payment` | 用户每次打开收银台生成一笔。记录渠道到账时间、库里首次处理成功通知的时间和来源（HTTP 或 QUERY，历史来源可为空） | 支付号唯一，渠道与渠道流水号联合唯一 |
+| `fd_refund` | 记录逾期到账、关单后到账、多付的退款及其重试时间 | 每笔支付最多一条退款，全程复用退款号 |
+| `fd_outbox` | 与关单在同一事务追加 BACKFILL，转发确认后写 SENT | 事件类型与业务键联合唯一 |
 
-抽签中签、递补、先到先得的订单都在这一张表里。
+订单的 `bucket_key,slot_no,slot_round,bucket_rank` 表示名额。DRAW 的轮次为 0，BACKFILL 大于 0，FCFS 的四列均为空。表按状态约束付款与关单时间，入账时间必须早于付款截止。金额为零的订单直接已付款，其余已付款订单记录 `paid_payment_id` 指向实际入账的支付。主键自增，对外单号使用随机数。
 
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `order_no` | `VARCHAR(32)` | NOT NULL，唯一 | 对外展示的单号。主键是自增、能被猜出数量和顺序，所以单号另外生成，外人推不出顺序和数量，不拿主键充当 |
-| `drop_id` | `BIGINT` | NOT NULL | |
-| `user_id` | `BIGINT` | NOT NULL | |
-| `sku_id` | `BIGINT` | NOT NULL | |
-| `store_id` | `BIGINT` | NULL | 提货门店 |
-| `source` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('DRAW','BACKFILL','FCFS')` | 订单从哪来 |
-| `assignment_id` | `BIGINT` | NULL，唯一 | 抽签和递补的订单指向它占的名额（`fd_slot_assignment`）；先到先得为 NULL |
-| `amount_cents` | `INT` | NOT NULL，CHECK `>= 0` | 下单时从 `fd_drop_sku.price_cents` 取 |
-| `status` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('PENDING_PAYMENT','PAID','CLOSED','FULFILLED','UNCLAIMED')` | 见 requirements.md 4.5 节的状态图 |
-| `expire_at` | `DATETIME(3)` | NOT NULL | 付款截止 = 下单时间 + `payment_window_minutes` |
-| `paid_at` | `DATETIME(3)` | NULL | |
-| `closed_at` | `DATETIME(3)` | NULL | |
-| `close_reason` | `VARCHAR(16)` | NULL | `TIMEOUT` 等 |
-| `created_at`、`updated_at` | `DATETIME(3)` | | |
+### 4.4 递补（已实现）
 
-索引：
+| 表 | 事实 | 如何更新 |
+|---|---|---|
+| `fd_order_issue` | 一场发售发单一次、发单时间、递补截止 | 与中签订单和初始游标同时提交。v1 快照只记零张 |
+| `fd_backfill_cursor` | 每桶名额、最后名次、下一候补名次、结束原因 | 递补事务首先按桶加排他锁，然后检查处理时刻是否已过截止 |
+| `fd_slot_release` | 释放的名额、最后一轮及原因 | 按发售、桶和起始名额唯一。初始连续空位共用一行，slot_count 是名额数，最后一轮为空。已发过单和历史逐个释放的记录每行一个名额 |
 
-- `uk_order_no (order_no)`；
-- `uk_order_drop_user (drop_id, user_id)`：一个人在一场发售里最多一张订单。先到先得的「一人一单」（FCFS-3）落在这里；抽签这边，它保证超时被关单的人不会再拿到这场的名额；
-- `uk_order_assignment (assignment_id)`：一个名额的一轮只对应一张订单。MySQL 唯一索引允许多个 NULL，先到先得的订单不冲突；
-- `idx_order_status_expire (status, expire_at)`：对账任务扫「待付款但已过期、还没关单」的订单（PAY-3 的兜底）；
-- `idx_order_user (user_id, created_at)`：我的订单。
-
-CHECK：`(source = 'FCFS' AND assignment_id IS NULL) OR (source <> 'FCFS' AND assignment_id IS NOT NULL)`。
-
-状态只用条件更新推进，不先查后改：
-
-```sql
--- 支付成功
-UPDATE fd_order SET status = 'PAID', paid_at = ? WHERE id = ? AND status = 'PENDING_PAYMENT';
--- 到期关单
-UPDATE fd_order SET status = 'CLOSED', closed_at = NOW(3), close_reason = 'TIMEOUT'
- WHERE id = ? AND status = 'PENDING_PAYMENT' AND expire_at <= NOW(3);
-```
-
-两条语句只有一条能把行改掉，影响行数是 0 的那一方按「对方先到」处理。
-
-#### `fd_payment` 支付（PAY-2）
-
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `payment_no` | `VARCHAR(32)` | NOT NULL，唯一 | 发给支付渠道的商户单号 |
-| `order_id` | `BIGINT` | NOT NULL | 一张订单可以有多次支付尝试 |
-| `channel` | `VARCHAR(16)` | NOT NULL | 计划中只有 `MOCK`（不接真实渠道） |
-| `channel_txn_id` | `VARCHAR(64)` | NULL | 渠道流水号，回调时带回 |
-| `amount_cents` | `INT` | NOT NULL | |
-| `status` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('CREATED','SUCCEEDED','FAILED')` | |
-| `succeeded_at` | `DATETIME(3)` | NULL | 渠道说的到账时间 |
-| `notified_at` | `DATETIME(3)` | NULL | 第一次收到成功回调的时间 |
-| `created_at`、`updated_at` | `DATETIME(3)` | | |
-
-索引：`uk_payment_no (payment_no)`、`uk_payment_channel_txn (channel, channel_txn_id)`、`idx_payment_order (order_id)`。
-
-- 回调先做 `UPDATE fd_payment SET status = 'SUCCEEDED' ... WHERE payment_no = ? AND status = 'CREATED'`，影响 0 行就是重复回调，直接回成功；
-- 同一个事务里再推订单状态。订单已经关了，或者同一张订单已经被另一次支付付过，就在同一个事务里记一笔退款；
-- 付款页在 `expire_at` 之后不再创建新的支付。
-
-#### `fd_refund` 退款（PAY-4）
-
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `refund_no` | `VARCHAR(32)` | NOT NULL，唯一 | |
-| `payment_id` | `BIGINT` | NOT NULL，唯一 | 一笔支付最多退一次 |
-| `order_id` | `BIGINT` | NOT NULL | |
-| `reason` | `VARCHAR(32)` | NOT NULL，CHECK `IN ('PAID_AFTER_CLOSE','DUPLICATE_PAYMENT')` | |
-| `amount_cents` | `INT` | NOT NULL | |
-| `status` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('PENDING','SUCCEEDED','FAILED')` | |
-| `created_at`、`updated_at`、`finished_at` | `DATETIME(3)` | | |
-
-索引：`uk_refund_no (refund_no)`、`uk_refund_payment (payment_id)`、`idx_refund_status (status, created_at)`（重试任务扫没退成功的）。
-
-#### `fd_outbox` 本地消息表（PAY-3、BACK-1、FCFS-6）
-
-业务状态和「要发的消息」写在同一个本地事务里，再由一个转发任务发到 RabbitMQ。
-
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `event_type` | `VARCHAR(32)` | NOT NULL | 比如 `PAY_TIMEOUT`、`BACKFILL` |
-| `event_key` | `VARCHAR(128)` | NOT NULL | 业务键，比如 `BACKFILL` 的「发售:桶:名额:轮次」 |
-| `payload` | `JSON` | NOT NULL | |
-| `status` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('NEW','SENT')` | |
-| `attempts` | `INT` | NOT NULL，默认 0 | |
-| `next_attempt_at` | `DATETIME(3)` | NOT NULL | |
-| `created_at`、`sent_at` | `DATETIME(3)` | | |
-
-索引：`uk_outbox_event (event_type, event_key)`、`idx_outbox_pending (status, next_attempt_at)`。
-
-- 转发任务按 `idx_outbox_pending` 取 NEW 的行，发持久化消息、等 broker 确认，确认了才改成 SENT。发了没来得及改状态会再发一次，所以消费端要幂等；
-- `uk_outbox_event` 保证同一件事只记一条：同一个名额同一轮的递补事件，关单逻辑重跑也只有一条；
-- SENT 的行保留一段时间后清理，保留多久待定。
-
-### 4.4 递补
-
-一个「名额」是 `(drop_id, bucket_key, slot_no)`，`slot_no` 从 1 到这个桶的名额。抽签后第 0 轮的名额给中签的人；每关一次单，同一个名额的下一轮给候补顺序里的下一位。
-
-#### `fd_slot_assignment` 名额分配（BACK-1、BACK-2）
-
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `drop_id` | `BIGINT` | NOT NULL | |
-| `bucket_key` | `VARCHAR(64)` | NOT NULL | |
-| `slot_no` | `INT` | NOT NULL，CHECK `> 0` | |
-| `slot_round` | `INT` | NOT NULL，CHECK `>= 0` | 0 是中签，之后每递补一次加 1 |
-| `user_id` | `BIGINT` | NOT NULL | |
-| `bucket_rank` | `INT` | NOT NULL | 这个人在 `fd_draw_result` 里的名次 |
-| `created_at` | `DATETIME(3)` | NOT NULL | |
-
-索引：
-
-- `uk_slot_round (drop_id, bucket_key, slot_no, slot_round)`：同一个名额的同一轮只分配一次。这就是「递补按（名额, 轮次）做幂等」：重复的递补事件撞这个索引，按已处理算；
-- `uk_slot_user (drop_id, user_id)`：一个人在一场里最多占一个名额；
-- `uk_slot_rank (drop_id, bucket_key, bucket_rank)`：候补名次不会被用两次。
-
-为什么不直接在订单上记名额：原来的理由是订单表以后按 `user_id` 分片，唯一约束会跨分片。第四版不做分库分表，这条理由不成立了；名额单独一张表还是记在订单上，由 payment 的说明定。这张表只插入不更新，状态看它对应的订单。
-
-#### `fd_backfill_cursor` 候补游标（BACK-1、BACK-3）
-
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `drop_id` | `BIGINT` | NOT NULL | |
-| `bucket_key` | `VARCHAR(64)` | NOT NULL | |
-| `next_rank` | `INT` | NOT NULL | 下一个要递补的桶内名次，初始值是名额 + 1 |
-| `exhausted_at` | `DATETIME(3)` | NULL | 候补用完或过了递补截止的时间 |
-| `updated_at` | `DATETIME(3)` | NOT NULL | |
-
-索引：`uk_backfill_cursor (drop_id, bucket_key)`。
-
-一次递补在一个事务里做完：
-
-1. `SELECT next_rank ... FOR UPDATE` 锁住这个桶的游标；
-2. 候补用完或过了 `fd_drop.backfill_deadline`：记 `exhausted_at`，名额作废，结束；
-3. 按 `(drop_id, bucket_key, next_rank)` 取 `fd_draw_result` 里的下一位；
-4. 插入 `fd_slot_assignment`（轮次 + 1）。撞 `uk_slot_round` 说明这个事件处理过了，回滚；
-5. 插入订单（`source = 'BACKFILL'`），插入 `fd_outbox` 的到期关单事件；
-6. 游标加 1，提交。
-
-同一个桶的递补被游标的行锁串行化。递补的频率远低于登记，这个代价可以接受。
+订单在同一个库里，一次插入就能分配名额并约束轮次。关单后从同桶下一位建单，已持有本场订单的人跳过。候补用完或过截止后释放名额。先到先得开卖前，先确认整场递补结束并等待在途游标事务提交，再取已持有订单的用户。
 
 ### 4.5 提货和核销
 
@@ -759,9 +626,10 @@ erDiagram
     fd_store ||--o{ fd_drop_store : "参与"
     fd_registration ||--o| fd_draw_entry : "冻结进名单"
     fd_draw ||--o{ fd_draw_result : "结果"
-    fd_draw_result ||--o| fd_slot_assignment : "中签或递补"
+    fd_draw_result ||--o| fd_order : "中签或递补"
     fd_drop ||--o{ fd_backfill_cursor : "每桶一个"
-    fd_slot_assignment ||--o| fd_order : "生成订单"
+    fd_drop ||--o| fd_order_issue : "发单"
+    fd_drop ||--o{ fd_slot_release : "释放名额"
     fd_user ||--o{ fd_order : "下单"
     fd_order ||--o{ fd_payment : "支付尝试"
     fd_payment ||--o| fd_refund : "退款"
@@ -815,22 +683,18 @@ erDiagram
         int bucket_rank "每场每轮的桶内名次唯一"
         boolean won
     }
-    fd_slot_assignment {
-        bigint id PK
-        varchar bucket_key
-        int slot_no
-        int slot_round "名额加轮次唯一"
-        bigint user_id
-    }
     fd_backfill_cursor {
         bigint drop_id
         varchar bucket_key
-        int next_rank
+        bigint next_rank
     }
     fd_order {
         bigint id PK
         varchar order_no UK
-        bigint assignment_id UK "先到先得为空"
+        varchar bucket_key
+        int slot_no
+        int slot_round
+        int bucket_rank
         varchar source
         varchar status
         datetime expire_at
@@ -991,11 +855,11 @@ erDiagram
 | DRAW-1 | `fd_draw_exclusion` | `uk_draw_exclusion` | 人工剔除和黄牛线索复核剔除均已实现 |
 | DRAW-2、DRAW-3、DRAW-5 | `fd_draw` | `uk_draw_drop` | 承诺、FixedBeacon 和 drand 已实现 |
 | DRAW-4、DRAW-6 | `fd_draw_result`、款式配置快照 | `uk_draw_result_user`、`uk_draw_result_rank` | 后端排名与承诺已实现 |
-| PAY-1、PAY-3 | `fd_order`、`fd_outbox` | 条件更新；`idx_order_status_expire` | **计划中** |
-| PAY-2 | `fd_payment` | `uk_payment_channel_txn` | **计划中** |
-| PAY-4 | `fd_refund` | `uk_refund_payment` | **计划中** |
-| BACK-1、BACK-2 | `fd_slot_assignment`、`fd_backfill_cursor`、`fd_outbox` | `uk_slot_round`、`uk_slot_user` | **计划中** |
-| BACK-3 | `fd_backfill_cursor.exhausted_at`、`fd_drop.backfill_deadline` | | **计划中** |
+| PAY-1、PAY-3、PAY-5 | `fd_order`、`fd_outbox` | 条件更新；`idx_order_status_expire` | **已实现** |
+| PAY-2 | `fd_payment` | `uk_payment_channel_txn` | **已实现** |
+| PAY-4 | `fd_refund` | `uk_refund_payment` | **已实现** |
+| BACK-1、BACK-2 | `fd_order`、`fd_backfill_cursor`、`fd_outbox` | `uk_order_slot_round`、`uk_order_rank` | **已实现** |
+| BACK-3 | `fd_backfill_cursor.exhausted_at`、`fd_order_issue.backfill_deadline` | | **已实现** |
 | FCFS-2、FCFS-5 | `fd_stock_bucket`、`fd_stock_transfer`（加 Redis） | `uk_stock_transfer_no` | **计划中** |
 | FCFS-3、FCFS-4 | `fd_order` | `uk_order_drop_user` | **计划中** |
 | FCFS-6 | `fd_reconcile_run` | | **计划中** |

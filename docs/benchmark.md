@@ -297,3 +297,13 @@ bench/ai/moderation-drill.sh --smoke
 ```
 
 脚本自行持有 compose 锁，启动 bench 应用和本地桩。审核演练的五段分别核对正常、故障、重投、开售窗口内 2000 人登记、证据复核到冻结并独立复算。每轮输出 drill-summary.json。开发机记录为「冒烟，不上简历」。真实模型评测的入口和口径见 [帖子评测说明](../bench/ai/posts/README.md)。
+
+## 支付到期边界
+
+构建后运行 `bench/payment-race.sh --smoke`。脚本持有 compose 锁，使用 fairdrop_bench、FixedBeacon、模拟渠道和 bench 队列。200 个名额、300 人登记，覆盖到期前后通知、两笔都付、回调丢失、递补订单付款、确认后重发和退款重试。
+
+`channel.json` 导出本场实际发生的支付和退款。`faults.json` 导出本场的故障次数，两份文件都含发售号。`timeline.json` 记录截止时间、首次成功处理时间、来源和入账结果。到期前后按首次 HTTP 回调分组，无回调补查组要求首次来源为 QUERY 且实际入账。
+
+用 `bench/with-compose-lock.sh python3 -B bench/audit_payment.py <发售号> <结果目录>` 结合原数据库重算。逐笔核对本单入账和全额退款是否恰有一个去向，再对照渠道原始流水。支付差异明细见 `paymentDifferences`。七项违例均为零且场景覆盖 `valid=true` 才通过。
+
+正式 payment 块每场 2000 个名额、3000 人登记，共三场。构建阶段的数据只作冒烟，不上简历。

@@ -87,12 +87,20 @@ public class BenchController {
     public BenchDrop create(
             @RequestParam(defaultValue = "压测发售") String title,
             @RequestParam(defaultValue = "-60") long opensInSeconds,
-            @RequestParam(defaultValue = "10800") long drawInSeconds) {
+            @RequestParam(required = false) Long drawInSeconds,
+            @RequestParam(required = false) Integer quota,
+            @RequestParam(defaultValue = "0") int priceCents,
+            @RequestParam(defaultValue = "30") int paymentWindowMinutes) {
+        long drawOffset = drawInSeconds == null ? (quota == null ? 10800 : 150) : drawInSeconds;
         if (opensInSeconds < -86400
                 || opensInSeconds > 3600
-                || drawInSeconds < opensInSeconds + 60
-                || drawInSeconds > 86400) {
+                || drawOffset < opensInSeconds + 60
+                || drawOffset > 86400) {
             throw BizException.badRequest("BENCH_WINDOW_INVALID", "演练发售时间超出范围");
+        }
+        if ((quota != null && quota < 1) || priceCents < 0 || priceCents > 10_000_000
+                || paymentWindowMinutes < 1 || paymentWindowMinutes > 1440) {
+            throw BizException.badRequest("INVALID_REQUEST", "名额、金额或付款窗口超出范围");
         }
         // 开放时间按 Redis 时钟往前推 1 分钟：register.lua 用 Redis 的 TIME 判窗口（SYNC_DB 按应用的 Clock）
         LocalDateTime now = gate.toBusinessTime(registrationClockMillis());
@@ -100,15 +108,19 @@ public class BenchController {
         drop.setTitle(title.length() > 100 ? title.substring(0, 100) : title);
         drop.setSkin(skins.activeSkin());
         drop.setOpensAt(now.plusSeconds(opensInSeconds));
-        drop.setClosesAt(now.plusSeconds(Math.min(WINDOW.toSeconds(), drawInSeconds - 30)));
-        drop.setDrawAt(now.plusSeconds(drawInSeconds));
-        drop.setPaymentWindowMinutes(30);
+        drop.setClosesAt(now.plusSeconds(Math.min(WINDOW.toSeconds(), drawOffset - 30)));
+        drop.setDrawAt(now.plusSeconds(drawOffset));
+        drop.setPaymentWindowMinutes(paymentWindowMinutes);
         drop.setStatus(DropStatus.PUBLISHED);
         List<Long> skuIds = tx.execute(status -> {
             dropMapper.insert(drop);
-            DropSku a = DropSku.of(drop.getId(), "压测款 A", 1000);
-            DropSku b = DropSku.of(drop.getId(), "压测款 B", 100);
+            DropSku a = DropSku.of(drop.getId(), "压测款 A", quota == null ? 1000 : quota, priceCents);
             skuMapper.insert(a);
+            if (quota != null) {
+                drawConfiguration.pinPublished(drop.getId());
+                return List.of(a.getId());
+            }
+            DropSku b = DropSku.of(drop.getId(), "压测款 B", 100);
             skuMapper.insert(b);
             drawConfiguration.pinPublished(drop.getId());
             return List.of(a.getId(), b.getId());

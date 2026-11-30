@@ -557,3 +557,11 @@ dev 默认发布到 drand quicknet。runner 按快照里完整的链身份选择
 Spring AMQP 3.2.12 的 `setConcurrentConsumers` 在运行中增加订阅，或对多余消费者发出取消订阅。已投递的消息仍可能在处理，因此实际并发收敛还取决于当前处理的耗时。这里每个消费者只预取一条。默认每轮检查结束 5 秒后再查窗口，进入时设为 1 个消费者、全局每秒 2 条。并发设为 0 时停止容器，尚未投递的消息留在队列。窗口结束恢复到 4 个消费者。代价是窗口内的审核延迟增加，演练从 broker 读取实际消费者数来核对。见 [并发设置](https://docs.spring.io/spring-amqp/reference/3.2/amqp/listener-concurrency.html) 和 [3.2.12 容器实现](https://github.com/spring-projects/spring-amqp/blob/v3.2.12/spring-rabbit/src/main/java/org/springframework/amqp/rabbit/listener/SimpleMessageListenerContainer.java)。
 
 账号须已登记。回看期默认 90 天，PHONE 依据帖子创建时间在截止前关联，AUTHOR 可在截止后关联。放过以后新证据使线索重新待复核。冻结时在发售行锁内重算候选、未复核记录和证据撤销的剔除。冻结后的新证据记 LATE，已冻结的名单按原快照复算。
+
+## 中签支付和递补
+
+发布快照 v2 固定每个款式的价格。公布后独立扫描发单，发单时间加默认 72 小时作为整场递补截止，迟公布的发售仍有完整窗口。金额为零直接记已付款。
+
+入账只允许待付款且 `expire_at > NOW(3)`。到期前点付款、通知到达时已过期的，会收到退款。每场付款窗口不同，classic 队列的逐条 TTL 会受队头阻挡，因此用状态和到期时间的联合索引扫描关单。本人放弃待付款单也触发关单。订单条件更新失败时用加锁读确定最新状态和退款原因。
+
+关单与 BACKFILL 消息在一个事务提交。转发在事务外等待 broker 确认。消费事务先锁桶游标，再按数据库当前时间判截止；截止前关单、截止后处理的名额会释放给先到先得。同名额同轮重复投递跳过。最后一个候补获配后游标标为用完。整场递补结束后，先到先得开卖前读取最新用户集合。

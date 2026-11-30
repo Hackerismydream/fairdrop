@@ -1,6 +1,8 @@
 package com.fairdrop.support;
 
 import com.fairdrop.registration.RegistrationProperties;
+import com.fairdrop.payment.infrastructure.BackfillQueueConfig;
+import com.fairdrop.payment.infrastructure.mock.MockPaymentChannel;
 import jakarta.annotation.PostConstruct;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,13 +40,18 @@ public class TestStateReset {
             "reg:");     // 登记：窗口、去重位、首次受理记录、重发冷却、对照组的 Stream
 
     private final com.fairdrop.moderation.application.ModerationProperties moderation;
+    private final MockPaymentChannel mock;
+    private final BackfillQueueConfig backfill;
     private final StringRedisTemplate redis;
     private final AmqpAdmin rabbitAdmin;
     private final RegistrationProperties properties;
 
     public TestStateReset(StringRedisTemplate redis, AmqpAdmin rabbitAdmin, RegistrationProperties properties,
-            com.fairdrop.moderation.application.ModerationProperties moderation) {
+            com.fairdrop.moderation.application.ModerationProperties moderation,
+                          MockPaymentChannel mock, BackfillQueueConfig backfill) {
         this.moderation = moderation;
+        this.backfill = backfill;
+        this.mock=mock;
         this.redis = redis;
         this.rabbitAdmin = rabbitAdmin;
         this.properties = properties;
@@ -52,6 +59,7 @@ public class TestStateReset {
 
     @PostConstruct
     void reset() {
+        if (!backfill.queue().endsWith(".test")) throw new IllegalStateException("拒绝清空非测试递补队列");
         if (!properties.rabbit().queue().endsWith(".test")) {
             throw new IllegalStateException("测试上下文用的不是测试队列，拒绝清空: " + properties.rabbit().queue());
         }
@@ -68,6 +76,9 @@ public class TestStateReset {
             if(!queue.endsWith(".test"))throw new IllegalStateException("拒绝清空非测试队列");
             rabbitAdmin.purgeQueue(queue,false);
         }
+        mock.reset();
+        rabbitAdmin.purgeQueue(backfill.queue(), false);
+        rabbitAdmin.purgeQueue(backfill.dlq(), false);
         rabbitAdmin.purgeQueue(properties.rabbit().queue(), false);
         rabbitAdmin.purgeQueue(properties.rabbit().deadLetterQueue(), false);
     }

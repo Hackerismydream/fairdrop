@@ -14,14 +14,23 @@ public class DropSku {
     private Long dropId;
     private String name;
     private Integer totalQuota;
+    private int priceCents;
+
+    public int getPriceCents() { return priceCents; }
+    public void setPriceCents(int priceCents) { this.priceCents = priceCents; }
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
     public static DropSku of(long dropId, String name, int totalQuota) {
+        return of(dropId, name, totalQuota, 0);
+    }
+
+    public static DropSku of(long dropId, String name, int totalQuota, int priceCents) {
         DropSku sku = new DropSku();
         sku.setDropId(dropId);
         sku.setName(name);
         sku.setTotalQuota(totalQuota);
+        sku.setPriceCents(priceCents);
         return sku;
     }
 

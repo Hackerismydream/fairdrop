@@ -32,6 +32,9 @@ fairdrop:
     # 消息投递和调度用例显式触发。复用的旧测试上下文不会替下一组用例派发帖子。
     relay: { interval: 1h }
     lead: { sync-interval: 1h }
+  payment:
+    rabbit.queue: fairdrop.backfill.test
+    schedules.enabled: false
   draw:
     beacon: fixed
     cancel-guard: 1s

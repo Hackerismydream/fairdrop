@@ -142,7 +142,10 @@ def verify(doc, files, log=None, drop_id=None, archive=()):
     status = doc["status"]
     raw = doc["configSnapshot"].encode()
     cfg = json.loads(raw)
-    require(cfg["schemaVersion"] == 1, "快照版本不符")
+    require(cfg["schemaVersion"] in (1, 2), "快照版本不符")
+    if cfg["schemaVersion"] == 2:
+        require(all(type(s.get("priceCents")) is int and 0 <= s["priceCents"] <= 10_000_000
+                    for s in cfg["skus"]), "快照价格无效")
     require(sha(raw) == doc["configHash"], "配置哈希不符")
     require(drop_id is None or drop_id == cfg["dropId"], "发售编号不符")
     lines = None if log is None else verify_log(log, cfg["skin"], cfg["dropId"], iter(archive))
