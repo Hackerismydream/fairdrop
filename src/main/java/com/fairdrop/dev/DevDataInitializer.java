@@ -53,6 +53,7 @@ public class DevDataInitializer implements ApplicationRunner {
     private final TransactionTemplate tx;
     private final Clock clock;
     private final String adminPhone;
+    private final String secondAdminPhone;
 
     public DevDataInitializer(StoreMapper storeMapper, UserMapper userMapper, DropMapper dropMapper,
                               DropSkuMapper skuMapper, SkinRegistry skins, TransactionTemplate tx, Clock clock,
@@ -65,13 +66,15 @@ public class DevDataInitializer implements ApplicationRunner {
         this.skins = skins;
         this.tx = tx;
         this.clock = clock;
+        this.secondAdminPhone = properties.dev() == null ? null : properties.dev().secondAdminPhone();
         this.adminPhone = properties.dev() == null ? null : properties.dev().adminPhone();
     }
 
     @Override
     public void run(ApplicationArguments args) {
         long stores = seedStores();
-        seedAdmin();
+        seedAdmin(adminPhone);
+        seedAdmin(secondAdminPhone);
         Long dropId = seedOpenTrendyToyDrop();
         log.info("dev 种子数据就绪：门店 {} 家，管理员手机号 {}，登记中的潮玩发售 id={}",
                 stores, mask(adminPhone), dropId);
@@ -93,9 +96,8 @@ public class DevDataInitializer implements ApplicationRunner {
         return storeMapper.selectCount(null);
     }
 
-    private void seedAdmin() {
+    private void seedAdmin(String adminPhone) {
         if (adminPhone == null || adminPhone.isBlank()) {
-            log.warn("未配置 fairdrop.dev.admin-phone，跳过管理员种子数据");
             return;
         }
         User admin = userMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getPhone, adminPhone));

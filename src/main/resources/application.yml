@@ -65,6 +65,10 @@ management:
         include: health
 
 fairdrop:
+  announcement:
+    required: true
+    required-fields: [registrationOpensAt, registrationClosesAt, skuName]
+    check-stale-after: 90s
   draw:
     entry-pepper: ${FAIRDROP_DRAW_ENTRY_PEPPER:}
     beacon: ${FAIRDROP_DRAW_BEACON:fixed}
@@ -100,6 +104,7 @@ fairdrop:
       deepseek-flash: { input-uncached: 2, cache-read: 0.04, output: 8 }
     prompts:
       gateway-probe: v1
+      announcement-extract: v1
     features:
       announcement-check:
         enabled: true

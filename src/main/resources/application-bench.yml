@@ -15,6 +15,8 @@ spring:
       database: 2
 
 fairdrop:
+  announcement:
+    required: false
   draw:
     beacon: fixed
     cancel-guard: 1s

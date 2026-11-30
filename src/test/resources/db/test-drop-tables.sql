@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS fd_announcement_override, fd_announcement_check, fd_drop_announcement;
 -- 只在 fairdrop_test 库上执行（见 application-test.yml），先于 schema.sql。
 DROP TABLE IF EXISTS fd_draw_cancellation;
 DROP TABLE IF EXISTS fd_ai_budget;
