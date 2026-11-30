@@ -22,7 +22,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 make web-build
-make package MVN_ARGS="-s $HOME/.cache/fairdrop-maven/settings.xml"
+make package
 db=fairdrop_payment_web
 mysql_root -e "CREATE DATABASE IF NOT EXISTS $db CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; GRANT ALL PRIVILEGES ON $db.* TO 'fairdrop'@'%';"
 # 新库由 bench 的 schema.sql 初始化；重跑已有库时先升级到当前分支的表结构。
@@ -57,4 +57,4 @@ for _ in $(seq 1 180); do
   sleep 1
 done
 [[ -s "$work/admin.token" ]] || { echo "本地 bench 账号准备超时"; exit 1; }
-npm run e2e -- e2e/payment.spec.ts --output="$work/playwright"
+npm run e2e -- e2e/payment.spec.ts e2e/payment-recovery.spec.ts --output="$work/playwright"

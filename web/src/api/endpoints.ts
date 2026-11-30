@@ -1,4 +1,5 @@
 import { api, apiRequest, type ApiResult } from './client';
+import { getSessionVersion } from './session';
 import { recordServerTime } from '../lib/serverClock';
 import type {
   DrawReadiness,
@@ -22,6 +23,7 @@ import type {
 export const queryKeys = {
   skin: ['skin'] as const,
   me: ['me'] as const,
+  currentMe: () => ['me', getSessionVersion()] as const,
   drops: ['drops'] as const,
   eligibility: (dropId: number) => ['eligibility', dropId] as const,
   myRegistration: (dropId: number) => ['my-registration', dropId] as const,

@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, Modal, Pagination, Tag } from 'antd';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { ApiError, errorMessage } from '../../api/client';
-import { getSessionVersion } from '../../api/session';
+import { useSession } from '../../auth/useSession';
+import { usePaymentWrite } from './usePaymentWrite';
 import { EmptyState, ErrorState, LoadingCards } from '../../components/PageStates';
 import { LinkButton } from '../../components/LinkButton';
 import { serverNow, useServerNow } from '../../lib/serverClock';
@@ -11,8 +12,8 @@ import { formatCountdown } from '../../lib/time';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { useSkin } from '../../theme/SkinContext';
 import { pendingForDisplay } from '../application/orders';
-import { forfeit, startPayment, succeed, paymentKeys, useOrder, useOrders, usePaymentScope } from '../queries';
-import { orderPath, payable, paymentTime, yuan, type OrderView } from '../domain/order';
+import { forfeit, startPayment, succeed, forgetSettledOrder, rememberAcceptance, useChannelReceipts, paymentKeys, useOrder, useOrders, usePaymentScope } from '../queries';
+import { orderPath, payable, paymentTime, yuan, type OrderView, type PaymentView } from '../domain/order';
 import { OrderStatusTag } from './OrderStatusTag';
 import './orders.css';
 
@@ -52,6 +53,19 @@ export function OrdersPage() {
   </div>;
 }
 
+function useForgetSettledReceipt(userId: number | undefined, receiptOrder: string | undefined, order?: OrderView) {
+  useEffect(() => {
+    if (userId !== undefined && receiptOrder && order?.orderNo === receiptOrder && order.status !== 'PENDING_PAYMENT') {
+      forgetSettledOrder(userId, receiptOrder);
+    }
+  }, [userId, receiptOrder, order]);
+}
+
+function CheckingPayment({ refresh }: { refresh: () => void }) {
+  const c = useSkin().skin.copy.payment;
+  return <div className="fd-order-actions"><p role="status">{c.sent}</p><Button onClick={refresh}>{c.checkOrder}</Button></div>;
+}
+
 export function OrderPage() {
   const { orderNo = '' } = useParams();
   const c = useSkin().skin.copy.payment;
@@ -63,13 +77,29 @@ export function OrderPage() {
   const now = useServerNow();
   const [confirm, setConfirm] = useState(false);
   const refresh = () => void client.invalidateQueries({ queryKey: paymentKeys(scope) });
-  const pay = useMutation({ mutationFn: () => startPayment(orderNo), onError: refresh });
-  const giveUp = useMutation({ mutationFn: () => forfeit(orderNo), onSettled: refresh });
+  const write = usePaymentWrite<PaymentView | OrderView>(refresh);
+  const session = useSession();
+  const userId = session.me?.id;
+  const accepted = useChannelReceipts(userId).find(r => r.orderNo === orderNo);
+  useForgetSettledReceipt(userId, accepted?.orderNo, query.data);
   const o = query.data;
-  if (query.isError) return <ErrorState error={query.error} title={query.error instanceof ApiError && query.error.status === 404 ? c.noOrder : undefined} onRetry={() => void query.refetch()} />;
-  if (!o) return <LoadingCards />;
+  if (query.isError) return <>
+    {accepted && <p role="status">{c.sent}</p>}
+    <ErrorState error={query.error} title={query.error instanceof ApiError && query.error.status === 404 ? c.noOrder : undefined} onRetry={() => void query.refetch()} />
+  </>;
+  if (session.meError) return <ErrorState error={session.meError} onRetry={session.retryMe} />;
+  if (!o || userId === undefined) return <LoadingCards />;
   const pending = o.status === 'PENDING_PAYMENT';
-  const busy = giveUp.isPending || pay.isPending;
+  const submit = (intent: 'pay' | 'forfeit') => {
+    if (!payable(o, serverNow())) { refresh(); return; }
+    write.run(() => intent === 'pay' ? startPayment(orderNo) : forfeit(orderNo), result => {
+      if ('cashierPath' in result) {
+        void navigate(result.cashierPath, { state: { orderNo, userId } });
+      } else {
+        client.setQueryData([...paymentKeys(scope), 'order', orderNo], result);
+      }
+    });
+  };
   return <div className="fd-page fd-narrow">
     <div className="fd-page-head"><h1 className="fd-page-title">{c.detail}</h1><Link to="/me/orders">{c.orders}</Link></div>
     <section className="fd-card fd-section fd-order-detail"><OrderStatusTag order={o} />
@@ -82,27 +112,22 @@ export function OrderPage() {
         {o.closedAt && <><dt>{c.closedAt}</dt><dd>{paymentTime(o.closedAt)} · {o.closeReason && c.closeReason[o.closeReason]}</dd></>}
         {o.backfillDeadline && <><dt>{c.deadline}</dt><dd>{paymentTime(o.backfillDeadline)}</dd></>}
       </dl>
-      <Remaining order={o} now={now} />
-      {pending && <div className="fd-order-actions">
-        {import.meta.env.DEV ? <Button type="primary" disabled={!payable(o, now) || busy} loading={pay.isPending}
-          onClick={() => {
-            if (!payable(o, serverNow())) { refresh(); return; }
-            pay.mutate(undefined, { onSuccess: p => {
-              if (scope === getSessionVersion()) void navigate(p.cashierPath, { state: { orderNo } });
-            } });
-          }}>{c.go}</Button> : <span>{c.noCashier}</span>}
-        <Button disabled={busy || !payable(o, now)} onClick={() => setConfirm(true)}>{c.forfeit}</Button>
+      {pending && accepted ? <>
+        <CheckingPayment refresh={() => void query.refetch()} />
+        {import.meta.env.DEV && <Link to={'/mock-cashier/' + encodeURIComponent(accepted.paymentNo)} state={{ orderNo, userId }}>{c.cashier}</Link>}
+      </> : <Remaining order={o} now={now} />}
+      {pending && !accepted && <div className="fd-order-actions">
+        {import.meta.env.DEV ? <Button type="primary" disabled={!payable(o, now) || write.pending}
+          onClick={() => submit('pay')}>{c.go}</Button> : <span>{c.noCashier}</span>}
+        <Button disabled={write.pending || !payable(o, now)} onClick={() => { write.reset(); setConfirm(true); }}>{c.forfeit}</Button>
       </div>}
-      {(pay.error || giveUp.error) && <Alert type="error" showIcon title={errorMessage(pay.error || giveUp.error)} />}
+      {write.error && <Alert type="error" showIcon title={errorMessage(write.error)} />}
     </section>
-    <Modal open={confirm && pending} title={c.forfeit} okText={c.confirm} cancelText={c.cancel} confirmLoading={giveUp.isPending}
+    <Modal open={confirm && pending && !accepted} title={c.forfeit} okText={c.confirm} cancelText={c.cancel}
       okButtonProps={{ danger: true, disabled: !payable(o, now) }} onCancel={() => setConfirm(false)}
       onOk={() => {
-        if (!payable(o, serverNow())) { setConfirm(false); refresh(); return; }
-        giveUp.mutate(undefined, { onSuccess: updated => {
-          client.setQueryData([...paymentKeys(scope), 'order', orderNo], updated);
-          setConfirm(false);
-        }, onError: () => setConfirm(false) });
+        setConfirm(false);
+        submit('forfeit');
       }}><p>{o.source === 'FCFS' ? c.fcfsWarning : c.forfeitWarning}</p></Modal>
   </div>;
 }
@@ -110,33 +135,53 @@ export function CashierPage() {
   const { paymentNo = '' } = useParams();
   const c = useSkin().skin.copy.payment;
   useDocumentTitle(c.cashier);
-  const state: unknown = useLocation().state;
-  const no = state && typeof state === 'object' && 'orderNo' in state && typeof state.orderNo === 'string' ? state.orderNo : undefined;
+  const location = useLocation();
+  const navigate = useNavigate();
+  const session = useSession();
+  const userId = session.me?.id;
+  const records = useChannelReceipts(userId);
+  const receipt = records.find(r => r.paymentNo === paymentNo);
+  const state: unknown = location.state;
+  const stateOrder = state && typeof state === 'object' && 'orderNo' in state && typeof state.orderNo === 'string' &&
+    (!('userId' in state) || state.userId === userId) ? state.orderNo : undefined;
+  const no = receipt?.orderNo ?? stateOrder;
+  const accepted = receipt ?? (no ? records.find(r => r.orderNo === no) : undefined);
   const query = useOrder(no);
   const now = useServerNow();
   const scope = usePaymentScope();
   const client = useQueryClient();
-  const action = useMutation({ mutationFn: () => succeed(paymentNo), onSettled: () => {
-    void client.invalidateQueries({ queryKey: paymentKeys(scope) });
-  } });
+  const action = usePaymentWrite(() => void client.invalidateQueries({ queryKey: paymentKeys(scope) }));
   const order = query.data;
+  // 从已受理的裸地址恢复订单后，终态清理回执仍须保留返回链接。
+  useEffect(() => {
+    if (userId !== undefined && no && !stateOrder) {
+      void navigate(location.pathname, { replace: true, state: { orderNo: no, userId } });
+    }
+  }, [userId, no, stateOrder, navigate, location.pathname]);
+  useForgetSettledReceipt(userId, accepted?.orderNo, order);
   let content;
-  if (no && query.isError) {
-    content = <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
-  } else if (no && !order) {
+  if (session.meError) {
+    content = <ErrorState error={session.meError} onRetry={session.retryMe} />;
+  } else if (no && query.isError) {
+    content = <>{accepted && <p role="status">{c.sent}</p>}<ErrorState error={query.error} onRetry={() => void query.refetch()} /></>;
+  } else if (userId === undefined || (no && !order)) {
     content = <LoadingCards count={1} />;
   } else if (order && order.status !== 'PENDING_PAYMENT') {
     content = <OrderStatusTag order={order} />;
+  } else if (accepted) {
+    content = no ? <CheckingPayment refresh={() => void query.refetch()} /> : <p role="status">{c.channelAccepted}</p>;
   } else if (order && !payable(order, now)) {
     content = <p>{c.expiredCashier}</p>;
   } else if (action.error instanceof ApiError && ['MOCK_EXPIRED', 'PAYMENT_NOT_FOUND'].includes(action.error.code ?? '')) {
-    content = null; // The channel has rejected this payment number permanently.
-  } else if (action.isSuccess) {
-    content = <p role="status">{no ? c.sent : c.channelAccepted}</p>;
+    content = null;
   } else {
     content = (
-      <Button type="primary" loading={action.isPending} onClick={() => {
-        if (!order || payable(order, serverNow())) action.mutate();
+      <Button type="primary" loading={action.pending} onClick={() => {
+        if (order && !payable(order, serverNow())) return;
+        action.run(async () => {
+          await succeed(paymentNo);
+          rememberAcceptance(userId, paymentNo, no);
+        });
       }}>{c.success}</Button>
     );
   }

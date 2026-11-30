@@ -53,14 +53,14 @@ function defaults(): Partial<FormValues> {
   };
 }
 
-function toValues(d: Drop): Partial<FormValues> {
+function toValues(d: Drop) {
   return {
     title: d.title,
     opensAt: fromWire(d.opensAt),
     closesAt: fromWire(d.closesAt),
     drawAt: fromWire(d.drawAt),
     paymentWindowMinutes: d.paymentWindowMinutes,
-    skus: d.skus.map((s) => ({ name: s.name, totalQuota: s.totalQuota, priceYuan: (s.priceCents ?? 0) / 100 })),
+    skus: d.skus.map((s) => ({ name: s.name, totalQuota: s.totalQuota, priceYuan: s.priceCents == null ? undefined : s.priceCents / 100 })),
   };
 }
 

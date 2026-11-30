@@ -209,7 +209,7 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
           <Radio key={s.id} value={s.id} className="fd-sku">
             <span className="fd-sku-name">{s.name}</span>
             <span className="fd-sku-meta">
-              {skin.copy.quotaNoun} {s.totalQuota} · {s.priceCents ? yuan(s.priceCents) : skin.copy.payment.free}
+              {skin.copy.quotaNoun} {s.totalQuota}{s.priceCents != null && <> · {s.priceCents === 0 ? skin.copy.payment.free : yuan(s.priceCents)}</>}
               {mineSku === s.id ? (
                 <Tag color="success" variant="filled" className="fd-sku-mine">
                   你登记的{skin.copy.skuNoun}

@@ -62,7 +62,7 @@ export function LoginPage() {
     mutationFn: (v: Values) => login(v.phone, v.code),
     onSuccess: (res) => {
       setToken(res.token);
-      queryClient.setQueryData(queryKeys.me, res.user);
+      queryClient.setQueryData(queryKeys.currentMe(), res.user);
       void queryClient.invalidateQueries({ queryKey: queryKeys.myRegistrations });
       void queryClient.invalidateQueries({ queryKey: ['eligibility'] });
       void navigate(redirect === '/login' ? '/' : redirect, { replace: true });

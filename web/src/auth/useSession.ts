@@ -28,7 +28,7 @@ export function useSession(): Session {
   const token = useSyncExternalStore(subscribeToken, getToken, () => null);
   const queryClient = useQueryClient();
   const meQuery = useQuery({
-    queryKey: queryKeys.me,
+    queryKey: queryKeys.currentMe(),
     queryFn: ({ signal }) => fetchMe(signal),
     enabled: token !== null,
     staleTime: 60_000,

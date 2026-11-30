@@ -33,13 +33,17 @@
 
 ## 抽签结果卡接线
 
-结果组件提供当前发售 ID、本人 `drawResult.outcome`、公示配置的 `schemaVersion` 给 `DrawOrder`。WON 和 WAITLIST 只展示本人、本场的中签或递补订单。尚未发单的 v2 中签每 3 秒复查，候补每 15 秒复查；v1 空页保留原结果。LOST 和 EXCLUDED 沿用结果卡原文，不发订单请求。
+支付分支已提供订单适配组件；#51 的真实结果卡仍在独立 PR 中。两方后合者须给适配组件传入当前发售 ID、本人 `drawResult.outcome`、公示配置的 `schemaVersion` 给 `DrawOrder`。WON 和 WAITLIST 只展示本人、本场的中签或递补订单。尚未发单的 v2 中签每 3 秒复查，候补每 15 秒复查；v1 保留原结果且跳过订单请求。LOST 和 EXCLUDED 沿用结果卡原文，不发订单请求。
 
 ## 验证与截图
 
 `make web-test` 包含订单、到期、退款、释放区间以及换账号后旧请求迟到的回归。`bench/payment-web-smoke.sh` 用 dev、bench 后端、固定信标和本地模拟支付跑 Chromium。走查库为 `fairdrop_payment_web`，配套 Redis db 13 和专用队列，定时器只处理本走查的数据。截图路径为 `docs/screenshots/payment-*.png`。运行方式见 `docs/frontend.md`。
 
 截图轮的免费发售 3 显示 2–4 已释放，金额 0 分、状态 PAID。发售 2 实际付款为 PAID，放弃原因为 FORFEIT，递补轮次为 1。草稿 4 改名保存后仍为 230、1999 分。冒烟，不上简历。 同一源码通过 Vitest 117 项，后端基线通过 373 项。
+
+原截图中草稿价格图完整展示第一款 2.30 元；第二款 19.99 元由表单重开和两次 API 分价断言验证。
+
+本轮审查修复让三项写操作只接受在线点击。渠道 202 记入本人在当前标签页的回执，返回详情或刷新继续核对，终态才清理。查询重试耗尽后停止轮询，手动成功再恢复。公开脚本使用调用方的 Maven 配置。
 
 ## 提交
 

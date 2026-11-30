@@ -24,7 +24,7 @@ function drop(id: number, title: string, open: boolean): Drop {
     closesAt: open ? '2099-01-01T08:00:00' : '2020-01-02T08:00:00',
     drawAt: open ? '2099-01-01T09:00:00' : '2020-01-02T09:00:00',
     paymentWindowMinutes: 30,
-    skus: [{ id: id * 10, name: `${title}·常规款`, totalQuota: 100 }],
+    skus: [{ id: id * 10, name: `${title}·常规款`, totalQuota: 100, priceCents: 0 }],
   };
 }
 

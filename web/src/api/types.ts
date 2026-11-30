@@ -8,7 +8,7 @@ export interface Sku {
   id: number;
   name: string;
   totalQuota: number;
-  priceCents?: number;
+  priceCents: number;
 }
 
 export interface Drop {

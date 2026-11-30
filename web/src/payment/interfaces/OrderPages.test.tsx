@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { onlineManager } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { getSessionVersion, getToken, setToken } from '../../api/session';
 import { resetServerClock } from '../../lib/serverClock';
@@ -24,10 +25,16 @@ const pending: PendingOrder = {
 const list = (items: OrderView[], acknowledgements: PendingOrder[] = []) =>
   ({ pending: acknowledgements, page: { items, page: 1, size: 10, total: items.length } });
 const detail = { path: '/orders/:orderNo', url: '/orders/OD1' };
-afterEach(resetServerClock);
+beforeEach(() => setToken('buyer'));
+afterEach(() => {
+  onlineManager.setOnline(true);
+  resetServerClock();
+});
 
 function responses(routes: Parameters<typeof mockFetch>[0]) {
-  return mockFetch({ 'GET /api/skin': { body: { skin: 'trendy-toy' } }, ...routes });
+  return mockFetch({ 'GET /api/users/me': (init) => ({
+    body: { id: (init?.headers as Record<string,string>).Authorization === 'Bearer second-session' ? 2 : 1 },
+  }), 'GET /api/skin': { body: { skin: 'trendy-toy' } }, ...routes });
 }
 
 it('受理项排最前且无付款链接，重复回执及已落库同号只展示一次，刷新后只留真实订单', async () => {
@@ -99,7 +106,7 @@ it.each([
 ])('收银台深链回 $code 时停止支付并提供本人订单入口', async ({ status, code, message }) => {
   responses({ 'POST /api/mock-channel/payments/PY1/succeed': problem(status, code, message) });
   renderPage(<CashierPage />, { path: '/mock-cashier/:paymentNo', url: '/mock-cashier/PY1' });
-  fireEvent.click(screen.getByRole('button', { name: '模拟支付成功' }));
+  fireEvent.click(await screen.findByRole('button', { name: '模拟支付成功' }));
   expect(await screen.findByText(message)).toBeVisible();
   expect(screen.queryByRole('button', { name: '模拟支付成功' })).toBeNull();
   expect(screen.queryByText('已付款')).toBeNull();
@@ -149,11 +156,10 @@ it('旧账号的迟到 401 不注销新账号', async () => {
   expect(getToken()).toBe('second-session');
 });
 
-it('v1 中签没有订单时卡片保持原样，没有待付款或生成中的占位', async () => {
-  responses({ 'GET /api/orders/me': { body: list([]) } });
-  const { queryClient } = renderPage(<DrawOrder dropId={7} outcome="WON" schemaVersion={1} />);
-  const key = [...paymentKeys(getSessionVersion()), 'list', 7, 1];
-  await waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe('success'));
+it.each(['WON', 'WAITLIST'] as const)('v1 %s 保留结果，无订单请求、错误提示或付款占位', outcome => {
+  const { calls } = responses({ 'GET /api/orders/me': problem(500, 'UNAVAILABLE', '订单不可用') });
+  renderPage(<DrawOrder dropId={7} outcome={outcome} schemaVersion={1} />);
+  expect(calls.filter(c => c.url.startsWith('/api/orders'))).toHaveLength(0);
   expect(screen.queryByRole('link')).toBeNull();
   expect(screen.queryByText('订单生成中')).toBeNull();
 });
@@ -233,4 +239,91 @@ it('管理端把卡住数量和单笔退款重试、原因、渠道流水对应�
   fireEvent.click(screen.getByText(/支付流水 \(1\)/));
   expect(screen.getByText(/RF2/)).toHaveTextContent('重复付款 · 重试次数 11');
   expect(screen.getByText(/PY2/)).toHaveTextContent('已到账');
+});
+
+const cashier = { path: '/mock-cashier/:paymentNo', url: '/mock-cashier/PY1', state: { orderNo: 'OD1', userId: 1 } };
+it.each(['付款', '放弃', '渠道'] as const)('%s 离线点击后离场换号，重连不补发；本人重新点击仅提交一次', async operation => {
+  const path = operation === '付款' ? '/api/orders/OD1/payments' : operation === '放弃' ? '/api/orders/OD1/forfeit' : '/api/mock-channel/payments/PY1/succeed';
+  const { calls } = responses({
+    'GET /api/orders/OD1': { body: order },
+    ['POST ' + path]: problem(409, 'CHECK', '服务端已收到本次点击'),
+  });
+  const open = () => renderPage(<PaymentBoundary>{operation === '渠道' ? <CashierPage /> : <OrderPage />}</PaymentBoundary>, operation === '渠道' ? cashier : detail);
+  const click = async () => {
+    if (operation === '放弃') fireEvent.click(await screen.findByRole('button', { name: '放弃这个名额' }));
+    fireEvent.click(await screen.findByRole('button', { name: operation === '付款' ? '去付款' : operation === '渠道' ? '模拟支付成功' : '确认放弃' }));
+  };
+  const view = open();
+  await screen.findByText(order.dropTitle);
+  act(() => onlineManager.setOnline(false));
+  await click();
+  expect(await screen.findByText('当前离线，恢复网络后请重新操作')).toBeVisible();
+  view.unmount();
+  act(() => setToken('second-session'));
+  act(() => { onlineManager.setOnline(true); });
+  const writes = () => calls.filter(c => c.method === 'POST');
+  expect(writes()).toHaveLength(0);
+  act(() => setToken('buyer'));
+  open();
+  await click();
+  await screen.findByText('服务端已收到本次点击');
+  expect(writes().map(c => [c.url, c.headers.Authorization])).toEqual([[path, 'Bearer buyer']]);
+});
+
+it.each([true, false])('先付款=%s 时只显示最新操作的错误，成功后清除', async payFirst => {
+  const { calls } = responses({
+    'GET /api/orders/OD1': { body: order },
+    'POST /api/orders/OD1/payments': [problem(503, 'BUSY', '创建支付失败'), { body: { cashierPath: '/mock-cashier/PY1' } }],
+    'POST /api/orders/OD1/forfeit': [problem(409, 'CONFLICT', '放弃被拒绝'), { body: { ...order, status: 'CLOSED' } }],
+  });
+  renderPage(<OrderPage />, detail);
+  async function submit(pay: boolean) {
+    if (!pay) fireEvent.click(await screen.findByRole('button', { name: '放弃这个名额' }));
+    fireEvent.click(await screen.findByRole('button', { name: pay ? '去付款' : '确认放弃' }));
+  }
+  await submit(payFirst);
+  const first = payFirst ? '创建支付失败' : '放弃被拒绝';
+  expect(await screen.findByText(first)).toBeVisible();
+  await submit(!payFirst);
+  expect(await screen.findByText(payFirst ? '放弃被拒绝' : '创建支付失败')).toBeVisible();
+  expect(screen.queryByText(first)).toBeNull();
+  await submit(!payFirst);
+  await waitFor(() => expect(calls.filter(c => c.method === 'POST')).toHaveLength(3));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+});
+
+it.each([
+  { page: '详情', status: 404, attempts: 1 }, { page: '详情', status: 503, attempts: 3 },
+  { page: '列表', status: 500, attempts: 1 }, { page: '列表', status: 503, attempts: 1 },
+])('$page 先成功后 $status，限定 $attempts 次，手动恢复后重新轮询', async ({ page, status, attempts }) => {
+  const path = page === '详情' ? '/api/orders/OD1' : '/api/orders/me';
+  let healthy = true;
+  const { calls } = responses({ ['GET ' + path]: () => healthy
+    ? { body: page === '详情' ? order : list([], [pending]) }
+    : { ...problem(status, 'CHECK', '查询暂时失败'), headers: attempts > 1 ? { 'Retry-After': '1' } : undefined } });
+  // 只推进用于轮询和退避的计时器，覆盖已经缓存有效数据后的失败。
+  vi.useFakeTimers();
+  const view = renderPage(page === '详情' ? <OrderPage /> : <OrdersPage />, page === '详情' ? detail : {});
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const reads = () => calls.filter(c => c.url.split('?')[0] === path).length;
+  try {
+    await advance(100);
+    expect(reads()).toBe(1);
+    healthy = false;
+    await advance(6000);
+    expect(screen.getByText('查询暂时失败')).toBeVisible();
+    expect(reads()).toBe(1 + attempts);
+    await advance(12000);
+    expect(reads()).toBe(1 + attempts);
+    healthy = true;
+    fireEvent.click(screen.getByRole('button', { name: /重试/ }));
+    await advance(100);
+    expect(screen.queryByText('查询暂时失败')).toBeNull();
+    expect(reads()).toBe(2 + attempts);
+    await advance(3100);
+    expect(reads()).toBe(3 + attempts);
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
 });

@@ -29,10 +29,11 @@ export function RealNamePage() {
   const queryClient = useQueryClient();
   const { message } = App.useApp();
 
+  const meKey = queryKeys.currentMe();
   const mutation = useMutation({
     mutationFn: (v: Values) => bindRealName(v.realName.trim(), v.idNumber.trim()),
     onSuccess: (me) => {
-      queryClient.setQueryData(queryKeys.me, me);
+      queryClient.setQueryData(meKey, me);
       void queryClient.invalidateQueries({ queryKey: ['eligibility'] });
       form.resetFields();
       void message.success('实名完成');

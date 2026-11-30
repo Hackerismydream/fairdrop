@@ -12,6 +12,7 @@ export const paymentCopy = {
   fcfsWarning: '放弃以后名额将退回先到先得库存，不能撤回。',
   backfillRound: (n: number) => `你从候补递补上来，第 ${n} 轮`,
   cashier: '模拟收银台', demo: '模拟渠道，不会真的扣钱', success: '模拟支付成功', paymentNo: '支付号',
+  accountChanged: '账号已切换，请重新打开本人的订单', offline: '当前离线，恢复网络后请重新操作', checkOrder: '查询订单状态',
   channelAccepted: '渠道已受理，可返回我的订单查看到账状态', sent: '渠道已受理，正在核对订单状态', returnOrder: '返回订单', noCashier: '当前环境未开放收银台',
   adminOrders: '订单与退款', backfill: '递补与释放', all: '全部状态', noMatch: '没有符合条件的订单',
   refundPending: '待退款', refunded: '已退款', stuck: '退款尝试超过 10 次', user: '用户', slot: '名额',
