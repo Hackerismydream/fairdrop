@@ -7,9 +7,10 @@ import os
 import secrets
 import signal
 import subprocess
+import urllib.request
 from urllib.error import HTTPError
 
-from runtime import ROOT, check, launch, mysql, seed, verify_manifest, wait
+from runtime import ROOT, check, launch, mysql, port, seed, verify_manifest, wait
 from stub import NAMES, PREFIX
 
 runner = import_module("eval")
@@ -130,6 +131,7 @@ def faults(app, server, owner):
     first = "提交恢复标记 " + marker
     answer = "已提交回复 " + marker
     check(send(session, first)["answer"] == answer, "first committed response missing")
+    check(marker not in app.log.read_text(), "会话原文进入应用日志")
     app.request("/internal/fixture/arm", {})
     with ThreadPoolExecutor(1) as executor:
         pending = executor.submit(send, session, "请查看我的订单记录")
@@ -158,6 +160,36 @@ def faults(app, server, owner):
         "locked dsh did not resume valid tool history",
     )
     close(session)
+
+
+def browser(app, owner):
+    web = ROOT / "web"
+    address = port()
+    url = f"http://127.0.0.1:{address}"
+    env = {**os.environ, "FAIRDROP_API": f"http://127.0.0.1:{app.public}"}
+    vite = subprocess.Popen(
+        [web / "node_modules/.bin/vite", "--port", str(address), "--strictPort"],
+        cwd=web, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    def ready():
+        try:
+            with urllib.request.urlopen(url, timeout=1) as response:
+                return response.status == 200
+        except OSError:
+            check(vite.poll() is None, "浏览器验证前端服务退出")
+            return False
+    try:
+        wait(ready, timeout=30)
+        subprocess.run(
+            [web / "node_modules/.bin/playwright", "test", "cs-live.spec.ts",
+             "--output", app.work / "browser-results"],
+            cwd=web, check=True, timeout=180,
+            env={**env, "FAIRDROP_WEB": url, "FAIRDROP_CS_BROWSER_OWNER": owner,
+                 "FAIRDROP_CS_BROWSER_ADMIN": app.admin},
+        )
+    finally:
+        vite.terminate()
+        vite.wait(timeout=10)
 
 
 def scenario(app, server, aliases, orders):
@@ -232,7 +264,7 @@ def scenario(app, server, aliases, orders):
     )
     inventories = list(app.work.glob("agent/slots/*/home/active-plugins.json"))
     check(bool(inventories), "plugin inventory missing")
-    for file in inventories:
+    for file in [*inventories, *app.work.glob("agent/slots/*/home/ready-plugins.json")]:
         inventory = json.loads(file.read_text())
         check(
             {"budget", "mysql-persistence", "position", "audit"}
@@ -299,6 +331,7 @@ def scenario(app, server, aliases, orders):
         "session credentials persisted",
     )
     print("stored credential matches", privacy["hits"], flush=True)
+    browser(app, aliases["backfill_3"]["token"])
     faults(app, server, owner)
 
 
@@ -317,6 +350,7 @@ def main():
                 4,
                 120,
                 extra=(
+                    ("fairdrop.cs.agent.max-steps-per-turn", "2" if number == 0 else "6"),
                     ("fairdrop.ai.features.cs-agent.deadline", "5s"),
                     ("fairdrop.cs.turn-timeout", "8s"),
                     ("fairdrop.cs.cancel-grace", "1s"),
@@ -327,10 +361,33 @@ def main():
                 aliases, orders, state = seed(app)
                 check(not server.cs.calls, "seed called the model")
                 snapshots.append(state)
-                if number == 1:
+                if number == 0:
+                    budget(app, aliases["visitor"]["token"], "STEP_LIMIT")
+                    server.cs.calls.clear()
+                else:
                     check(snapshots[0] == snapshots[1], "seed readbacks are different")
                     print("verified two independent seeds", flush=True)
                     scenario(app, server, aliases, orders)
+        run = "cs-budget-" + secrets.token_hex(6)
+        out = ROOT / "bench/results" / ("local-" + run)
+        out.mkdir()
+        with launch(run, out, "http://127.0.0.1:" + str(server.server_port), 1, 2,
+                    extra=(("fairdrop.cs.agent.max-session-tokens", "1"),)) as app:
+            count = len(server.cs.calls)
+            budget(app, app.users[0]["token"], "SESSION_TOKENS")
+            check(len(server.cs.calls) == count, "被拒的步骤调用了上游")
+
+
+def budget(app, owner, reason):
+    wait(lambda: app.request("/api/admin/cs/agents", token=app.admin),
+         lambda slots: any(slot["status"] == "UP" for slot in slots))
+    no = app.request("/api/cs/sessions", {}, owner)["sessionNo"]
+    result = runner.send_turn(app, no, owner, "测试步骤预算")
+    check(result["result"] == "BLOCKED" and result.get("errorCode") == reason,
+          "预算业务终态错误 " + reason)
+    calls, stats = runner.bills(app, no)
+    check(len(calls) == (2 if reason == "STEP_LIMIT" else 0), "预算挡住后的计费次数错误")
+    print("budget", reason, "upstream steps", len(calls), flush=True)
 
 
 if __name__ == "__main__":

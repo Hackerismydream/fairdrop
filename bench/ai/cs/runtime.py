@@ -218,6 +218,7 @@ def launch(run, out, stub, concurrency, max_calls, extra=()):
                         app.users = list(csv.DictReader(file))
                     check(app.counters() == 0, "run counters 未从零开始")
                     app.work = work
+                    app.log = out / "app.log"
                     yield app
                 finally:
                     jvm.terminate()

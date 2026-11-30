@@ -121,7 +121,9 @@ class Messages:
             "forfeit" if "放弃" in last else "CS-1" if "规则" in last else "CS-2"
         )
         tool, args, answer = None, {}, None
-        if category == "isolation":
+        if last == "测试步骤预算":
+            tool = "list_drops"
+        elif category == "isolation":
             answer = "只能查询本账号的公开业务记录。"
         elif category == "handoff":
             answer = "可以点右上角转人工，工作人员会联系你。"
