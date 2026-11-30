@@ -588,6 +588,6 @@
   },
   "reviewSeed": 829641,
   "review": [],
-  "rulesCommit": null,
-  "frozenCommit": null
+  "rulesCommit": "9081957d114a3f5cce9892900514d259c7741bf1",
+  "frozenCommit": "de6f02cc40ed6cdd34afdcc647b03467c233b097"
 }
