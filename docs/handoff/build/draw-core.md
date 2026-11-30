@@ -27,7 +27,7 @@
 
 ## 轮次和时间规则（关键）
 - 轮次在发布时就定死：R = 链参数下第一个产生时间 ≥ draw_at 的轮次。轮次时间按 genesis_time + (round − 1) × period 算。链参数（链 hash、genesis、period）和 R 都进配置快照，所以进 config_hash，用户登记前就能看到。
-- 冻结和承诺必须在第 R 轮产生前至少 lead 完成（fairdrop.draw.commit-lead，默认 10 分钟；test、bench 5 秒）。冻结时刻 freeze_at = R 的时间 − lead。DrawRunner 从 freeze_at 前一个余量起（fairdrop.draw.freeze-margin，小于 commit-lead，启动时校验；PR #11 审查 M2），只要开抽前检查 ready 就自动冻结并承诺，所以准时 ready 的发售在 freeze_at 以前承诺、用的是第 R 轮。余量不进快照，draw.json、复算脚本和哈希都不变。管理员也可以在 ready 之后提前点「立即冻结」。
+- 冻结和承诺必须在第 R 轮产生前至少 lead 完成（fairdrop.draw.commit-lead，默认 10 分钟；test、bench 5 秒）。冻结时刻 freeze_at = R 的时间 − lead。DrawRunner 从 freeze_at 前一个余量起（fairdrop.draw.freeze-margin，须为正，与 commit-lead 独立配置），只要开抽前检查 ready 就自动冻结并承诺，在 freeze_at 前完成承诺的发售使用第 R 轮。余量不进快照，draw.json、复算脚本和哈希都不变。管理员也可以在 ready 之后提前点「立即冻结」。
 - 到了 freeze_at 还没 ready（队列没排空等），等到 ready 再冻结，这时已经来不及赶第 R 轮：按公开规则顺延到「承诺时刻 + lead 之后的第一个轮次」，draw.json 里记 lateCommit=true 和原轮次 R，公示页显示「承诺迟到」。
 - 承诺以后能不能取消（PR #11 审查 S1）不在本模块改：由 draw-api 加扩展点 CancelHook 并实现（build/draw-api.md 第 23 节）。本模块保持现状。
 - 不加新的发布规则（第 07 章的发布行为不变）。管理端编辑页在 draw_at 早于「截止 + 静置期 + lead + 余量」时给提示（余量见上，M2）。
@@ -92,7 +92,7 @@
 
 ## 压测脚本（bench/draw-bench.sh）
 - 新的 bench-only 接口直接往 fairdrop_bench 批量插 N 条登记（用已有压测用户，两个款式），发售按上面的时间规则建好；等 ready、自动冻结、等随机数；记冻结、打分排序、写结果各段耗时和 seeded_at 到 published_at；导出四个文件跑 verify_draw.py --log；跑预设的篡改用例；10 个并发冻结请求。种子由应用启动参数给，脚本支持 --seed，换种子时重启应用。
-- 冒烟用 1 万条跑一次。window.sh 加 draw 块（3 个种子各一次），resume-metrics.yaml 登记 draw-replay 的用时和三个前提（all-true）。
+- 冒烟用 1 万条跑一次。window.sh 加 draw 块（3 个种子各一次），resume-metrics.yaml 登记 draw-replay 的用时和四个前提（all-true）。
 
 ## 验收标准
 
@@ -122,7 +122,7 @@ fd_drop 加 config_hash CHAR(64) NULL（发布时写；bench close 时置空）�
 ### draw-replay
 
 - 草稿：可复算抽签：针对抽签结果由平台说了算、用户没法自证公平，发布时按抽签时间定死要用的 drand 公开随机数轮次并写进配置哈希，截止后在这一轮产生之前冻结名单、公布名单哈希，再用该轮随机数以 HMAC-SHA256 给每条登记打分、按款式取前 K 名，其余排成候补；公示文件加一个只依赖 Python 标准库的脚本，任何人都能复算出同一份名单。{10} 万条登记从取到随机数到公布用时 {x} 秒。
-- 指标：抽签用时 = fd_draw.seeded_at 到 published_at（FixedBeacon，不含等随机数的时间），另记冻结、打分排序、写结果三段各自的用时；3 个种子取最小到最大。逐条一致、篡改检出、承诺先于轮次这三项是每次都必须成立的前提（draw-bench 里不成立就不写用时），只进话术和测试，不当简历数字。
+- 指标：抽签用时 = fd_draw.seeded_at 到 published_at（FixedBeacon，不含等随机数的时间），另记冻结、打分排序、写结果三段各自的用时；3 个种子取最小到最大。逐条一致、篡改检出、承诺先于实际轮次、命中发布时定的轮次这四项是每次都必须成立的前提（draw-bench 里不成立就不写用时），只进话术和测试，不当简历数字。
 - 怎么测：w1 的 draw 块：bench/draw-bench.sh 用 bench 接口往 fairdrop_bench 批量插 10 万条登记（两个款式），发售按「截止后静置期 + 承诺提前量」之后的 draw_at 建好，不改已发布发售的时间；应用分别用种子 s1、s2、s3 启动各跑一次（FixedBeacon，bench 下承诺提前量 5 秒、轮次周期 3 秒）；每次导出四个公示文件跑 tools/draw-verify/verify_draw.py（含 --log 校验公示日志），跑预设篡改用例，10 个并发开抽请求只产生一场抽签。结果在 bench/results/w1/draw/seed-<n>/。
 - 脚本：bench/draw-bench.sh、tools/draw-verify/verify_draw.py（draw-core 模块）
 - 面试官会追问：

@@ -20,7 +20,7 @@ sys.path.insert(0, str(HERE))
 from hostcheck import CONF, allowlist_digest
 
 MODES = ["SYNC_DB", "BROKER_CONFIRM", "REDIS_STREAM"]
-SEGMENTS = {1: ["modes", "drill"], 2: [], 3: ["ai"]}
+SEGMENTS = {1: ["modes", "drill"], 2: ["draw"], 3: ["ai"]}
 hung_up = False
 
 
@@ -73,6 +73,14 @@ def window_drills(a):
         yield [Run("drill", "SYNC_DB", f"SYNC_DB-drill-r{r}", a.concurrency, a.users)]
 
 
+def window_draws(a):
+    if not a.smoke and a.users != 100000:
+        raise SystemExit("正式 draw 窗口使用十万条登记")
+    seeds = ("s1", "s2", "s3")
+    for i, seed in enumerate(seeds[:a.rounds] if a.smoke else seeds, 1):
+        yield [Run("draw", seed, f"seed-{i}", 10, a.users)]
+
+
 def gateway_drills(a):
     for round_number in range(1, a.rounds + 1):
         yield [Run("ai", "gateway-drill", f"gateway-drill-{round_number}", 20, 225)]
@@ -96,6 +104,7 @@ class Block:
 BLOCKS = {
     "drill": Block(window_drills, drill_command),
     "modes": Block(window_modes, mode_command),
+    "draw": Block(window_draws, lambda run, a: ["draw-bench.sh", "--seed", run.mode, "--users", str(run.users)]),
     "ai": Block(gateway_drills, lambda run, a: ["ai/gateway-drill.sh"]),
 }
 

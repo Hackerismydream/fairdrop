@@ -24,7 +24,7 @@ fairdrop:
     rate-limit: { per-minute: 5000, per-day: 50000 }
   draw:
     commit-lead: 5s
-    freeze-margin: 2s
+    freeze-margin: 120s
     period: 3
   auth:
     # 压测用户的 token 签一次要用好几轮压测，有效期放长。每次访问照样续期
