@@ -2,9 +2,11 @@ package com.fairdrop.cs;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.doAnswer;
 
 import com.fairdrop.common.InternalCredential;
 import com.fairdrop.common.InternalPort;
+import com.fairdrop.cs.application.CsProperties;
 import com.fairdrop.cs.domain.AgentGateway;
 import com.fairdrop.cs.domain.CsRepository;
 import com.fairdrop.support.IntegrationTestBase;
@@ -18,6 +20,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.net.*;
 import java.net.http.*;
@@ -116,6 +119,7 @@ data: {"type":"message_stop"}
     @Autowired JdbcTemplate db;
     @Autowired AgentGateway agents;
     @Autowired CsRepository sessions;
+    @MockitoSpyBean CsProperties csConfig;
     @Autowired InternalCredential credential;
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -468,6 +472,75 @@ data: {"type":"message_stop"}
         assertThat(waiting.get(4, TimeUnit.SECONDS).body).contains("AGENT_CRASHED");
         ready();
         assertThat(prompt(first, user, "after-restart", "已恢复").body).contains("已恢复", "event:done");
+    }
+
+    @Test
+    void forcedTimeoutKeepsTheCompanionsCrashDistinctForReplayAndScoring(
+            @org.junit.jupiter.api.io.TempDir Path output) throws Exception {
+        String user = login("139" + randomDigits()), first = create(user), second = create(user);
+        var firstTimer = new CountDownLatch(1);
+        var secondTimer = new CountDownLatch(1);
+        var armed = new java.util.concurrent.atomic.AtomicBoolean();
+        doAnswer(
+                        call -> {
+                            if (!Thread.currentThread().getName().equals("cs-turn"))
+                                return call.callRealMethod();
+                            if (armed.compareAndSet(false, true)) {
+                                firstTimer.countDown();
+                                assertThat(secondTimer.await(6, TimeUnit.SECONDS)).isTrue();
+                                return Duration.ofSeconds(2);
+                            }
+                            secondTimer.countDown();
+                            return Duration.ofSeconds(20);
+                        })
+                .when(csConfig)
+                .turnTimeout();
+        var timedOut = pending(first, user, "timed-out-owner", "#hang-hard");
+        assertThat(firstTimer.await(5, TimeUnit.SECONDS)).isTrue();
+        var companion = pending(second, user, "companion-message", "#hang");
+        await().atMost(Duration.ofSeconds(4)).until(() -> agents.slots().get(0).running() == 2);
+        var snapshots = new ArrayList<com.fasterxml.jackson.databind.JsonNode>();
+        var replies =
+                List.of(timedOut.get(10, TimeUnit.SECONDS), companion.get(4, TimeUnit.SECONDS));
+        for (int i = 0; i < replies.size(); i++) {
+            String status = i == 0 ? "CANCELLED" : "FAILED";
+            String code = i == 0 ? "TURN_TIMEOUT" : "AGENT_CRASHED";
+            String path = i == 0 ? first : second;
+            String body = replies.get(i).body;
+            assertThat(body.lines().filter("event:done"::equals).count()).isOne();
+            assertThat(body).contains(code, status);
+            var detail = json.readTree(call(path, user, null).body);
+            assertThat(detail.path("turnState").asText()).isEqualTo("IDLE");
+            var messages = detail.path("messages");
+            assertThat(messages.size()).isEqualTo(2);
+            assertThat(messages.get(1).path("role").asText()).isEqualTo("ASSISTANT");
+            assertThat(messages.get(1).path("result").asText()).isEqualTo(status);
+            assertThat(messages.get(1).path("errorCode").asText()).isEqualTo(code);
+            snapshots.add(detail);
+        }
+        ready();
+        var retried = create(user);
+        assertThat(prompt(retried, user, "new-attempt", "已恢复").body).contains("已恢复");
+        snapshots.add(json.readTree(call(retried, user, null).body));
+        var scoring =
+                new ProcessBuilder(
+                                "python3",
+                                "-B",
+                                "src/test/python/cs_recovery_score.py",
+                                output.resolve("results.jsonl").toString())
+                        .redirectErrorStream(true)
+                        .start();
+        try {
+            try (var input = scoring.getOutputStream()) {
+                input.write(json.writeValueAsBytes(snapshots));
+            }
+            assertThat(scoring.waitFor(8, TimeUnit.SECONDS)).isTrue();
+            assertThat(scoring.exitValue())
+                    .as(new String(scoring.getInputStream().readAllBytes(), StandardCharsets.UTF_8))
+                    .isZero();
+        } finally {
+            scoring.destroy();
+        }
     }
 
     @Test
