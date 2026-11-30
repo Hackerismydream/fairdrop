@@ -267,6 +267,7 @@ def run(jar, directory, count, work):
             dropped,
             max(queue_depths),
             dead,
+            count,
         )
         print(
             json.dumps(

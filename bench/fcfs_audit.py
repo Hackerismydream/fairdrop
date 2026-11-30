@@ -40,6 +40,7 @@ def audit(
     dropped,
     peak,
     dead,
+    expected_users,
 ):
     orders = {
         row[0]
@@ -54,8 +55,13 @@ def audit(
     missing = {a["orderNo"] for a in ok} - orders
     disconnected = {a["user"] for a in attempts if a["status"] == 0}
     counts = Counter(f"{a['status']}:{a['result']}" for a in attempts)
+    stock = remaining(sale, sku)
+    response_counts = Counter(a["status"] for a in attempts)
     result = dict(
-        stockDiff=quantity - remaining(sale, sku) - live,
+        quantity=quantity,
+        remaining=stock,
+        liveOrders=live,
+        stockDiff=quantity - stock - live,
         missingOrders=len(missing),
         missingOrderNos=sorted(missing),
         compensated=scalar(
@@ -76,6 +82,7 @@ def audit(
         confirmedSkipped=sorted(skipped),
         dropped=dropped,
         statuses=counts,
+        httpCounts={status: response_counts[status] for status in (0, 200, 202, 409, 503)},
         peakQueue=peak,
         deadLetters=dead,
         persistedAfterCloseSeconds=rows(
@@ -84,6 +91,8 @@ def audit(
         invisible=sum(a.get("visible") is False for a in ok),
     )
     checks = dict(
+        allUsersAttempted=len({a["user"] for a in attempts}) == expected_users,
+        expectedResponses=all(a["status"] in (0, 200, 202, 409, 503) for a in attempts),
         beforeKill=any(a["end"] <= kill_at for a in ok),
         afterRestart=any(a["start"] >= restart_at for a in ok),
         retried=any(a["user"] in disconnected for a in ok),
