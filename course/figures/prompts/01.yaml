@@ -2,8 +2,8 @@
 # 发出去的完整 prompt 由 course/figures/src/build_prompts.py 拼成 prompts/sent/<id>.txt 和 <id>-m.txt。
 
 - id: 01-roadmap
-  goal: 全书五个部分按顺序往下走：前两部分是入门章，从需求一直写到第一版登记；第三、四部分是进阶章；第五部分把前面各章的话术和数字汇总成简历和面试准备
-  alt: 五个框从左到右排成一行，依次是 01–05 先弄清楚要做什么、06–10 写出第一批业务接口、11–21 高并发核心、22–23 换外壳、24–26 面试准备，框之间有箭头；前两个框下面标「入门章」，中间两个标「进阶章」，最后一个标「面试章」。
+  goal: 全书五个部分按顺序往下走：前两部分是入门章，从需求一直写到第一版登记；第三、四部分是进阶章，第三部分讲高并发和用大模型做的几个功能；第五部分把前面各章的话术和数字汇总成简历和面试准备
+  alt: 五个框从左到右排成一行，依次是 01–05 先弄清楚要做什么、06–10 写出第一批业务接口、11–21 高并发和 AI、22–26 场景包装、27–29 面试准备，框之间有箭头；前两个框下面标「入门章」，中间两个标「进阶章」，最后一个标「面试章」。
   layout: |
     One horizontal row of five boxes, evenly spaced, left to right in the order given in Content, vertically centered.
     Arrows ① ② ③ ④ connect each box to the next one, left to right, short horizontal arrows between boxes.
@@ -13,18 +13,18 @@
   layout_m: |
     Single column, top to bottom: the five boxes in the order given in Content, each box full width.
     Arrows ① ② ③ ④ point down between consecutive boxes.
-    Along the right side of the column, three thin gray vertical brackets with a gray label to the left of each bracket,
-    placed inside the free space between the boxes and the right edge: the first bracket spans boxes 1 and 2,
-    the second spans boxes 3 and 4, the third spans box 5 only. Put each label on one line, at least 32px tall.
+    Reserve the right quarter for three thin gray vertical brackets beside the boxes. The first spans boxes 1 and 2,
+    the second spans boxes 3 and 4, the third spans box 5 only. Put each gray label immediately to the right of
+    its bracket, centered vertically, on one horizontal line at least 32px tall.
     Above box 1, the label "从这里开始" with a short arrow pointing down to the top of box 1.
   accent: [框 "01–05 先弄清楚要做什么" 的边框, 标签 "从这里开始" 和它的短箭头]
   red: []
   content: |
     Box 1 "01–05 先弄清楚要做什么", gray subtitle "需求、库表、架构、环境".
     Box 2 "06–10 写出第一批业务接口", gray subtitle "门店、发售、登录、实名、登记".
-    Box 3 "11–21 高并发核心", gray subtitle "压测、登记洪峰、抽签、支付".
-    Box 4 "22–23 换外壳", gray subtitle "演唱会、校园".
-    Box 5 "24–26 面试准备", gray subtitle "简历、话术、追问".
+    Box 3 "11–21 高并发和 AI", gray subtitle "压测、登记、抽签、支付、模型调用".
+    Box 4 "22–26 场景包装", gray subtitle "博物馆、马拉松、演唱会、选课".
+    Box 5 "27–29 面试准备", gray subtitle "简历、话术、追问".
     Arrows between consecutive boxes, each with only a circled number and no other words: "①", "②", "③", "④".
     Bracket labels (gray): first bracket "入门章", second bracket "进阶章", third bracket "面试章".
     Small label above box 1: "从这里开始".
@@ -61,7 +61,7 @@
 
 - id: 01-skins
   goal: 核心机制每个外壳都一样；三个扩展点由外壳各写一个实现，一个部署只用配置选中的那一个外壳
-  alt: 上面一个大框是共用的核心机制，里面是登记、抽签、付款与递补、先到先得、核销；中间一行是三个扩展点 EligibilityPolicy、QuotaBucketing、FulfillmentMethod；下面三个外壳潮玩、演唱会、校园，配置选中的潮玩用强调色连到三个扩展点，另外两个是灰色虚线框。
+  alt: 上面一个大框是共用的核心机制，里面是登记、抽签、付款与递补、先到先得、核销；中间一行是三个扩展点 EligibilityPolicy、QuotaBucketing、FulfillmentMethod；下面三个外壳潮玩、演唱会、校园，配置选中的潮玩用强调色连到三个扩展点，另外两个是灰色虚线框，写着参考项目不写。
   layout: |
     Three horizontal rows, top to bottom.
     Row 1: one wide container "核心机制" spanning the full width, holding five small boxes in a row, in the order given in Content.
@@ -86,7 +86,7 @@
     Its five small boxes, name only, no subtitle: "登记", "抽签", "付款与递补", "先到先得", "核销".
     Extension-point boxes, bold name in monospace and gray subtitle in Chinese:
     "EligibilityPolicy" / "谁能登记"; "QuotaBucketing" / "名额怎么分"; "FulfillmentMethod" / "怎么履约".
-    Skin boxes: "潮玩 trendy-toy" with gray subtitle "默认"; "演唱会" with gray subtitle "第 22 章"; "校园" with gray subtitle "第 23 章".
+    Skin boxes: "潮玩 trendy-toy" with gray subtitle "默认"; "演唱会" with gray subtitle "参考项目不写"; "校园" with gray subtitle "参考项目不写".
     Small label "fairdrop.skin".
     Every connecting line in this picture is a plain line or plain arrow with NO circled number and NO words on it;
     the only text in the picture is the quoted labels above.

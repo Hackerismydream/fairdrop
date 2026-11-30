@@ -17,8 +17,8 @@
 |---|---|---|
 | 表名前缀 | 一律 `fd_` | `user` 是 MySQL 关键字，`drop` 是保留字，加前缀免得每条 SQL 都写反引号 |
 | 时间 | `DATETIME(3)`，业务时区 Asia/Shanghai（+08:00） | 应用里所有「现在」来自同一个 `Clock` bean；MySQL 容器的 `default-time-zone` 也是 `+08:00`，`CURRENT_TIMESTAMP(3)` 和应用写入的时间同一口径 |
-| 外键 | 不建 | 后续要按 user_id 分库分表，外键跨不了分片；关联完整性由应用保证 |
-| 主键 | 自增 `BIGINT` | 先用最简单的；「分布式 ID 与分库分表」一章（计划中）换成分布式 ID |
+| 外键 | 不建 | 按架构约定，每张表只归一个模块读写，建了外键，库就把两个模块绑在一起了；关联完整性由应用保证。这个项目不做分库分表 |
+| 主键 | 自增 `BIGINT`（MyBatis-Plus 的 `IdType.AUTO`） | 最简单，不换分布式 ID。用户 id 是稠密的自增编号，登记去重直接拿它当 BitMap 偏移量。对外、不能被猜的编号（订单号、核销码）另外生成，不拿主键充当 |
 | 枚举 | `VARCHAR` + `CHECK` | 加取值只改 CHECK，不用改列类型；不合法的值写不进去 |
 | 兜底约束 | 能用 `CHECK` 表达的不变式都写 `CHECK` | 应用有 bug 时，库会拒绝写入，脏数据进不了库 |
 | 字符集 | `utf8mb4`，排序规则 `utf8mb4_0900_ai_ci` | 见 `docker-compose.yml` |
@@ -132,7 +132,7 @@
 - 同一场发售里款式名不重复，撞了唯一索引回 400；唯一索引的最左前缀 `drop_id` 也服务「查一场发售的全部款式」、`drop_id IN (…)`（列表页一次查出这一页发售的全部款式，不逐场查）和改草稿时的 `DELETE … WHERE drop_id = ?`；
 - **改草稿时款式整组替换**（先删后插，和改发售在一个事务里）：草稿还没有人登记，没有记录引用款式 id，换掉没关系。发布之后款式不能再改。[design.md 的「管理接口的设计」](design.md#管理接口的设计)记了一个代价：两个管理员同时改两场 id 相邻的草稿时，删除在索引上加的间隙锁可能互相等待，MySQL 判成死锁、回滚其中一个，现在回 500，没有测；
 - 一场发售最多 20 个款式，这是接口校验，表上没有约束；
-- `total_quota` 是现在唯一的名额配置，抽签时就是每个桶的 K（潮玩先按款式分桶）。以后分到「款式 × 门店」，名额拆到 `fd_drop_quota`（4.1 节）；
+- `total_quota` 是现在唯一的名额配置，抽签时就是每个桶的 K。抽签只按款式分桶，不按门店分（REG-6 不做）；
 - **没有价格**：订单要用，计划中加 `price_cents`（第 3 节）。
 
 ### 2.5 `fd_registration` 登记
@@ -219,17 +219,15 @@
 | 表 | 变更 | 为哪个需求 | 连带要改的 |
 |---|---|---|---|
 | `fd_user` | `role` 的 CHECK 加上 `'STORE_CLERK'` | AUTH-5 | `UserRole` 枚举；拦截器加店员接口的路由规则 |
-| `fd_user` | 加 `user_no BIGINT NOT NULL`，唯一，稠密递增 | 换分布式 ID | 去重 BitMap 的偏移量从 `id` 改成 `user_no`。雪花 id 太大，超出 `SETBIT` 偏移量上限 2^32−1，也会让 BitMap 变得很稀疏（`RegistrationGate.MAX_BIT_OFFSET` 的注释里写了） |
 | `fd_drop` | 加 `mode VARCHAR(16) NOT NULL DEFAULT 'RAFFLE'`，CHECK `IN ('RAFFLE','FCFS')` | DROP-5 | 先到先得没有抽签：`draw_at` 改成可空，`chk_drop_draw` 改成 `draw_at IS NULL OR closes_at <= draw_at`，再加一条 `mode = 'FCFS' OR draw_at IS NOT NULL` |
 | `fd_drop` | 加 `pickup_starts_on DATE`、`pickup_ends_on DATE` | PICK-2 | 提货期；时段只能落在这个范围内 |
 | `fd_drop` | 加 `backfill_deadline DATETIME(3) NULL` | BACK-3 | 过了这个时间不再递补。规则待定 |
 | `fd_drop` | 索引 `idx_drop_status_opens` 改成 `(skin, status, opens_at)` | DROP-1 | 发售多了以后才需要 |
 | `fd_drop_sku` | 加 `price_cents INT NOT NULL`，CHECK `>= 0` | PAY-1 | 订单金额取自它；发布之后不能改（进配置哈希，ANN-2） |
-| `fd_registration` | 加 `store_id BIGINT NULL` | REG-6 | 首次受理记录的值从 `<skuId>:<受理毫秒>` 改成带门店；换门店和换款式一样回 409；消息、消费端、`/me` 都多一个字段；分桶变成「款式 × 门店」 |
 
-`fd_registration` 加门店是改动最大的一项：`register.lua`、`RegistrationGate`、`RegistrationMessage`、两个消费者、核对模式的按库重建都要跟着改。
+登记表不加门店：REG-6 不做（2026-11-30），抽签只按款式分桶。pickup 真做的话，中签以后预约提货时再选门店。
 
-**分库分表（「分布式 ID 与分库分表」一章，计划中）**：设想是登记表、订单表按 `user_id` 分片，分几库几表没有定。按 `user_id` 分片后，`(drop_id, user_id)` 唯一索引还在同一个分片里，兜底不受影响；按发售的查询（`countByDrop`、`findAllByDrop`、抽签冻结名单）变成每个分片都查一遍再合并。按发售存放的表（`fd_draw*`、`fd_slot_assignment`、`fd_backfill_cursor`）按 `drop_id` 存，不按用户分。
+**不做分库分表**（2026-11-30，第四版计划砍掉了 shard-route、shard-migrate）：登记表、订单表都是单表。主键不换分布式 ID，所以 `fd_user` 也不加给 BitMap 用的稠密编号，用户 id 本身就是。
 
 ---
 
@@ -239,7 +237,7 @@
 
 ### 4.1 发售配置
 
-#### `fd_drop_store` 参与发售的门店（PICK-1、REG-6）
+#### `fd_drop_store` 参与发售的门店（PICK-1）
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
@@ -251,17 +249,17 @@
 索引：`uk_drop_store (drop_id, store_id)`、`idx_drop_store_store (store_id)`。
 
 - 「附近门店」用 Redis GEO 查。GEO 里放全部门店还是只放参与这场发售的门店，到实现时定；这张表是「哪些门店参与」的事实来源，GEO 是它的副本；
-- 登记时选的门店必须在这张表里。
+- 预约提货时选的门店必须在这张表里（REG-6 不做，登记时不选门店）。
 
-#### `fd_drop_quota` 分桶名额（DRAW-4、REG-6、FCFS-5）
+#### `fd_drop_quota` 分桶名额（DRAW-4、FCFS-5）
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `id` | `BIGINT` | PK | |
 | `drop_id` | `BIGINT` | NOT NULL | |
-| `bucket_key` | `VARCHAR(64)` | NOT NULL | `QuotaBucketing.bucketOf` 的返回值，比如 `sku:1`、`sku:1:store:3` |
+| `bucket_key` | `VARCHAR(64)` | NOT NULL | `QuotaBucketing.bucketOf` 的返回值，比如 `sku:1` |
 | `sku_id` | `BIGINT` | NOT NULL | |
-| `store_id` | `BIGINT` | NULL | 不分门店的桶为 NULL |
+| `store_id` | `BIGINT` | NULL | 抽签只按款式分桶，抽签的桶都是 NULL；要不要留这一列，fcfs 的说明定桶怎么分时再定 |
 | `quota` | `INT` | NOT NULL，CHECK `> 0` | 这个桶的名额，也就是抽签时的 K |
 | `created_at`、`updated_at` | `DATETIME(3)` | | |
 
@@ -346,7 +344,7 @@
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `id` | `BIGINT` | PK | |
-| `order_no` | `VARCHAR(32)` | NOT NULL，唯一 | 对外展示的单号；换分布式 ID 时改成猜不出来的编号 |
+| `order_no` | `VARCHAR(32)` | NOT NULL，唯一 | 对外展示的单号。主键是自增、能被猜出数量和顺序，所以单号另外生成，外人推不出顺序和数量，不拿主键充当 |
 | `drop_id` | `BIGINT` | NOT NULL | |
 | `user_id` | `BIGINT` | NOT NULL | |
 | `sku_id` | `BIGINT` | NOT NULL | |
@@ -463,7 +461,7 @@ UPDATE fd_order SET status = 'CLOSED', closed_at = NOW(3), close_reason = 'TIMEO
 - `uk_slot_user (drop_id, user_id)`：一个人在一场里最多占一个名额；
 - `uk_slot_rank (drop_id, bucket_key, bucket_rank)`：候补名次不会被用两次。
 
-为什么不直接在订单上记名额：订单表以后按 `user_id` 分片，「同一个名额同一轮只有一张订单」这条唯一约束会跨分片。名额分配按 `drop_id` 存，约束留在一个分片里。这张表只插入不更新，状态看它对应的订单。
+为什么不直接在订单上记名额：原来的理由是订单表以后按 `user_id` 分片，唯一约束会跨分片。第四版不做分库分表，这条理由不成立了；名额单独一张表还是记在订单上，由 payment 的说明定。这张表只插入不更新，状态看它对应的订单。
 
 #### `fd_backfill_cursor` 候补游标（BACK-1、BACK-3）
 
@@ -548,7 +546,7 @@ UPDATE fd_order SET status = 'CLOSED', closed_at = NOW(3), close_reason = 'TIMEO
 - 码由服务端用一个密钥从「预约 id + 码版本」派生出来，取足够长（比如 100 位以上）再编码成便于输入的字符。用户每次打开页面，服务端重新算一遍给他看，库里不存码本身；
 - 库里存 `HMAC(另一个密钥, 码)`，核销时按它查；
 - 猜码要猜中一个 100 位以上的随机值，不可能枚举；
-- 「号段 + 雪花」这类 ID 生成方式只保证不重复：雪花 id 按时间递增、能被推算，不能单独当核销码；
+- 自增 id、「号段 + 雪花」这类 ID 只保证不重复：它们按顺序或按时间递增、能被推算，不能当核销码；
 - 码要不要定时刷新（动态码），待定。
 
 #### `fd_redemption` 核销记录（PICK-5）
@@ -1047,7 +1045,7 @@ erDiagram
 | DROP-4 | `fd_drop`、`fd_drop_sku` | 带当前状态的条件更新；`uk_drop_sku_name` | **已实现** |
 | DROP-5 | `fd_drop.mode` | CHECK | **计划中** |
 | REG-1～5、CLOSE-1～2 | `fd_registration`（加 Redis、RabbitMQ） | `uk_registration_drop_user` | **已实现** |
-| REG-6 | `fd_registration.store_id`、`fd_drop_store` | `uk_drop_store` | **计划中** |
+| REG-6 | — | — | **不做** |
 | DRAW-1 | `fd_draw_exclusion` | `uk_draw_exclusion` | **计划中** |
 | DRAW-2、DRAW-3、DRAW-5 | `fd_draw` | `uk_draw_drop` | **计划中** |
 | DRAW-4、DRAW-6 | `fd_draw_result`、`fd_drop_quota` | `uk_draw_result_user`、`uk_draw_result_rank` | **计划中** |

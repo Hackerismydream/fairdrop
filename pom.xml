@@ -23,9 +23,8 @@
         <maven.compiler.release>17</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <mybatis-plus.version>3.5.18.1</mybatis-plus.version>
-        <!-- surefire 默认不跑 @Tag("slow") 的测试（真的重启 Redis、提升从节点），make test-slow 单独跑。
-             命令行上的 -DexcludedGroups 会整个替换这个值：slow 测试也带 integration 标签，-DexcludedGroups=integration 照样排除它们 -->
-        <excludedGroups>slow</excludedGroups>
+        <!-- 压力和真实 Redis 切换分别通过 make stress-test 和 make test-slow 运行。 -->
+        <excludedGroups>slow | stress</excludedGroups>
     </properties>
 
     <dependencies>

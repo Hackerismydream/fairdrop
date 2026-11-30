@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Binding;
 
@@ -134,7 +135,17 @@ class RegistrationResendIntegrationTest extends RegistrationTestBase {
     }
 
     @Test
+    void concurrentRetriesWhileBacklogged_respectCooldown() throws Exception {
+        assertBurstRespectsCooldown(16);
+    }
+
+    @Test
+    @Tag("stress")
     void burstFromOneUserWhileTheQueueIsBacklogged_publishesAtMostOneMessagePerCooldown() throws Exception {
+        assertBurstRespectsCooldown(200);
+    }
+
+    private void assertBurstRespectsCooldown(int concurrency) throws Exception {
         TestDrop drop = openDrop();
         TestUser user = verifiedUser();
         long cooldownMs = properties.confirmTimeout().toMillis();
@@ -146,11 +157,11 @@ class RegistrationResendIntegrationTest extends RegistrationTestBase {
         try {
             long before = mainQueueReady();
             List<Callable<Response>> tasks = new ArrayList<>();
-            for (int i = 0; i < 200; i++) {
+            for (int i = 0; i < concurrency; i++) {
                 tasks.add(() -> register(user, drop));
             }
             long start = System.nanoTime();
-            responses = concurrently(200, tasks);
+            responses = concurrently(concurrency, tasks);
             elapsedMs = (System.nanoTime() - start) / 1_000_000;
             published = mainQueueReady() - before;
         } finally {
@@ -164,7 +175,7 @@ class RegistrationResendIntegrationTest extends RegistrationTestBase {
         assertThat(byStatus.getOrDefault("200 REGISTERED", 0L)).as("%s", byStatus).isGreaterThanOrEqualTo(1);
         // 这一波持续了几个冷却期，最多就发几条（第一次登记本身也占一个冷却期）
         long cooldownWindows = elapsedMs / cooldownMs + 1;
-        assertThat(published).as("200 个请求用时 %dms，冷却期 %dms，%s", elapsedMs, cooldownMs, byStatus)
+        assertThat(published).as("%d 个请求用时 %dms，冷却期 %dms，%s", concurrency, elapsedMs, cooldownMs, byStatus)
                 .isBetween(1L, cooldownWindows);
 
         awaitDbCount(drop, 1);

@@ -173,7 +173,7 @@ flowchart LR
 
 | 中间件 | 版本 | 现在做什么（已实现） | 计划中还要做什么 | 说明 |
 |---|---|---|---|---|
-| MySQL | 8.4.13 | 5 张表；登记名单的事实来源；开发库 `fairdrop`、测试库 `fairdrop_test`、压测库 `fairdrop_bench` | 抽签结果、订单、支付、递补、提货、帖子、公告、AI 调用记录（[database.md](database.md) 第 4 节）；本地消息表；分库分表 | 单实例；业务时区 `+08:00` |
+| MySQL | 8.4.13 | 5 张表；登记名单的事实来源；开发库 `fairdrop`、测试库 `fairdrop_test`、压测库 `fairdrop_bench` | 抽签结果、订单、支付、递补、提货、帖子、公告、AI 调用记录（[database.md](database.md) 第 4 节）；本地消息表 | 单实例；业务时区 `+08:00` |
 | Redis 主 | 7.4.12 | 验证码、发码冷却、登录 token；登记窗口、去重 BitMap、首次受理记录、重发冷却；对照组的 Stream | 发售页的二级缓存；先到先得的库存桶；附近门店（GEO）；限流和资格 token；提货时段计数（看实现方式） | 开了 AOF；`maxmemory 256mb`、`noeviction`：内存满了写入报错，不会悄悄淘汰去重位 |
 | Redis 从 | 7.4.12 | **只给切主演练用**，应用不读它。经 Toxiproxy 的 `redis-replication` 复制主节点，演练时在这条链路上加延迟 | 生产形态里换成 Sentinel 或 Cluster（6.2 节） | **没有 Sentinel**。切主由 `bench/LoadGen.java` 手动做：从节点 `REPLICAOF NO ONE`，再把 Toxiproxy 的 `redis-app` 指到从节点 |
 | RabbitMQ | 4.3.6 | 登记消息：交换机 `fairdrop.registration`、队列 `fairdrop.registration`，死信交换机和死信队列；带 `mandatory` 的 publisher confirm；发消息单独一条连接，挂了 `BlockedListener`；开抽前检查经管理 API 查队列深度 | 到期关单的延迟消息（TTL + 死信队列还是延迟插件，待定）；递补事件；帖子审核队列；先到先得的下单（如果走异步） | **单节点、classic 持久化队列**。broker 确认只说明这一个节点写了盘；它挂了期间登记全回 202 |
@@ -266,7 +266,7 @@ flowchart LR
         a2["实例 2"]
         a3["实例 N"]
     end
-    db[("MySQL 主从<br/>以后分库分表")]
+    db[("MySQL 主从")]
     redis[("Redis Sentinel 或 Cluster")]
     mq[("RabbitMQ 三节点<br/>quorum 队列")]
     llm["大模型接口"]

@@ -2,10 +2,13 @@
 
 | 模块 id | 依赖（合并前必须在 main 上） | 迁移文件 | 分支 |
 |---|---|---|---|
-| ai-rule | ai-gateway、draw-core、draw-layering | `db/migrations/0007-ai-rule.sql` | `feat/ai-rule` |
+| ai-rule | ai-gateway、draw-core、draw-layering、draw-api | `db/migrations/0007-ai-rule.sql` | `feat/ai-rule` |
 
 - 撑简历第四版第 5 条的后半句和【120】、【d】、【e】三个数。
-- 等 ai-gateway 和 draw-core 都合进 main 再开工：模型调用走网关，校验要用 draw-core 的配置快照和 `fd_drop.config_hash`。
+- 等 ai-gateway、draw-core、draw-layering、draw-api 都合进 main 再开工：
+  - 模型调用走网关；
+  - 校验要用 draw 的配置快照和 `fd_drop.config_hash`，只算不写的 `preview` 是 draw-layering 加的；
+  - 公告在发布时锚进公示日志，要用 draw-api 加的 `CommitLog.appendAnchor`、`DrawJson`（`build/draw-api.md` 第 16 节）。
 - 模型调用的部分（两层接口、callKey、状态和错误码、提示词文件和锁文件、桩模型、评测集的共同约定）在 `build/ai-gateway.md`，这份只引用。
 - 流程照 `docs/handoff/build/_process.md`：推分支、开 PR、贴本地测试输出，不自己合。PR 描述照它的第四节写。
 - 分层和模块之间怎么调用照 `docs/handoff/build/_architecture.md`。本模块的包结构见第 5 节，用到的模式见第 6 节。
@@ -25,13 +28,14 @@
   - `bench/BenchController`：只在 bench profile 下有的接口的写法；
   - ai-gateway 合并后的 `com.fairdrop.ai.application`：`LlmGateway`；
   - `src/test/java/com/fairdrop/support/TestStateReset`、`src/test/resources/db/test-drop-tables.sql`。
-- draw-core 合并后的 `draw` 包：
+- `draw` 包（draw-core、draw-layering、draw-api 合并后）：
   - `DropConfigSnapshot`：配置快照和它的规范 JSON；
-  - 发布时算快照、写 `fd_drop.config_hash`、`config_snapshot` 的地方（现在是 `DrawConfiguration.pin`）；
-  - 公示文件怎么生成（`DrawPublication`），公示日志对什么做哈希（只对 `DrawCommitment`）；
-  - `tools/draw-verify/verify_draw.py`。
+  - `DrawConfiguration.preview(long)`、`preview(PublishingDrop)`：只算不写的快照，和发布时 draw 固定快照（`DrawPinHook`）走同一个构造入口（`build/draw-layering.md` 4.3）；
+  - 公示文件怎么生成（`DrawPublication`）；
+  - 公示日志的两种行、公告锚定行的格式、`CommitLog.appendAnchor`、`DrawJson`（`build/draw-api.md` 第 16 节）；
+  - `tools/draw-verify/verify_draw.py`，公告的核对由 draw-api 加（`build/draw-api.md` 16.4）。
 
-  这里提到的类名以 draw-core 合并后的代码为准。如果 draw 的分层调整（计划待定 D14）先合了，以调整后的位置为准。
+  这里提到的类名以合并后的代码为准。draw 不分层，import 写 `com.fairdrop.draw.X`。
 
 ## 1. 要解决的问题
 
@@ -42,7 +46,7 @@
 1. 发布前用模型从公告里抽取时间、款式、数量、价格、付款时限，每一项都要带原文片段；
 2. 程序逐项和后台配置比对；
 3. 对不上或模型不可用，都不能直接发布；
-4. 能发布的那一版公告校验时的配置哈希，就是抽签承诺里的配置哈希。
+4. 能发布的那一版公告校验时的配置哈希，就是抽签承诺里的配置哈希。公告正文的哈希、校验结论和放行记录在发布时锚进公示日志，事后改了复算脚本查得出（第 15 节）。
 
 ## 2. 和旧说明比改了什么
 
@@ -55,6 +59,7 @@
 | 校验结论只有通过、不通过 | 一致、不一致、无法判定三种；后两种都不能直接发布，可以两人放行 | 模型不可用时要有出路，又不能让一个人绕过 |
 | 评测集一份 | dev 30 条、frozen 120 条，照 `ai-gateway.md` 第 15 节的共同约定 | 「提示词改版先在冻结的评测集上对比」 |
 | 前端在本模块里做 | 前端由 Claude 做，这里只定接口 | 第四版分工 |
+| 公告不进公示日志，只有配置哈希进承诺 | 发布时往公示日志追加一行公告锚定行，带正文哈希、校验结论、放行记录哈希（第 15 节、`build/draw-api.md` 第 16 节） | 主人 11-30 定 R-1：公告正文要能查出事后有没有被改 |
 
 ## 3. 不做
 
@@ -69,11 +74,12 @@
   - 发布门槛；
   - 公告进公示文件和公开接口；
   - 公告这一套评测集，以及 `ai-gateway.md` 第 15 节约定的评测脚本（本模块第一个实现）。
-- 前提：draw-core 已经合进 main，提供：
-  - 由一场发售和它的款式算配置快照，以及快照的规范 JSON 和 SHA-256。当前工作区里是 `DropConfigSnapshot.of(drop, skus, chain, leadMillis)`、`canonicalJson()`；
-  - 发布时在同一个事务里把 `config_hash`、`config_snapshot` 写进 `fd_drop`（当前是 `DrawConfiguration.pin`）。
+- 前提：draw-core、draw-layering、draw-api 已经合进 main，提供：
+  - 只算不写的配置快照：校验草稿用 `DrawConfiguration.preview(long dropId)`，发布门槛里用 `preview(PublishingDrop)`；快照的规范 JSON 和 SHA-256 用 `canonicalJson()`。两个 `preview` 和发布时 draw 固定快照走同一个构造入口 `DropConfigSnapshot.of(PublishingDrop, …)`，草稿时算的哈希和发布时写进 `fd_drop.config_hash` 的一样（`build/draw-layering.md` 4.3）；
+  - 发布时在同一个事务里把 `config_hash`、`config_snapshot` 写进 `fd_drop`：draw 的 `DrawPinHook`（`@Order(100)`）；
+  - 公告锚定行：`CommitLog.appendAnchor`、`DrawJson`（`build/draw-api.md` 第 16 节）。
 
-  校验草稿时用同一套代码算快照，但不写库。draw 现在只有「算了就写」的 `pin`：在 draw 里加一个只算不写的方法（比如 `DrawConfiguration.preview(dropId)`），`pin` 改成调它再写。这是本模块对 draw 的最小改动，PR 里写明。快照里的抽签轮次由 `draw_at` 算出，草稿和发布时算出来的一样。
+  本模块不改 draw 的快照代码，也不在 draw 里加快照方法。快照里的抽签轮次由 `draw_at` 算出，草稿和发布时算出来的一样。
 - 已知的行为：草稿的款式是整组替换的（DROP-4），每保存一次款式 id 都会变，快照哈希跟着变。所以校验以后再保存草稿，哪怕内容没变，也要重新校验（发布时回 `ANNOUNCEMENT_STALE`）。应用升级改了快照的算法（比如 payment 给快照加价格）也一样。
 
 **价格（计划待定 D12，11-30 由架构师定）**：
@@ -119,7 +125,9 @@ com.fairdrop.announcement/
 | ai-gateway | `ai.application.LlmGateway.call` | ai-gateway 提供 |
 | drop | 读草稿和款式：`DropQueryService`（或 `AdminDropService`）的方法，缺的加一个只读方法 | drop 还没分层，它的 Service 当 application 接口用 |
 | drop | 发布事务里的扩展点 `PublishHook`，签名、调用位置和顺序见 `_architecture.md` 第七节 | draw-layering 建（计划 D14，排在本模块之前），本模块只实现，`@Order(200)` |
-| draw | 只算不写的快照方法（第 4 节）；公示文件的扩展点 `PublicationSection`（第 15 节） | 本模块在 draw 里加 |
+| draw | 只算不写的快照 `DrawConfiguration.preview`（第 4 节） | draw-layering 加 |
+| draw | 公告锚定行 `CommitLog.appendAnchor`、规范 JSON `DrawJson`（第 12、15 节） | draw-api 加 |
+| draw | 公示文件的扩展点 `PublicationSection`（第 15 节） | 本模块在 draw 里加 |
 
 **对外提供**：没有别的模块调本模块的 Java 接口。对外只有 HTTP 接口（第 14 节）和两个扩展点的实现。
 
@@ -148,7 +156,7 @@ com.fairdrop.announcement/
 | `id` | `BIGINT` | PK，自增 | |
 | `drop_id` | `BIGINT` | NOT NULL | |
 | `version` | `INT` | NOT NULL，CHECK `>= 1` | 这场发售的第几版，从 1 起 |
-| `title` | `VARCHAR(128)` | NOT NULL | |
+| `title` | `VARCHAR(128)` | NOT NULL | 不许有换行（接口校验，400 `INVALID_REQUEST`）：`body_sha256` 用换行连标题和正文，标题能带换行就能把文字在两边挪动、哈希不变 |
 | `body` | `TEXT` | NOT NULL | 接口限 1–10000 个字符 |
 | `body_sha256` | `CHAR(64)` | NOT NULL | 标题和正文的 SHA-256（`title + "\n" + body`，UTF-8） |
 | `status` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('DRAFT','PUBLISHED')` | |
@@ -156,8 +164,11 @@ com.fairdrop.announcement/
 | `created_by` | `BIGINT` | NOT NULL | |
 | `created_at` | `DATETIME(3)` | NOT NULL | |
 | `published_at` | `DATETIME(3)` | NULL | |
+| `anchor_json` | `TEXT` | NULL | 发布时写的锚定对象原文（`build/draw-api.md` 16.3），写了不再改 |
+| `override_record_json` | `TEXT` | NULL | 有人工放行时，发布时写的放行记录原文（同上），写了不再改 |
 
-索引：`uk_announcement_version (drop_id, version)`、`uk_announcement_published (published_drop_id)`。
+- 索引：`uk_announcement_version (drop_id, version)`、`uk_announcement_published (published_drop_id)`。
+- 一个 CHECK `chk_announcement_anchor`，两个条件用 AND 连：`(status = 'PUBLISHED') = (anchor_json IS NOT NULL) AND (override_record_json IS NULL OR anchor_json IS NOT NULL)`。`PUBLISHED` 是终态（第 8 节），两列写了不再改。
 
 **`fd_announcement_check`**：每次校验一行。
 
@@ -220,6 +231,8 @@ com.fairdrop.announcement/
 - 公告：`UPDATE … SET status='PUBLISHED' WHERE id=? AND status='DRAFT'`；
 - 校验：`… WHERE id=? AND status='RUNNING'`；
 - 放行：`… WHERE id=? AND status='REQUESTED' AND requested_by <> ?`。
+
+新建一版公告、申请放行、确认放行这三个写操作，在事务里先用 drop 的 `DropStateService.lockForUpdate` 锁发售行，再判断发售是草稿。不锁的话，新建一版读到草稿以后、插入之前，发布事务提交了，已发布的发售下面就多出一版草稿。先锁发售行也和 `PublishHook` 的约定一致（发售行在前、自己的行在后）。
 
 发布门槛不是一个存起来的状态，每次按第 12 节现算。
 
@@ -348,7 +361,8 @@ com.fairdrop.announcement/
   - `application-dev.yml`、`application-bench.yml`、test 配置、e2e 用的配置都设成 false。dev 下没有 key 的读者照样能走通第 07 章的「建草稿 → 发布」。
 - 本模块的 `PublishGateService` 实现 drop 的扩展点 `PublishHook`。签名 `onPublishing(PublishingDrop)`、调用位置、顺序都在 `_architecture.md` 第七节定，这里不重复：`AdminDropService.publish` 在发布事务里、`checkPublishable` 通过以后依次调所有实现，任何一个抛 `BizException` 就回滚、回对应的错误码。本模块 `@Order(200)`，排在 draw 固定快照（100）之后。
   - 扩展点由 draw-layering 建（计划 D14，排在本模块之前），本模块不在 drop 里加接口和调用点。
-  - 下面说的「当前哈希」，本模块自己用 draw 的只算不写方法（第 4 节）从 `PublishingDrop` 在这个事务里算，不读 draw 写进 `fd_drop` 的值。同一个事务里发售已经不是草稿、款式不会再变，算出来的和 draw 写进 `fd_drop.config_hash` 的一样，所以本模块和 draw 固定快照那一步谁先谁后都行。测试里断言两者相等。
+  - 下面说的「当前哈希」，本模块用 `DrawConfiguration.preview(PublishingDrop)`（第 4 节）在这个事务里算，不读 draw 写进 `fd_drop` 的值。同一个事务里发售已经不是草稿、款式不会再变，算出来的和 draw 写进 `fd_drop.config_hash` 的一样。测试里断言两者相等。
+  - 但本模块必须排在 draw 固定快照（100）之后：写锚定行时，draw-api 的 `appendAnchor` 要核对锚定对象里的 `configHash` 等于 `fd_drop.config_hash` 已经写好的值（`build/draw-api.md` 16.5）。`@Order(200)` 保证这个顺序，测试里覆盖。
 - 本模块的实现在开关为 true 时按顺序判断：
   1. 这场发售没有公告 → 409 `ANNOUNCEMENT_REQUIRED`；
   2. 取最新一版公告，它没有 `DONE` 的校验 → 409 `ANNOUNCEMENT_NOT_CHECKED`；
@@ -356,11 +370,18 @@ com.fairdrop.announcement/
   4. verdict 是 `CONSISTENT` → 通过；
   5. 否则这次校验有 `APPROVED` 的放行 → 通过；
   6. 否则 → 409 `ANNOUNCEMENT_BLOCKED`，扩展字段带 `verdict`、`reasonCode`、`checkId`。
-- 通过后在同一个事务里把这一版公告条件更新成 `PUBLISHED`。发布事务回滚的话，公告还是 `DRAFT`。
+- 通过后在同一个事务里，照 `build/draw-api.md` 16.5：
+  1. 取一次发布时间 `at`，截到毫秒（`Instant.truncatedTo(MILLIS)`）。`published_at` 是 `DATETIME(3)`，MySQL 对多出来的小数位四舍五入，不截的话库里的时间可能比锚定对象里的晚 1 毫秒；
+  2. 上面第 5 步凭放行通过的（门槛用的那次校验有 `APPROVED` 的放行），用 `DrawJson.canonical` 生成放行记录原文（五个键，不含管理员 id）；第 4 步直接通过的没有放行记录，`overrideSha256` 是 null；
+  3. 用 `DrawJson.canonical` 生成锚定对象原文，`publishedAt` 是 `DrawJson.time(at)`，`configHash` 是上面的当前哈希；
+  4. 一条条件更新把这一版公告改成 `PUBLISHED`，同时写 `published_at`（就是 `at`）、`anchor_json`、`override_record_json`；
+  5. 调 `CommitLog.appendAnchor(drop.skin(), drop.id(), anchorJson, at)`（`drop` 是钩子收到的 `PublishingDrop`），往公示日志追加公告锚定行。
+
+  发布事务回滚的话，公告还是 `DRAFT`，日志里也没有这一行。
 - 为 false 时：
   - 不判断，发布行为和现在一样；
-  - 最新一版公告恰好满足通过条件的，照样改成 `PUBLISHED`；
-  - 不满足的不动，公示文件里的 `announcement` 是 null。
+  - 最新一版公告恰好满足通过条件的，照样改成 `PUBLISHED`，也照上面写锚定行；
+  - 不满足的不动，不写锚定行，公示文件里没有 `announcement`。
 - `GET /api/admin/drops/{dropId}/publish-gate` 按同样的逻辑现算，不发布，给前端决定发布按钮能不能点。
 
 ## 13. 人工放行
@@ -474,6 +495,12 @@ com.fairdrop.announcement/
 }
 ```
 
+- 已发布的公告，从同一行的两段原文取值，不现读校验表和放行表：
+  - `verdict`、`configHash`、`publishedAt` 从 `anchor_json` 解析；
+  - `override` 的 `reason`、`fields`、`approvedAt` 从 `override_record_json` 解析；
+  - `checkedAt`、`model`、`promptVersion` 不进锚定对象，照旧现读。
+
+  这样详情页显示的就是锚定过的内容，改校验表或放行表不会改变粉丝看到的结论，读的是同一行，不多花什么。
 - 人工放行的，`verdict` 是那次校验的原结论（`INCONSISTENT` 或 `UNDETERMINED`），`override` 是：
 
   ```json
@@ -483,27 +510,48 @@ com.fairdrop.announcement/
   `fields` 列出不是 `MATCH` 的项。
 - 不公开管理员 id。
 
-## 15. 写进公示文件
+## 15. 写进公示文件和公示日志
 
-- draw 里加扩展点 `PublicationSection`（第 6 节）：生成公示文件（`DrawPublication.document`）的地方收集所有实现，每个实现给一个顶层字段名和内容。本模块提供 `announcement`。
-- `announcement` 放在公示文件的外层，和种子、名次一样不进公示日志的哈希：draw-core 的公示日志在冻结时只对 `DrawCommitment` 做哈希，公示文件是每次读的时候现拼的。
-- 能核对的是配置哈希：`DrawCommitment.configHash` 已经在承诺里，发布门槛保证它等于通过（或放行）的那次校验的 `config_hash`。简历第 5 条说的「通过校验的配置哈希写进抽签承诺」就是这一条。
-- 不动 `DrawCommitment`。要把公告正文本身也绑进承诺，得给承诺加字段、升格式版本、复算脚本认新旧两种格式，这次不做。
-- 格式：
+主人 11-30 定了 R-1：公告正文要能查出事后有没有被改。所以公告在发布时锚进公示日志，公示文件给出复算脚本核对要用的原文。行的格式、哈希输入、复算脚本怎么核对都在 `build/draw-api.md` 第 16 节，这里只写本模块做的部分。
 
-  ```json
-  "announcement": {
-    "version": 3,
-    "bodySha256": "…",
-    "configHash": "9f2c…",
-    "check": { "id": 12, "verdict": "CONSISTENT", "model": "deepseek-v4-flash", "promptId": "announcement-extract", "promptVersion": "v1", "finishedAt": "…" },
-    "override": null
-  }
-  ```
+**公示日志**：发布门槛通过以后，在发布事务里追加一行公告锚定行（第 12 节的步骤）。
 
-  - 没有已发布公告时为 null；
-  - `override` 的格式同 `PublicAnnouncementView`。
-- `tools/draw-verify/verify_draw.py` 加一项检查：`announcement` 不为 null 时，`announcement.configHash` 必须等于 `commitment.configHash`；有 `override` 就打印「本场公告未通过模型校验，由人工确认」和原因。给它的 `test_verify.py` 加对应用例。
+- 锚定对象带：公告正文的哈希、发布时的配置哈希、发布凭的那次校验和结论、放行记录的哈希、发布时间。
+- 不动 `DrawCommitment`。承诺里照旧只有配置哈希；公告是另一行，和承诺在同一条哈希链上。
+
+**公示文件**：draw 里加扩展点 `PublicationSection`（第 6 节）。生成公示文件（`DrawPublication.document`）的地方收集所有实现，每个实现给一个顶层字段名和内容。本模块提供 `announcement`。
+
+- **两个分支都要收集。** `DrawPublication.document` 有两个返回分支：还没冻结、`fd_draw` 里没有行时，提前返回一份 PENDING 文档；其他状态走到最后。两处都要收集 `PublicationSection`。发售发布以后，每个状态的公示文件都带 `announcement`。
+- 原因：粉丝最需要核对公告的是登记期间，这时抽签还是 PENDING。只在后一个分支加的话，登记期间的公示文件没有 `announcement`，复算脚本只核对公告的模式（`build/draw-api.md` 16.4）会报「结果尚未公布」。
+
+```json
+"announcement": {
+  "anchor": "{\"anchorVersion\":1,\"announcementId\":5,…}",
+  "title": "小狸夜行系列 线上登记公告",
+  "body": "…",
+  "overrideRecord": "{\"approvedAt\":\"…\",…}"
+}
+```
+
+- `anchor`、`overrideRecord` 原样取 `anchor_json`、`override_record_json`，不重新序列化。
+- `overrideRecord` 只在有人工放行时出现；这场没有已发布的公告时，整个 `announcement` 不出现。
+- `title`、`body` 是发布的那一版。
+- **只有这四个字段**（`build/draw-api.md` 16.4）。公示页显示的校验结论、配置哈希从 `anchor` 解析，放行原因和放行项从 `overrideRecord` 解析，不另给 `check`、`verdict`、`reason` 这类字段：库里改了另给的字段，页面会显示改过的内容，锚定对象没变，脚本查不出。模型名、提示词版本不进公示文件，看公开接口（第 14 节）。
+- 用户端发售详情的「发售公告」一节（第 20 节）读公开接口，那是方便显示的现读值；要核对，以公示文件和复算脚本为准。
+- 复算脚本的核对由 draw-api 加（`build/draw-api.md` 16.4）：正文对得上锚定的哈希，配置哈希对得上承诺里的，放行记录对得上锚定的哈希，有没有放行和结论相符；带 `--log` 时核对日志里的公告锚定行。有放行时打印「本场公告未通过模型校验，由人工确认」和原因。
+
+**能查出什么、查不出什么**（写进 `docs/design.md`，面试照这个说）。以 `build/draw-api.md` 16.6 为准，这里只补本模块的几条：
+
+- 能查出、查不出的主体见 16.6：
+  - 发布以后改正文、改结论、改或删放行记录都查得出，登记期间就能查；
+  - 改了又改回来的，只有当时核对过或存过档的人能发现；
+  - 整条链被重写，要有人存过日志、用 `--log-archive` 比才查得出。
+- 「发布以后不能再发新一版」是接口上的规矩，挡不住直接改库。直接改库的，靠核对查出来。
+- 用户端发售详情的「发售公告」一节读公开接口，不在核对范围。已发布公告的结论、放行原因、配置哈希，公开接口也从锚定原文取（第 14 节）。但页面本身可以被改，要核对就去公示页，或者自己跑脚本。
+- 锚定只证明发布以后没被改。发布前那次校验的结论是不是模型真给的，锚定证明不了：平台可以在发布前写一行假的校验。
+- 模型名、提示词版本不进锚定对象，公开接口里的这两项不在核对范围。
+- 放行记录不含管理员 id（和公开接口一致），两人确认由库里的约束保证，复算脚本查不了。
+- 放行原因会永远公开、进哈希链。放行界面提示「不要填个人信息」（第 20 节）。
 
 ## 16. 评测集
 
@@ -666,10 +714,17 @@ com.fairdrop.announcement/
   - 两人放行 `INCONSISTENT` 的校验 → 能发布，公开接口和公示文件里有放行说明，不含管理员 id；
   - 放行以后再校验一次 → 旧放行不再起作用；
   - 对 `CONSISTENT` 的校验申请 → 409。
-- 承诺：
-  - 一场 `required=true` 的发售从写公告、校验、发布走到抽签公布，公示文件有 `announcement`；
-  - `announcement.configHash` 等于 `commitment.configHash`；
-  - `verify_draw.py` 通过；改 `announcement.configHash` 一位，脚本报错。
+- 公示日志和公示文件：
+  - 一场 `required=true` 的发售从写公告、校验、发布走到抽签公布：
+    - 发布后公示日志多一行 `roundNo` 0，`drawJsonSha256` 等于 SHA-256（`anchor_json`），排在这场的承诺行前面；
+    - 公示文件的 `announcement.anchor` 等于 `anchor_json`，`announcement` 只有 `anchor`、`title`、`body`、`overrideRecord` 这几个键；
+    - 登记期间（发售已发布、抽签还是 PENDING）：公示文件带 `announcement`，`verify_draw.py --log` 只核对公告并通过（`build/draw-api.md` 16.4）；冻结以后（COMMITTED）再跑一次，照样通过；
+    - `verify_draw.py --log` 通过。
+  - 有人工放行的：`overrideRecord` 有，里面没有管理员 id；`verify_draw.py --log` 通过，并打印「由人工确认」。
+  - 发布后直接改库里的公告正文（连 `body_sha256` 一起改）：`verify_draw.py` 报正文哈希不符。
+  - 发布事务因为别的原因回滚：没有公告锚定行，日志头不变，`anchor_json` 还是 null。
+  - `required=false`、没有公告的发布：没有公告锚定行，公示文件没有 `announcement`，`verify_draw.py --log` 照样通过。
+  - 创建公告时标题带换行：400 `INVALID_REQUEST`。
 - 公开接口：
   - 草稿、已取消、别的外壳的发售 → 404 `DROP_NOT_FOUND`；
   - 没有已发布公告 → 404 `ANNOUNCEMENT_NOT_FOUND`。
@@ -686,7 +741,8 @@ com.fairdrop.announcement/
 - 公告每一版不可变；校验同步返回逐项比对结果；一版公告同时只有一次校验在跑，进程死了不会卡住。
 - 抽取值必须带能在正文里找到的原文片段，找不到就是无法判定。
 - 不一致和无法判定都不能直接发布；人工放行要两位不同的管理员，公开接口和公示文件里写明。
-- 发布后 `fd_drop.config_hash` 等于放行或通过的那次校验的 `config_hash`；公示文件的 `announcement.configHash` 等于承诺里的配置哈希，`verify_draw.py` 能核对。
+- 发布后 `fd_drop.config_hash` 等于放行或通过的那次校验的 `config_hash`。
+- 公告在发布时锚进公示日志（`build/draw-api.md` 第 16 节）；`verify_draw.py --log` 能核对正文、结论和放行记录。
 - 价格照第 4 节：快照里有就比，没有就 `NOT_CONFIGURED`。
 - 包结构和第 5 节一致；drop、draw 不 import 本模块（只通过两个扩展点）；用到的模式和第 6 节一致，`changes/ai-rule.md` 写了。
 - `required=false` 时已有的测试、走查、压测不受影响；dev 下没有 key 也能建草稿和发布。
@@ -716,7 +772,7 @@ com.fairdrop.announcement/
    - `configIsCurrent=false` 时提示「这次校验之后改过配置，需要重新校验」。
 2. **发布按钮**：先调 `publish-gate`。`ready=false` 时按钮不可用，下方按 `code` 说明原因和下一步（写公告、去校验、重新校验、申请人工放行）。
 3. **人工放行**：
-   - 最新的校验不是一致时，显示「申请人工放行」，填原因（10–500 字）；
+   - 最新的校验不是一致时，显示「申请人工放行」，填原因（10–500 字）。原因框下方提示「原因会公开并永久写进公示日志，不要填个人信息」（第 15 节）；
    - 申请以后显示「等待另一位管理员确认」，带申请人和时间；
    - 申请人自己看到的确认按钮不可用，提示「不能确认自己的申请」；
    - 另一位管理员看到「确认放行」，确认前再显示一次不一致的项。
@@ -724,7 +780,8 @@ com.fairdrop.announcement/
    - 加「发售公告」一节，数据来自 `GET /api/drops/{id}/announcement`，404 就不显示这一节；
    - 正文下方：
      - 通过的写「发布前已由程序核对公告和后台配置一致」；
-     - 人工放行的写「本场公告未通过模型校验，由两位管理员人工确认」，加上原因和不一致的项。
+     - 人工放行的写「本场公告未通过模型校验，由两位管理员人工确认」，加上原因和不一致的项；
+     - 末尾加一个「去公示页核对」的链接（`/drops/:id/draw`）。
 5. 文案放 `skins/`，不放假数据，不写「敬请期待」。改完补 Playwright 走查：
    - `required=true` 用桩模型：写公告 → 校验通过 → 发布；
    - 再走一遍：不一致 → 两位管理员放行 → 发布。
@@ -732,19 +789,21 @@ com.fairdrop.announcement/
 ## 21. 要改的文档
 
 - `docs/database.md` 4.9；
-- `docs/requirements.md`：4.9 的流程和状态图照这份改；ANN-1、ANN-2 的状态；ANN-1 的措辞改成「不一致或无法判定不能直接发布，两位管理员可以放行，放行公开写明」（原来写的是「不一致就禁止发布」，和两人放行对不上）；第 8 节待定 8 改成已决定（两人放行，不一致也可以放行并公开）；
-- `docs/design.md`：校验流程、片段核对、发布门槛、放行、两个扩展点；
+- `docs/requirements.md`：4.9 的流程和状态图照这份改；ANN-1、ANN-2 的状态；ANN-1 的措辞改成「不一致或无法判定不能直接发布，两位管理员可以放行，放行公开写明」（原来写的是「不一致就禁止发布」，和两人放行对不上）；ANN 里加一句「发布时公告正文的哈希、校验结论和放行记录锚进公示日志」；第 8 节待定 8 改成已决定（两人放行，不一致也可以放行并公开）；
+- `docs/design.md`：校验流程、片段核对、发布门槛、放行、两个扩展点；公告锚定行能查出什么、查不出什么（第 15 节）；
 - `docs/api.md`、`docs/testing.md`、`docs/benchmark.md`（评测集和评测脚本）、`CHANGELOG.md`；
 - `README.md`「功能」：规则一致性检查挪到「已实现」；
 - `docs/handoff/changes/ai-rule.md`。要点：
   - 第 07 章：`required` 在 dev 下是 false，发布行为不变；
-  - 第 14 章：公示文件多了 `announcement`；
+  - 第 14 章：公示文件多了 `announcement`，公示日志多了公告锚定行；
   - 第 21 章：对应这份说明；
   - 用到的模式（第 6 节）。
 
 ## 22. 简历第 5 条的数，怎么测
 
 简历原文的后半句：「发布前用模型从运营写的公告里抽取时间、款式、数量、价格和付款时限，逐项和后台配置比对，对不上或模型不可用都不能直接发布，通过校验的配置哈希写进抽签承诺。【120】条公告评测集上，不一致公告拦截率【d】%，一致公告误拦【e】%。」
+
+主人 11-30 定了 R-1 以后，这一条可以说「公告和配置都进了公示日志」（第 15 节）。改不改简历原文由主人定。
 
 | 数 | 口径 | 怎么测 |
 |---|---|---|
@@ -771,4 +830,5 @@ com.fairdrop.announcement/
 - 「无法判定」也算拦住，数字是不是虚高？——给出严格口径和无法判定的比例。
 - 评测集是自己生成的，提示词是不是在上面调出来的？——dev 和 frozen 用两套模板，提示词只在 dev 上改，frozen 只用于上线前对比，每次使用记在 `RUNS.md`。
 - 模型挂了发售发不出去？——两位管理员放行，公开写明。
+- 公告事后被改能查出来吗？——发布时把公告正文的哈希、校验结论和放行记录的哈希作为一行写进公示日志，和抽签承诺在同一条哈希链上，事后改了复算脚本对不上。前提是有人存过日志；控制整个库的平台能重写整条链，没人留档就查不出，照实说。
 - 发布门槛为什么不用事件？——Spring 的同步监听也能抛异常让发布回滚，技术上做得到；不用是因为语义：事件说的是「已经发生了」，让监听方否决发布方，读发布代码的人看不出会被谁拒绝。扩展点是 drop 在接口上写明「这里可以拒绝」，drop 也不用依赖本模块。

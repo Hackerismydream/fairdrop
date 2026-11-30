@@ -434,13 +434,13 @@ public interface EligibilityPolicy {
 }
 ```
 
-接口只有两个方法：`skin()` 说这个实现属于哪个外壳，`check` 给出一个人能不能登记这场发售。注释最后一段里标了「（后续）」的两个，是需求文档里计划中的外壳，参考项目现在只实现了潮玩：
+接口只有两个方法：`skin()` 说这个实现属于哪个外壳，`check` 给出一个人能不能登记这场发售。注释最后一段里标了「（后续）」的两个，是需求文档里举例的外壳，参考项目只实现了潮玩，这两个这门课不写：
 
 | 外壳 | 谁能登记 | 参考项目里 |
 |---|---|---|
 | 潮玩（`trendy-toy`） | 实名，一证一号 | 已实现 |
-| 演唱会 | 实名，可以带一个同行人，同行人也要实名 | 计划中 |
-| 校园 | 学号认证 | 计划中 |
+| 演唱会 | 实名，可以带一个同行人，同行人也要实名 | 不写 |
+| 校园 | 学号认证 | 不写 |
 
 `check` 的两个参数和返回值都是 record：
 
@@ -560,7 +560,7 @@ public class SkinRegistry {
 
 `// ...` 省掉的是另外两个扩展点的取值方法，写法和 `eligibility()` 一样。
 
-- 构造方法的参数 `List<EligibilityPolicy> eligibilityPolicies`：参数是一个接口的 `List` 时，Spring 把容器里所有实现了这个接口的 Bean 都放进来。以后加了演唱会外壳，`TrendyToyEligibilityPolicy` 和演唱会的实现都在这个列表里；
+- 构造方法的参数 `List<EligibilityPolicy> eligibilityPolicies`：参数是一个接口的 `List` 时，Spring 把容器里所有实现了这个接口的 Bean 都放进来。要是加了演唱会外壳，`TrendyToyEligibilityPolicy` 和演唱会的实现都在这个列表里；
 - `@Value("${fairdrop.skin}")` 读配置 `fairdrop.skin`，参考项目里是 `trendy-toy`；
 - `pick` 是一个泛型方法，`<T>` 让它对三种扩展点都能用：从候选里挑出 `skin()` 等于配置值的那些，正好一个就用它；一个都没有，或者有两个，都抛异常。`Function<T, String> skinOf` 是「怎么从一个实现拿到它的外壳 id」，传进来的是 `EligibilityPolicy::skin` 这样的方法引用。
 

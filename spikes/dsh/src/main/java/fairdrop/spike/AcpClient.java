@@ -15,6 +15,7 @@ final class AcpClient implements AutoCloseable {
     private static final String TOOL = "mcp__fairdrop__get_drop_status";
     private final Path workspace;
     private final Process process;
+    private final String credential;
     private final BufferedReader reader;
     private final BufferedWriter writer;
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
@@ -27,12 +28,18 @@ final class AcpClient implements AutoCloseable {
 
     AcpClient(Path executable) throws IOException {
         // run.sh provides a fresh directory for session files and removes it on exit.
-        Path sandbox = Path.of(Objects.requireNonNull(System.getenv("SPIKE_TMP")));
+        this(executable, Path.of(Objects.requireNonNull(System.getenv("SPIKE_TMP"))),
+                Map.of("DEEPSEEK_API_KEY", Objects.requireNonNull(System.getenv("DEEPSEEK_API_KEY"))));
+    }
+
+    AcpClient(Path executable, Path sandbox, Map<String, String> providerEnv) throws IOException {
+        credential = providerEnv.get("DEEPSEEK_API_KEY");
         workspace = Files.createDirectory(sandbox.resolve("workspace")).toRealPath();
         var builder = new ProcessBuilder(executable.toString(), "--profile", "acp")
                 .directory(workspace.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD);
         var env = builder.environment();
-        env.keySet().retainAll(Set.of("PATH", "DEEPSEEK_API_KEY", "LANG", "TMPDIR", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"));
+        env.keySet().retainAll(Set.of("PATH", "LANG", "TMPDIR", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"));
+        env.putAll(providerEnv);
         env.put("HOME", sandbox.toString());
         env.put("DSH_HOME", sandbox.resolve("dsh").toString());
         env.put("DSH_TELEMETRY_DISABLED", "1");
@@ -42,7 +49,7 @@ final class AcpClient implements AutoCloseable {
         timer.schedule(this::terminate, 180, TimeUnit.SECONDS);
     }
 
-    void run(int port, DropSpike spike) throws IOException {
+    void open(int port) throws IOException {
         var init = request("initialize", Map.of("protocolVersion", 1, "clientCapabilities", Map.of()));
         if (init.path("protocolVersion").asInt() != 1 || !init.at("/agentCapabilities/mcpCapabilities/http").asBoolean()) {
             throw new IOException("ACP v1 with MCP over HTTP is required");
@@ -58,11 +65,26 @@ final class AcpClient implements AutoCloseable {
                 System.out.println("ACP session/new model: " + option.path("currentValue").asText());
             }
         }
-        var prompt = "Call mcp__fairdrop__get_drop_status once with dropId D-42. Use only this tool. "
-                + "Reply with the exact drop ID, status and receipt from its result, separated by spaces.";
-        var result = request("session/prompt", Map.of("sessionId", session,
-                "prompt", List.of(Map.of("type", "text", "text", prompt))));
-        String reply = answer.toString();
+    }
+
+    JsonNode prompt(String text) throws IOException {
+        answer.setLength(0);
+        return request("session/prompt", Map.of("sessionId", session,
+                "prompt", List.of(Map.of("type", "text", "text", text))));
+    }
+
+    String answerText() { return answer.toString(); }
+
+    void run(int port, DropSpike spike) throws IOException {
+        open(port);
+        verifyLookup(spike);
+        closeSession();
+    }
+
+    void verifyLookup(DropSpike spike) throws IOException {
+        var result = prompt("Call mcp__fairdrop__get_drop_status once with dropId D-42. Use only this tool. "
+                + "Reply with the exact drop ID, status and receipt from its result, separated by spaces.");
+        String reply = answerText();
         boolean matched = reply.contains(DropSpike.DROP) && reply.contains(DropSpike.STATUS) && reply.contains(spike.receipt);
         if (!result.path("stopReason").asText().equals("end_turn") || !approved || !completed || spike.calls.get() != 1
                 || !matched) {
@@ -71,6 +93,9 @@ final class AcpClient implements AutoCloseable {
                     + matched + ")");
         }
         System.out.println("ACP end_turn, verified answer fields: " + DropSpike.DROP + " " + DropSpike.STATUS + " " + spike.receipt);
+    }
+
+    void closeSession() throws IOException {
         request("session/close", Map.of("sessionId", session));
     }
 
@@ -83,7 +108,8 @@ final class AcpClient implements AutoCloseable {
                 receive(frame);
             } else if (frame.path("id").isIntegralNumber() && frame.path("id").asInt() == id) {
                 if (frame.has("error")) {
-                    String message = frame.at("/error/message").asText().replace(System.getenv("DEEPSEEK_API_KEY"), "[redacted]");
+                    String message = frame.at("/error/message").asText();
+                    if (credential != null && !credential.isEmpty()) message = message.replace(credential, "[redacted]");
                     throw new IOException(method + " RPC " + frame.at("/error/code") + ": " + message);
                 }
                 return frame.required("result");
