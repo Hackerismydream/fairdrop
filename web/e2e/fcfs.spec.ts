@@ -13,7 +13,7 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
     .split('\n')
     .slice(1)
     .map((r) => r.split(','));
-  const users = accountsCsv.map(row => row[1]!);
+  const users = accountsCsv.map(row => row[1]);
   const admin = readFileSync(path.join(accounts!, 'admin.token'), 'utf8').trim();
   async function api<T = unknown>(path: string, token: string, method = 'GET', data?: unknown) {
     const response = await request.fetch(path, { method, headers: { Authorization: 'Bearer ' + token }, data });
@@ -110,7 +110,7 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
     await buyer.screenshot({path: path.join(evidence, 'paid.png')});
     writeFileSync(path.join(evidence, 'browser.json'), JSON.stringify({
       fcfs: process.env.FAIRDROP_FCFS_REVISION, paymentWeb: process.env.FCFS_PAYMENT_WEB_SHA,
-      dropId: id, skuId: drop.skuIds[0], buyerId: Number(accountsCsv[1]![0]), orderNo,
+      dropId: id, skuId: drop.skuIds[0], buyerId: Number(accountsCsv[1][0]), orderNo,
       states: ['CREATING', 'PENDING_PAYMENT', 'PAID'], cashier,
       returnedTo: new URL(buyer.url()).pathname, soldOutForNextBuyer: true,
     }, null, 2));
