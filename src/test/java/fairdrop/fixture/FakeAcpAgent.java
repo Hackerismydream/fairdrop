@@ -20,6 +20,7 @@ public class FakeAcpAgent {
     private final PrintStream rpc = System.out;
     private final Map<String, McpSyncClient> clients = new HashMap<>();
     private final Map<String, JsonNode> hanging = new HashMap<>();
+    private final Map<String, String> closeFaults = new HashMap<>();
     private final Map<String, String> resumeFaults = new HashMap<>();
     private final Map<String, JsonNode> permission = new HashMap<>();
 
@@ -131,6 +132,20 @@ public class FakeAcpAgent {
                 }
             }
             case "session/close" -> {
+                var fault = closeFaults.get(id);
+                if ("once".equals(fault)) {
+                    closeFaults.remove(id);
+                    return;
+                }
+                if ("repeat".equals(fault)) {
+                    write(
+                            Map.of(
+                                    "id",
+                                    request.get("id"),
+                                    "error",
+                                    Map.of("code", -32000, "message", "close unavailable")));
+                    return;
+                }
                 var client = clients.remove(id);
                 if (client != null) client.close();
                 result(request, Map.of());
@@ -146,7 +161,10 @@ public class FakeAcpAgent {
                     System.exit(31);
                     return;
                 }
-                if (text.startsWith("#resume ")) {
+                if (text.startsWith("#close ")) {
+                    closeFaults.put(id, text.substring(7));
+                    answer(request, "已接收", "end_turn");
+                } else if (text.startsWith("#resume ")) {
                     resumeFaults.put(id, text.substring(8));
                     answer(request, "已接收", "end_turn");
                 } else if (text.equals("#blocked STEP_LIMIT")) {

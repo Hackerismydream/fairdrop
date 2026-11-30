@@ -6,6 +6,7 @@ import static org.awaitility.Awaitility.await;
 import com.fairdrop.common.InternalCredential;
 import com.fairdrop.common.InternalPort;
 import com.fairdrop.cs.domain.AgentGateway;
+import com.fairdrop.cs.domain.CsRepository;
 import com.fairdrop.support.IntegrationTestBase;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -114,6 +115,7 @@ data: {"type":"message_stop"}
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate db;
     @Autowired AgentGateway agents;
+    @Autowired CsRepository sessions;
     @Autowired InternalCredential credential;
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -543,7 +545,7 @@ data: {"type":"message_stop"}
             var bill =
                     db.queryForMap(
                             "SELECT attempts,status,error_code,cost_estimated FROM fd_ai_call WHERE"
-                                + " call_key=?",
+                                    + " call_key=?",
                             "CS:" + no + ":1:1");
             assertThat(seen.get()).isEqualTo(mode.startsWith("first-") ? 2 : 1);
             assertThat(bill.get("attempts")).isEqualTo(seen.get());
@@ -565,6 +567,65 @@ data: {"type":"message_stop"}
             call(path + "/handoff", user, Map.of("reason", "已完成计时验证"));
             held.get(5, TimeUnit.SECONDS);
         }
+    }
+
+    @Test
+    void aCloseTimeoutRetainsTheAttachmentAndRepeatedFailuresRecycleTheWorker() throws Exception {
+        String user = login("139" + randomDigits()),
+                path = create(user),
+                no = path.substring(path.lastIndexOf('/') + 1);
+        assertThat(prompt(path, user, "slow-close", "#close once").body).contains("已接收");
+        var session = sessions.session(no).orElseThrow();
+        String lookup = "SELECT mcp_token_hash FROM fd_cs_session WHERE id=?";
+        String hash = db.queryForObject(lookup, String.class, session.id());
+        int before = agents.slots().get(0).sessions();
+        agents.detach(session);
+        assertThat(agents.slots().get(0).sessions()).isEqualTo(before);
+        assertThat(sessions.byToken(hash)).isPresent();
+        agents.detach(session);
+        assertThat(agents.slots().get(0).sessions()).isEqualTo(before - 1);
+        assertThat(sessions.byToken(hash)).isEmpty();
+        assertThat(prompt(path, user, "repeat-close", "#close repeat").body).contains("已接收");
+        long pid = agents.slots().get(0).pid();
+        for (int n = 0; n < 3; n++) agents.detach(session);
+        await().atMost(Duration.ofSeconds(8))
+                .until(
+                        () ->
+                                agents.slots().get(0).status().equals("UP")
+                                        && agents.slots().get(0).pid() != pid);
+        assertThat(db.queryForObject(lookup, String.class, session.id())).isNull();
+        assertThat(prompt(path, user, "post-close-recovery", "恢复").body).contains("\"OK\"");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {"HTTP_400", "HTTP_422", "INPUT_TOO_LONG"})
+    void onlyTheCurrentSessionsExactTurnCanCloseTheConversation(String fatal) throws Exception {
+        String owner = login("139" + randomDigits()), path = create(owner), other = create(owner);
+        String no = path.substring(path.lastIndexOf('/') + 1),
+                otherNo = other.substring(other.lastIndexOf('/') + 1);
+        String sql =
+                """
+INSERT INTO fd_ai_call(call_key,feature,ref_type,ref_key,provider,model,prompt_id,prompt_version,
+  prompt_sha256,input_sha256,status,error_code,started_at,finished_at)
+VALUES(?,'CS_AGENT','CS_SESSION',?,'fixture','fixture','cs-agent','v1',REPEAT('0',64),REPEAT('1',64),'ERROR',?,NOW(3),NOW(3))
+""";
+        db.update(sql, "CS:" + otherNo + ":1:1", otherNo, fatal);
+        db.update(sql, "CS:" + no + ":10:3", no, fatal);
+        for (int turn = 1; turn <= 10; turn++) {
+            assertThat(prompt(path, owner, "turn-" + turn, "查询").body).contains("event:done");
+            var detail = json.readTree(call(path, owner, null).body);
+            assertThat(detail.get("status").asText()).isEqualTo(turn < 10 ? "ACTIVE" : "CLOSED");
+            if (turn == 10) assertThat(detail.get("closeReason").asText()).isEqualTo("TOO_LONG");
+        }
+        assertThat(prompt(path, owner, "after-closure", "查询").status).isEqualTo(409);
+        assertThat(json.readTree(call(other, owner, null).body).get("turns").asInt()).isZero();
+        assertThat(
+                        db.queryForObject(
+                                "SELECT COUNT(*) FROM fd_ai_call WHERE ref_key=?",
+                                Integer.class,
+                                no))
+                .isOne();
     }
 
     @Test
