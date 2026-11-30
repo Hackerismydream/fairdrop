@@ -80,6 +80,7 @@ draw 不分四层（计划 D14、`_architecture.md` 第七节），照第三节�
 | `DrawConfiguration` | 改 | `preview(PublishingDrop)` 取链改用 `beacons.current()`（第 12 节） |
 | `PublicDrawController` | 改 | 日志接口加 `dropId` 参数（10.3） |
 | `CommitLog` | 改 | 按 `dropId` 查（10.3）；加 `appendAnchor`（第 16 节） |
+| `DrawJson` | 新 | 规范 JSON 和时间格式的两个静态方法，`DropConfigSnapshot` 和 ai-rule 共用（16.5） |
 
 registration 是还没分层的现有模块，照 `_architecture.md` 第三节的过渡规则改：
 
@@ -91,7 +92,7 @@ registration 是还没分层的现有模块，照 `_architecture.md` 第三节�
 
 - 给别的模块用：
   - `MyDrawQuery.find(userId, dropId)`，返回第 8.2 节的 `MyDraw`。ai-cs 的「查本人中签结果」工具以后直接用它，不另写查询；
-  - `CommitLog.appendAnchor`，ai-rule 在发布事务里调（第 16 节）。
+  - `CommitLog.appendAnchor`、`DrawJson`，ai-rule 在发布事务里用（第 16 节）。
 - 用别的模块：drop 的 `DropQueryService.requireVisible`（已有）；registration 的扩展点 `MyRegistrationDrawLookup`（draw 实现它）。
 
 **依赖方向：** draw → registration、drop、skin。registration、drop、skin 都不 import draw，draw-layering 加的架构测试会查。
@@ -245,7 +246,7 @@ interface MyDraw {
 - **DRAWN 时不给名次和结果。** 这时 `fd_draw_result` 已经有行，但还没公布。要单独测。
 - **中没中以 `fd_draw_result.won` 为准**，不用 `bucketRank ≤ quota` 自己判。两者不一致是 bug，测试里断言一致。
 - `waitlistPosition = bucketRank − quota`。`quota` 取发布时固定的配置快照（`configSnapshot.skus[].quota`），不取 `fd_drop_sku` 的现值。
-- `skuId` 从 `fd_draw_entry.bucket_key`（`sku:<id>`）解析，`skuName`、`quota` 从快照里取。v1 的桶都是 `sku:<id>`；以后外壳的分桶变了（比如款式 × 门店），这几个字段再改，现在不预留。
+- `skuId` 从 `fd_draw_entry.bucket_key`（`sku:<id>`）解析，`skuName`、`quota` 从快照里取。v1 的桶都是 `sku:<id>`（REG-6 不做，抽签只按款式分桶）。以后别的外壳分桶方式不同时，这几个字段再改，现在不预留。
 - 管理员填的剔除备注（`note`）不返回给用户。
 - `LOST` 本模块不返回。draw-core 把所有没中签的人都排进了候补，从抽签的表里分不出「彻底没中」。递补截止或候补用完以后还没轮到的人算 LOST（计划 D9），由 payment 加。前端现在就把文案做上。
 - 没参加不是错误：回 200，`entry=NOT_ENTERED`。和 `GET /api/drops/{id}/registrations/me` 回 `NOT_REGISTERED` 的做法一样。
@@ -766,7 +767,7 @@ python3 tools/draw-verify/verify_draw.py --base-url {站点地址} --drop {id} -
 
 ### 16.3 锚定对象
 
-规范 JSON：键按字母序，没有空白，UTF-8。和 `DrawCommitment` 用同一个序列化方法（`DropConfigSnapshot.json`），复算脚本的 `canonical()` 和它一致。
+规范 JSON：键按字母序，没有空白，UTF-8。ai-rule 用本模块给的 `DrawJson`（16.5）生成，和 `DrawCommitment` 是同一个序列化。复算脚本只对原文算哈希、不重新序列化，所以两边的转义细节对不上也不影响核对。
 
 ```json
 {"anchorVersion":1,"announcementId":5,"bodySha256":"…","checkId":12,"configHash":"9f2c…","dropId":42,"overrideSha256":null,"publishedAt":"2026-12-01T10:00:00.000+08:00","type":"announcement","verdict":"CONSISTENT","version":3}
@@ -784,23 +785,27 @@ python3 tools/draw-verify/verify_draw.py --base-url {站点地址} --drop {id} -
 | `overrideSha256` | 没有人工放行是 `null`；有放行是放行记录规范 JSON 的 SHA-256 |
 | `publishedAt` | 发布时间，等于这一行的 `createdAt` |
 
-**放行记录**：算 `overrideSha256` 用，也原样出现在公示文件里。只有这六个键，时间格式同上：
+**放行记录**：一个规范 JSON 字符串，`overrideSha256` 是对这个原文算的 SHA-256，公示文件里原样给出（16.4）。只有这五个键，时间格式同上：
 
 ```json
-{"approvedAt":"…","approvedBy":2,"checkId":12,"reason":"…","requestedAt":"…","requestedBy":1}
+{"approvedAt":"…","checkId":12,"fields":["registrationClosesAt"],"reason":"…","requestedAt":"…"}
 ```
+
+- `fields` 是那次校验里不是 `MATCH` 的项，和 ai-rule 公开接口里的 `override.fields` 一样。
+- 不放管理员 id：ai-rule 的公开接口写明「不公开管理员 id」，锚进日志就永远公开了，这里不扩大公开的范围。两人确认（发起人和批准人不是同一个人）由 ai-rule 在库里保证，复算脚本查不了。
+- 放行原因是管理员填的自由文本，会永远公开、进哈希链。ai-rule 的放行界面要提示「不要填个人信息」。
 
 ### 16.4 公示文件里要有什么、复算脚本怎么核对
 
 公示文件的 `announcement` 一节由 ai-rule 的 `PublicationSection` 提供。复算脚本要读的是下面四个字段，其他字段由 ai-rule 定：
 
 ```ts
+/** JSON.parse(DrawAnnouncementSection.overrideRecord) 的结果 */
 interface OverrideRecord {
   checkId: number;
   reason: string;
-  requestedBy: number;
+  fields: string[];
   requestedAt: string;   // 带 +08:00
-  approvedBy: number;
   approvedAt: string;
 }
 
@@ -809,12 +814,12 @@ interface DrawAnnouncementSection {
   anchor: string;
   title: string;
   body: string;
-  /** 没有放行时不出现或为 null；有放行时是 16.3 的六个键 */
-  override?: OverrideRecord | null;
+  /** 有人工放行时才有：放行记录的规范 JSON 原文（16.3） */
+  overrideRecord?: string;
 }
 ```
 
-`anchor` 给原文字符串，和 `configSnapshot` 的做法一样：两边的 JSON 序列化只要有一点不同，重新序列化算出的哈希就对不上。
+`anchor`、`overrideRecord` 都给原文字符串，和 `configSnapshot` 的做法一样：Java 和 Python 的 JSON 序列化在转义上只要有一点不同（放行原因是自由文本，最容易出这种事），重新序列化算出的哈希就对不上。
 
 `verify_draw.py` 的核对。公示文件有 `announcement` 时：
 
@@ -822,8 +827,8 @@ interface DrawAnnouncementSection {
 2. SHA-256（UTF-8（`title + "\n" + body`））等于 `anchor.bodySha256`，否则报「公告正文和锚定的哈希不符」；
 3. `anchor.configHash` 等于 `commitment.configHash`。这一条取代 `ai-rule.md` 第 15 节原来的那条；
 4. 放行：
-   - `anchor.overrideSha256` 是 null 当且仅当 `override` 没有；
-   - 有放行时，只取六个键算规范 JSON 的 SHA-256，要等于 `overrideSha256`；
+   - `anchor.overrideSha256` 是 null 当且仅当 `overrideRecord` 没有；
+   - 有放行时，SHA-256（`overrideRecord` 原文）等于 `overrideSha256`，否则报「放行记录和锚定的哈希不符」；解析出来的 `checkId` 等于 `anchor.checkId`；
    - 没有放行时 `verdict` 必须是 `CONSISTENT`，有放行时不能是 `CONSISTENT`（ai-rule 第 12、13 节的规则）；
    - 有放行时打印「本场公告未通过模型校验，由人工确认」和 `reason`；
 5. 带 `--log` 时，日志里 `(dropId, 0)` 正好一行：
@@ -839,22 +844,28 @@ interface DrawAnnouncementSection {
 
 **本模块做：**
 
-- `CommitLog.appendAnchor(String skin, long dropId, String anchorJson, LocalDateTime at)`：
+- `DrawJson`（public，平铺的 draw 包里）：两个静态方法，给 ai-rule 生成锚定对象和放行记录的原文：
+  - `String canonical(Object value)`：规范 JSON。用和 `DropConfigSnapshot` 同一个 `JsonMapper`（键按字母序），再打开 `ORDER_MAP_ENTRIES_BY_KEYS`，传 `Map` 时键也排序；
+  - `String time(Instant instant)`：`+08:00`、到毫秒的时间字符串。
+  - `DropConfigSnapshot.json`、`time` 改成调它。快照和承诺都是 record，没有 `Map` 字段，多开的那个开关不影响它们；draw-layering 守着的金样 JSON 和哈希照样不变。
+- `CommitLog.appendAnchor(String skin, long dropId, String anchorJson, Instant at)`：
   - public，`@Transactional(propagation = MANDATORY)`，必须在调用方的事务里；
-  - 照冻结的做法：先 `lock(skin)` 锁日志头，再写 `round_no = 0` 这一行，更新日志头；
-  - `at` 截到毫秒，`createdAt` 用它；
+  - `at` 截到毫秒；解析 `anchorJson`，`dropId` 必须等于参数，`publishedAt` 必须等于 `DrawJson.time(at)`，否则抛 `IllegalArgumentException`。行的 `createdAt` 和锚定对象里的 `publishedAt` 由这一步保证是同一个字符串；
+  - 照冻结的做法：先 `lock(skin)` 锁日志头，再写 `round_no = 0` 这一行（`draw_json_sha256` = SHA-256（`anchorJson` 原文）），更新日志头；
   - 同一场发售写第二次会撞唯一键，异常照常抛出，那是程序错误。
-- draw 不定义锚定对象的 Java 类型，只收规范 JSON 原文，不认识公告的字段。
+- draw 不定义锚定对象的 Java 类型，只收原文、只看 `dropId` 和 `publishedAt` 两个字段，不认识公告的其他字段。
 - `verify_draw.py` 照 16.4 核对。
 - `/api/draws/log` 不改：锚定行照常返回，`roundNo` 是 0。前端按 `roundNo` 区分两种行（10.1）。
 
 **ai-rule 做**（派单前的小 PR 改它的说明，引用这一节）：
 
 - 发布门槛通过以后，在同一个发布事务里：
-  1. 建锚定对象，得到规范 JSON 原文；
-  2. 把原文存进自己的表，列由 ai-rule 定；
-  3. 调 `appendAnchor`。
-- `PublicationSection` 给出 16.4 的四个字段。
+  1. 取一次发布时间 `at`；有放行的，先用 `DrawJson.canonical` 生成放行记录原文；
+  2. 用 `DrawJson.canonical` 生成锚定对象原文，`publishedAt` 是 `DrawJson.time(at)`；
+  3. 把两段原文存进自己的表，列由 ai-rule 定；
+  4. 调 `appendAnchor(skin, dropId, anchorJson, at)`。
+- `PublicationSection` 给出 16.4 的四个字段，`anchor`、`overrideRecord` 原样取存下的原文。
+- **ai-rule 因此要依赖 draw-api**：`appendAnchor`、`DrawJson` 和复算脚本的核对都是本模块加的。计划和 `_deps.json` 里 ai-rule 的依赖要加上 draw-api。
 - 只在公告被改成 `PUBLISHED` 的那次写。`fairdrop.announcement.required=false` 时，这次发布没有公告被发布就不写。
 - 锁的顺序：发布事务先锁发售行（`publishDraft` 的条件更新），再锁日志头。冻结也是先锁发售行，再锁日志头。两边顺序一致，不会死锁。
 
@@ -867,7 +878,7 @@ interface DrawAnnouncementSection {
 
   这些都在发布时进了哈希链，改了以后日志对不上。
 - **前提和现有的日志一样：** 有人在事后改动之前存过日志（从 `after=0` 翻页存档）。控制整个库的平台能重写整条链，没人留档时查不出。`docs/design.md` 抽签一节已经这么写。
-- **锚的是发布时的那一版。** 发布以后公告不能再改，所以登记期间粉丝看到的就是这一版。
+- **锚的是发布时的那一版。** 发布以后不能再发新一版公告（`ai-rule.md` 第 3 节；新建一版要求发售还是草稿，否则 409 `DROP_NOT_DRAFT`），所以登记期间粉丝看到的就是这一版。
 - **bench 提前截止的边角：** dev 加 bench 下对有公告的发售用 bench 的提前截止，配置会重新固定，第 3 条核对会失败。这只是 bench 工具的边角（`build/draw-layering.md` 4.7）。
 
 ## 17. 测试
@@ -904,6 +915,8 @@ interface DrawAnnouncementSection {
 7. 架构测试（draw-layering 加的：drop、skin、registration 都不 import draw）照样过。
 8. 公告锚定行（`CommitLog.appendAnchor`）：
    - 在事务外调用抛 `IllegalTransactionStateException`；
+   - `publishedAt` 和 `at` 对不上、`dropId` 对不上：抛 `IllegalArgumentException`，不写行；
+   - `DrawJson.canonical` 对 `Map` 和 record 都按键排序；含引号、反斜杠、换行和中文的字符串照 JSON 规则转义；
    - 写进去的行 `roundNo` 是 0，`drawJsonSha256` 是原文的 SHA-256，`entryHash` 按 16.2 算得出来，日志头的 `last_seq`、`last_hash` 跟着更新；
    - 同一场写第二次抛唯一键冲突，日志头不变（事务回滚）；
    - 先写锚定行、再冻结同一场：两行在同一条链上，`?dropId` 返回两行，锚定行在前；把整条日志导出成 `log.ndjson`，配上手写的 `announcement` 一节，复算脚本目录模式带 `--log` 通过。
@@ -921,7 +934,7 @@ interface DrawAnnouncementSection {
 - 一致：通过；有放行的打印「由人工确认」和原因；
 - 改正文一个字：报「公告正文和锚定的哈希不符」；
 - 改 `anchor` 原文（比如把 `verdict` 改成 `CONSISTENT`、`overrideSha256` 改成 null）：带 `--log` 时报日志哈希不符；
-- 改放行记录的 `reason`：报放行记录哈希不符；
+- 改 `overrideRecord` 原文里的 `reason`：报「放行记录和锚定的哈希不符」；
 - 有放行但 `verdict` 是 `CONSISTENT`、没放行但 `verdict` 不是 `CONSISTENT`：都报错；
 - `anchor.configHash` 和承诺的不同：报错；
 - 公示文件没有 `announcement`、日志里有这场的锚定行：报错；
@@ -952,9 +965,7 @@ interface DrawAnnouncementSection {
 - `docs/testing.md`：新测试。
 - `docs/frontend.md`：走查先 `make run-e2e`。
 - `README.md`：「复算一场抽签」加 `--check-drand`；dev 默认 drand、断网时怎么办。
-- `docs/requirements.md`：
-  - DRAW-3 改成后端已实现（drand）；DRAW-6 改成后端已实现；
-  - RISK-1 已经改成「不做」（计划 D6）。第 5.2 节「真人这一层靠实名和风控（RISK-1、DRAW-1）」等处还提到 RISK-1 的，去掉。需求文档另有一个按第四版改的 PR，以 main 为准，已经改掉的不重复改。
+- `docs/requirements.md`：DRAW-3 改成后端已实现（drand），DRAW-6 改成后端已实现。
 - `CHANGELOG.md`。
 - `docs/handoff/changes/draw-api.md`，含「用到的模式」。
 - 不改 `course/`。
@@ -988,3 +999,4 @@ interface DrawAnnouncementSection {
 
 - **被剔除的用户能看到自己被剔除，以及原因代码（不含备注）。** 理由：`exclusions.csv` 本来就公开了 entry_ref 和原因代码，用户拿到自己的 entry_ref 就能查到。不想让用户看到原因的话，去掉 `reasonCode`，只留 `outcome=EXCLUDED`。
 - **`LOST` 本模块不返回，留给 payment。** 理由见 8.3。
+- **锚进公示日志的放行记录只有五个键，不含管理员 id**（16.3）：和 ai-rule 公开接口「不公开管理员 id」一致。代价是两人确认没法由复算脚本核对，只能信库里的约束。想让外人也能核对两人确认，可以加两个管理员 id 的哈希，但同一个管理员在不同发售里的哈希相同，等于公开了「是不是同一个人」，所以默认不加。
