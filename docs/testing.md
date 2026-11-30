@@ -197,6 +197,8 @@ Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带
 
 一万条登记的窗口冒烟包含冻结前后的公开观察、逐条复算、四项独立篡改和另一场的十请求竞争。运行方法和证据目录见 [抽签用时](benchmark.md#抽签用时)。
 
+`python3 -BI bench/test_draw_bench.py` 用手写公示文件和计时日志覆盖原轮次命中、顺延、零余裕、计时缺失和其他发售干扰。`DrawBenchFixturesIntegrationTest` 在 dev、bench、test 三个 profile 下通过管理员接口请求造数，检查用户不足时草稿、款式和已插入的登记一起回滚。
+
 `PublishHookIntegrationTest` 验证后续钩子能在发布事务内读到固定哈希，拒绝发布会连同快照一起回滚。`DrawLayeringArchitectureTest` 用 ArchUnit 检查 draw 的七个直接或间接依赖包。快照金样分别从实体和乱序发布视图构造。`DrawIntegrationTest` 直接检查扫描的候选集合、跨模块入口对事务的要求、种子重复固定和 bench 截止失败时的状态。`ScheduledDrawIntegrationTest` 使用可控时钟检查余量起点前 1 毫秒与起点的候选差异。
 
 ## 模型网关
