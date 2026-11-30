@@ -13,9 +13,11 @@ import { DropListPage } from './pages/user/DropListPage';
 import { LoginPage } from './pages/user/LoginPage';
 import { MinePage } from './pages/user/MinePage';
 import { RealNamePage } from './pages/user/RealNamePage';
+import { PublicDrawPage } from './draw/interfaces/PublicDraw';
 import { AppTheme } from './theme/AppTheme';
 
 // 管理端单独打包，用户端首屏不用下载
+const AdminDrawPage = lazy(() => import('./draw/interfaces/AdminDrawPage').then(m => ({ default: m.AdminDrawPage })));
 const AdminLayout = lazy(() => import('./layouts/AdminLayout').then((m) => ({ default: m.AdminLayout })));
 const AdminDropsPage = lazy(() => import('./pages/admin/AdminDropsPage').then((m) => ({ default: m.AdminDropsPage })));
 const DropEditPage = lazy(() => import('./pages/admin/DropEditPage').then((m) => ({ default: m.DropEditPage })));
@@ -70,6 +72,7 @@ export function AppRoutes() {
           <Route element={<UserLayout />}>
             <Route index element={<DropListPage />} />
             <Route path="drops/:dropId" element={<DropDetailPage />} />
+            <Route path="drops/:dropId/draw" element={<PublicDrawPage />} />
             <Route path="login" element={<LoginPage />} />
             <Route
               path="me"
@@ -100,6 +103,7 @@ export function AppRoutes() {
             <Route index element={<Navigate to="drops" replace />} />
             <Route path="drops" element={<AdminDropsPage />} />
             <Route path="drops/new" element={<DropEditPage />} />
+            <Route path="drops/:dropId/draw" element={<AdminDrawPage />} />
             <Route path="drops/:dropId/edit" element={<DropEditPage />} />
             <Route path="drops/:dropId/readiness" element={<ReadinessPage />} />
             <Route path="readiness" element={<ReadinessPage />} />

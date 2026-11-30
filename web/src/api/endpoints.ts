@@ -105,6 +105,6 @@ export const fetchAdminDrop = (id: number, signal?: AbortSignal) => api.get<Drop
 export const createDraft = (form: DropForm) => api.post<Drop>('/api/admin/drops', form);
 export const updateDraft = (id: number, form: DropForm) => api.put<Drop>(`/api/admin/drops/${id}`, form);
 export const publishDrop = (id: number) => api.post<Drop>(`/api/admin/drops/${id}/publish`);
-export const cancelDrop = (id: number) => api.post<Drop>(`/api/admin/drops/${id}/cancel`);
+export const cancelDrop = (id: number, reason?: string) => api.post<Drop>(`/api/admin/drops/${id}/cancel`, reason ? { reason } : undefined);
 export const fetchReadiness = (id: number, signal?: AbortSignal) =>
   api.get<DrawReadiness>(`/api/admin/drops/${id}/draw-readiness`, signal);

@@ -6,6 +6,7 @@ import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstac
 import { fetchDrops, fetchMyRegistration, fetchMyRegistrations, queryKeys } from '../../api/endpoints';
 import type { Drop, MyRegistration, MyRegistrationItem } from '../../api/types';
 import { useSession } from '../../auth/useSession';
+import { ResultLabel } from '../../draw/interfaces/MyResult';
 import { EmptyState, ErrorState, LoadingCards } from '../../components/PageStates';
 import { DropStatusTag, PhaseBadge } from '../../components/PhaseBadge';
 import { describeMine, tagColorOf } from '../../lib/registration';
@@ -161,6 +162,7 @@ function isInFlight(mine: MyRegistration): boolean {
 
 function ListRow({ item }: { item: MyRegistrationItem }) {
   const cancelled = item.dropStatus === 'CANCELLED';
+  const destination = cancelled ? (item.entryRef ? `/drops/${item.dropId}/draw` : undefined) : `/drops/${item.dropId}`;
   const body = (
     <>
       <div className="fd-mine-row-main">
@@ -174,17 +176,20 @@ function ListRow({ item }: { item: MyRegistrationItem }) {
           </Tag>
           <span className="fd-small">款式 {item.skuName ?? `#${item.skuId}`}</span>
           <span className="fd-small fd-muted">受理 {formatBusinessTime(item.acceptedAt)}</span>
-          {cancelled ? <p className="fd-small fd-mine-row-desc">这场发售已取消，不会抽签。</p> : null}
+          {item.entryRef && <span className="fd-small">编号 <code>{item.entryRef}</code></span>}
+          <p className="fd-small fd-mine-row-desc">{cancelled
+            ? (item.entryRef ? '查看取消原因' : '这场发售已取消，不会抽签。')
+            : item.drawResult ? <ResultLabel result={item.drawResult} />
+            : item.dropStatus === 'DRAWN' ? '未进入抽签名单' : item.entryRef ? '已冻结，等待公布' : '等待抽签'}</p>
         </div>
       </div>
-      {cancelled ? null : <RightOutlined className="fd-muted" aria-hidden="true" />}
+      {!destination ? null : <RightOutlined className="fd-muted" aria-hidden="true" />}
     </>
   );
-  // 取消的发售没有详情页可看
-  return cancelled ? (
+  return !destination ? (
     <div className="fd-card fd-mine-row">{body}</div>
   ) : (
-    <Link to={`/drops/${item.dropId}`} className="fd-card fd-mine-row">
+    <Link to={destination} className="fd-card fd-mine-row">
       {body}
     </Link>
   );

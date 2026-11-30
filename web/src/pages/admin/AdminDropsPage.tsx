@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { App, Button, Grid, Pagination, Popconfirm, Segmented, Table, type TableColumnsType } from 'antd';
+import { App, Button, Grid, Input, Modal, Pagination, Popconfirm, Segmented, Table, type TableColumnsType } from 'antd';
 import { DashboardOutlined, EditOutlined, PlusOutlined, RocketOutlined, StopOutlined } from '@ant-design/icons';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { cancelDrop, fetchAdminDrops, publishDrop, queryKeys } from '../../api/endpoints';
@@ -160,6 +160,8 @@ export function AdminDropsPage() {
 /** 每一行的操作。哪些按钮出现取决于状态；后端照样会判（不是草稿就 409）。 */
 function DropActions({ drop }: { drop: Drop }) {
   const queryClient = useQueryClient();
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [reason, setReason] = useState('');
   const { message, modal } = App.useApp();
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.adminDropsAll });
@@ -177,9 +179,13 @@ function DropActions({ drop }: { drop: Drop }) {
     },
   });
   const cancel = useMutation({
-    mutationFn: () => cancelDrop(drop.id),
+    mutationFn: () => cancelDrop(drop.id, reason.trim()),
     onSuccess: (d) => {
-      void message.success(`已取消「${d.title}」，用户端不再显示`);
+      setCancelOpen(false);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.myRegistrationList });
+      void message.success(`已取消「${d.title}」`);
+      void queryClient.invalidateQueries({ queryKey: ['draw', drop.id] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'draw', drop.id] });
       refresh();
     },
     onError: (e) => {
@@ -213,21 +219,19 @@ function DropActions({ drop }: { drop: Drop }) {
           开抽检查
         </LinkButton>
       ) : null}
+      {drop.status !== 'DRAFT' && <LinkButton size="small" to={`/admin/drops/${drop.id}/draw`}>开抽控制台</LinkButton>}
       {drop.status === 'DRAFT' || drop.status === 'PUBLISHED' ? (
-        <Popconfirm
-          title="取消这场发售？"
-          description={
-            drop.status === 'PUBLISHED' ? '取消后用户端不再显示，登记接口回 404。取消不能撤回。' : '取消不能撤回。'
-          }
-          okText="确认取消"
-          okButtonProps={{ danger: true }}
-          cancelText="不取消"
-          onConfirm={() => cancel.mutate()}
-        >
-          <Button size="small" danger icon={<StopOutlined />} loading={cancel.isPending}>
-            取消
-          </Button>
-        </Popconfirm>
+        <>
+          <Button size="small" danger icon={<StopOutlined />} onClick={() => { setReason(''); setCancelOpen(true); }}>取消</Button>
+          <Modal title="取消这场发售？" open={cancelOpen} onCancel={() => setCancelOpen(false)}
+            okText="确认取消" cancelText="不取消" onOk={() => cancel.mutate()} confirmLoading={cancel.isPending}
+            okButtonProps={{ danger: true, disabled: drop.status === 'PUBLISHED' && !reason.trim() }}>
+            <p>取消不能撤回。原因会永久公开，不要填个人信息。</p>
+            <label htmlFor={`cancel-reason-${drop.id}`}>取消原因{drop.status === 'PUBLISHED' ? '（必填）' : '（选填）'}</label>
+            <Input.TextArea id={`cancel-reason-${drop.id}`} maxLength={200} showCount value={reason}
+              onChange={e => setReason(e.target.value)} />
+          </Modal>
+        </>
       ) : null}
     </span>
   );

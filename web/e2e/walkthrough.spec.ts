@@ -316,6 +316,8 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
   const closesAt = Math.ceil((serverNow + 150_000) / 60_000) * 60_000;
   const dropTitle = `【示例】云朵熊「星夜」演示 ${suffix}`;
   let dropId = 0;
+  const cancelTitle = `【示例】星夜取消公示 ${suffix}`;
+  let cancelId = 0;
 
   await test.step('建发售草稿并发布', async () => {
     await admin.getByRole('link', { name: '发售' }).click();
@@ -326,7 +328,7 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
     for (const [label, at] of [
       ['开放登记', opensAt],
       ['登记截止', closesAt],
-      ['抽签时间', closesAt + 3600_000],
+      ['抽签时间', closesAt + 60_000],
     ] as const) {
       const input = admin.getByLabel(label, { exact: true });
       await input.click();
@@ -353,7 +355,30 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
     const page = (await res.json()) as { items: { id: number; title: string }[] };
     dropId = page.items.find((d) => d.title === dropTitle)?.id ?? 0;
     expect(dropId).toBeGreaterThan(0);
+    const publication = await request.get(`${API}/api/drops/${dropId}/draw`);
+    const doc = await publication.json() as { configSnapshot: string };
+    const config = JSON.parse(doc.configSnapshot) as { beacon: { chain: { source: string } } };
+    expect(config.beacon.chain.source, '走查需要 make run-e2e 启动的固定信标').toBe('fixed');
+    // 同一登记窗口，晚一小时出数，留出足够的时间通过界面取消已承诺的名单。
+    const headers = { Authorization: `Bearer ${adminToken ?? ''}` };
+    const draft = await request.post(`${API}/api/admin/drops`, { headers, data: {
+      title: cancelTitle, opensAt: wallClock(opensAt).replace(' ', 'T'), closesAt: wallClock(closesAt).replace(' ', 'T'),
+      drawAt: wallClock(closesAt + 3600_000).replace(' ', 'T'), paymentWindowMinutes: 30, skus: [{ name: '星夜', totalQuota: 1 }],
+    } });
+    expect(draft.status()).toBe(201);
+    cancelId = (await draft.json() as { id: number }).id;
+    expect((await request.post(`${API}/api/admin/drops/${cancelId}/publish`, { headers })).status()).toBe(200);
     await shot(admin, '14-admin-drops');
+    await row.getByRole('link', { name: '开抽控制台' }).click();
+    await admin.getByRole('button', { name: '添加剔除' }).click();
+    const adminMe = await request.get(`${API}/api/users/me`, { headers: { Authorization: `Bearer ${adminToken ?? ''}` } });
+    const { id } = await adminMe.json() as { id: number };
+    await admin.getByLabel('用户 ID').fill(String(id));
+    await admin.getByRole('button', { name: '保存剔除记录' }).click();
+    await expect(admin.getByText(`用户 #${id}`, { exact: true })).toBeVisible();
+    await admin.getByRole('button', { name: '移除' }).click();
+    await admin.getByRole('button', { name: '确认移除' }).click();
+    await expect(admin.getByText('还没有剔除记录。')).toBeVisible();
   });
 
   await test.step('用户登记新发售：200 登记成功', async () => {
@@ -365,6 +390,9 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
     // 200 是消息已可靠送达；写进名单还要一小会儿，「我的登记」会自己从处理中变成已登记
     await expect(user.locator('.fd-mine').getByText('已登记', { exact: true })).toBeVisible({ timeout: 15_000 });
     await shot(user, '15-register-success');
+    await user.goto(`/drops/${cancelId}`);
+    await user.getByRole('button', { name: '提交登记' }).click();
+    await expect(user.locator('.fd-mine').getByText('已登记', { exact: true })).toBeVisible();
   });
 
   await test.step('开抽前检查：截止前', async () => {
@@ -387,6 +415,54 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
   await test.step('截止后的用户端：列表和详情都显示已截止', async () => {
     await user.goto(`/drops/${dropId}`);
     await expect(user.getByRole('button', { name: '登记已截止' })).toBeDisabled();
+  });
+
+  await test.step('冻结、个人结果和抽签公示', async () => {
+    await admin.goto(`/admin/drops/${dropId}/draw`);
+    await admin.getByRole('button', { name: '立即冻结' }).click();
+    await admin.getByRole('button', { name: '确认冻结' }).click();
+    await expect(admin.getByText(/等第 .*轮随机数/)).toBeVisible();
+    await shot(admin, '20-draw-console');
+    await expect(user.getByRole('region', { name: '我的结果' }).getByText('中签', { exact: true }))
+      .toBeVisible({ timeout: 100_000 });
+    const ref = await user.getByRole('region', { name: '我的结果' }).locator('code').innerText();
+    expect(ref).toMatch(/^[a-f0-9]{16}$/);
+    await shot(user, '21-draw-result');
+    await user.getByRole('link', { name: '查看完整公示' }).click();
+    await expect(user.getByText(/#\d+ · 名单承诺/)).toBeVisible();
+    const result = user.getByRole('link', { name: 'results.csv' });
+    await expect(result).toHaveAttribute('href', `/api/drops/${dropId}/draw/results.csv`);
+    const csv = await request.get(`${API}/api/drops/${dropId}/draw/results.csv`);
+    expect(await csv.text()).toContain(ref);
+    await expect(user.locator('.fd-draw-command')).toHaveText(
+      `python3 tools/draw-verify/verify_draw.py --base-url ${new URL(user.url()).origin} --drop ${dropId} --log`);
+    await shot(user, '22-draw-publication');
+    await user.goto('/me');
+    const item = user.locator('.fd-mine-row', { hasText: dropTitle });
+    await expect(item.getByText('中签', { exact: true })).toBeVisible();
+    await expect(item.locator('code')).toHaveText(ref);
+  });
+
+  await test.step('承诺后取消，已登记的用户可以核对取消记录和名单', async () => {
+    await admin.goto(`/admin/drops/${cancelId}/draw`);
+    await admin.getByRole('button', { name: '立即冻结' }).click();
+    await admin.getByRole('button', { name: '确认冻结' }).click();
+    await expect(admin.getByText(/等第 .*轮随机数/)).toBeVisible();
+    await admin.getByRole('link', { name: '发售管理', exact: true }).click();
+    await admin.locator('tr', { hasText: cancelTitle }).getByRole('button', { name: /^取\s?消$/ }).click();
+    const dialog = admin.getByRole('dialog');
+    await expect(dialog.getByRole('button', { name: '确认取消' })).toBeDisabled();
+    await dialog.getByLabel(/取消原因/).fill('门店临时停业');
+    await dialog.getByRole('button', { name: '确认取消' }).click();
+    await expect(admin.locator('tr', { hasText: cancelTitle }).getByText('已取消')).toBeVisible();
+    await user.goto('/me');
+    await user.getByRole('link', { name: /查看取消原因/ }).filter({ hasText: cancelTitle }).click();
+    await expect(user.getByText('取消原因 · 门店临时停业')).toBeVisible();
+    await expect(user.getByText(/取消记录上的时间比第.*轮随机数产生时间早/)).toBeVisible();
+    await expect(user.getByText(/#\d+ · 取消记录/)).toBeVisible();
+    await expect(user.getByRole('link', { name: 'entries.csv' })).toBeVisible();
+    await expect(user.getByRole('link', { name: 'results.csv' })).toHaveCount(0);
+    await shot(user, '23-draw-cancelled');
   });
 
   if (VERIFY_MODE) {

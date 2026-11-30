@@ -90,6 +90,21 @@ describe('我的登记', () => {
     expect(urls).toEqual(['/api/users/me/registrations?page=1&size=20', '/api/users/me/registrations?page=2&size=20']);
   });
 
+  it('承诺后取消仍显示编号和公示入口，取消前的结果不覆盖已取消状态', async () => {
+    mockFetch({
+      ...base,
+      'GET /api/drops': { body: { serverTime: '2026-11-29T09:00:00', drops: [] } },
+      'GET /api/users/me/registrations': { body: { items: [item(7, '秋日', {
+        dropStatus: 'CANCELLED', entryRef: '1234567890abcdef', drawResult: { outcome: 'EXCLUDED', reasonCode: 'MANUAL' },
+      })], page: 1, size: 20, hasMore: false } },
+    });
+    renderMine();
+    const link = await screen.findByRole('link', { name: /查看取消原因/ });
+    expect(link).toHaveAttribute('href', '/drops/7/draw');
+    expect(link).toHaveTextContent('1234567890abcdef');
+    expect(link).not.toHaveTextContent('未进入抽签名单');
+  });
+
   it('只对登记中的发售查 /me：处理中、核对中的放在列表上方，没登记的不显示', async () => {
     const { calls } = mockFetch({
       ...base,
