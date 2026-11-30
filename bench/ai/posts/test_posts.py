@@ -248,7 +248,7 @@ bench_end() { :; }
 log() { echo "$*"; }
 """)
             (posts / "check_leak.py").write_text(
-                "import os; assert 'DEEPSEEK_API_KEY' not in os.environ"
+                "import os; assert 'DEEPSEEK_API_KEY' not in os.environ and 'model_credential' not in os.environ"
             )
             (posts / "run_eval.py").write_text(
                 "import os, sys, pathlib; assert 'DEEPSEEK_API_KEY' not in os.environ; pathlib.Path(sys.argv[-2], 'build.txt').write_text('key：已设置')"
@@ -270,10 +270,11 @@ time.sleep(30)
                 TEST_REPO=tmp,
                 EXPECTED_HASH=hashlib.sha256(marker.encode()).hexdigest(),
                 DEEPSEEK_API_KEY=marker,
+                model_credential="preexisting exported variable",
             )
             env["PATH"] = tmp + os.pathsep + env["PATH"]
             result = subprocess.run(
-                ["bash", str(ai / "eval.sh"), "posts", "--split", "dev"],
+                ["bash", "-a", str(ai / "eval.sh"), "posts", "--split", "dev"],
                 env=env,
                 capture_output=True,
                 timeout=10,

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set +x
+set +a
 set -euo pipefail
 # Keep credentials out of probes, Python workers and stub process environments.
+unset model_credential
 model_credential=${DEEPSEEK_API_KEY:-}
 unset DEEPSEEK_API_KEY
 source "$(dirname "$0")/../lib.sh"
@@ -26,6 +28,7 @@ while (( $# )); do
   esac
 done
 [[ "$split" =~ ^(frozen|dev|human)$ && "$timeouts" =~ ^(eval|prod)$ && "$prompt" =~ ^post-moderation@v[0-9]+$ ]]
+[[ $split == dev || -s bench/ai/posts/frozen.jsonl ]] || { log "frozen 还没生成，只能跑 dev"; exit 2; }
 [[ -s "bench/ai/posts/$split.jsonl" ]] || { log "$split 还没生成"; exit 2; }
 [[ -z "$run_id" || "$run_id" =~ ^[A-Za-z0-9_-]{1,40}$ ]]
 if [[ $timeouts == prod ]]; then attempt=3 deadline=5 max_calls=${max_calls:-1500}; else attempt=10 deadline=20 max_calls=${max_calls:-800}; fi
