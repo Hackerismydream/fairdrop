@@ -68,7 +68,6 @@ def run(jar, directory, count, work):
                     "--server.address=127.0.0.1",
                     f"--server.port={port}",
                     "--fairdrop.registration.ack-mode=SYNC_DB",
-                    "--fairdrop.ai.provider=stub",
                     "--fairdrop.ai.deepseek.base-url=http://127.0.0.1:9",
                     f"--fairdrop.bench.seed-users={seeds}",
                     f"--fairdrop.bench.token-file={work}/users.csv",
