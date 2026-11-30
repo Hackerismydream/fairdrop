@@ -45,6 +45,7 @@ export interface AdminSku {
 }
 export interface AdminSale extends Omit<Sale, 'skus'> {
   status: 'ACTIVE' | 'SETTLED';
+  warmedAt?: string;
   skus: AdminSku[];
   deadLetters: number;
   transfers: { done: number; started: number };

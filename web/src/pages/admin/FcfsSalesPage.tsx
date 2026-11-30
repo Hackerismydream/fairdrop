@@ -81,7 +81,7 @@ export function FcfsSalesPage() {
                   <tr key={b.stockBucket}>
                     <td>{b.stockBucket === 'pool' ? '总池' : b.stockBucket}</td>
                     <td>{b.initial}</td>
-                    <td>{b.remaining ?? '暂不可读'}</td>
+                    <td>{b.remaining ?? (s.warmedAt ? '暂不可读' : '待预热')}</td>
                   </tr>
                 ))}
               </tbody>
@@ -124,7 +124,7 @@ export function FcfsSalesPage() {
       <h1>{fcfsCopy.title}</h1>
       <p>
         {data.backfillFinished ? '递补已结束' : '递补尚未结束'}{' '}
-        {data.backfillDeadline && time(data.backfillDeadline)}
+        {data.backfillDeadline && ` · 递补截止时间 ${time(data.backfillDeadline)}`}
       </p>
       <form className="fd-card fd-section fd-fcfs-box" onSubmit={create}>
         <h2 className="fd-section-title">新建场次</h2>

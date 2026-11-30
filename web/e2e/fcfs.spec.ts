@@ -50,7 +50,11 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
   await manage.getByRole('button', { name: '创建场次' }).click();
   await expect(manage.getByText(/场次 #/)).toBeVisible();
   await manage.locator('summary').filter({ hasText: '有效订单' }).click();
-  await manage.screenshot({ path: path.resolve(import.meta.dirname, '../../docs/screenshots/fcfs-admin.png') });
+  await expect(manage.getByRole('cell', { name: '待预热' })).toHaveCount(0, { timeout: 20000 });
+  await manage.screenshot({
+    path: path.resolve(import.meta.dirname, '../../docs/screenshots/fcfs-admin.png'),
+    fullPage: true,
+  });
   await manage.close();
   const buyer = await visit(users[1], `/drops/${id}`);
   const buy = buyer.getByRole('button', { name: '立即购买' });
