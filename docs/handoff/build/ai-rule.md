@@ -168,7 +168,7 @@ com.fairdrop.announcement/
 | `override_record_json` | `TEXT` | NULL | 有人工放行时，发布时写的放行记录原文（同上），写了不再改 |
 
 - 索引：`uk_announcement_version (drop_id, version)`、`uk_announcement_published (published_drop_id)`。
-- CHECK `chk_announcement_anchor`：`(status = 'PUBLISHED') = (anchor_json IS NOT NULL)`；`override_record_json IS NULL OR anchor_json IS NOT NULL`。
+- 一个 CHECK `chk_announcement_anchor`，两个条件用 AND 连：`(status = 'PUBLISHED') = (anchor_json IS NOT NULL) AND (override_record_json IS NULL OR anchor_json IS NOT NULL)`。`PUBLISHED` 是终态（第 8 节），两列写了不再改。
 
 **`fd_announcement_check`**：每次校验一行。
 
@@ -369,10 +369,10 @@ com.fairdrop.announcement/
   6. 否则 → 409 `ANNOUNCEMENT_BLOCKED`，扩展字段带 `verdict`、`reasonCode`、`checkId`。
 - 通过后在同一个事务里，照 `build/draw-api.md` 16.5：
   1. 取一次发布时间 `at`；
-  2. 有放行的，用 `DrawJson.canonical` 生成放行记录原文（五个键，不含管理员 id）；
+  2. 上面第 5 步凭放行通过的（门槛用的那次校验有 `APPROVED` 的放行），用 `DrawJson.canonical` 生成放行记录原文（五个键，不含管理员 id）；第 4 步直接通过的没有放行记录，`overrideSha256` 是 null；
   3. 用 `DrawJson.canonical` 生成锚定对象原文，`publishedAt` 是 `DrawJson.time(at)`，`configHash` 是上面的当前哈希；
   4. 一条条件更新把这一版公告改成 `PUBLISHED`，同时写 `published_at`（就是 `at`）、`anchor_json`、`override_record_json`；
-  5. 调 `CommitLog.appendAnchor(skin, dropId, anchorJson, at)`，往公示日志追加公告锚定行。
+  5. 调 `CommitLog.appendAnchor(drop.skin(), drop.id(), anchorJson, at)`（`drop` 是钩子收到的 `PublishingDrop`），往公示日志追加公告锚定行。
 
   发布事务回滚的话，公告还是 `DRAFT`，日志里也没有这一行。
 - 为 false 时：
@@ -768,7 +768,7 @@ com.fairdrop.announcement/
 ## 21. 要改的文档
 
 - `docs/database.md` 4.9；
-- `docs/requirements.md`：4.9 的流程和状态图照这份改；ANN-1、ANN-2 的状态；ANN-1 的措辞改成「不一致或无法判定不能直接发布，两位管理员可以放行，放行公开写明」（原来写的是「不一致就禁止发布」，和两人放行对不上）；第 8 节待定 8 改成已决定（两人放行，不一致也可以放行并公开）；
+- `docs/requirements.md`：4.9 的流程和状态图照这份改；ANN-1、ANN-2 的状态；ANN-1 的措辞改成「不一致或无法判定不能直接发布，两位管理员可以放行，放行公开写明」（原来写的是「不一致就禁止发布」，和两人放行对不上）；ANN 里加一句「发布时公告正文的哈希、校验结论和放行记录锚进公示日志」；第 8 节待定 8 改成已决定（两人放行，不一致也可以放行并公开）；
 - `docs/design.md`：校验流程、片段核对、发布门槛、放行、两个扩展点；公告锚定行能查出什么、查不出什么（第 15 节）；
 - `docs/api.md`、`docs/testing.md`、`docs/benchmark.md`（评测集和评测脚本）、`CHANGELOG.md`；
 - `README.md`「功能」：规则一致性检查挪到「已实现」；
