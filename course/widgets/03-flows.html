@@ -216,14 +216,14 @@
     fcfs: {
       label: "先到先得",
       steps: [
-        { role: "管理员", act: "建一场先到先得的发售", need: "发售要有玩法：登记抽签还是先到先得", codes: "DROP-5", ch: "第 16 章", done: false },
+        { role: "管理员", act: "开放先到先得的名额", need: "发售都先登记、再抽签；只有补货的那一批，以及递补截止或者候补用完以后剩下的名额，才开放先到先得", codes: "DROP-5", ch: "第 16 章", done: false },
         { role: "系统", act: "到点开售", need: "开售时刻所有实例按同一个时钟判", codes: "FCFS-1", ch: "第 16 章", done: false },
         { role: "用户", act: "抢", need: "不超卖；一人一单；卖完为止", codes: "FCFS-2、FCFS-3", ch: "第 16 章", done: false },
         { role: "用户", act: "查订单", need: "抢到之后马上能查到；订单还没写进库时，也要显示「已抢到，订单生成中」", codes: "FCFS-4", ch: "第 16 章", done: false },
         { role: "用户", act: "付款", need: "和登记抽签的付款是同一套；超时关单以后库存退回，不递补", codes: "PAY-1 到 PAY-4", ch: "第 15、16 章", done: false },
         { role: "付了款的用户", act: "预约提货", need: "接着走「到店核销提货」那条路", codes: "PICK-1 到 PICK-6", ch: "第 17 章", done: false },
       ],
-      end: "先到先得整条路都是计划中。它适合小批量的款：不值得开一轮登记抽签，到点开售，卖完为止。",
+      end: "先到先得整条路都是计划中。它只放两种名额：补货的那一批，以及递补截止或者候补用完以后剩下的，到点开售，卖完为止。",
     },
     pickup: {
       label: "到店核销提货",
