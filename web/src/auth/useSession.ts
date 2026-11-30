@@ -14,10 +14,8 @@ export interface Session {
    * 有没有实名，页面要显示「服务繁忙」和重试，不能当成普通用户、没实名。401 不会到这里：token 已经清掉，算没登录。
    */
   meError: unknown;
-  /** 重新取用户信息，给「重试」按钮用 */
+  /** 重新取用户信息，给「重试」按钮用。重取期间 meLoading 是 true、meError 是 undefined */
   retryMe: () => void;
-  /** 正在重新取用户信息 */
-  meRetrying: boolean;
   isAdmin: boolean;
   logout: () => Promise<void>;
 }
@@ -59,7 +57,6 @@ export function useSession(): Session {
     meLoading: token !== null && meQuery.isPending,
     meError,
     retryMe: () => void refetch(),
-    meRetrying: meError !== undefined && meQuery.isFetching,
     isAdmin: me?.role === 'ADMIN',
     logout,
   };

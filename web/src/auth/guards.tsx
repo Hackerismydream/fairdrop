@@ -33,12 +33,7 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
     // 取用户信息失败（比如 503）：不知道是不是管理员，不能显示「需要管理员权限」
     return (
       <div className="fd-center">
-        <ErrorState
-          title="服务繁忙，稍后再试"
-          error={session.meError}
-          onRetry={session.retryMe}
-          retrying={session.meRetrying}
-        />
+        <ErrorState title="服务繁忙，稍后再试" error={session.meError} onRetry={session.retryMe} />
       </div>
     );
   }

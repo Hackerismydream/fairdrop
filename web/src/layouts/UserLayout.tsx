@@ -89,7 +89,7 @@ export function UserLayout() {
             showIcon
             title="服务繁忙，稍后再试"
             action={
-              <Button size="small" loading={session.meRetrying} onClick={session.retryMe}>
+              <Button size="small" onClick={session.retryMe}>
                 重试
               </Button>
             }

@@ -31,14 +31,14 @@ dep-timeouts 第 6 节的前端部分，分支 `feat/dep-timeouts-web`。后端�
   - 自动重试拿到 409 `REGISTRATION_CLOSED`：写「刚才那次没有确认成功，登记已截止」，不用平时的「已截止，不能补交」；
   - 202 之后轮询 `/registrations/me` 遇到 503：接着轮询，下面的「我的登记」继续显示上一次查到的处理中，不显示「没查到」。
 - **取当前用户**（`/api/users/me`）出错：
-  - `useSession` 多了 `meError`、`retryMe`、`meRetrying`，只在手上没有用户信息时才算出错；
+  - `useSession` 多了 `meError`、`retryMe`，只在手上没有用户信息时才算出错；点重试以后重新算加载中（`meLoading`），出错的提示先收起来；
   - `RequireAdmin` 显示「服务繁忙，稍后再试」和「重试」，不显示「需要管理员权限」；
   - `UserLayout` 在页头下面显示同样的提示和「重试」，账号菜单不显示「去实名」；
   - `RealNamePage` 显示提示和「重试」，不显示绑定表单；
   - 「我的」页的账号卡片在没取到用户信息时不显示「去实名」。说明第 6 节没点名这一处，按同一条规矩改的。
 - **登录**：回 503 带 `Retry-After` 不自动重试，登录按钮上面提示「服务繁忙，请稍后再点登录；提示验证码失效的话，再重新获取验证码」，按钮照样能点。
 - **登录态**：只有 401 才清 token，这条以前就是这样，这次加了测试。登出回 503 照样清本地的 token，以前就是这样，也加了测试。
-- **其余页面**：查询页本来就用 `ErrorState`（服务端的原话加「重试」），这次只给它加了一个可选的 `retrying`，让重试按钮在请求期间转圈。别的写操作照旧显示服务端的原话。
+- **其余页面**：查询页本来就用 `ErrorState`（服务端的原话加「重试」），没改。别的写操作照旧显示服务端的原话。
 
 ## 课程里摘过、这次变了的代码和说法
 
@@ -82,4 +82,5 @@ dep-timeouts 第 6 节的前端部分，分支 `feat/dep-timeouts-web`。后端�
 ## 提交
 
 - 23cc82b dep-timeouts 前端：503 加 Retry-After 时重试、倒计时和服务繁忙提示
-- 这份文件所在的提交
+- 986dd6d dep-timeouts 前端：写 changes/dep-timeouts-web.md
+- 之后一个提交：去掉 `useSession` 里永远是 false 的 `meRetrying`（没有缓存时重新取，查询会回到加载中），`ErrorState` 恢复原样

@@ -72,12 +72,7 @@ export function RealNamePage() {
     return (
       <div className="fd-page fd-auth">
         <div className="fd-card fd-auth-card">
-          <ErrorState
-            title="服务繁忙，稍后再试"
-            error={session.meError}
-            onRetry={session.retryMe}
-            retrying={session.meRetrying}
-          />
+          <ErrorState title="服务繁忙，稍后再试" error={session.meError} onRetry={session.retryMe} />
         </div>
       </div>
     );
