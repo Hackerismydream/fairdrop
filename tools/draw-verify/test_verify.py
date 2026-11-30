@@ -44,7 +44,9 @@ class V1Test(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             (directory / "entries.csv").write_bytes(entry)
-            (directory / "exclusions.csv").write_bytes(b"")
+            exclusions = b"c187cb70bb110f98,SCALPER_LEAD\n"
+            commitment.update(exclusionHash=hashlib.sha256(exclusions).hexdigest(), excludedCount=1)
+            (directory / "exclusions.csv").write_bytes(exclusions)
             (directory / "results.csv").write_text(results, encoding="utf-8")
             for late, actual, exit_code in [(True, 4, 0), (False, 4, 1), (False, 3, 1), (True, 5, 1)]:
                 with self.subTest(late=late, actual=actual):

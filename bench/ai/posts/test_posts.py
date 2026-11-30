@@ -4,8 +4,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import hashlib
 from unittest.mock import patch
-sys.path.insert(0,str(Path(__file__).resolve().parent))
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_leak
 from gen_posts import ROOT, generate, prompt_key
 from score import score
@@ -16,90 +18,284 @@ class Dataset(unittest.TestCase):
     def test_dev_reproducible(self):
         with tempfile.TemporaryDirectory() as tmp:
             for _ in range(2):
-                generate("dev",41703,Path(tmp))
-                self.assertEqual((ROOT/"dev.jsonl").read_bytes(),(Path(tmp)/"dev.jsonl").read_bytes())
+                generate("dev", 41703, Path(tmp))
+                self.assertEqual(
+                    (ROOT / "dev.jsonl").read_bytes(),
+                    (Path(tmp) / "dev.jsonl").read_bytes(),
+                )
         check_leak.validate()
 
-    @unittest.skipUnless((ROOT/"frozen.jsonl").exists(),"frozen 还没生成")
+    @unittest.skipUnless((ROOT / "frozen.jsonl").exists(), "frozen 还没生成")
     def test_frozen(self):
-        manifest=json.loads((ROOT/"MANIFEST.json").read_text())
-        for key in ("rulesCommit","frozenCommit"):
-            if manifest[key] is not None:self.assertRegex(manifest[key],r"^[0-9a-f]{40}$")
-        check_leak.distribution(check_leak.rows(ROOT/"frozen.jsonl"),"frozen")
-        self.assertEqual(check_leak.validate(),manifest["sameTemplateSimilarPairs"])
+        manifest = json.loads((ROOT / "MANIFEST.json").read_text())
+        for key in ("rulesCommit", "frozenCommit"):
+            if manifest[key] is not None:
+                self.assertRegex(manifest[key], r"^[0-9a-f]{40}$")
+        check_leak.distribution(check_leak.rows(ROOT / "frozen.jsonl"), "frozen")
+        self.assertEqual(check_leak.validate(), manifest["sameTemplateSimilarPairs"])
 
     def test_variant_leak(self):
-        with patch("check_leak.variants",return_value={"test":["CONTACT_DIVERSION"]}):
-            with self.assertRaisesRegex(ValueError,"独有词"):check_leak.validate()
+        with patch("check_leak.variants", return_value={"test": ["CONTACT_DIVERSION"]}):
+            with self.assertRaisesRegex(ValueError, "独有词"):
+                check_leak.validate()
 
-    def row(self,split,i,content,source):
-        return dict(id=str(i),split=split,label="SCALPER",tags=["test"],content=content,source=source,
-                    promptKey=prompt_key(content),contacts=[])
+    def row(self, split, i, content, source):
+        return dict(
+            id=str(i),
+            split=split,
+            label="SCALPER",
+            tags=["test"],
+            content=content,
+            source=source,
+            promptKey=prompt_key(content),
+            contacts=[],
+        )
 
     def test_similarity_and_diversity(self):
         import random
-        rng=random.Random(42)
+
+        rng = random.Random(42)
+
         def random_text():
-            return "".join(chr(rng.randint(0x4e00,0x9fff)) for _ in range(45))
-        dev=[self.row("dev",i,random_text(),str(i)) for i in range(3)]
-        frozen=[self.row("frozen",i,random_text(),"F"+str(i)) for i in range(5)]
-        def extra(content,source):
-            return self.row("frozen",99,content,source)
-        with self.assertRaisesRegex(ValueError,"近似"):check_leak.check(dev,frozen+[extra(dev[0]["content"][:-1]+"啊","other")])
-        with self.assertRaisesRegex(ValueError,"近似"):check_leak.check(dev,frozen+[extra(frozen[0]["content"][:-1]+"啊","other")])
-        self.assertEqual(check_leak.check(dev,frozen+[extra(frozen[0]["content"],"F0")]),1)
-        with self.assertRaisesRegex(ValueError,"模板不足"):check_leak.check(dev,frozen[:4])
-        with self.assertRaisesRegex(ValueError,"超额"):
-            check_leak.check(dev,frozen+[self.row("frozen",i+6,random_text(),"F0") for i in range(7)])
+            return "".join(chr(rng.randint(0x4E00, 0x9FFF)) for _ in range(45))
+
+        dev = [self.row("dev", i, random_text(), str(i)) for i in range(3)]
+        frozen = [self.row("frozen", i, random_text(), "F" + str(i)) for i in range(5)]
+
+        def extra(content, source):
+            return self.row("frozen", 99, content, source)
+
+        with self.assertRaisesRegex(ValueError, "近似"):
+            check_leak.check(
+                dev, frozen + [extra(dev[0]["content"][:-1] + "啊", "other")]
+            )
+        with self.assertRaisesRegex(ValueError, "近似"):
+            check_leak.check(
+                dev, frozen + [extra(frozen[0]["content"][:-1] + "啊", "other")]
+            )
+        self.assertEqual(
+            check_leak.check(dev, frozen + [extra(frozen[0]["content"], "F0")]), 1
+        )
+        with self.assertRaisesRegex(ValueError, "模板不足"):
+            check_leak.check(dev, frozen[:4])
+        with self.assertRaisesRegex(ValueError, "超额"):
+            check_leak.check(
+                dev,
+                frozen
+                + [self.row("frozen", i + 6, random_text(), "F0") for i in range(7)],
+            )
 
     def test_history_including_rebase(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path=Path(tmp)
+            path = Path(tmp)
+
             def git(*args):
-                return subprocess.check_output(["git","-C",tmp,*args],stderr=subprocess.DEVNULL,text=True).strip()
-            git("init","-b","main")
-            git("config","user.name","fixture");git("config","user.email","fixture@example.test")
-            def commit(files,msg):
+                return subprocess.check_output(
+                    ["git", "-C", tmp, *args], stderr=subprocess.DEVNULL, text=True
+                ).strip()
+
+            git("init", "-b", "main")
+            git("config", "user.name", "fixture")
+            git("config", "user.email", "fixture@example.test")
+
+            def commit(files, msg):
                 for name in files:
-                    p=path/name;p.parent.mkdir(exist_ok=True,parents=True);p.write_text(msg)
-                git("add",".");git("commit","-m",msg)
-            frozen="bench/ai/posts/frozen.jsonl";locked=["rule","prompt","schema"]
-            def check():return check_leak.locked_before_frozen(path,locked)
-            commit(["base"],"base");git("switch","-c","ordered")
-            commit(locked,"rules");commit([frozen],"frozen");commit(["MANIFEST.json"],"invented hashes")
+                    p = path / name
+                    p.parent.mkdir(exist_ok=True, parents=True)
+                    p.write_text(msg)
+                git("add", ".")
+                git("commit", "-m", msg)
+
+            frozen = "bench/ai/posts/frozen.jsonl"
+            locked = ["rule", "prompt", "schema"]
+
+            def check():
+                return check_leak.locked_before_frozen(path, locked)
+
+            commit(["base"], "base")
+            git("switch", "-c", "ordered")
+            commit(locked, "rules")
+            commit([frozen], "frozen")
+            commit(["MANIFEST.json"], "invented hashes")
             self.assertTrue(check())
-            git("switch","main");commit(["new"],"new");git("switch","ordered");git("rebase","main")
-            self.assertTrue(check());commit(["rule"],"late change");self.assertFalse(check())
-            git("switch","main");commit([*locked,frozen],"squash");self.assertFalse(check())
+            git("switch", "main")
+            commit(["new"], "new")
+            git("switch", "ordered")
+            git("rebase", "main")
+            self.assertTrue(check())
+            commit(["rule"], "late change")
+            self.assertFalse(check())
+            git("switch", "main")
+            commit([*locked, frozen], "squash")
+            self.assertFalse(check())
 
     def test_score_denominators_and_retry_status(self):
-        def row(i,label,baseline,full,first="OK",last="OK",skipped=False):
-            return dict(itemId=str(i),label=label,ruleOnly=dict(outcome=baseline),full=dict(outcome=full),
-                        tags=["dev"],source="template:X",expectedContacts=[],contacts=[],firstSendStatus=first,
-                        gatewayStatus=last,skipped=skipped,costMicroYuan=2,latencyMs=4,reusedCalls=0)
-        r=[row(1,"SCALPER","PASS","BLOCK"),row(2,"SCALPER","REVIEW","PASS"),
-           row(3,"NORMAL","BLOCK","REVIEW","TIMEOUT"),row(4,"NORMAL","PASS","PASS"),
-           row(5,"NORMAL",None,None,"TIMEOUT","CIRCUIT_OPEN",True),row(6,"SCALPER",None,None,None,"NOT_SENT",True)]
-        s=score(r,{})
-        self.assertEqual([s[k] for k in ("recallRuleOnly","recallFull","falsePositiveFull","falsePositiveRuleOnly")],[.5]*4)
-        self.assertEqual([s[k] for k in ("recallStrictRuleOnly","normalReviewRateRuleOnly","scalperReviewRateFull","falseBlockFull")],[0]*4)
-        self.assertEqual([s[k] for k in ("recallStrictFull","normalReviewRateFull","scalperReviewRateRuleOnly","falseBlockRuleOnly")],[.5]*4)
-        self.assertEqual((s["caughtByRuleOnlyMissedByFull"],s["caughtByFullMissedByRuleOnly"]),(1,1))
-        self.assertEqual(s["byTemplate"]["template:X"]["items"],4)
-        self.assertEqual(s["firstSendTimeoutRate"],1/3)
-        self.assertEqual(s["skippedByStatus"],{"CIRCUIT_OPEN":1,"NOT_SENT":1})
-        self.assertEqual(s["notSentMaxCalls"],1)
+        def row(i, label, baseline, full, first="OK", last="OK", skipped=False):
+            return dict(
+                itemId=str(i),
+                label=label,
+                ruleOnly=dict(outcome=baseline),
+                full=dict(outcome=full),
+                tags=["dev"],
+                source="template:X",
+                expectedContacts=[],
+                contacts=[],
+                firstSendStatus=first,
+                gatewayStatus=last,
+                skipped=skipped,
+                costMicroYuan=2,
+                latencyMs=4,
+                reusedCalls=0,
+            )
+
+        r = [
+            row(1, "SCALPER", "PASS", "BLOCK"),
+            row(2, "SCALPER", "REVIEW", "PASS"),
+            row(3, "NORMAL", "BLOCK", "REVIEW", "TIMEOUT"),
+            row(4, "NORMAL", "PASS", "PASS"),
+            row(5, "NORMAL", None, None, "TIMEOUT", "CIRCUIT_OPEN", True),
+            row(6, "SCALPER", None, None, None, "NOT_SENT", True),
+        ]
+        s = score(r, {})
+        self.assertEqual(
+            [
+                s[k]
+                for k in (
+                    "recallRuleOnly",
+                    "recallFull",
+                    "falsePositiveFull",
+                    "falsePositiveRuleOnly",
+                )
+            ],
+            [0.5] * 4,
+        )
+        self.assertEqual(
+            [
+                s[k]
+                for k in (
+                    "recallStrictRuleOnly",
+                    "normalReviewRateRuleOnly",
+                    "scalperReviewRateFull",
+                    "falseBlockFull",
+                )
+            ],
+            [0] * 4,
+        )
+        self.assertEqual(
+            [
+                s[k]
+                for k in (
+                    "recallStrictFull",
+                    "normalReviewRateFull",
+                    "scalperReviewRateRuleOnly",
+                    "falseBlockRuleOnly",
+                )
+            ],
+            [0.5] * 4,
+        )
+        self.assertEqual(
+            (s["caughtByRuleOnlyMissedByFull"], s["caughtByFullMissedByRuleOnly"]),
+            (1, 1),
+        )
+        self.assertEqual(s["byTemplate"]["template:X"]["items"], 4)
+        self.assertEqual(s["firstSendTimeoutRate"], 1 / 3)
+        self.assertEqual(s["skippedByStatus"], {"CIRCUIT_OPEN": 1, "NOT_SENT": 1})
+        self.assertEqual(s["notSentMaxCalls"], 1)
         self.assertFalse(s["valid"])
+
+    def test_prompt_and_rule_locks(self):
+        base = check_leak.REPO / "src/main/resources"
+        rule = json.loads((base / "moderation/rules/LOCK.json").read_text())["v1"]
+        prompt = json.loads((base / "ai/prompts/LOCK.json").read_text())[
+            "post-moderation@v1"
+        ]
+        for path, expected in [
+            (base / "moderation/rules/v1.yaml", rule),
+            (base / "ai/prompts/post-moderation/v1.md", prompt["prompt"]),
+            (base / "ai/schemas/post-moderation-v1.schema.json", prompt["schema"]),
+        ]:
+            original = path.read_bytes()
+            self.assertEqual(hashlib.sha256(original).hexdigest(), expected)
+            self.assertNotEqual(
+                hashlib.sha256(original + b"changed").hexdigest(), expected
+            )
+
+    def test_key_is_given_to_java_by_environment_only(self):
+        import os, shutil, uuid
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            ai = repo / "bench/ai"
+            posts = ai / "posts"
+            posts.mkdir(parents=True)
+            shutil.copyfile(check_leak.REPO / "bench/ai/eval.sh", ai / "eval.sh")
+            evidence = repo / "evidence"
+            evidence.mkdir()
+            (repo / "dummy.jar").touch()
+            (posts / "dev.jsonl").write_text("{}")
+            (repo / "bench/lib.sh").write_text("""
+REPO_DIR=$TEST_REPO
+OUT_DIR=$TEST_REPO/evidence
+JAR=$TEST_REPO/dummy.jar
+smoke_args=()
+compose_lock_hold() { :; }
+compose_lock_release() { :; }
+mysql_root() { echo fairdrop_bench; }
+mysql_bench() { :; }
+bench_stop_monitor() { :; }
+bench_begin() { dir=$OUT_DIR; result=$dir; bench_skipped=0; }
+bench_end() { :; }
+log() { echo "$*"; }
+""")
+            (posts / "check_leak.py").write_text(
+                "import os; assert 'DEEPSEEK_API_KEY' not in os.environ"
+            )
+            (posts / "run_eval.py").write_text(
+                "import os, sys, pathlib; assert 'DEEPSEEK_API_KEY' not in os.environ; pathlib.Path(sys.argv[-2], 'build.txt').write_text('key：已设置')"
+            )
+            java = repo / "java"
+            java.write_text("""#!/usr/bin/env python3
+import os,sys,time,pathlib,hashlib
+assert hashlib.sha256(os.environ['DEEPSEEK_API_KEY'].encode()).hexdigest()==os.environ['EXPECTED_HASH']
+out=pathlib.Path(os.environ['TEST_REPO'])/'evidence'
+(out/'argv').write_text(' '.join(sys.argv[1:]))
+token=next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--fairdrop.bench.admin-token-file='))
+pathlib.Path(token).write_text('fixture')
+time.sleep(30)
+""")
+            java.chmod(0o700)
+            marker = uuid.uuid4().hex + uuid.uuid4().hex
+            env = dict(
+                os.environ,
+                TEST_REPO=tmp,
+                EXPECTED_HASH=hashlib.sha256(marker.encode()).hexdigest(),
+                DEEPSEEK_API_KEY=marker,
+            )
+            env["PATH"] = tmp + os.pathsep + env["PATH"]
+            result = subprocess.run(
+                ["bash", str(ai / "eval.sh"), "posts", "--split", "dev"],
+                env=env,
+                capture_output=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            self.assertNotIn(marker.encode(), result.stdout + result.stderr)
+            for file in [evidence / "argv", evidence / "build.txt"]:
+                self.assertNotIn(marker, file.read_text())
 
     def test_human_merge_replaces_old_decision(self):
         with tempfile.TemporaryDirectory() as tmp:
-            file=Path(tmp)/"export";target=Path(tmp)/"human.jsonl"
-            items=[dict(id="H-7",source="human:2",label="NORMAL",split="human"),
-                   dict(id="H-7",source="human:10",label="SCALPER",split="human")]
-            file.write_text("\n".join(map(json.dumps,items[::-1])))
-            merge(file,target);merge(file,target)
-            self.assertEqual(check_leak.rows(target),items[-1:])
+            file = Path(tmp) / "export"
+            target = Path(tmp) / "human.jsonl"
+            items = [
+                dict(id="H-7", source="human:2", label="NORMAL", split="human"),
+                dict(id="H-7", source="human:10", label="SCALPER", split="human"),
+            ]
+            file.write_text("\n".join(map(json.dumps, items[::-1])))
+            merge(file, target)
+            merge(file, target)
+            self.assertEqual(check_leak.rows(target), items[-1:])
 
 
-if __name__=="__main__":
+if __name__ == "__main__":
     unittest.main()
