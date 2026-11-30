@@ -219,7 +219,7 @@
 | 表 | 变更 | 为哪个需求 | 连带要改的 |
 |---|---|---|---|
 | `fd_user` | `role` 的 CHECK 加上 `'STORE_CLERK'` | AUTH-5 | `UserRole` 枚举；拦截器加店员接口的路由规则 |
-| `fd_drop` | 加 `mode VARCHAR(16) NOT NULL DEFAULT 'RAFFLE'`，CHECK `IN ('RAFFLE','FCFS')` | DROP-5 | 先到先得没有抽签：`draw_at` 改成可空，`chk_drop_draw` 改成 `draw_at IS NULL OR closes_at <= draw_at`，再加一条 `mode = 'FCFS' OR draw_at IS NOT NULL` |
+| `fd_drop` | 不加玩法字段（原来计划加 `mode`） | DROP-5 | 2026-11-30 定：发售不分玩法，一律先登记、再抽签，`draw_at` 照旧必填。先到先得是挂在发售下面的场次（4.6 节 `fd_fcfs_sale`，见 `handoff/build/fcfs.md`） |
 | `fd_drop` | 加 `pickup_starts_on DATE`、`pickup_ends_on DATE` | PICK-2 | 提货期；时段只能落在这个范围内 |
 | `fd_drop` | 加 `backfill_deadline DATETIME(3) NULL` | BACK-3 | 过了这个时间不再递补。规则待定 |
 | `fd_drop` | 索引 `idx_drop_status_opens` 改成 `(skin, status, opens_at)` | DROP-1 | 发售多了以后才需要 |
@@ -259,7 +259,7 @@
 | `drop_id` | `BIGINT` | NOT NULL | |
 | `bucket_key` | `VARCHAR(64)` | NOT NULL | `QuotaBucketing.bucketOf` 的返回值，比如 `sku:1` |
 | `sku_id` | `BIGINT` | NOT NULL | |
-| `store_id` | `BIGINT` | NULL | 抽签只按款式分桶，抽签的桶都是 NULL；要不要留这一列，fcfs 的说明定桶怎么分时再定 |
+| `store_id` | `BIGINT` | NULL | 不要这一列：抽签只按款式分桶（REG-6 不做），先到先得的库存桶按用户分、不用这张表（`handoff/build/fcfs.md` 第 8 节） |
 | `quota` | `INT` | NOT NULL，CHECK `> 0` | 这个桶的名额，也就是抽签时的 K |
 | `created_at`、`updated_at` | `DATETIME(3)` | | |
 
@@ -566,25 +566,24 @@ UPDATE fd_order SET status = 'CLOSED', closed_at = NOW(3), close_reason = 'TIMEO
 
 ### 4.6 先到先得库存
 
-库存的实时计数在 Redis 里，按桶一个 key；库里存配置、调拨和对账。订单用 4.3 节的 `fd_order`（`source = 'FCFS'`）。
+先到先得按场次卖（`fd_fcfs_sale`，DROP-5）。库存的实时计数在 Redis 里，每个库存桶一组 key；库里存场次、各桶的初始数量、调拨和对账。订单用 4.3 节的 `fd_order`（`source = 'FCFS'`）。这一节其余的表（场次、场次的款式、订单属于哪个场次、关单退库存）照 `handoff/build/fcfs.md` 第 9 节，由 fcfs 的实现补进来。
 
 #### `fd_stock_bucket` 库存桶（FCFS-2、FCFS-5、FCFS-6）
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `id` | `BIGINT` | PK | |
-| `drop_id` | `BIGINT` | NOT NULL | |
+| `sale_id` | `BIGINT` | NOT NULL | 场次 |
 | `sku_id` | `BIGINT` | NOT NULL | |
-| `bucket_key` | `VARCHAR(64)` | NOT NULL | 比如 `sku:1:store:3`；总池是 `sku:1:pool` |
-| `store_id` | `BIGINT` | NULL | 总池为 NULL |
+| `stock_bucket` | `VARCHAR(8)` | NOT NULL | 库存桶号 `'0'` 到 `'31'`，总池是 `'pool'`；和 Redis key 里的那一段一样，比如 `fcfs:{12:3}:stock` |
 | `initial_stock` | `INT` | NOT NULL，CHECK `>= 0` | 开售前分到这个桶的数量 |
-| `created_at`、`updated_at` | `DATETIME(3)` | | |
 
-索引：`uk_stock_bucket (drop_id, bucket_key)`。
+索引：`uk_stock_bucket (sale_id, sku_id, stock_bucket)`。
 
+- 库存桶不按门店分（REG-6 不做）。每个场次分 N 个库存桶加一个总池，用户固定落在 `userId mod N` 号桶；每个款式的数量按比例放一部分进总池，其余平均分给各桶。「库存桶」和抽签、递补说的名额桶（`sku:<id>`）是两回事，列名也不用 `bucket_key`；
 - 开售前按这张表把每个桶的库存写进 Redis；
-- 各桶的 key 故意不用同一个 hash tag，这样在 Redis Cluster 下能分散到不同 slot，这就是写热点分桶的目的。代价是「从总池调拨到这个桶」跨了 slot，一个 Lua 做不完，要拆成两步，靠下面的调拨记录保证幂等、靠对账兜底；
-- 同样的原因，「一人一单」的判断和「扣这个桶」也可能不在一个 slot 里。最终由 `fd_order` 的 `uk_order_drop_user` 兜底；Redis 里怎么挡，到「先到先得与写热点」一章定。
+- 每个库存桶的窗口、一人一单的去重位、预留和各款式库存用同一个 hash tag，一个 Lua 只碰一个桶，判开售、一人一单、扣库存在一个脚本里做完。不同的桶 hash tag 不同，在 Redis Cluster 下分散到不同 slot，这是写热点分桶的目的；本机是一主一从，测不出吞吐收益；
+- 代价是「从总池或别的桶调拨到这个桶」跨了 slot，一个 Lua 做不完，要拆成两步，靠下面的调拨记录和每一步的幂等标记保证不丢，靠对账兜底。
 
 #### `fd_stock_transfer` 调拨记录（FCFS-5）
 
@@ -954,8 +953,9 @@ erDiagram
 
 ```mermaid
 erDiagram
-    fd_drop ||--o{ fd_stock_bucket : "库存桶"
-    fd_drop ||--o{ fd_stock_transfer : "调拨"
+    fd_drop ||--o{ fd_fcfs_sale : "先到先得场次"
+    fd_fcfs_sale ||--o{ fd_stock_bucket : "库存桶"
+    fd_fcfs_sale ||--o{ fd_stock_transfer : "调拨"
     fd_drop ||--o{ fd_order : "先到先得订单"
     fd_user ||--o{ fd_post : "发帖"
     fd_post ||--o{ fd_post : "评论"
@@ -975,9 +975,15 @@ erDiagram
     fd_order {
         bigint id PK
     }
+    fd_fcfs_sale {
+        bigint id PK
+        bigint drop_id
+        varchar status
+    }
     fd_stock_bucket {
-        bigint drop_id "和 bucket_key 组成唯一键"
-        varchar bucket_key
+        bigint sale_id "和 sku_id、stock_bucket 组成唯一键"
+        bigint sku_id
+        varchar stock_bucket
         int initial_stock
     }
     fd_stock_transfer {
@@ -1043,7 +1049,7 @@ erDiagram
 | STORE-1、STORE-2 | `fd_store` | `uk_store_name`；`enabled` 列 | **已实现** |
 | DROP-1～3 | `fd_drop`、`fd_drop_sku` | | **已实现** |
 | DROP-4 | `fd_drop`、`fd_drop_sku` | 带当前状态的条件更新；`uk_drop_sku_name` | **已实现** |
-| DROP-5 | `fd_drop.mode` | CHECK | **计划中** |
+| DROP-5 | `fd_fcfs_sale`（`fd_drop` 不加玩法字段） | `uk_fcfs_sale_active` | **计划中** |
 | REG-1～5、CLOSE-1～2 | `fd_registration`（加 Redis、RabbitMQ） | `uk_registration_drop_user` | **已实现** |
 | REG-6 | — | — | **不做** |
 | DRAW-1 | `fd_draw_exclusion` | `uk_draw_exclusion` | **计划中** |
