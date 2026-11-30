@@ -402,6 +402,42 @@ def read_metric(path, fields, *, archived_gateway=False):
     return all(v == values[0] for v in values[1:])
 
 
+def formal_posts_error(root, names, complete_runs, window):
+    rounds = {f"ai/posts-frozen-{n}" for n in range(1, 4)}
+    if set(names) != rounds or not rounds <= complete_runs or not window.get("end") or window.get("smoke"):
+        return "正式帖子指标需要已完成窗口的三个 frozen 轮次"
+    run_ids = set()
+    identities = []
+    try:
+        for name in names:
+            folder = root / name
+            done = json.loads((folder / "DONE").read_text())
+            score = json.loads((folder / "score.json").read_text())
+            meta = json.loads((folder / "metadata.json").read_text())
+            if (done["block"] != "ai" or done["clockExceeded"] is not False
+                    or score["set"] != "posts" or score["split"] != "frozen"
+                    or score["valid"] is not True or score["stub"] is not False
+                    or score["lockedBeforeFrozen"] is not True or score["items"] != 350
+                    or score["reusedCalls"] != 0 or score["skipped"] != []
+                    or score["timeouts"] != dict(profile="eval", attemptTimeoutMs=10000, deadlineMs=20000)
+                    or not re.fullmatch(r"[0-9a-f]{64}", score["datasetSha256"])
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", score["runId"])):
+                return f"{name} 的回执未达到正式 frozen 条件"
+            for key in ("set", "split", "stub", "timeouts", "runId", "lockedBeforeFrozen",
+                        "datasetSha256", "commit", "jarSha256", "model", "rulesSha256",
+                        "promptSha256", "schemaSha256", "maxCalls", "concurrency"):
+                if meta[key] != score[key]:
+                    return f"{name} 的元数据与分数不一致"
+            if any(meta[key] != window[key] for key in ("commit", "jarSha256")):
+                return f"{name} 与窗口构建不一致"
+            identities.append({k: v for k, v in meta.items() if k != "runId"})
+            run_ids.add(meta["runId"])
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        return f"正式帖子评测回执不完整（{exc}）"
+    if len(run_ids) != 3 or not all(identity == identities[0] for identity in identities):
+        return "正式帖子评测需要三个不同 runId 和相同的数据、构建及参评条件"
+
+
 def window_index(root):
     registry = json.loads((RESULTS.parent / "resume-metrics.yaml").read_text())
     manifest = root / "window.json"
@@ -450,8 +486,13 @@ def window_index(root):
             for vals in itertools.product(*dims.values()):
                 glob = pathlib.PurePosixPath(group["glob"].format(**dict(zip(dims, vals))))
                 names = sorted(n for n in known if fnmatch.fnmatchcase(n, str(glob.parent)))
+                posts_error = None
+                if group.get("formalPostsRounds") and not root.name.startswith("local-"):
+                    posts_error = formal_posts_error(root, names, complete_runs, window)
                 for metric, (field, op) in group["metrics"].items():
                     values, sources, problems = [], [], []
+                    if posts_error:
+                        problems.append(posts_error)
                     if not names:
                         problems.append(f"缺少 {glob}")
                     attempts = [(root / name, True) for name in names]

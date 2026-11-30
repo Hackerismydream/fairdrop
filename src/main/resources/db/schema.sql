@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS fd_draw_exclusion (
     decided_by BIGINT NOT NULL,
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     UNIQUE KEY uk_draw_exclusion (drop_id, user_id),
-    CONSTRAINT chk_exclusion_reason CHECK (reason_code IN ('MULTI_ACCOUNT','RATE_ABUSE','MANUAL'))
+    CONSTRAINT chk_exclusion_reason CHECK (reason_code IN ('MULTI_ACCOUNT','RATE_ABUSE','MANUAL','SCALPER_LEAD'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS fd_draw_entry (
@@ -259,6 +259,107 @@ CREATE TABLE IF NOT EXISTS fd_ai_budget (
     updated_at DATETIME(3) NOT NULL,
     PRIMARY KEY (feature, day),
     CONSTRAINT chk_ai_budget_feature CHECK (feature IN ('ANNOUNCEMENT_CHECK','POST_MODERATION','CS_AGENT'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS fd_post (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    drop_id BIGINT NOT NULL,
+    parent_id BIGINT NULL,
+    kind VARCHAR(8) NOT NULL CHECK (kind IN ('POST','COMMENT')),
+    author_id BIGINT NOT NULL,
+    content VARCHAR(500) NOT NULL,
+    content_sha256 CHAR(64) NOT NULL,
+    client_request_id CHAR(36) NOT NULL,
+    publish_policy VARCHAR(8) NOT NULL CHECK (publish_policy IN ('PRE','POST')),
+    policy_reason VARCHAR(24) NULL,
+    status VARCHAR(16) NOT NULL CHECK (status IN ('QUEUED_HIDDEN','QUEUED_VISIBLE','IN_REVIEW','VISIBLE','REMOVED')),
+    rule_version VARCHAR(16) NOT NULL,
+    rule_verdict VARCHAR(8) NOT NULL CHECK (rule_verdict IN ('PASS','SUSPECT','BLOCK')),
+    rule_hits VARCHAR(255) NOT NULL DEFAULT '',
+    model_attempt INT NOT NULL DEFAULT 0,
+    model_claimed_at DATETIME(3) NULL,
+    model_status VARCHAR(24) NULL,
+    model_verdict VARCHAR(8) NULL CHECK (model_verdict IN ('SCALPER','NORMAL','UNSURE')),
+    model_labels VARCHAR(255) NULL,
+    ai_call_id BIGINT NULL,
+    prompt_version VARCHAR(32) NULL,
+    keyword_hit BOOLEAN NULL,
+    auto_outcome VARCHAR(8) NULL CHECK (auto_outcome IN ('BLOCK','REVIEW','PASS')),
+    auto_stage VARCHAR(8) NULL CHECK (auto_stage IN ('RULE','MODEL','KEYWORD')),
+    auto_at DATETIME(3) NULL,
+    final_verdict VARCHAR(8) NULL CHECK (final_verdict IN ('SCALPER','NORMAL')),
+    decided_by VARCHAR(8) NULL CHECK (decided_by IN ('RULE','MODEL','KEYWORD','HUMAN')),
+    decided_at DATETIME(3) NULL,
+    next_dispatch_at DATETIME(3) NULL,
+    dispatch_count INT NOT NULL DEFAULT 0,
+    last_dispatched_at DATETIME(3) NULL,
+    created_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    UNIQUE KEY uk_post_client (author_id, client_request_id),
+    KEY idx_post_feed (drop_id, kind, status, id),
+    KEY idx_post_parent (parent_id, status, id),
+    KEY idx_post_author (author_id, created_at),
+    KEY idx_post_dispatch (next_dispatch_at),
+    KEY idx_post_status (status, created_at),
+    KEY idx_post_created (created_at),
+    CONSTRAINT chk_post_kind_parent CHECK ((kind = 'POST' AND parent_id IS NULL) OR (kind = 'COMMENT' AND parent_id IS NOT NULL)),
+    CONSTRAINT chk_post_final CHECK ((status IN ('VISIBLE','REMOVED')) = (final_verdict IS NOT NULL AND decided_by IS NOT NULL AND decided_at IS NOT NULL)),
+    CONSTRAINT chk_post_auto CHECK ((auto_outcome IS NULL) = (auto_stage IS NULL) AND (auto_outcome IS NULL) = (auto_at IS NULL)),
+    CONSTRAINT chk_post_dispatch CHECK (next_dispatch_at IS NULL OR status IN ('QUEUED_HIDDEN','QUEUED_VISIBLE'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS fd_post_review (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    post_id BIGINT NOT NULL,
+    post_created_at DATETIME(3) NOT NULL,
+    reason VARCHAR(16) NOT NULL CHECK (reason IN ('MODEL_UNSURE','KEYWORD_HIT','DIRECT','REJUDGE')),
+    status VARCHAR(8) NOT NULL CHECK (status IN ('OPEN','DONE')),
+    open_post_id BIGINT GENERATED ALWAYS AS (CASE WHEN status = 'OPEN' THEN post_id END) STORED,
+    from_status VARCHAR(16) NOT NULL,
+    candidate_user_ids JSON NULL,
+    decision VARCHAR(8) NULL CHECK (decision IN ('SCALPER','NORMAL')),
+    labels VARCHAR(255) NULL,
+    reviewer_id BIGINT NULL,
+    created_at DATETIME(3) NOT NULL,
+    decided_at DATETIME(3) NULL,
+    UNIQUE KEY uk_review_open (open_post_id),
+    KEY idx_review_status (status, post_created_at),
+    KEY idx_review_post (post_id, id),
+    KEY idx_review_decided (decided_at),
+    CONSTRAINT chk_review_done CHECK ((status = 'DONE') = (decision IS NOT NULL AND reviewer_id IS NOT NULL AND decided_at IS NOT NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS fd_scalper_link (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    post_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    `signal` VARCHAR(8) NOT NULL CHECK (`signal` IN ('AUTHOR','PHONE')),
+    phone_masked CHAR(11) NULL,
+    post_created_at DATETIME(3) NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    UNIQUE KEY uk_link (post_id, user_id, `signal`),
+    KEY idx_link_user (user_id, post_created_at),
+    KEY idx_link_post_time (post_created_at),
+    CONSTRAINT chk_link_phone CHECK ((`signal` = 'PHONE') = (phone_masked IS NOT NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS fd_scalper_lead (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    drop_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    status VARCHAR(12) NOT NULL CHECK (status IN ('PENDING','EXCLUDED','DISMISSED','WITHDRAWN','LATE')),
+    evidence_link_id BIGINT NOT NULL,
+    reviewed_link_id BIGINT NULL,
+    exclusion_reason VARCHAR(32) NULL,
+    reviewer_id BIGINT NULL,
+    note VARCHAR(255) NULL,
+    decided_at DATETIME(3) NULL,
+    created_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    UNIQUE KEY uk_lead (drop_id, user_id),
+    KEY idx_lead_status (drop_id, status),
+    CONSTRAINT chk_lead_decided CHECK (status NOT IN ('EXCLUDED','DISMISSED') OR (reviewer_id IS NOT NULL AND reviewed_link_id IS NOT NULL AND decided_at IS NOT NULL)),
+    CONSTRAINT chk_lead_exclusion CHECK ((status = 'EXCLUDED') = (exclusion_reason IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS fd_draw_cancellation (

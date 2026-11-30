@@ -18,6 +18,13 @@ fairdrop:
   fcfs:
     min-lead: 5s
     rabbit.queue: fairdrop.fcfs-order.bench
+  moderation:
+    rabbit:
+      exchange: fairdrop.moderation.bench
+      queue: fairdrop.moderation.bench
+      dead-letter-exchange: fairdrop.moderation.dlx.bench
+      dead-letter-queue: fairdrop.moderation.dlq.bench
+    rate-limit: { per-minute: 5000, per-day: 50000 }
   payment:
     rabbit.queue: fairdrop.backfill.bench
     listener.concurrency: 4

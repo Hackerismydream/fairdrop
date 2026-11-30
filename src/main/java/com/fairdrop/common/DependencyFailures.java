@@ -6,7 +6,9 @@ import io.lettuce.core.RedisConnectionException;
 import io.lettuce.core.RedisLoadingException;
 import io.lettuce.core.RedisReadOnlyException;
 import jakarta.servlet.http.HttpServletRequest;
+import java.sql.SQLException;
 import java.sql.SQLTransientConnectionException;
+import java.sql.SQLTransientException;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Optional;
@@ -23,11 +25,17 @@ import org.springframework.web.servlet.HandlerMapping;
 public final class DependencyFailures {
 
     public enum Dependency { REDIS, MYSQL }
+    public enum Operation { REQUEST, BACKGROUND_MYSQL_WRITE }
     public record Match(Dependency dependency, Throwable recognized) {}
 
     private DependencyFailures() {}
 
     public static Optional<Match> classify(Throwable error) {
+        return classify(error, Operation.REQUEST);
+    }
+
+    /** 后台消息写库遇到只读或语句级暂时故障时可以退避并重投。 */
+    public static Optional<Match> classify(Throwable error, Operation operation) {
         Throwable cause = error;
         for (int depth = 0; depth < 10 && cause != null; depth++, cause = cause.getCause()) {
             if (cause instanceof RedisCommandTimeoutException || cause instanceof RedisConnectionFailureException
@@ -40,11 +48,21 @@ public final class DependencyFailures {
                     && (cause.getMessage().contains("READONLY You can't write") || cause.getMessage().startsWith("LOADING"))) {
                 return Optional.of(new Match(Dependency.REDIS, cause));
             }
-            if (cause instanceof CannotGetJdbcConnectionException || cause instanceof SQLTransientConnectionException) {
+            if (cause instanceof CannotGetJdbcConnectionException || cause instanceof SQLTransientConnectionException
+                    || (operation == Operation.BACKGROUND_MYSQL_WRITE && temporaryWriteFailure(cause))) {
                 return Optional.of(new Match(Dependency.MYSQL, cause));
             }
         }
         return Optional.empty();
+    }
+
+    private static boolean temporaryWriteFailure(Throwable cause) {
+        if (!(cause instanceof SQLException sql)) return false;
+        String state = sql.getSQLState();
+        return sql instanceof SQLTransientException
+                || (state != null && (state.startsWith("08") || state.equals("25006")))
+                || sql.getErrorCode() == 1290 || sql.getErrorCode() == 1836
+                || sql.getErrorCode() == 1205 || sql.getErrorCode() == 1213;
     }
 
     /** 后台调用方可传队列或任务名，HTTP 入口传请求方法和路由模板。 */

@@ -39,6 +39,7 @@ public class TestStateReset {
     public static final List<String> REDIS_PREFIXES = List.of(
             "fcfs:", "reg:");     // 登记：窗口、去重位、首次受理记录、重发冷却、对照组的 Stream
 
+    private final com.fairdrop.moderation.application.ModerationProperties moderation;
     private final MockPaymentChannel mock;
     private final BackfillQueueConfig backfill;
     private final StringRedisTemplate redis;
@@ -46,7 +47,9 @@ public class TestStateReset {
     private final RegistrationProperties properties;
 
     public TestStateReset(StringRedisTemplate redis, AmqpAdmin rabbitAdmin, RegistrationProperties properties,
+            com.fairdrop.moderation.application.ModerationProperties moderation,
                           MockPaymentChannel mock, BackfillQueueConfig backfill) {
+        this.moderation = moderation;
         this.backfill = backfill;
         this.mock=mock;
         this.redis = redis;
@@ -69,6 +72,10 @@ public class TestStateReset {
             deleteByPrefix(prefix);
         }
         // purgeQueue 会先建连，建连时 RabbitAdmin 把交换机、队列、绑定都声明好
+        for(String queue:List.of(moderation.rabbit().queue(),moderation.rabbit().deadLetterQueue())){
+            if(!queue.endsWith(".test"))throw new IllegalStateException("拒绝清空非测试队列");
+            rabbitAdmin.purgeQueue(queue,false);
+        }
         mock.reset();
         rabbitAdmin.purgeQueue("fairdrop.fcfs-order.test", false);
         rabbitAdmin.purgeQueue("fairdrop.fcfs-order.dlq.test", false);
