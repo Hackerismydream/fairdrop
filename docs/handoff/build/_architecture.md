@@ -275,6 +275,26 @@ public record PublishingDrop(long id, String skin, LocalDateTime opensAt, LocalD
 - draw 的 `DropConfigSnapshot` 从 `PublishingDrop` 算，不收 `Drop` 实体。
 - 谁建：draw-layering 排在 ai-rule 前面（D14），由 draw-layering 建，ai-rule 只实现。
 
+**`CancelHook` 的约定**（11-30 协调人加，PR #11 审查 S1；draw-api 建并实现，draw-layering 已经派出，不往它里面加）：
+
+```java
+// com.fairdrop.drop（drop 分层以后放 drop.application）
+public interface CancelHook {
+    /**
+     * 在 AdminDropService.cancel 的事务里调用：发售行已经锁住、状态是 DRAFT 或 PUBLISHED，
+     * 条件更新成 CANCELLED 之前。抛 BizException 就不取消，错误码原样回给前端。
+     * 其余约定同 PublishHook：加入取消事务，不能 REQUIRES_NEW；发售行在前、自己的行在后；不调模型、不发外部 HTTP。
+     */
+    void onCancelling(CancellingDrop drop);
+}
+
+/** reason 是管理员填的原因，没填是 null。 */
+public record CancellingDrop(long id, String skin, DropStatus status, String reason) {}
+```
+
+- draw 的实现排 100：名单承诺以后，只有这一轮随机数产生以前才能取消，取消记录进公示日志（`build/draw-api.md` 第 23 节）。排在 draw 后面的钩子仍在同一事务里运行，此时 draw 已判过取消截止时间，这些钩子不能等锁、不能做耗时的事。
+- 请求体（可选的 `reason`）和事务也由 draw-api 加（`build/draw-api.md` 23.2）。
+
 ## 八、说明和审查怎么体现
 
 - 每份模块说明加两节：

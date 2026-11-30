@@ -57,7 +57,7 @@ public class GuardService implements LlmGuard {
         AiCall row = pending(meta);
         Session session = new Session(row);
         try {
-            insertPending(row);
+            insertInNewTransaction("调用行", row, () -> calls.insert(row));
         } catch (DuplicateKeyException duplicate) {
             AiCall existing = tx.execute(t -> calls.byKey(meta.callKey()));
             LocalDateTime now = LocalDateTime.now(clock);
@@ -86,18 +86,24 @@ public class GuardService implements LlmGuard {
         }
     }
 
-    private void insertPending(AiCall row) {
+    private void insertInNewTransaction(String target, AiCall row, Runnable insert) {
         for (int attempt = 1; ; attempt++) {
             try {
-                tx.executeWithoutResult(t -> calls.insert(row));
+                tx.executeWithoutResult(t -> insert.run());
                 return;
             } catch (PessimisticLockingFailureException ex) {
-                // 1213 已回滚整个占位事务，此时还没有预留预算或发送请求。
+                // 1213 已回滚整个插入事务，此时还没有预留预算或发送请求。
                 if (attempt >= MAX_INSERT_TRIES
                         || !(ex.getMostSpecificCause() instanceof SQLException sql)
                         || sql.getErrorCode() != 1213) {
                     throw ex;
                 }
+                log.warn(
+                        "MySQL 1213 插入重试 target={} feature={} retry={} callKey={}",
+                        target,
+                        row.feature,
+                        attempt,
+                        json.getNodeFactory().textNode(row.callKey));
             }
         }
     }
@@ -179,6 +185,8 @@ public class GuardService implements LlmGuard {
             }
             LocalDate day = LocalDate.now(clock);
             try {
+                // 期限耗尽只撤回额度更新，其他等待者仍能使用已提交的当日预算行。
+                insertInNewTransaction("预算行", row, () -> budgets.ensureDay(row.feature, day));
                 return tx.execute(
                         t -> {
                             String reason =

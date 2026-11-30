@@ -27,11 +27,12 @@
 
 ## 轮次和时间规则（关键）
 - 轮次在发布时就定死：R = 链参数下第一个产生时间 ≥ draw_at 的轮次。轮次时间按 genesis_time + (round − 1) × period 算。链参数（链 hash、genesis、period）和 R 都进配置快照，所以进 config_hash，用户登记前就能看到。
-- 冻结和承诺必须在第 R 轮产生前至少 lead 完成（fairdrop.draw.commit-lead，默认 10 分钟；test、bench 5 秒）。冻结时刻 freeze_at = R 的时间 − lead。DrawRunner 到了 freeze_at、且开抽前检查 ready，就自动冻结并承诺；管理员也可以在 ready 之后提前点「立即冻结」。
+- 冻结和承诺必须在第 R 轮产生前至少 lead 完成（fairdrop.draw.commit-lead，默认 10 分钟；test、bench 5 秒）。冻结时刻 freeze_at = R 的时间 − lead。DrawRunner 从 freeze_at 前一个余量起（fairdrop.draw.freeze-margin，小于 commit-lead，启动时校验；PR #11 审查 M2），只要开抽前检查 ready 就自动冻结并承诺，所以准时 ready 的发售在 freeze_at 以前承诺、用的是第 R 轮。余量不进快照，draw.json、复算脚本和哈希都不变。管理员也可以在 ready 之后提前点「立即冻结」。
 - 到了 freeze_at 还没 ready（队列没排空等），等到 ready 再冻结，这时已经来不及赶第 R 轮：按公开规则顺延到「承诺时刻 + lead 之后的第一个轮次」，draw.json 里记 lateCommit=true 和原轮次 R，公示页显示「承诺迟到」。
-- 不加新的发布规则（第 07 章的发布行为不变）。管理端编辑页在 draw_at 早于「截止 + 静置期 + lead」时给提示。
+- 承诺以后能不能取消（PR #11 审查 S1）不在本模块改：由 draw-api 加扩展点 CancelHook 并实现（build/draw-api.md 第 23 节）。本模块保持现状。
+- 不加新的发布规则（第 07 章的发布行为不变）。管理端编辑页在 draw_at 早于「截止 + 静置期 + lead + 余量」时给提示（余量见上，M2）。
 - 不提供修改已发布发售 draw_at 的 bench 操作。BenchController.close 改截止时间时把 fd_drop.config_hash 置空（开抽时按库重算），轮次只看 draw_at，不受影响；design.md 写明这是 bench 专用的例外。
-- 测试和压测建发售时直接把 draw_at 设成「截止 + 静置期 + lead + 几秒」，FixedBeacon 的周期在 test、bench 下设 1–3 秒，用真实等待，不改时钟。
+- 测试和压测建发售时直接把 draw_at 设成「截止 + 静置期 + lead + 余量 + 几秒」，FixedBeacon 的周期在 test、bench 下设 1–3 秒，用真实等待，不改时钟。
 
 ## 状态机
 - fd_draw 每场发售每一轮一行，FROZEN → COMMITTED → SEEDED → DRAWN → PUBLISHED，每一步都是 UPDATE … WHERE id=? AND status=<当前状态>。冻结和承诺在同一个事务里完成（直接写到 COMMITTED，frozen_at、committed_at 都记）。
@@ -87,7 +88,7 @@
 
 ## 测试
 - 单元：规范化序列化、哈希、轮次计算、打分排名的已知向量（固定 seed 写死 3–5 条期望结果，Java 和 Python 用同一组）。
-- 集成：登记 → 截止 → ready → 到 freeze_at 自动冻结 → 等随机数 → PUBLISHED 全流程；没 ready 时手动冻结 409；冻结后改剔除名单 409；到了 freeze_at 没 ready、之后才 ready 时顺延轮次并标 lateCommit；10 个并发冻结只有 1 行；两个 DrawRunner 同时扫只有一个认领到；DrawRunner 在每一步中途抛异常后重试能走完、结果不变、结果表没有残留；冻结后往登记表插行不影响名单；接口导出的四个文件用 verify_draw.py 复算一致；改 results.csv 一行、entries.csv 一行、draw.json 的 seed、公示日志一条，脚本都报错；FixedBeacon 未到轮次时间时停在 COMMITTED，到了继续；公布后 DropChangeNotifier.drawn 被调用、详情接口阶段变化；公示文件里没有 user_id。
+- 集成：登记 → 截止 → ready → 到 freeze_at 前一个余量自动冻结（lateCommit=false，beaconRound=R）→ 等随机数 → PUBLISHED 全流程；没 ready 时手动冻结 409；冻结后改剔除名单 409；到了 freeze_at 没 ready、之后才 ready 时顺延轮次并标 lateCommit；10 个并发冻结只有 1 行；两个 DrawRunner 同时扫只有一个认领到；DrawRunner 在每一步中途抛异常后重试能走完、结果不变、结果表没有残留；冻结后往登记表插行不影响名单；接口导出的四个文件用 verify_draw.py 复算一致；改 results.csv 一行、entries.csv 一行、draw.json 的 seed、公示日志一条，脚本都报错；FixedBeacon 未到轮次时间时停在 COMMITTED，到了继续；公布后 DropChangeNotifier.drawn 被调用、详情接口阶段变化；公示文件里没有 user_id。
 
 ## 压测脚本（bench/draw-bench.sh）
 - 新的 bench-only 接口直接往 fairdrop_bench 批量插 N 条登记（用已有压测用户，两个款式），发售按上面的时间规则建好；等 ready、自动冻结、等随机数；记冻结、打分排序、写结果各段耗时和 seeded_at 到 published_at；导出四个文件跑 verify_draw.py --log；跑预设的篡改用例；10 个并发冻结请求。种子由应用启动参数给，脚本支持 --seed，换种子时重启应用。
