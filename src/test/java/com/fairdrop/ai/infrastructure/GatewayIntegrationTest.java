@@ -142,6 +142,15 @@ class GatewayIntegrationTest extends AdminApiTestBase {
         call.endAttempt(t, outcome, usage);
     }
 
+    // 外层事务的 MyBatis 会话缓存会重用上一次查询。直接读库才能观察内层事务刚提交的金额。
+    private long storedCost(LocalDate date) {
+        return jdbc.queryForObject(
+                "SELECT cost_micro_yuan FROM fd_ai_budget WHERE feature=? AND day=?",
+                Long.class,
+                ANNOUNCEMENT_CHECK.name(),
+                date);
+    }
+
     @Test
     void incrementalSettlementCrossesMidnightAndSurvivesOuterRollback() {
         var outer = new TransactionTemplate(transactions);
@@ -152,12 +161,10 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                     try (GuardedCall call = guard.open(meta("direct"))) {
                         AttemptTicket t = call.beginAttempt(123456);
                         assertThat(t.reservedMicroYuan()).isEqualTo(123456);
-                        assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day).costMicroYuan())
-                                .isEqualTo(123456);
+                        assertThat(storedCost(day)).isEqualTo(123456);
                         time.updateAndGet(i -> i.plusSeconds(2));
                         call.endAttempt(t, AttemptOutcome.OK, new Usage(5, 7, null, 3));
-                        assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day).costMicroYuan())
-                                .isEqualTo(35);
+                        assertThat(storedCost(day)).isEqualTo(35);
                         attempt(call, AttemptOutcome.TIMEOUT, null);
                         AiCall pending = calls.byKey("direct");
                         assertThat(pending.status).isEqualTo(PENDING);
