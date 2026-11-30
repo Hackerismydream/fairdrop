@@ -273,7 +273,7 @@ public interface PublishHook {
 /** drop 给出的只读视图，用发布事务里刚读出的行建。 */
 public record PublishingDrop(long id, String skin, LocalDateTime opensAt, LocalDateTime closesAt,
                              LocalDateTime drawAt, int paymentWindowMinutes, List<Sku> skus) {
-    public record Sku(long id, String name, int totalQuota) {}
+    public record Sku(long id, String name, int totalQuota, int priceCents) {}
 }
 ```
 

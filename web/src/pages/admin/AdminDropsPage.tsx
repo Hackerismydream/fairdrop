@@ -11,6 +11,7 @@ import { LinkButton } from '../../components/LinkButton';
 import { DropStatusTag, PhaseBadge } from '../../components/PhaseBadge';
 import { useServerNow } from '../../lib/serverClock';
 import { formatShortTime, phaseAt } from '../../lib/time';
+import { useSkin } from '../../theme/SkinContext';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 const PAGE_SIZE = 10;
@@ -160,6 +161,7 @@ export function AdminDropsPage() {
 
 /** 每一行的操作。哪些按钮出现取决于状态；后端照样会判（不是草稿就 409）。 */
 function DropActions({ drop }: { drop: Drop }) {
+  const paymentCopy = useSkin().skin.copy.payment;
   const queryClient = useQueryClient();
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState('');
@@ -217,9 +219,13 @@ function DropActions({ drop }: { drop: Drop }) {
       ) : null}
       {drop.status === 'DRAWN' && <LinkButton to={`/admin/drops/${drop.id}/fcfs`} size="small">先到先得</LinkButton>}
       {drop.status === 'PUBLISHED' || drop.status === 'DRAWN' ? (
-        <LinkButton to={`/admin/drops/${drop.id}/readiness`} size="small" icon={<DashboardOutlined />}>
-          开抽检查
-        </LinkButton>
+        <>
+          <LinkButton to={`/admin/drops/${drop.id}/orders`} size="small">{paymentCopy.adminOrders}</LinkButton>
+          <LinkButton to={`/admin/drops/${drop.id}/backfill`} size="small">{paymentCopy.backfill}</LinkButton>
+          <LinkButton to={`/admin/drops/${drop.id}/readiness`} size="small" icon={<DashboardOutlined />}>
+            开抽检查
+          </LinkButton>
+        </>
       ) : null}
       {drop.status !== 'DRAFT' && <LinkButton size="small" to={`/admin/drops/${drop.id}/draw`}>开抽控制台</LinkButton>}
       {drop.status === 'DRAFT' || drop.status === 'PUBLISHED' ? (

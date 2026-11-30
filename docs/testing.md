@@ -112,6 +112,8 @@ slow 测试会改变 Redis 的 uptime，重启以后开发库里开着的发售�
 
 根目录的 `make web-test` 依次跑前三个。抽签组件用例覆盖按状态开放文件和复算命令、取消时间差、本人结果、NDJSON 及停止轮询。走查用 `make run-e2e` 启动后端，核对新发售快照使用固定信标，再从登记、冻结一直走到公布，检查本人编号出现在结果 CSV 中。
 
+支付专项浏览器走查用真实的 dev、bench 后端发单，断言付款、放弃后的递补、释放区间和草稿保存分价。启动命令见[支付浏览器走查](frontend.md#支付浏览器走查)。
+
 ## 测试怎么模拟故障
 
 以下数量按默认集成套件统计：`RegistrationIntegrationTest`（15 个）、`RegistrationResendIntegrationTest`（4 个）、`PublisherFaultIntegrationTest`（3 个）、`ConsumerDatabaseOutageIntegrationTest`（2 个）、`RedisStreamAckModeIntegrationTest`（4 个）、`SyncDbAckModeIntegrationTest`（8 个）、`RegistrationWriterIntegrationTest`（2 个）、`RegistrationFailoverSkuIntegrationTest`（3 个）、`RegistrationVerifyModeIntegrationTest`（4 个）、`RestartExemptionIntegrationTest`（1 个）、`RestartExemptionOffIntegrationTest`（1 个）、`MyRegistrationListIntegrationTest`（4 个）。都起真实端口的应用，用 HTTP 并发调接口。另有单元测试 `RegistrationWriterTest`（6 个），用假的 Mapper 按顺序抛指定的异常，测写库失败怎么分类；`SyncDbRegistrationServiceTest`（13 个），用假的 Mapper 和固定的时钟测同步写库的判阶段、判资格和重复登记；`SyncDbReadinessRulesTest`（4 个）、`AckModeConditionsTest`（2 个）。

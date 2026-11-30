@@ -2,6 +2,7 @@ import { DownloadOutlined } from '@ant-design/icons';
 import { Alert, Descriptions, Space, Tag, Timeline } from 'antd';
 import type { DescriptionsProps } from 'antd';
 import { Link } from 'react-router';
+import { SkuPrice } from '../../payment/interfaces/SkuPrice';
 import { isCalibrated, useServerNow } from '../../lib/serverClock';
 import { formatBusinessTime, formatCountdown, toBusinessTimeString } from '../../lib/time';
 import { beaconTime, statusLabels, verificationCommand, type Draw } from '../domain/draw';
@@ -68,7 +69,7 @@ export function DrawSummary({ draw, detailLink = false }: { draw: Draw; detailLi
   );
   if (draw.randomness) items.push({ key: 'randomness', label: '随机数', children: <code>{draw.randomness}</code> });
   if (draw.winnersByBucket) items.push({ key: 'winners', label: '各款中签人数', children:
-    <ul className="fd-winners">{config.skus.map(sku => <li key={sku.id}>{sku.name} · {draw.winnersByBucket?.[`sku:${sku.id}`]} 人</li>)}</ul> });
+    <ul className="fd-winners">{config.skus.map(sku => <li key={sku.id}>{sku.name} · {draw.winnersByBucket?.[`sku:${sku.id}`]} 人{sku.priceCents != null && <> · <SkuPrice cents={sku.priceCents} /></>}</li>)}</ul> });
   return <section className="fd-card fd-section fd-draw" aria-label="抽签公示">
     <div className="fd-page-head">
       <h2 className="fd-section-title">抽签公示 <Tag>{statusLabels[status]}</Tag></h2>

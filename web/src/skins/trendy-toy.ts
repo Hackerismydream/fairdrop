@@ -1,3 +1,4 @@
+import { paymentCopy } from './copy/payment';
 import type { Skin } from './types';
 
 /**
@@ -13,6 +14,7 @@ const trendyToy: Skin = {
     adminName: 'FairDrop 管理后台',
   },
   copy: {
+    payment: paymentCopy,
     dropNoun: '发售',
     skuNoun: '款式',
     quotaNoun: '名额',

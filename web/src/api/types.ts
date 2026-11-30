@@ -10,6 +10,7 @@ export interface Sku {
   id: number;
   name: string;
   totalQuota: number;
+  priceCents: number;
 }
 
 export interface Drop {
@@ -142,7 +143,7 @@ export interface DropForm {
   closesAt: string;
   drawAt: string;
   paymentWindowMinutes: number;
-  skus: { name: string; totalQuota: number }[];
+  skus: { name: string; totalQuota: number; priceCents?: number }[];
 }
 
 export interface PageResult<T> {
