@@ -138,7 +138,7 @@
     {
       "glob": "ai/announcements-frozen-*/score.json",
       "rangeRequiresAllTrue": true,
-      "validity": ["measuredWithModel"],
+      "validity": ["measuredWithModel", "reusedCalls"],
       "metrics": {
         "有效真调": ["measuredWithModel", "all-true"],
         "interceptRate": ["interceptRate", "range"],

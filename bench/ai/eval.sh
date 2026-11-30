@@ -88,7 +88,15 @@ for ((n=1;n<=runs;n++)); do
     (( runs == 1 )) || id="$id-$n"
     rc=0
     python3 -I "bench/ai/$suite/run_eval.py" "$split" "$id" "$concurrency" "$max_calls" "$prompt" "$port" "$work/admin.token" "$dir" "$stub" || rc=$?
-    [[ -e "$dir/score.json" ]] || exit 2
+    [[ -s "$dir/score.json" ]] || exit 2
+    if (( rc != 0 )); then
+      bench_stop_monitor
+      echo '{"invariant":[],"validity":["评测含 skipped 或复用调用，详见 score.json"]}' >"$dir/FAILED"
+      bench_archive_partial .failed
+      log "本轮无效，结果保留在 $(dirname "$result")/.failed；可在同一窗口使用新 runId 补跑"
+      failed=1
+      continue
+    fi
     bench_end
     log "结果 $result"
   else
