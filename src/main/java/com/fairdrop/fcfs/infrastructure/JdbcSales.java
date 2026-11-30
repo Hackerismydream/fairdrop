@@ -104,9 +104,16 @@ class JdbcSales implements SaleRepository {
     }
 
     public boolean settle(long sale) {
+        // Redis 和订单快照核对期间，payment 仍可提交关单。提交结算前要再查一次待退库存。
         return db.sql(
-                                "UPDATE fd_fcfs_sale SET status='SETTLED',settled_at=NOW(3) WHERE"
-                                        + " id=? AND status='ACTIVE'")
+                                """
+                                UPDATE fd_fcfs_sale s SET status='SETTLED',settled_at=NOW(3)
+                                WHERE s.id=? AND s.status='ACTIVE'
+                                  AND NOT EXISTS (SELECT 1 FROM fd_fcfs_return r
+                                      WHERE r.sale_id=s.id AND r.status IN ('NEW','COUNTED'))
+                                  AND NOT EXISTS (SELECT 1 FROM fd_stock_transfer t
+                                      WHERE t.sale_id=s.id AND t.status='STARTED')
+                                """)
                         .param(sale)
                         .update()
                 == 1;

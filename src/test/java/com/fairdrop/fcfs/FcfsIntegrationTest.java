@@ -850,6 +850,8 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
         var r = reserve(f, users.incrementAndGet());
         writer.handle(r);
         forfeit.forfeit(r.userId(), r.orderNo());
+        // 模拟结算刚读完快照时恰好提交了关单，在最终 UPDATE 仍能挡住。
+        assertThat(repo.settle(f.sale.id())).isFalse();
         settle(f);
         assertThat(sales.require(f.sale.id()).status()).isEqualTo("ACTIVE");
         assertThat(repo.skus(f.sale.id()).get(0).sold()).isOne();
