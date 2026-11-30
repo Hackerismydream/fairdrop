@@ -67,6 +67,18 @@ describe('接口客户端', () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
+  it('上一次登录发出的请求迟到返回 401，当前会话仍然有效', async () => {
+    setToken('first');
+    const handler = vi.fn();
+    setUnauthorizedHandler(handler);
+    mockFetch({ 'GET /api/users/me': problem(401, 'UNAUTHENTICATED', '请先登录') });
+    const pending = apiRequest('/api/users/me');
+    setToken('second');
+    await expect(pending).rejects.toMatchObject({ status: 401 });
+    expect(getToken()).toBe('second');
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it('403 不清 token', async () => {
     setToken('user-token');
     const handler = vi.fn();

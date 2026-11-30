@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { UserLayout } from './UserLayout';
 import { renderPage } from '../test/render';
 import { busy, mockFetch } from '../test/fetchMock';
+import { queryKeys } from '../api/endpoints';
 import { getToken, setToken } from '../api/session';
 
 const skin = { 'GET /api/skin': { body: { skin: 'trendy-toy' } } };
@@ -43,10 +44,14 @@ describe('用户端外框', () => {
       'POST /api/auth/logout': busy('1'),
     });
     const u = userEvent.setup();
-    renderLayout();
+    const { queryClient } = renderLayout();
+    const privateKey = [...queryKeys.myRegistrationList, unverified.id];
+    queryClient.setQueryData(privateKey, { pages: [] });
     await u.click(await screen.findByRole('button', { name: '账号菜单' }));
     await u.click(await screen.findByRole('menuitem', { name: /退出登录/ }));
     await waitFor(() => expect(getToken()).toBeNull());
+    expect(queryClient.getQueryData(privateKey)).toBeUndefined();
+    expect(queryClient.getQueryData(queryKeys.skin)).toEqual(skin['GET /api/skin'].body);
     expect(calls.filter((c) => c.url === '/api/auth/logout')).toHaveLength(1);
   });
 });
