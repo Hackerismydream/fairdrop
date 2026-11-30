@@ -80,7 +80,7 @@ public class FcfsOrderWriter {
         tx.executeWithoutResult(
                 status -> {
                     ledger.reject(r, reason);
-                    ledger.audit(r.saleId(), r.skuId(), "MANUAL", "REDIS_LOSS", r.orderNo(), 0, 0);
+                    ledger.redisLoss(r, reason);
                 });
         if (!reason.equals("RESERVATION_LOST")) stock.transition(r, reason, 0);
         metrics.counter("fcfs.order.rejected", "reason", reason).increment();

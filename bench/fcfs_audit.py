@@ -70,6 +70,9 @@ def audit(
         manual=rows(
             f"SELECT manual_reason FROM fd_reconcile_run WHERE scope_key LIKE 'sale:{sale}:%' AND action='MANUAL'"
         ),
+        reclaimed=scalar(f"""SELECT COUNT(*) FROM fd_reconcile_run AS a JOIN JSON_TABLE(
+            JSON_EXTRACT(a.detail,'$.losses.*'),'$[*]' COLUMNS (loss VARCHAR(32) PATH '$')) AS losses
+            WHERE a.scope_key LIKE 'sale:{sale}:%' AND a.manual_reason='REDIS_LOSS' AND losses.loss='CLAIM_LOST'"""),
         confirmedSkipped=sorted(skipped),
         dropped=dropped,
         statuses=counts,
@@ -92,6 +95,7 @@ def audit(
         dropped=dropped > 0,
         noRejections=not result["rejections"],
         noManual=not result["manual"],
+        noReclaimed=result["reclaimed"] == 0,
         visible=result["invisible"] == 0,
         noDeadLetters=dead == 0,
         conserved=result["stockDiff"] == 0,

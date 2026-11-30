@@ -77,7 +77,7 @@ public class Reconciliation {
                 if (ledger.purchased(r.orderNo())) {
                     if (!state.equals("P")
                             && List.of("R", "C").contains(stock.transition(r, "reclaim", 0))) {
-                        ledger.audit(s.id(), r.skuId(), "MANUAL", "REDIS_LOSS", r.orderNo(), 0, 0);
+                        ledger.redisLoss(r, "CLAIM_LOST");
                         metrics.counter("fcfs.reconcile.reclaimed").increment();
                         manual++;
                     }

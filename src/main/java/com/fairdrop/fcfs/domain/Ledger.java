@@ -51,6 +51,8 @@ public interface Ledger {
 
     record Audit(long skuId, String action, String reason, long diff, LocalDateTime createdAt) {}
 
+    void redisLoss(Reservation order, String lost);
+
     Optional<String> blocked(long sale);
 
     List<Audit> audits(long sale);

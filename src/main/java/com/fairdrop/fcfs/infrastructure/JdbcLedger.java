@@ -205,6 +205,27 @@ ON DUPLICATE KEY UPDATE detail=IF(?='' OR JSON_CONTAINS(detail,JSON_QUOTE(?),'$.
                 .update();
     }
 
+    public void redisLoss(Reservation r, String lost) {
+        db.sql(
+                        """
+INSERT INTO fd_reconcile_run(kind,scope_key,expected,actual,diff,action,detail)
+VALUES('FCFS_STOCK',?,0,0,0,'MANUAL',JSON_OBJECT('reason','REDIS_LOSS','orders',JSON_ARRAY(?),'losses',JSON_OBJECT(?,?)))
+ON DUPLICATE KEY UPDATE detail=JSON_MERGE_PATCH(
+    IF(JSON_CONTAINS(detail,JSON_QUOTE(?),'$.orders'),detail,JSON_ARRAY_APPEND(detail,'$.orders',?)),
+    JSON_OBJECT('losses',JSON_OBJECT(?,?)))
+""")
+                .params(
+                        "sale:" + r.saleId() + ":sku:" + r.skuId(),
+                        r.orderNo(),
+                        r.orderNo(),
+                        lost,
+                        r.orderNo(),
+                        r.orderNo(),
+                        r.orderNo(),
+                        lost)
+                .update();
+    }
+
     public Optional<String> blocked(long sale) {
         return db.sql(
                         "SELECT JSON_UNQUOTE(JSON_EXTRACT(detail,'$.orders[0]')) FROM"
