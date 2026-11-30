@@ -103,7 +103,7 @@
 
 这些组件按什么顺序走、每一步回什么，在下面的组件里一步步看。默认是正常的一条路，开始播放之前可以先猜这次登记回什么状态码；下拉框还能换成确认超时、拿到 202 以后再提交、换款式和核对模式，后面几节讲到哪种情况就给哪条路的链接。
 
-:::widget widgets/12-registration-flow.html height=820
+:::widget widgets/12-registration-flow.html height=1175
 
 [正常的一条路走到最后](#widget:12-registration-flow?path=ok&step=end)能看到，200 是在 RabbitMQ 回确认以后才返回的，写进 MySQL 是之后的事。请求线程只负责判断和交接，等确认的是发送线程池。
 
@@ -781,7 +781,7 @@ Redis 切主以后，有些人的去重位和首次受理记录跟着丢了。�
 
 下面的组件回放这三次演练，左右两边是同一次演练的两种模式，从主轮开始，经过切主的七步，一直到对账，页签切换第几次。组件顶上写了数据来源：`bench/results` 下六次演练的 `summary.json`，组件里的数由 `course/figures/src/drill_data.py` 生成，生成时和上面这张表逐个核对过。
 
-:::widget widgets/12-failover-drill.html height=1080
+:::widget widgets/12-failover-drill.html height=1093
 
 [第 2 次演练走到对账](#widget:12-failover-drill?run=2&step=end)，对照组那边旧主 Stream 里没投递的是 113 条，收到 200 却不在名单里的也是 113 人；`BROKER_CONFIRM` 那边新主上同样少了 1281 个去重位，丢的人是 0。
 

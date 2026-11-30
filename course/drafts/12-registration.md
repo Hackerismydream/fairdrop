@@ -93,7 +93,7 @@ RabbitMQ 是一个单独运行的消息队列服务，这个服务进程叫 brok
 
 下面的组件一步步播放一次登记，下拉框能换成确认超时、拿到 202 以后再提交、换款式和核对模式几条路：
 
-:::widget widgets/12-registration-flow.html height=820
+:::widget widgets/12-registration-flow.html height=1175
 
 [正常的一条路走到最后](#widget:12-registration-flow?path=ok&step=end)能看到，200 是在 RabbitMQ 回确认以后才返回的，写进 MySQL 是之后的事。
 
@@ -492,7 +492,7 @@ Redis 重启时 run_id 也会变。开关 `fairdrop.registration.verify.restart-
 
 `BROKER_CONFIRM` 等 RabbitMQ 确认收下消息才回 200，名单里的登记从 RabbitMQ 来。Redis 切主丢掉的只有去重位，名单不受影响。
 
-:::widget widgets/12-failover-drill.html height=1080
+:::widget widgets/12-failover-drill.html height=1093
 
 #### 开了 AOF 为什么还丢
 
