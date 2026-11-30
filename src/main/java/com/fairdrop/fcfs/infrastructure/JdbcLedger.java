@@ -182,11 +182,20 @@ class JdbcLedger implements Ledger {
                 .isPresent();
     }
 
-    public List<Return> returns() {
+    public long lastPendingReturnId() {
+        return db.sql(
+                        "SELECT COALESCE(MAX(order_id),0) FROM fd_fcfs_return WHERE status IN"
+                            + " ('NEW','COUNTED')")
+                .query(Long.class)
+                .single();
+    }
+
+    public List<Return> returns(long after, long through) {
         return db.sql(
                         "SELECT p.*,r.status FROM fd_fcfs_return r JOIN fd_fcfs_purchase p"
-                                + " USING(order_id) WHERE r.status IN ('NEW','COUNTED') ORDER BY"
-                                + " r.order_id LIMIT 256")
+                            + " USING(order_id) WHERE r.status IN ('NEW','COUNTED') AND"
+                            + " r.order_id>? AND r.order_id<=? ORDER BY r.order_id LIMIT 256")
+                .params(after, through)
                 .query(
                         (rs, i) ->
                                 new Return(

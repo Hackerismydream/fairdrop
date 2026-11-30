@@ -205,7 +205,8 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
                     forfeit.forfeit(r.userId(), r.orderNo());
                     t.setRollbackOnly();
                 });
-        assertThat(ledger.returns()).noneMatch(x -> x.order().orderNo().equals(r.orderNo()));
+        assertThat(ledger.returns(0, Long.MAX_VALUE))
+                .noneMatch(x -> x.order().orderNo().equals(r.orderNo()));
         forfeit.forfeit(r.userId(), r.orderNo());
         writer.returnOnce();
         writer.returnOnce();
@@ -1276,7 +1277,7 @@ WHERE audit.scope_key=? AND audit.action='NONE'
                 .when(stock)
                 .transition(r, "return", 0);
         long id =
-                ledger.returns().stream()
+                ledger.returns(0, Long.MAX_VALUE).stream()
                         .filter(row -> row.order().equals(r))
                         .findFirst()
                         .orElseThrow()
@@ -1340,6 +1341,42 @@ WHERE audit.scope_key=? AND audit.action='NONE'
         redis.opsForHash().delete(receipts, r.orderNo());
         writer.returnOnce();
         assertThat(left(f)).isOne();
+    }
+
+    @Test
+    void unresolvedReturnOnFirstPageDoesNotBlockLaterCredit() {
+        var f = open(2);
+        var missing = reserve(f, 2 * users.incrementAndGet());
+        var valid = reserve(f, 2 * users.incrementAndGet() + 1);
+        writer.handle(missing);
+        writer.handle(valid);
+        forfeit.forfeit(missing.userId(), missing.orderNo());
+        forfeit.forfeit(valid.userId(), valid.orderNo());
+        redis.opsForHash().delete(resv(missing), "" + missing.userId());
+        long through = ledger.lastPendingReturnId();
+        // 用真实查询的第一行制造分页边界，无需构造整页 256 笔相同故障。
+        org.mockito.Mockito.doAnswer(
+                        call -> {
+                            @SuppressWarnings("unchecked")
+                            var rows = (List<Ledger.Return>) call.callRealMethod();
+                            return rows.stream().limit(1).toList();
+                        })
+                .when(ledger)
+                .returns(0, through);
+        writer.returnOnce();
+        assertThat(ledger.facts(f.sale.id()))
+                .anyMatch(
+                        fact ->
+                                missing.orderNo().equals(fact.orderNo())
+                                        && "COUNTED".equals(fact.returnState()))
+                .anyMatch(
+                        fact ->
+                                valid.orderNo().equals(fact.orderNo())
+                                        && "DONE".equals(fact.returnState()));
+        assertThat(left(f)).isOne();
+        restore(missing, "P");
+        writer.returnOnce();
+        assertThat(left(f)).isEqualTo(2);
     }
 
     @Test

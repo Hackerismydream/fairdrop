@@ -36,7 +36,9 @@ public interface Ledger {
 
     record Return(long orderId, String status, Reservation order) {}
 
-    List<Return> returns();
+    long lastPendingReturnId();
+
+    List<Return> returns(long after, long through);
 
     boolean lockCountedReturn(long orderId);
 

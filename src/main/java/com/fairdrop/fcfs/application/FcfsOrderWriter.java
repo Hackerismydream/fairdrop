@@ -112,10 +112,18 @@ public class FcfsOrderWriter {
     }
 
     public void returnOnce() {
-        for (var row : ledger.returns()) {
-            if (row.status().equals("NEW")
-                    && !Boolean.TRUE.equals(tx.execute(status -> countReturn(row)))) continue;
-            tx.executeWithoutResult(status -> creditReturn(row));
+        // 人工核对可以长期保持 COUNTED。以本轮开始时的最大单号为界，继续处理它们后面的归还。
+        long through = ledger.lastPendingReturnId();
+        long after = 0;
+        while (after < through) {
+            var rows = ledger.returns(after, through);
+            if (rows.isEmpty()) break;
+            for (var row : rows) {
+                if (row.status().equals("NEW")
+                        && !Boolean.TRUE.equals(tx.execute(status -> countReturn(row)))) continue;
+                tx.executeWithoutResult(status -> creditReturn(row));
+            }
+            after = rows.get(rows.size() - 1).orderId();
         }
     }
 
