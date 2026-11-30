@@ -6,7 +6,8 @@
   以及扩展点包不住、要改核心流程的地方。核心机制（登记、抽签、付款与递补、先到先得、核销）一直不变。
   参考项目只实现潮玩。演唱会、校园两栏是扩展点能管什么的例子，代码第四版计划砍了 concert-*、campus-*，
   这门课不写它们的新机制，每一项标参考项目不写。
-  数据来源：docs/requirements.md 第 6 节「三个外壳的差异」和 docs/architecture.md 第 5 节；
+  数据来源：docs/requirements.md 第 6 节「三个外壳的差异」和 docs/architecture.md 第 5 节；潮玩只按款式分桶，REG-6（款式 × 门店）不做，
+  提货门店到中签付款以后预约提货时才选（需求文档第四版）；
   潮玩的三个实现类名照参考项目 com.fairdrop.skin.trendytoy 包。潮玩每一项在哪一章做，照 course/notes/plan.md 的章节表。
 
   控件：外壳下拉框；播放 / 暂停、上一步、单步、重置、速度，左右方向键也能前后走（player.js 外包一层 PicoNav）；
