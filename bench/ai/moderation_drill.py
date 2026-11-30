@@ -498,10 +498,12 @@ class Drill:
             "线索" in reason
             for reason in self.api(prefix + "/draw-readiness")["reasons"]
         )
-        self.api(f"/api/admin/bench/drops/{did}/close", {})
+        closed = self.api(f"/api/admin/bench/drops/{did}/close", {})
+        # Redis sets the cutoff, while the local JVM timestamps posts. MySQL runs in the VM.
         wait(
-            lambda: self.number(f"SELECT closes_at<NOW(3) FROM fd_drop WHERE id={did}"),
-            "登记截止",
+            lambda: time.time_ns() // 1_000_000 > closed["closesAtMs"]
+            and self.number(f"SELECT closes_at<NOW(3) FROM fd_drop WHERE id={did}"),
+            "宿主机和数据库均已过登记截止",
         )
         ids.append(self.post(did, s[5], text[6]))
         self.drain(ids[-1:])
