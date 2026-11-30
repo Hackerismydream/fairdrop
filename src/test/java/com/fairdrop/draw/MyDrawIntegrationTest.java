@@ -64,12 +64,7 @@ class MyDrawIntegrationTest extends DrawApiTestBase {
                 .update();
         exclude(d.id(), ME);
         String path = "/api/drops/" + d.id() + "/draw/me";
-        assertThat(me(d.id(), ME))
-                .isEqualTo(
-                        json.createObjectNode()
-                                .put("dropId", d.id())
-                                .put("drawStatus", "PENDING")
-                                .put("entry", "NOT_FROZEN"));
+        assertEmptyEntry(me(d.id(), ME), d.id(), "PENDING", "NOT_FROZEN");
         assertThat(
                         db.sql("SELECT config_snapshot IS NULL FROM fd_drop WHERE id=?")
                                 .param(d.id())
@@ -150,12 +145,14 @@ class MyDrawIntegrationTest extends DrawApiTestBase {
         assertThat(excluded.at("/drawResult/reasonCode").asText()).isEqualTo("MANUAL");
         assertThat(excluded.path("entryRef").asText()).matches("[0-9a-f]{16}");
         assertThat(excluded.toString()).doesNotContain("内部备注", "skuId", "quota", "bucketRank");
-        assertThat(me(d.id(), OTHER + 2))
-                .isEqualTo(
-                        json.createObjectNode()
-                                .put("dropId", d.id())
-                                .put("drawStatus", state)
-                                .put("entry", "NOT_ENTERED"));
+        assertEmptyEntry(me(d.id(), OTHER + 2), d.id(), state, "NOT_ENTERED");
+    }
+
+    private void assertEmptyEntry(JsonNode result, long id, String state, String entry) {
+        assertThat(result.size()).isEqualTo(3);
+        assertThat(result.path("dropId").asLong()).isEqualTo(id);
+        assertThat(result.path("drawStatus").asText()).isEqualTo(state);
+        assertThat(result.path("entry").asText()).isEqualTo(entry);
     }
 
     @Test

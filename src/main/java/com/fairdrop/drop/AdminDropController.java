@@ -4,6 +4,8 @@ import com.fairdrop.common.PageResult;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -64,8 +66,8 @@ public class AdminDropController {
         return adminDropService.publish(dropId);
     }
 
-    public record CancelForm(@jakarta.validation.constraints.Size(max = 200)
-                             @jakarta.validation.constraints.Pattern(regexp = "[^\\r\\n]*") String reason) {}
+    public record CancelForm(@Size(max = 200)
+                             @Pattern(regexp = "[^\\r\\n]*") String reason) {}
 
     @PostMapping("/{dropId}/cancel")
     public DropView cancel(@PathVariable long dropId, @Valid @RequestBody(required = false) CancelForm form) {

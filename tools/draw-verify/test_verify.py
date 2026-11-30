@@ -271,6 +271,10 @@ class PublicationTest(unittest.TestCase):
         self.cli("--log", code=1, message="公示文件没有公告")
         self.cli(code=1, message="结果尚未公布")
 
+    def test_announcement_title_must_be_single_line(self):
+        self.doc["announcement"]["title"] = "标题\n副标题"
+        self.cli("--log", code=1, message="公告标题不能有换行")
+
     def test_before_draw_downloads_only_announcement(self):
         url = self.server()
         self.doc["status"] = "PENDING"

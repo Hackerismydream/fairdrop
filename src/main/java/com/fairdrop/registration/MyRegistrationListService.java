@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
@@ -27,7 +28,7 @@ import org.springframework.stereotype.Service;
  *   <li>这一页的本人抽签结果。</li>
  * </ol>
  * 不用 MyBatis-Plus 的分页插件：它会先发一条 COUNT。前端只要「还有没有下一页」，不要总数。
- * 外壳下一场发售都没有时只发第 1 条；这一页是空的时不发第 3 条。
+ * 外壳下一场发售都没有时只发第 1 条；这一页为空时只发前两条。
  *
  * <p>去重位在、库里还没有行的（处理中、核对中）不在列表里，要看发售详情页的 /registrations/me。
  */
@@ -40,11 +41,11 @@ public class MyRegistrationListService {
     private final DropQueryService dropQueryService;
     private final SkinRegistry skins;
 
-    private final java.util.Optional<MyRegistrationDrawLookup> drawLookup;
+    private final Optional<MyRegistrationDrawLookup> drawLookup;
 
     public MyRegistrationListService(DropMapper dropMapper, RegistrationMapper registrationMapper,
                                      DropSkuMapper skuMapper, DropQueryService dropQueryService, SkinRegistry skins,
-                                     java.util.Optional<MyRegistrationDrawLookup> drawLookup) {
+                                     Optional<MyRegistrationDrawLookup> drawLookup) {
         this.dropMapper = dropMapper;
         this.registrationMapper = registrationMapper;
         this.skuMapper = skuMapper;
@@ -54,7 +55,7 @@ public class MyRegistrationListService {
     }
 
     /**
-     * 列表里的一项。抽签结果、订单状态这类以后加的字段放在 acceptedAt 后面，都是可空的（没有就不输出）。
+     * 列表里的一项。匿名编号和抽签结果在对应阶段出现，空字段省略。
      *
      * @param dropStatus PUBLISHED、DRAWN 或 CANCELLED（前端把 CANCELLED 标成「已取消」）
      * @param phase      按服务端时钟现算的登记阶段，取消的是 UNAVAILABLE

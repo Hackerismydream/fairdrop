@@ -99,6 +99,7 @@ def announcement(doc, cfg, lines):
     require(a["type"] == "announcement" and a["anchorVersion"] == 1 and a["dropId"] == cfg["dropId"],
             "公告锚定对象不符")
     require(a["configHash"] == doc["configHash"], "公告配置哈希不符")
+    require("\n" not in section["title"] and "\r" not in section["title"], "公告标题不能有换行")
     require(sha((section["title"] + "\n" + section["body"]).encode()) == a["bodySha256"], "公告正文和锚定的哈希不符")
     override = a["overrideSha256"]
     require((override is None) == ("overrideRecord" not in section), "放行记录缺失或多出")
