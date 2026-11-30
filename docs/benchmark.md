@@ -289,6 +289,10 @@ python3 -I bench/summarize.py --window local-ai
 
 ## 支付到期边界
 
-构建后运行 `bench/payment-race.sh --smoke`。脚本持有 compose 锁，使用 fairdrop_bench、FixedBeacon、模拟渠道和 bench 队列。200 个名额、300 人登记，覆盖到期前后通知、两笔都付、回调丢失、递补订单付款、确认后重发和退款重试。结果目录的 `timeline.json` 记录订单截止与首次通知时间，`channel.json` 和 `faults.json` 是外部对账与注入次数。独立重算用 `python3 bench/audit_payment.py <发售号> <结果目录>`。只有 `audit.json` 七项违例为零并且 `valid=true` 才通过。
+构建后运行 `bench/payment-race.sh --smoke`。脚本持有 compose 锁，使用 fairdrop_bench、FixedBeacon、模拟渠道和 bench 队列。200 个名额、300 人登记，覆盖到期前后通知、两笔都付、回调丢失、递补订单付款、确认后重发和退款重试。
+
+`channel.json` 导出本场实际发生的支付和退款。`faults.json` 导出本场的故障次数，两份文件都含发售号。`timeline.json` 记录截止时间、首次成功处理时间、来源和入账结果。到期前后按首次 HTTP 回调分组，无回调补查组要求首次来源为 QUERY 且实际入账。
+
+用 `bench/with-compose-lock.sh python3 -B bench/audit_payment.py <发售号> <结果目录>` 结合原数据库重算。逐笔核对本单入账和全额退款是否恰有一个去向，再对照渠道原始流水。支付差异明细见 `paymentDifferences`。七项违例均为零且场景覆盖 `valid=true` 才通过。
 
 正式 payment 块每场 2000 个名额、3000 人登记，共三场。构建阶段的数据只作冒烟，不上简历。
