@@ -412,7 +412,7 @@ DISMISSED、WITHDRAWN ──有比上次更新的证据──> PENDING
 
 请求里不发消息、不调模型。派发由转发任务做（第 10 节），一般 1 秒内进队列。
 
-`_architecture.md` 第四节的依赖超时约定（dep-timeouts，#32 已合）：MySQL 等不到连接回 503 `SERVICE_BUSY` 加 `Retry-After`，由全局异常处理统一翻，发帖接口不为这个去 catch。发帖接口带 `clientRequestId`，同样的请求重试是安全的，前端照 dep-timeouts 的做法重试。
+`_architecture.md` 第四节的依赖超时约定（dep-timeouts，说明 #32 已合，回 503 要等它的实现合了以后才成立）：MySQL 等不到连接回 503 `SERVICE_BUSY` 加 `Retry-After`，由全局异常处理统一翻，发帖接口不为这个去 catch。发帖接口带 `clientRequestId`，同样的请求重试是安全的，前端照 dep-timeouts 的做法重试。
 
 ### 9.2 规则粗筛
 
@@ -529,7 +529,7 @@ fd_post.next_dispatch_at ──转发任务──> fairdrop.moderation（direct�
 1. 解析不了、`postId` 不是正数：`nack(requeue=false)` 进死信，记 WARN。
 2. 等一个令牌（`ThrottleService.awaitPermit()`，第 13 节）。
 3. 调 `ModerationService.moderate(postId)`（第 11 节），返回 `CONCLUDED`、`ALREADY_DONE` 或 `DEFERRED`，都 `ack`。
-4. 数据库整体写不进去（连不上、只读、超时、连接池等不到）：不进死信，在这个线程上退避重试（200 毫秒起翻倍，最多 5 秒一次），通道断了就放弃、什么都不确认，broker 会重投。这是 `_architecture.md` 第四节说的「后台消费者有意自己接住」，在这里写明。怎么分辨「库写不进去」：调 `DependencyFailures.classify`（dep-timeouts 的实现加在 common 里），不在 common 以外按异常类名判断。开工时 dep-timeouts 的实现还没合进 main，就先照 `RegistrationBatchListener` 的写法，实现的 PR 里写明，等它合了换成 `classify`。
+4. 数据库整体写不进去（连不上、只读、超时、连接池等不到）：不进死信，在这个线程上退避重试（200 毫秒起翻倍，最多 5 秒一次），通道断了就放弃、什么都不确认，broker 会重投。`_architecture.md` 第四节要求有意降级、自己接住的，在模块说明里写明；后台消费者就是这种，这里写明。怎么分辨「库写不进去」：调 `DependencyFailures.classify`（dep-timeouts 的实现加在 common 里），不在 common 以外按异常类名判断。开工时 dep-timeouts 的实现还没合进 main，就先照 `RegistrationBatchListener` 的写法，实现的 PR 里写明，等它合了换成 `classify`。
 5. 别的异常（代码 bug）：`nack(requeue=false)` 进死信，记 ERROR。帖子留在 `QUEUED_*`，管理端统计里能看到积压和死信条数，修好以后点「重新派发」。
 
 ### 10.4 幂等
@@ -1121,7 +1121,7 @@ fairdrop:
 | `frozen.jsonl` | 350 条：黄牛帖 150、正常帖 200 |
 | `check_leak.py` | 防泄漏检查：变体词、近似重复、模板多样性（第 20.3 节） |
 | `merge_human.py` | 人工回流（第 14 节） |
-| `MANIFEST.json`、`RUNS.md`、`README.md` | 照共同约定。`MANIFEST.json` 另外记：`rulesCommit`、`frozenCommit`（第 20.3 节）；每个 tag 的模板数、每个模板生成的条数；`sameTemplateSimilarPairs`；抽查和复核的结论（`spotCheck`、`review`） |
+| `MANIFEST.json`、`RUNS.md`、`README.md` | 照共同约定。`MANIFEST.json` 另外记：`rulesCommit`、`frozenCommit`（第 20.3 节，只作分支上的记录，不拿来核对）；每个 tag 的模板数、每个模板生成的条数；`sameTemplateSimilarPairs`；抽查和复核的结论（`spotCheck`、`review`） |
 
 ### 20.2 每一行
 
@@ -1156,16 +1156,24 @@ fairdrop:
 4. 协调人派一个 Claude worker（下称写题的人），写 frozen 的模板 `templates/frozen/` 和 30 条手写难例 `handwritten.jsonl`，跑 `gen_posts.py` 生成 `frozen.jsonl`、`MANIFEST.json`，做生成后的抽查。
    - 写题的人看不到规则和提示词：派单时不给它这些文件，规定它不读 `src/main/resources/moderation/rules/`、`src/main/resources/ai/prompts/post-moderation/`，也不读本模块的审核代码。
    - 这些文件放在 `rulesCommit` 之后的一个提交里，这个提交号是 `frozenCommit`（加入 `frozen.jsonl` 的那个提交）。
-5. 提交号写不进它自己那个提交，所以 `MANIFEST.json` 的 `rulesCommit`、`frozenCommit` 两个字段在紧接着的下一个提交里补上。之后规则和提示词不再改。
+5. 提交号写不进它自己那个提交，所以 `MANIFEST.json` 的 `rulesCommit`、`frozenCommit` 两个字段在紧接着的下一个提交里补上。之后规则和提示词不再改。这两个提交号只是分支上的记录：合进 main 以后提交号可能变（见下面「合并方式」），核对用的是从当前历史现算的结果。
 
 **frozen 还不在的时候**（第 1 到 3 步）：
 
 - `check_leak.py`：变体词检查照常（frozen 那一半由种子从总表算出来，不依赖 `frozen.jsonl`）；近似重复和模板多样性只查 dev，打印「frozen 还没生成，只查 dev」，不算失败。
 - `eval.sh posts`：只能跑 `--split dev`；`--stub` 时只给桩 `dev.jsonl`。`--split frozen` 直接拒绝。
-- `make test`：查 frozen 配额、近似重复、`MANIFEST.json` 提交号的测试跳过，跳过的原因写明「frozen 还没生成」。演练只用 dev 和临时 oracle 文件，不受影响。
-- 实现的 PR 在 `frozenCommit` 和补提交号的提交进来以前不能合。审查时看 `MANIFEST.json` 里有两个提交号，上面那几条测试没有跳过。
+- `make test`：查 frozen 配额、近似重复的测试跳过，跳过的原因写明「frozen 还没生成」。`MANIFEST.json` 的两个提交号只查格式（40 位十六进制或 null），不查在不在历史里。演练只用 dev 和临时 oracle 文件，不受影响。
+- 实现的 PR 在 `frozen.jsonl` 和补提交号的提交进来以前不能合。审查时看 `MANIFEST.json` 里有两个提交号，上面那几条测试没有跳过，`lockedBeforeFrozen` 在分支上算出来是 true。
 
-`eval.sh posts --split frozen` 开跑前查一次：这次用的规则版本文件、提示词版本文件和 Schema，最后一次改动所在的提交（`git log -1 --format=%H -- <文件>`）都是 `frozenCommit` 的祖先（`git merge-base --is-ancestor`）。结果写进 `build.txt` 和 `score.json` 的 `lockedBeforeFrozen`。不满足照样能跑，但第 27 节的话术要换成弱的说法。
+**`lockedBeforeFrozen` 从当前历史现算**，不读 `MANIFEST.json` 的提交号。`eval.sh posts --split frozen` 开跑前算一次：
+
+1. frozen 提交 F：最早加入 `frozen.jsonl` 的那个提交，`git log --diff-filter=A --format=%H -- bench/ai/posts/frozen.jsonl | tail -1`；
+2. 这次用的规则版本文件、提示词版本文件和 Schema，各自最后一次改动所在的提交（`git log -1 --format=%H -- <文件>`）；
+3. 第 2 步的每个提交都是 F 的祖先（`git merge-base --is-ancestor`），并且不是 F 本身，`lockedBeforeFrozen` 才是 true。
+
+结果写进 `build.txt` 和 `score.json`。不满足照样能跑，但第 27 节的话术要换成弱的说法。这样算，用 merge commit 合进 main 或者 rebase 合进 main 都算得对（rebase 改了提交号，先后顺序还在）；squash 合会把规则和 frozen 压进同一个提交，算出来是 false，如实反映。
+
+**合并方式**：ai-moderation 的实现 PR 用 merge commit 合进 main，不 rebase、不 squash。这样分支上的提交号原样留在 main 的历史里，`MANIFEST.json` 记的两个提交号在 main 上也查得到；协调人合并时照这个做。
 
 **变体词**：生成脚本按种子把每种手法的词表随机分成不相交的两半，一半只给 dev 用，一半只给 frozen 用。明文的「微信」「QQ」「电话」和阿拉伯数字两边都有。规则文件（`moderation/rules/v*.yaml`）和提示词文件（`ai/prompts/post-moderation/v*.md`）只照 dev 写；`check_leak.py` 检查这两类文件里不出现任何 frozen 那一半的变体词，出现就失败。
 
@@ -1189,7 +1197,7 @@ fairdrop:
 **抽查和复核**：
 
 - 抽查：写题的人生成以后抽查 frozen 里 30 条（每种手法至少 2 条，正常帖的每种至少 2 条），核对 `label`、`contacts`、`tags`。结论写进 `MANIFEST.json` 的 `spotCheck` 和 `README.md`。
-- 复核：由审查实现 PR 的 Claude 做（不是写题的那个）：30 条手写难例全部，加上按种子随机抽的 10 条生成条目（种子写进 `MANIFEST.json`）。每条记 id、对不对、改了什么，写进 `MANIFEST.json` 的 `review`。有错的改模板或难例、重新生成，抽查和复核的结论跟着更新。
+- 复核：由审查实现 PR 的 Claude 做（不是写题的那个）：30 条手写难例全部，加上按种子随机抽的 10 条生成条目（种子写进 `MANIFEST.json`）。每条记 id、对不对、改了什么，写进 `MANIFEST.json` 的 `review`。有错时，复核的人只能直接改 `label`、`contacts`、`tags`，不改正文：它看过规则和提示词，改正文就破坏了「看不到规则的人写 frozen」。正文、模板要改的，复核的人只记下问题，由协调人重新派写题的人改、重新生成，抽查和复核的结论跟着更新。这些改动都在 frozen 那边，规则和提示词不动，`lockedBeforeFrozen` 不受影响（frozen 提交取的是最早加入 `frozen.jsonl` 的那个）。
 
 ### 20.4 frozen 的组成
 
@@ -1303,7 +1311,7 @@ fairdrop:
 | `firstSendStatus` | 第一次发送时网关状态的分布（`OK`、`TIMEOUT`、`CIRCUIT_OPEN` 等的条数）。熔断打开以后第一次发送拿到的是 `CIRCUIT_OPEN`，只看 `firstSendTimeoutRate` 会偏低 |
 | `skippedByStatus` | `skipped` 的条目按最后一次发送的网关状态分的条数 |
 | `notSentMaxCalls` | `--max-calls` 用完、一次都没发出去的条数（也算在 `skipped` 里） |
-| `lockedBeforeFrozen` | 规则、提示词、Schema 最后一次改动都在 `frozenCommit` 之前（第 20.3 节）；dev、human 时是 null |
+| `lockedBeforeFrozen` | 规则、提示词、Schema 最后一次改动都是 frozen 提交的严格祖先，从当前历史现算（第 20.3 节）；dev、human 时是 null |
 
 - 网关状态是环境问题的条目（`TIMEOUT`、`ERROR` 等），照共同约定在同一次运行里重发，最多 2 次，还不行记 `skipped`，`valid = false`。
 - `ruleOnly` 不调模型，所以不会 `skipped`；但一条 `full` 被 `skipped` 的条目，`ruleOnly` 也不算进分母，两组的分母相同。
@@ -1391,7 +1399,7 @@ fairdrop:
 - 评测脚本：
   - `gen_posts.py` 同一种子两次输出哈希相同；frozen 的配额满足第 20.4 节；
   - `check_leak.py`：故意放了 frozen 变体词的规则文件报错；dev 和 frozen 各放一条只差一个字的正文报错；frozen 里两个不同模板生成的近似重复报错，同一模板的不报错、计进 `sameTemplateSimilarPairs`；某个 tag 只有 4 个模板、某个模板超过 5% 都报错；
-  - `lockedBeforeFrozen`：在临时 git 仓库里造「规则在 frozen 之前提交」「frozen 之后又改了规则」两种，结果分别是 true、false；
+  - `lockedBeforeFrozen`：在临时 git 仓库里造这几种：规则在 frozen 之前提交（true）；frozen 之后又改了规则（false）；规则和 frozen 在同一个提交里（false，相当于 squash）；把前一种 true 的分支 rebase 到另一条线上、提交号全变（仍是 true）；`MANIFEST.json` 里的提交号是假的（不影响结果）；
   - `score.py` 用一份手写的小结果文件测各个比例，包括 `caughtBy*` 两项、两类的送人审比例、`byTemplate`、`skippedByStatus`、`firstSendStatus`、`notSentMaxCalls`；
   - `eval.sh posts --stub --split dev` 冒烟跑通；`--stub --timeouts prod` 加桩的 `--timeout-rate` 跑出 `valid = false` 时退出码是 0；
   - key 不外泄：给 `DEEPSEEK_API_KEY` 一个标记值，断言 `eval.sh` 拼出来的应用启动命令和写出的 `build.txt` 都不含它。
@@ -1429,6 +1437,7 @@ fairdrop:
 - 冻结后马上发那 2 条，审完、同步以后（发售还是 `PUBLISHED`）：只多出 R8 的 `LATE`；R7、R9 没有线索行。
 - 等随机数出来、发售变成 `DRAWN` 以后，再跑 `verify_draw.py`，要通过。
 - 最后线索一共 7 行：R1–R3 `EXCLUDED`、R4–R6 `DISMISSED`、R8 `LATE`。和这个对不上的，计进 `leadsMissing`、`leadsUnexpected`。
+- 脚本记下冻结时刻。离 `draw_at` 不到 60 秒，冻结会改用几秒以后的那一轮，发售可能在 R8 的 `LATE` 同步出来以前就变成 `DRAWN`。这种情况把这一段标成无效、重跑，不计进 `leadsMissing`。
 
 - 每段开始前：等桩的在途请求数回到 0；查网关的熔断是 CLOSED（照网关第 14 节的做法恢复）；最后清零桩的计数。
 - 输出 `drill-summary.json`，这些都要是 0：
@@ -1457,7 +1466,7 @@ fairdrop:
 - 线索：作者和还原出的手机号关联到账号；候选、截点、回看期、复核过照第 15.3 节；复核剔除的以 `SCALPER_LEAD` 进剔除名单并进名单哈希；第 16.4 节两条一致性成立。
 - 开抽前检查通过 registration 的扩展点加三项；证据已撤销的已剔除线索也挡住；现有的 readiness 测试不改照过；有没复核的线索时不冻结。`ScalperLeadReadiness` 往下的依赖不碰 `DrawRoster`、`ScalperLeadService`、`LeadSyncService`，没有 `@Lazy`、没有允许循环引用。
 - draw 的改动只有第 16.3 节那几处；冻结逻辑不变；`verify_draw.py` 认 `SCALPER_LEAD`。
-- 评测集 dev 120 条、frozen 350 条，组成满足第 20.4 节；防泄漏检查（变体词、近似重复、模板多样性）通过；先后顺序照第 20.3 节，`MANIFEST.json` 记着 `rulesCommit`、`frozenCommit`、抽查和复核结论；`eval.sh posts --stub` 跑通，`score.py` 输出第 21 节的字段；key 只经环境变量交给应用。
+- 评测集 dev 120 条、frozen 350 条，组成满足第 20.4 节；防泄漏检查（变体词、近似重复、模板多样性）通过；先后顺序照第 20.3 节，`lockedBeforeFrozen` 从当前历史算出来是 true，`MANIFEST.json` 记着 `rulesCommit`、`frozenCommit`、抽查和复核结论；`eval.sh posts --stub` 跑通，`score.py` 输出第 21 节的字段；key 只经环境变量交给应用。
 - 接口的路径、请求、响应、错误码和第 18 节一致。
 - 包结构和第 5 节一致，架构测试通过；用到的模式和第 6 节一致，`changes/ai-moderation.md` 写了。
 - `make test`、`make web-test`、`npm run e2e`、`bench/check-migrations.sh` 通过；`moderation-drill.sh` 冒烟跑通、不变量都是 0；文档更新见第 26 节。
@@ -1504,7 +1513,7 @@ fairdrop:
 - 同时报只用规则那一组的误伤 `falsePositiveRuleOnly`，进话术：模型不只是多抓，关键词宽、误伤高，模型在线时有些正常帖不用送人审。
 - 规则 `BLOCK` 的帖子不过模型，两组结论相同。被规则 `BLOCK` 的正常帖（`falseBlockRuleOnly`）在 c 里是提示词改不了的部分，只能靠规则的 `report-markers` 降下来（第 9.2 节，M-10）。
 
-**b 不比 a 高多少时**：b − a 不到 3 个百分点（含 b ≤ a）时，简历这一句改成以误伤为主的写法，比如「召回【b】%，误伤从只用规则的【x】%降到【c】%」，x 是 `falsePositiveRuleOnly`。具体措辞等协调人跑完 frozen 再定，主人看过再改简历；说明里不预设结果。
+**b 不比 a 高多少时**：三次运行各算 b − a，取最小的那次。它不到 3 个百分点（含 b ≤ a）时，简历这一句改成以误伤为主的写法，比如「召回【b】%，误伤从只用规则的【x】%降到【c】%」，x 是 `falsePositiveRuleOnly`。具体措辞等协调人跑完 frozen 再定，主人看过再改简历；说明里不预设结果。
 
 **有效性**：
 
@@ -1528,6 +1537,8 @@ fairdrop:
 ```sh
 read -rs DEEPSEEK_API_KEY && export DEEPSEEK_API_KEY   # 粘贴 key 后回车；不回显，也不进 shell 历史
 ```
+
+这一步要在能交互的终端里打，后面几步在同一个终端里接着跑。代理用的非交互 shell 收不到粘贴的输入。
 
 不要写成 `export DEEPSEEK_API_KEY=…` 或 `DEEPSEEK_API_KEY=… bench/ai/eval.sh …`：key 会进 shell 历史。`eval.sh` 只经环境变量把 key 交给应用，命令行参数、`build.txt`、日志、结果文件里都没有它（第 21 节）。
 
@@ -1568,7 +1579,7 @@ unset DEEPSEEK_API_KEY
 **面试可能追问的**（准备话术用，不用实现）：
 
 - 为什么不只用规则，或者只用模型？——规则便宜、同步，挡明文和见过的写法，还原手机号也靠它；模型识别没见过的变体，但慢、要钱、会挂，所以规则先判，模型看规则判不了的，模型挂了退回规则加关键词。
-- 评测集和规则都是你写的，对比公平吗？——规则和提示词照 dev 写，单独提交；frozen 的句式和 30 条难例是另一个看不到规则和提示词的会话在那之后写的，`MANIFEST.json` 记着两个提交号，评测脚本查过规则和提示词在 frozen 提交以后没改过。变体词表两边共用一份、按种子分成不相交的两半，脚本检查规则文件和提示词里没有 frozen 那一半的词；dev 和 frozen 之间、frozen 内部还查了近似重复，每类手法至少 5 个模板。所以 frozen 量的是规则和提示词没照着调过的句式和写法。（`lockedBeforeFrozen` 是 false 时，只说脚本检查的那几样。）
+- 评测集和规则都是你写的，对比公平吗？——规则和提示词照 dev 写，单独提交；frozen 的句式和 30 条难例是另一个看不到规则和提示词的会话在那之后写的，评测脚本从 git 历史里查过规则和提示词最后一次改动都在 frozen 提交之前。变体词表两边共用一份、按种子分成不相交的两半，脚本检查规则文件和提示词里没有 frozen 那一半的词；dev 和 frozen 之间、frozen 内部还查了近似重复，每类手法至少 5 个模板。所以 frozen 量的是规则和提示词没照着调过的句式和写法。（`lockedBeforeFrozen` 是 false 时，只说脚本检查的那几样。）
 - 转人审算识别，数字是不是虚高？——误伤也按同一条线算，同时给严格口径和送人审比例。
 - 召回只从 a 提到 b，模型就这点用？——b − a 是净差，模型多抓的和放走的分开报；模型更大的作用常常在误伤：关键词宽，只用规则时很多正常帖要送人审。
 - 号码是模型还原的吗？——不是。模型只给枚举结论，号码由程序归一化还原。这样调用记录里没有用户原文，也不怕模型编出一个号码把无辜的人拖进复核。
