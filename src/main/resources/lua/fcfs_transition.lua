@@ -11,7 +11,15 @@ local no,sku,state,ms=string.match(value,'^([^|]+)|([^|]+)|([RCP])|(%d+)$')
 if not no or sku~=ARGV[5] then return 'MISSING' end
 if action=='confirm' or action=='claim' or action=='reclaim' then
     local next=action=='confirm' and 'C' or 'P'
-    if state~='P' then redis.call('HSET',KEYS[1],ARGV[1],no..'|'..sku..'|'..next..'|'..ms) end
+    if state~='P' then
+        if action=='reclaim' then
+            local expiry=redis.call('EXPIRETIME',KEYS[2])
+            if expiry<0 then return 'MISSING' end
+            redis.call('HINCRBY',KEYS[5],no,1)
+            redis.call('EXPIREAT',KEYS[5],expiry)
+        end
+        redis.call('HSET',KEYS[1],ARGV[1],no..'|'..sku..'|'..next..'|'..ms)
+    end
     return state
 end
 -- 同一脚本会删预留并写退还凭据。两者同时存在时无法判断库存是否已经加过。

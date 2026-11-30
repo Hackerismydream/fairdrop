@@ -28,15 +28,13 @@ def remaining(sale, sku):
     )
 
 
-def compensation_receipts(sale):
-    ids = set()
+def bucket_entries(sale, field):
     for bucket in range(8):
         raw = subprocess.check_output([
             "docker", "exec", "fairdrop-redis-master-1", "redis-cli", "--raw", "-n", "2",
-            "HGETALL", f"fcfs:{{{sale}:{bucket}}}:receipts"
+            "HGETALL", f"fcfs:{{{sale}:{bucket}}}:{field}"
         ], text=True).splitlines()
-        ids.update(no for no, kind in zip(raw[::2], raw[1::2]) if kind == "COMPENSATED")
-    return ids
+        yield from zip(raw[::2], raw[1::2])
 
 
 def check_requests(attempts, owners, kill_at, restart_at, expected_users):
@@ -84,7 +82,10 @@ def audit(directory, sale, sku, quantity, attempts, kill_at, restart_at, skipped
     """)
     checks, missing, invisible = check_requests(attempts, owners, kill_at, restart_at, expected_users)
     refunded = {r[0] for r in rows(f"SELECT order_no FROM fd_fcfs_compensation WHERE sale_id={sale} AND status='DONE'")}
-    receipt_ids = compensation_receipts(sale)
+    receipt_ids = {no for no, kind in bucket_entries(sale, "receipts") if kind == "COMPENSATED"}
+    reclaim_counts = Counter()
+    for no, count in bucket_entries(sale, "reclaims"):
+        reclaim_counts[no] += int(count)
     counts = Counter(f"{a['status']}:{a['result']}" for a in attempts)
     stock = remaining(sale, sku)
     response_counts = Counter(a["status"] for a in attempts)
@@ -107,8 +108,9 @@ def audit(directory, sale, sku, quantity, attempts, kill_at, restart_at, skipped
         manual=rows(
             f"SELECT manual_reason FROM fd_reconcile_run WHERE scope_key LIKE 'sale:{sale}:%' AND action='MANUAL'"
         ),
-        reclaimed=len(reclaimed),
-        reclaimedEvents=reclaimed,
+        reclaimed=sum(reclaim_counts.values()),
+        reclaimedByOrder=reclaim_counts,
+        reclaimedLogEvents=reclaimed,
         confirmedSkipped=sorted(skipped),
         dropped=len(dropped),
         droppedEvents=dropped,
@@ -128,7 +130,8 @@ def audit(directory, sale, sku, quantity, attempts, kill_at, restart_at, skipped
         dropped=bool(dropped) and set(dropped) <= refunded,
         noRejections=not result["rejections"],
         noManual=not result["manual"],
-        noReclaimed=result["reclaimed"] == 0,
+        noReclaimed=result["reclaimed"] == 0 and not reclaimed,
+        reclaimLogMatches=Counter(reclaimed) == reclaim_counts,
         noDeadLetters=dead == 0,
         conserved=result["stockDiff"] == 0,
     )

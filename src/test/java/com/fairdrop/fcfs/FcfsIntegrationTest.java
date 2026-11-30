@@ -230,6 +230,11 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
         restore(r, "R");
         reconcile.run(f.sale);
         assertThat(stock.transition(r, "reclaim", 0)).isEqualTo("P");
+        restore(r, "C");
+        reconcile.run(f.sale);
+        assertThat(stock.transition(r, "reclaim", 0)).isEqualTo("P");
+        assertThat(redis.opsForHash().get(resv(r).replace(":resv", ":reclaims"), r.orderNo()))
+                .isEqualTo("2");
         assertThat(ledger.compensated(r.orderNo())).isFalse();
         var orphan = reserve(f, users.incrementAndGet());
         restore(orphan, "C");

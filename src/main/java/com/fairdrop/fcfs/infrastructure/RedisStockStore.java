@@ -120,7 +120,7 @@ class RedisStockStore implements StockStore {
         String k = base(r.saleId(), r.stockBucket());
         return redis.execute(
                 TRANSITION,
-                List.of(k + "resv", k + "stock", k + "dedupe", k + "receipts"),
+                List.of(k + "resv", k + "stock", k + "dedupe", k + "receipts", k + "reclaims"),
                 "" + r.userId(),
                 r.orderNo(),
                 action,
