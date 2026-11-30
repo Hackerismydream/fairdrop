@@ -127,6 +127,10 @@ def faults(app, server, owner):
             "stopped worker did not recover",
         )
     close(session)
+    # The previous case deliberately terminated a worker. Restore both slots before
+    # starting an independent crash so the replacement can accept the next turn.
+    pool = lambda: app.request("/api/admin/cs/agents", token=app.admin)
+    wait(pool, lambda rows: len(rows) == 2 and all(r["status"] == "UP" for r in rows))
     session = new_session()
     marker = secrets.token_hex(6)
     first = "提交恢复标记 " + marker
@@ -138,13 +142,20 @@ def faults(app, server, owner):
         pending = executor.submit(send, session, "请查看我的订单记录")
         try:
             wait(lambda: app.request("/internal/fixture/status")["entered"], timeout=15)
-            kill_slot(app, active())
+            crashed = active()
+            kill_slot(app, crashed)
             result = pending.result(timeout=15)
             check(
                 result.get("errorCode") == "AGENT_CRASHED", "tool crash misclassified"
             )
         finally:
             app.request("/internal/fixture/release", {})
+    wait(
+        pool,
+        lambda rows: any(
+            r["status"] == "UP" and r["pid"] != crashed["pid"] for r in rows
+        ),
+    )
     server.cs.strict_history = (first, answer)
     restored = send(session, "核对已提交的对话")
     print(
