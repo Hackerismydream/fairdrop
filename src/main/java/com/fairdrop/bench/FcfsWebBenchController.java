@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.Map;
 
 /** 浏览器先核对同人的生成中卡片，再让这个 bench 进程消费真实队列。 */
-@Profile("bench")
+@Profile("dev & bench")
 @ConditionalOnProperty(name = "fairdrop.bench.fcfs-web-gate", havingValue = "true")
 @RestController
 class FcfsWebBenchController {
