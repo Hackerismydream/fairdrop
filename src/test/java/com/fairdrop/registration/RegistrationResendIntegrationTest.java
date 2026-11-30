@@ -146,32 +146,25 @@ class RegistrationResendIntegrationTest extends RegistrationTestBase {
     private void assertBurstRespectsCooldown(int concurrency) throws Exception {
         TestDrop drop = openDrop();
         TestUser user = verifiedUser();
-        long cooldownMs = properties.confirmTimeout().toMillis();
 
         stopConsumer();
-        List<Response> responses;
+        List<RetryTrace> traces;
         long published;
-        long elapsedMs;
         try {
             long before = mainQueueReady();
-            long start = System.nanoTime();
-            responses = submitConcurrently(java.util.Collections.nCopies(concurrency, user), drop, concurrency)
-                    .stream().map(RetryTrace::last).toList();
-            elapsedMs = (System.nanoTime() - start) / 1_000_000;
+            traces = submitConcurrently(java.util.Collections.nCopies(concurrency, user), drop, concurrency);
             published = mainQueueReady() - before;
         } finally {
             startConsumer();
         }
 
+        List<Response> responses = traces.stream().map(RetryTrace::last).toList();
         Map<String, Long> byStatus = countByStatus(responses);
         assertThat(responses).as("%s", byStatus).allMatch(r ->
                 (r.status() == 200 && "REGISTERED".equals(r.text("status")))
                         || (r.status() == 202 && "PROCESSING".equals(r.text("status"))));
         assertThat(byStatus.getOrDefault("200 REGISTERED", 0L)).as("%s", byStatus).isGreaterThanOrEqualTo(1);
-        // 这一波持续了几个冷却期，最多就发几条（第一次登记本身也占一个冷却期）
-        long cooldownWindows = elapsedMs / cooldownMs + 1;
-        assertThat(published).as("%d 个请求用时 %dms，冷却期 %dms，%s", concurrency, elapsedMs, cooldownMs, byStatus)
-                .isBetween(1L, cooldownWindows);
+        assertPublishedWithinCooldown(traces, published);
 
         awaitDbCount(drop, 1);
         awaitMainQueueEmpty();

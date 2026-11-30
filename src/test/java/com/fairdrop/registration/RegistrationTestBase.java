@@ -11,19 +11,18 @@ import com.fairdrop.drop.DropSkuMapper;
 import com.fairdrop.drop.DropStatus;
 import com.fairdrop.support.Await;
 import com.fairdrop.support.IntegrationTestBase;
+import com.fairdrop.support.TestCommand;
 import com.fairdrop.user.User;
 import com.fairdrop.user.UserMapper;
 import com.fairdrop.user.UserRole;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -95,7 +94,7 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
     protected record Timed(Response response, long elapsedMs) {
     }
 
-    protected record Response(int status, JsonNode body, String retryAfter) {
+    protected record Response(int status, JsonNode body, String retryAfter, long sentNanos, long receivedNanos) {
         String text(String field) {
             JsonNode n = body.get(field);
             return n == null || n.isNull() ? null : n.asText();
@@ -285,12 +284,21 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
         }
     }
 
+    protected void assertPublishedWithinCooldown(List<RetryTrace> traces, long published) {
+        long first = traces.stream().mapToLong(t -> t.attempts().get(0).sentNanos()).min().orElseThrow();
+        long last = traces.stream().mapToLong(t -> t.last().receivedNanos()).max().orElseThrow();
+        Duration span = Duration.ofNanos(last - first);
+        long windows = 1 + span.dividedBy(properties.confirmTimeout());
+        System.out.printf("同人并发：请求跨度 %dms，冷却窗口上限 %d，发布 %d 条%n", span.toMillis(), windows, published);
+        assertThat(published).as("请求跨度 %s，冷却期 %s", span, properties.confirmTimeout()).isBetween(1L, windows);
+    }
+
     /** 只给首次 503 的提交启动补登；202 可能是脚本写了去重位却还没发消息。 */
     protected RetryTrace retryRegistration(TestUser user, TestDrop drop, Consumer<Response> observe) {
         var submission = registrationRequest(user.token(), drop.id(), "{\"skuId\":" + drop.skuId() + "}");
         List<Response> attempts = new ArrayList<>();
         Response response = send(submission.build());
-        long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+        long deadline = response.receivedNanos() + Duration.ofSeconds(15).toNanos();
         attempts.add(response);
         observe.accept(response);
         if (response.status() != 503) {
@@ -381,14 +389,17 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
     }
 
     private static Response send(HttpRequest request) {
+        long sent = System.nanoTime();
         try {
             HttpResponse<String> resp = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+            long received = System.nanoTime();
             String body = resp.body();
             return new Response(resp.statusCode(), body == null || body.isEmpty()
-                    ? JSON.createObjectNode() : JSON.readTree(body), resp.headers().firstValue("Retry-After").orElse(null));
+                    ? JSON.createObjectNode() : JSON.readTree(body), resp.headers().firstValue("Retry-After").orElse(null),
+                    sent, received);
         } catch (HttpTimeoutException e) {
             // 没收到 HTTP 响应；特别是耗尽补登预算时，不能用上一轮的状态冒充这一轮。
-            return new Response(-1, JSON.createObjectNode().put("detail", "客户端等待响应超时"), null);
+            return new Response(-1, JSON.createObjectNode().put("detail", "客户端等待响应超时"), null, sent, System.nanoTime());
         } catch (IOException e) {
             throw new IllegalStateException(e);
         } catch (InterruptedException e) {
@@ -551,35 +562,17 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
 
     protected static void awaitReplicaLinked() {
         Await.until(Duration.ofSeconds(90), "从节点在复制主节点",
-                () -> docker("exec", REPLICA, "redis-cli", "INFO", "replication"),
+                remaining -> docker(remaining, "exec", REPLICA, "redis-cli", "INFO", "replication"),
                 info -> info.contains("role:slave") && info.contains("master_link_status:up"));
     }
 
-    protected static String docker(String... args) {
-        List<String> cmd = new java.util.ArrayList<>(List.of("docker"));
-        cmd.addAll(List.of(args));
-        return run(cmd, Duration.ofSeconds(90));
+    protected static String docker(String operation, String node, String... args) {
+        return docker(Duration.ofSeconds(90), operation, node, args);
     }
 
-    protected static String run(List<String> cmd, Duration timeout) {
-        try {
-            Process p = new ProcessBuilder(cmd).directory(new File(System.getProperty("user.dir")))
-                    .redirectErrorStream(true).start();
-            boolean done = p.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            if (!done) {
-                p.destroyForcibly();
-                throw new IllegalStateException(String.join(" ", cmd) + " 超时：" + out);
-            }
-            if (p.exitValue() != 0) {
-                throw new IllegalStateException(String.join(" ", cmd) + " 退出码 " + p.exitValue() + "：" + out);
-            }
-            return out;
-        } catch (IOException e) {
-            throw new IllegalStateException("执行不了 " + cmd, e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
-        }
+    protected static String docker(Duration budget, String operation, String node, String... args) {
+        List<String> cmd = new ArrayList<>(List.of("docker", operation, node));
+        cmd.addAll(List.of(args));
+        return TestCommand.run("docker " + operation + " " + node, cmd, budget);
     }
 }

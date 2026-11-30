@@ -5,14 +5,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fairdrop.registration.broker.RegistrationBrokerConfig;
 import com.fairdrop.support.Await;
 import com.fairdrop.support.Toxiproxy;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.core.Binding;
+import org.springframework.amqp.core.MessagePostProcessor;
 import org.springframework.amqp.core.MessageBuilder;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +29,9 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
 
     @Autowired
     private RabbitTemplate rabbitTemplate;
+
+    @Autowired
+    private ObjectMapper mapper;
 
     // ---------- 一人一签 ----------
 
@@ -42,8 +50,26 @@ class RegistrationIntegrationTest extends RegistrationTestBase {
         TestDrop drop = openDrop();
         TestUser user = verifiedUser();
 
-        List<Response> responses = submitConcurrently(java.util.Collections.nCopies(concurrency, user), drop, concurrency)
-                .stream().map(RetryTrace::last).toList();
+        AtomicLong published = new AtomicLong();
+        MessagePostProcessor counter = message -> {
+            try {
+                if (mapper.readTree(message.getBody()).path("dropId").asLong() == drop.id()) {
+                    published.incrementAndGet();
+                }
+            } catch (IOException e) {
+                throw new AmqpException("无法读取登记消息", e);
+            }
+            return message;
+        };
+        rabbitTemplate.addBeforePublishPostProcessors(counter);
+        List<RetryTrace> traces;
+        try {
+            traces = submitConcurrently(java.util.Collections.nCopies(concurrency, user), drop, concurrency);
+        } finally {
+            rabbitTemplate.removeBeforePublishPostProcessor(counter);
+        }
+        assertPublishedWithinCooldown(traces, published.get());
+        List<Response> responses = traces.stream().map(RetryTrace::last).toList();
 
         Map<String, Long> byStatus = countByStatus(responses);
         // 只有一个请求拿到「新登记」。其余的去重位已存在：库里有行就是「已登记」；没有行时，

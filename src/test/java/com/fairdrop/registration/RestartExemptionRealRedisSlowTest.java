@@ -3,6 +3,7 @@ package com.fairdrop.registration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fairdrop.support.Await;
+import com.fairdrop.support.TestCommand;
 import com.fairdrop.support.Toxiproxy;
 import java.time.Duration;
 import java.util.List;
@@ -81,7 +82,7 @@ class RestartExemptionRealRedisSlowTest extends RegistrationTestBase {
         gate.warm(dropMapper.selectById(drop.id()));
         String window = RegistrationKeys.window(drop.id());
         Await.until(Duration.ofSeconds(30), "登记窗口复制到从节点",
-                () -> docker("exec", REPLICA, "redis-cli", "-n", "1", "EXISTS", window).trim(), "1"::equals);
+                remaining -> docker(remaining, "exec", REPLICA, "redis-cli", "-n", "1", "EXISTS", window).trim(), "1"::equals);
         awaitRedisTimePast(gate.toBusinessTime(opensAt));
         String masterRunId = gate.currentRunId();
 
@@ -127,7 +128,7 @@ class RestartExemptionRealRedisSlowTest extends RegistrationTestBase {
 
     /** 主从、Toxiproxy 恢复原状（和切主演练之后一样）。make test-slow 拿着 compose 锁，脚本里再拿是重入。 */
     private static void restoreRedis() {
-        run(List.of("bench/restore-redis.sh"), Duration.ofMinutes(3));
+        TestCommand.run("restore-redis.sh", List.of("bench/restore-redis.sh"), Duration.ofMinutes(3));
     }
 
 }

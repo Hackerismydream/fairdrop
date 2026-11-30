@@ -33,7 +33,7 @@ class ReadOnlyRegistrationSlowTest extends RegistrationTestBase {
         String masterId = runIdOf(MASTER);
         String replicaId = runIdOf(REPLICA);
         Await.until(Duration.ofSeconds(30), "token 和登记窗口复制到从节点",
-                () -> docker("exec", REPLICA, "redis-cli", "-n", "1", "EXISTS",
+                remaining -> docker(remaining, "exec", REPLICA, "redis-cli", "-n", "1", "EXISTS",
                         "login:token:" + user.token(), RegistrationKeys.window(drop.id())).trim(), "2"::equals);
         doAnswer(call -> {
             try {
@@ -59,8 +59,8 @@ class ReadOnlyRegistrationSlowTest extends RegistrationTestBase {
             var warns = output.getAll().lines().filter(line -> line.contains(" WARN ")
                     && line.contains("依赖暂时不可用 redis POST /api/drops/{dropId}/registrations recognized=RedisReadOnlyException"))
                     .toList();
-            assertThat(warns).anyMatch(line -> line.contains("GlobalExceptionHandler"))
-                    .anyMatch(line -> line.contains("TokenStore"));
+            assertThat(warns).anyMatch(line -> line.contains("at=com.fairdrop.auth.TokenStore.findAndRefresh"))
+                    .anyMatch(line -> line.contains("at=com.fairdrop.registration.RegistrationGate.run"));
         } finally {
             Toxiproxy.restoreRedisApp();
             Await.until(Duration.ofSeconds(30), "应用连回主节点", this::runIdOrNull, masterId::equals);
