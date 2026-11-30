@@ -97,7 +97,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     skuId: problem?.skuId,
     skuName: problem?.skuName,
   });
-  if (response.status === 401) {
+  if (response.status === 401 && token === getToken()) {
     clearToken();
     unauthorizedHandler?.();
   }

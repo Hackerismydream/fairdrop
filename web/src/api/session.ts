@@ -37,6 +37,10 @@ export function subscribeToken(listener: Listener): () => void {
   return () => listeners.delete(listener);
 }
 
+let version = 0;
+export const getSessionVersion = () => version;
+
 function emit() {
+  version++;
   listeners.forEach((l) => l());
 }

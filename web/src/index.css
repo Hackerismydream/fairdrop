@@ -1122,7 +1122,7 @@ a:focus-visible,
 }
 .fd-sku-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 96px 40px;
+  grid-template-columns: minmax(0, 1fr) 86px 110px 40px;
   gap: 0 8px;
   align-items: start;
 }
@@ -1331,4 +1331,9 @@ a:focus-visible,
 }
 .fd-count.is-unknown .fd-count-value {
   color: var(--fd-error);
+}
+
+@media (max-width: 600px) {
+  .fd-sku-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 36px; }
+  .fd-sku-row-name { grid-column: 1 / -1; }
 }
