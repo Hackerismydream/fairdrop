@@ -28,7 +28,10 @@
 | 四组对比合起来：吞吐低 12.6%–21.4%、P99 多 42.3–123.4ms | 同上；五、面试追问；六、简历怎么写 | 上面两组的最小和最大 |
 | 同一份代码前后隔 10 分钟左右 1267 和 359 QPS | 4.5 并发 200 的另外三组对比；六、简历怎么写 | `broker-confirm-ab-before-c200`（02:37 开始）和 `broker-confirm-ab2-before-c200`（02:47 开始）的 `main.qps`。两次都是修复前的 `src/main`（`533487e`），但 jar 是分别打的，sha256 不同（见各自的 `build.txt`），所以章里写「同一份代码」，不写「同一个 jar」。`build.txt` 里的 1 分钟 load average（开始前 / 结束后）：153.05 / 45.42 和 81.35 / 210.19 |
 | 6 轮都正好 100000 行；第一次查询离最后一个响应 159–201ms；ready 在截止后 15.1–15.3 秒 | 4.6 截止之后；3.6 的话术；五、面试追问 | 主压测 6 个 `summary.json` 的 `reconcile`、`afterClose`；汇总表「截止后」 |
-| 「已回 200 但还没落库」峰值 BROKER_CONFIRM 300–598、对照组 82–373 | 4.6 截止之后 | 同上 6 个目录的 `monitor.csv`（`ok200` 减 `dbRegistrations` 取最大）；汇总表「截止后」 |
+| 「已回 200 但还没落库」峰值 BROKER_CONFIRM 300–598、对照组 82–373；章里只用 BROKER_CONFIRM 并发 50、200、500 的 449、598、300 | 五、面试追问（拿到 200 马上去查） | 同上 6 个目录的 `monitor.csv`（`ok200` 减 `dbRegistrations` 取最大，每秒采样一次）；`bench/REPORT.md` 3.3 节；汇总表「截止后」 |
+| redis-master 容器 CPU 16%–21%（docker stats，100% = 1 核） | 五、面试追问（Lua 串行会不会成瓶颈） | 主压测 6 轮，BROKER_CONFIRM 16%、17%、17%，对照组 21%、20%、19%；`bench/REPORT.md` 3.4 节 |
+| 先调一次 `INFO server` 再 `SETBIT` 的脚本每秒 4.2 万–4.8 万次；只有 `SETBIT` 的脚本三轮之间差四成 | 五、面试追问（Lua 串行会不会成瓶颈） | `bench/results/info-cost/result.txt`：with_info 47927、48438、42230，plain 94162、70572、67069（94162 / 67069 = 1.40），`bench/info-cost.sh`，redis-benchmark 在主节点容器里直连，不是端到端；`bench/REPORT.md` 4.5 节 |
+| Redis 命令超时 2 秒 | 3.8 还没处理的情况；五、面试追问（Redis 或者 RabbitMQ 整个挂了） | `application.yml` 的 `spring.data.redis.timeout: 2s`。Redis 整个连不上时回 500 是读 `TokenRefreshInterceptor`、`TokenStore.findAndRefresh`、`GlobalExceptionHandler.handleUnexpected` 推的，没有测；没配 `connect-timeout`，要新建连接时等多久代码里看不出来 |
 | leak-check：复制延迟 3000ms，337ms 内 kill 有标记，288ms 内禁用代理没有，6 秒后看 | 4.2 切主演练 | `leak-check/result.txt` |
 | 隔离在主轮第 20016–20059ms；全程 235.1–326.4ms | 4.2 切主演练 | `*-drill-run{1,2,3}/failover.json` 的 `isolatedAtMsSinceMainStart` 和 `steps` |
 | 演练结果表（复制延迟 P50、少的去重位、Stream 未投递 / 待确认、收到 200、库里行数、丢的人数） | 4.2 切主演练 | `*-drill-run{1,2,3}/summary.json` 的 `failover.replicationLagBeforeFailoverMs.p50`、`failover.lostOnFailover.bitsOnOldMasterNotOnNewMaster`、`failover.oldMasterAtIsolation`、`reconcile` |
