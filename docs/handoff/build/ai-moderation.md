@@ -1155,8 +1155,15 @@ fairdrop:
 3. 协调人在实现分支上真调 dev 一次，看提示词 v1 能不能用（第 27 节「协调人真调的步骤」第 1 步）。不能用就回到第 2 步改，改完同样单独提交，`rulesCommit` 换成最后这个。
 4. 协调人派一个 Claude worker（下称写题的人），写 frozen 的模板 `templates/frozen/` 和 30 条手写难例 `handwritten.jsonl`，跑 `gen_posts.py` 生成 `frozen.jsonl`、`MANIFEST.json`，做生成后的抽查。
    - 写题的人看不到规则和提示词：派单时不给它这些文件，规定它不读 `src/main/resources/moderation/rules/`、`src/main/resources/ai/prompts/post-moderation/`，也不读本模块的审核代码。
-   - 这些文件放在 `rulesCommit` 之后的提交里，这个提交号是 `frozenCommit`。
-5. `MANIFEST.json` 记 `rulesCommit`、`frozenCommit`。之后规则和提示词不再改。
+   - 这些文件放在 `rulesCommit` 之后的一个提交里，这个提交号是 `frozenCommit`（加入 `frozen.jsonl` 的那个提交）。
+5. 提交号写不进它自己那个提交，所以 `MANIFEST.json` 的 `rulesCommit`、`frozenCommit` 两个字段在紧接着的下一个提交里补上。之后规则和提示词不再改。
+
+**frozen 还不在的时候**（第 1 到 3 步）：
+
+- `check_leak.py`：变体词检查照常（frozen 那一半由种子从总表算出来，不依赖 `frozen.jsonl`）；近似重复和模板多样性只查 dev，打印「frozen 还没生成，只查 dev」，不算失败。
+- `eval.sh posts`：只能跑 `--split dev`；`--stub` 时只给桩 `dev.jsonl`。`--split frozen` 直接拒绝。
+- `make test`：查 frozen 配额、近似重复、`MANIFEST.json` 提交号的测试跳过，跳过的原因写明「frozen 还没生成」。演练只用 dev 和临时 oracle 文件，不受影响。
+- 实现的 PR 在 `frozenCommit` 和补提交号的提交进来以前不能合。审查时看 `MANIFEST.json` 里有两个提交号，上面那几条测试没有跳过。
 
 `eval.sh posts --split frozen` 开跑前查一次：这次用的规则版本文件、提示词版本文件和 Schema，最后一次改动所在的提交（`git log -1 --format=%H -- <文件>`）都是 `frozenCommit` 的祖先（`git merge-base --is-ancestor`）。结果写进 `build.txt` 和 `score.json` 的 `lockedBeforeFrozen`。不满足照样能跑，但第 27 节的话术要换成弱的说法。
 
@@ -1224,7 +1231,7 @@ fairdrop:
 
 **虚构**：所有品牌、款式、昵称、联系方式都是虚构的（网关第 15 节）。
 
-- 手机号：`1[3-9]` 开头，中间四位固定 `0000`，末四位按序号生成，不从任何真实来源抄。README 写明这些号码是按格式生成的，可能和真实号段重合，没有对应到任何人。
+- 手机号：`1[3-9]` 开头，中间四位固定 `0000`，末四位按序号生成，不从任何真实来源抄。前三位不用 `170`：那是 bench 压测用户的号段（`BenchSeeder.PHONE_PREFIX`，`170` 加 8 位序号），`17000000001` 这样的号码会关联到 bench 账号，演练里会多出线索。`gen_posts.py` 和 `check_leak.py` 都查这一条。README 写明这些号码是按格式生成的，可能和真实号段重合，没有对应到任何人。
 - 微信号：随机小写字母加数字；QQ：随机 6–10 位数字。
 - 链接：只用 `.example` 顶级域名（RFC 2606 保留），比如 `img.example/…`、`s.example/…`；官方链接用 `fairdrop.example`。
 
@@ -1404,7 +1411,9 @@ fairdrop:
 
 第 5 段怎么造（9 条黄牛帖）：
 
-- 账号：bench 建一场发售，20 个 bench 用户登记（R1–R20）；另取 6 个实名的 bench 用户 S1–S6，**不在这场登记**，用来发写别人号码的帖子，免得作者自己生出 `AUTHOR` 线索。
+- 账号：bench 建一场发售，20 个 bench 用户登记（R1–R20）；另取 6 个实名的 bench 用户 S1–S6，**不在这场登记**，用来发写别人号码的帖子，免得作者自己生出 `AUTHOR` 线索。R、S 都用前 4 段没用过的 bench 用户（按序号另取一段）：前几段发过黄牛帖的账号带着 `AUTHOR` 关联，没有截点，会多出线索。
+- 时间：这场的 `draw_at` 设在第 5 段开始后约 5 分钟。复核完用「立即冻结」提前冻结，冻结到出随机数之间留出时间发冻结后的 2 条帖子、等同步出 `LATE`：同步只处理 `PUBLISHED` 的发售（第 15.4 节），出了结果变成 `DRAWN` 就不再补 `LATE`。
+- 号码的写法：只用第 22 节还原用例里列的几种（中文数字、键帽 emoji 加横线、大写数字、带 `+86` 和空格）。判成黄牛帖靠 oracle，还原号码靠规则，写法超出这几种，`PHONE` 关联就建不出来。
 - 帖子怎么判成黄牛帖：第 5 段开始前，脚本先建好账号、拿到 R 的手机号，把下表 9 条正文写进一个临时 oracle 文件（每行 `label = SCALPER`、`promptKey` 用 `gen_posts.py` 的同一个函数算），重启桩：`--posts-oracle dev.jsonl <临时文件>`。这样不依赖规则一定判 `BLOCK`：规则 `BLOCK` 的不过模型，本来就是黄牛帖；没被规则 `BLOCK` 的，桩按 oracle 回 `SCALPER`。临时文件放结果目录，不进 git。
 
 | 时间 | 谁发 | 内容 | 预期 |
@@ -1416,8 +1425,9 @@ fairdrop:
 | 冻结后 | S1 | 写 R9 的号码 | 不产生线索 |
 
 - 截止前那 6 条审完以后：`PENDING` 正好 6 条（R1–R5 `PHONE`、R6 `AUTHOR`），S1–S6 没有线索；开抽前检查不 ready、有线索的原因。
-- 剔除 R1–R3、放过 R4–R6 以后，线索那条原因消失；立即冻结，`exclusions.csv` 有 3 条 `SCALPER_LEAD`，`verify_draw.py` 通过。
-- 冻结后的 2 条审完、同步以后：只多出 R8 的 `LATE`；R7、R9 没有线索行。
+- 剔除 R1–R3、放过 R4–R6 以后，线索那条原因消失；立即冻结，冻结后 `exclusions.csv` 有 3 条 `SCALPER_LEAD`。
+- 冻结后马上发那 2 条，审完、同步以后（发售还是 `PUBLISHED`）：只多出 R8 的 `LATE`；R7、R9 没有线索行。
+- 等随机数出来、发售变成 `DRAWN` 以后，再跑 `verify_draw.py`，要通过。
 - 最后线索一共 7 行：R1–R3 `EXCLUDED`、R4–R6 `DISMISSED`、R8 `LATE`。和这个对不上的，计进 `leadsMissing`、`leadsUnexpected`。
 
 - 每段开始前：等桩的在途请求数回到 0；查网关的熔断是 CLOSED（照网关第 14 节的做法恢复）；最后清零桩的计数。
