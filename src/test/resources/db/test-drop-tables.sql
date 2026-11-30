@@ -1,3 +1,10 @@
+DROP TABLE IF EXISTS fd_slot_release;
+DROP TABLE IF EXISTS fd_backfill_cursor;
+DROP TABLE IF EXISTS fd_order_issue;
+DROP TABLE IF EXISTS fd_outbox;
+DROP TABLE IF EXISTS fd_refund;
+DROP TABLE IF EXISTS fd_payment;
+DROP TABLE IF EXISTS fd_order;
 -- 只在 fairdrop_test 库上执行（见 application-test.yml），先于 schema.sql。
 DROP TABLE IF EXISTS fd_draw_cancellation;
 DROP TABLE IF EXISTS fd_ai_budget;

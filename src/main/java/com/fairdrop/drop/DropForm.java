@@ -47,7 +47,8 @@ public record DropForm(
 
             @NotNull(message = "名额不能为空")
             @Min(value = 1, message = "名额要大于 0")
-            Integer totalQuota) {
+            Integer totalQuota, @Min(0) @Max(10_000_000) int priceCents) {
+        public SkuForm(String name, Integer totalQuota) { this(name, totalQuota, 0); }
     }
 
     /** 截止时间不含：opensAt 等于 closesAt 的话一刻也开放不了。 */

@@ -15,6 +15,9 @@ spring:
       database: 2
 
 fairdrop:
+  payment:
+    rabbit.queue: fairdrop.backfill.bench
+    listener.concurrency: 4
   draw:
     beacon: fixed
     cancel-guard: 1s

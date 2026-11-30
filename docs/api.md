@@ -174,12 +174,12 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 
 公示 JSON 随状态增加字段，空字段省略。
 
-- `PENDING` 起含 `status,configSnapshot,configHash,freezeAt,waitingForRandomness`。`configSnapshot` 是可直接保存或计算 SHA-256 的原文字符串。解析后含 `schemaVersion,dropId,skin,opensAt,closesAt,drawAt,paymentWindowMinutes,skus:[{id,name,quota}],commitLeadMillis,beacon:{chain:{source,chainHash,genesis,period},round}`。genesis 为 Unix 秒，period 为秒。
+- `PENDING` 起含 `status,configSnapshot,configHash,freezeAt,waitingForRandomness`。`configSnapshot` 是可直接保存或计算 SHA-256 的原文字符串。解析后含 `schemaVersion,dropId,skin,opensAt,closesAt,drawAt,paymentWindowMinutes,skus:[{id,name,quota,priceCents?}],commitLeadMillis,beacon:{chain:{source,chainHash,genesis,period},round}`。genesis 为 Unix 秒，period 为秒。
 - `COMMITTED` 起含不可变对象 `commitment:{algorithmVersion,dropId,roundNo,configHash,listHash,exclusionHash,entryCount,excludedCount,originalRound,beaconRound,lateCommit,frozenAt,committedAt}`。两个名单 CSV 开放。界面在此状态轮询。`waitingForRandomness` 仅在此时为 true。
 - `SEEDED` 起含 `randomness,seed,seededAt`，信标提供签名时有 `signature`。`DRAWN` 增加 `drawnAt`。`PUBLISHED` 增加 `publishedAt,winnersByBucket`，例如 `{"sku:1":2,"sku:2":0}`，同时开放结果 CSV。
 - 开抽前检查沿用 `GET /api/admin/drops/{id}/draw-readiness` 的 `ready,reasons,settleAfterCloseMillis`。编辑页建议抽签时间至少为「截止 + 静置期 + 承诺提前量 + 自动冻结余量」。`freezeAt` 是原轮次最晚承诺时间；自动冻结可以提前一个余量开始，倒计时可标「原轮次承诺截止」。复算脚本的 `--check-drand` 选项核对 drand 链和实际出数。
 - 名单承诺后取消的场次返回 `CANCELLED`，附 `commitment` 与 `cancellation.record` 原文，`waitingForRandomness=false`。两份名单继续开放，结果文件回 409 `DRAW_FILE_UNAVAILABLE`。承诺前取消的场次公示回 404。
-- `/draw/me` 的 `entry` 在冻结前为 `NOT_FROZEN`，冻结后缺席为 `NOT_ENTERED`。`ENTERED` 附匿名编号及快照中的款式和名额。`EXCLUDED` 附编号与 `drawResult:{outcome:"EXCLUDED",reasonCode}`。公布后入围者得到 `WON` 或 `WAITLIST` 和 `bucketRank`，候补另有 `waitlistPosition=bucketRank-quota`。私有备注始终省略。`LOST` 留给付款递补截止后的结果。
+- `/draw/me` 的 `entry` 在冻结前为 `NOT_FROZEN`，冻结后缺席为 `NOT_ENTERED`。`ENTERED` 附匿名编号及快照中的款式和名额。`EXCLUDED` 附编号与 `drawResult:{outcome:"EXCLUDED",reasonCode}`。公布后入围者得到 `WON` 或 `WAITLIST` 和 `bucketRank`，候补另有 `waitlistPosition=bucketRank-quota`。私有备注始终省略。`LOST` 保留桶内名次，省略候补位次。v2 快照含价格，v1 的原文与哈希保持有效。
 - `POST /api/admin/drops/{id}/cancel` 的原因首尾空白去除，全空按缺省处理。非法原因回 400 `INVALID_REQUEST`，承诺后缺少原因回 400 `CANCEL_REASON_REQUIRED`，达到取消截止回 409 `DRAW_CANCEL_CLOSED`。
 
 错误沿用 Problem Details，业务判断读 `code`。
@@ -210,3 +210,19 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 时间参数用带偏移量的 ISO 时间，范围左闭右开。统计仅对 OK 的耗时取最近秩 P50/P95，降级率的分母是逻辑调用数。金额以元的字符串表示，四位小数，每日成本上限两位。参数无效回 400 INVALID_REQUEST。
 
 bench profile 另提供管理员探针 `POST /api/admin/bench/ai/probe`，请求字段为 feature、runId、n、token，使用 gateway-probe 提示词，返回调用 ID、状态、耗时、次数、成本与复用标志。
+
+## 中签订单与模拟支付
+
+用户接口要求登录。订单归属校验失败返回 404 `ORDER_NOT_FOUND`。回调使用原始字节的 HMAC-SHA256 验签。时间精确到毫秒，含 +08:00 偏移量。
+
+| 方法与路径 | 响应 |
+|---|---|
+| GET `/api/orders/me?dropId=&page=&size=` | 本人订单的 `page:{items,total,page,size}` 与生成中的 `pending`。所有页都只返回本人在当前发售范围内尚未落库的预留。page 从 1 开始，size 最大 50，dropId 可省略 |
+| GET `/api/orders/{orderNo}` | 单号、发售和款式、来源和轮次、金额、状态、付款截止、递补截止及数据库当前时间 |
+| POST `/api/orders/{orderNo}/payments` | 201，支付号、金额、截止时间与 cashierPath。已到期或已进入终态返回 409 ORDER_NOT_PAYABLE |
+| POST `/api/orders/{orderNo}/forfeit` | 放弃后返回最新订单。已关单可重试，已付款返回 409 ORDER_ALREADY_PAID |
+| POST `/api/payments/callbacks/mock` | X-Mock-Signature 验签；JSON 包含 paymentNo、channelTxnId、amountCents、paidAt。成功返回 200。签名错 401，格式或金额错 400，支付不存在 404 |
+| POST `/api/mock-channel/payments/{paymentNo}/succeed` | dev、test、bench 的模拟收银台，202 返回渠道流水号。可传 delayMs、arriveAtMs、repeat、force |
+| GET `/api/admin/drops/{id}/orders` | ADMIN，订单按状态计数，退款 pending/succeeded/stuck 计数，附支付及退款记录的分页列表。支持 status、page、size |
+| GET `/api/admin/drops/{id}/backfill` | ADMIN，发单与递补截止时间、死信数、各桶游标与名额轮次。slots 每项从 slotNo 起连续 slotCount 个名额，共用该项的轮次和状态。初始连续空位合为一项，released 是名额总数。尚未发单返回 404 ORDERS_NOT_ISSUED |
+| POST `/api/admin/outbox/{id}/replay` | ADMIN，重新发送递补消息并等待确认，成功返回 204 |
