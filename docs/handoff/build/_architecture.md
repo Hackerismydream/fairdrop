@@ -136,6 +136,13 @@ common、config、auth 是全局基础设施。新模块可以直接用 `auth.Us
   - infrastructure 执行：`UPDATE … SET status = :to WHERE id = :id AND status = :from AND <条件>`。
   - application 处理结果：影响 0 行，说明别人先改了，翻成业务错误码或幂等返回。
   - 不先查出实体、改字段、再整体保存。
+- **依赖超时一律回 503 `SERVICE_BUSY` 加 `Retry-After`**（dep-timeouts，11-30 定，详见 `build/dep-timeouts.md`）：
+  - Redis 命令超时、连不上，MySQL 连接池等不到连接，都回 503，`code = SERVICE_BUSY`，带 `Retry-After`（整数秒），不回 500。
+  - `common` 的全局异常处理沿 cause 链统一分类。模块不自己 catch 这些异常，往上抛就行。
+  - 503 告诉调用方：这次可能没生效，也可能生效了一部分，过 `Retry-After` 秒可以用同样的请求再试。所以回 503 的接口要保证同样的请求重试安全（去重、幂等键、条件更新）；做不到的，模块说明里写明「这个接口的 503 不能自动重试」，前端照写的做。
+  - 死锁、锁等待超时不算，照旧 500：它们说明事务之间有冲突，要在模块里处理。
+  - 拦截器、过滤器这类挡在前面的组件，依赖超时时也回 503，不能回成 401、403：前端见了 401 会清登录态。
+  - 要调用方过一会儿再试的 503 都带 `Retry-After`（比如 fcfs 的 `SALE_NOT_READY`）；不带的 503（比如短信没配）前端不重试。前端只按「503 加 `Retry-After`」判断，不按错误码一个个列。
 
 ## 五、设计模式
 
