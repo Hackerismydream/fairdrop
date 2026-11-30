@@ -10,8 +10,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
+import java.net.ConnectException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.net.http.*;
+import java.nio.channels.UnresolvedAddressException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -21,6 +24,9 @@ import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
+
+import javax.net.ssl.SSLHandshakeException;
 
 @Component
 @ConditionalOnProperty(name = "fairdrop.ai.provider", havingValue = "deepseek")
@@ -67,13 +73,22 @@ public class DeepSeekModelClient implements ModelClient {
                                                 + "/chat/completions"))
                         .timeout(timeout)
                         .header("Content-Type", "application/json")
-                        .header("Authorization", "Bearer " + config.apiKey())
                         .POST(HttpRequest.BodyPublishers.ofString(requestBody));
-        if (config.promptHeader()) builder.header("X-Fairdrop-Prompt", promptTag);
+        try {
+            builder.header("Authorization", "Bearer " + config.apiKey());
+            if (config.promptHeader()) builder.header("X-Fairdrop-Prompt", promptTag);
+        } catch (IllegalArgumentException invalidHeader) {
+            // JDK 的原始异常含完整请求头，不能保留异常链。
+            throw new IllegalArgumentException("模型请求头无效");
+        }
+        var headers = new AtomicReference<HttpResponse.ResponseInfo>();
         var future =
                 http.sendAsync(
                         builder.build(),
-                        HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                        info -> {
+                            headers.set(info);
+                            return HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8);
+                        });
         try {
             // 响应头先到而正文挂住，同样占用本次请求的期限。
             var response = future.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
@@ -86,11 +101,24 @@ public class DeepSeekModelClient implements ModelClient {
             Thread.currentThread().interrupt();
             return failure(AttemptOutcome.TIMEOUT);
         } catch (ExecutionException ex) {
-            return failure(
-                    ex.getCause() instanceof HttpTimeoutException
-                            ? AttemptOutcome.TIMEOUT
-                            : AttemptOutcome.CONNECT);
+            var received = headers.get();
+            if (received != null) return statusReply(received.statusCode(), received.headers());
+            return failure(beforeHeadersFailure(ex.getCause()));
         }
+    }
+
+    static AttemptOutcome beforeHeadersFailure(Throwable cause) {
+        for (Throwable error = cause; error != null; error = error.getCause()) {
+            if (error instanceof HttpConnectTimeoutException
+                    || error instanceof ConnectException
+                    || error instanceof UnknownHostException
+                    || error instanceof UnresolvedAddressException
+                    || error instanceof SSLHandshakeException) {
+                return AttemptOutcome.CONNECT;
+            }
+        }
+        // 请求可能已送达，按超时结算。只有确认未建立连接才退款。
+        return AttemptOutcome.TIMEOUT;
     }
 
     private Reply decode(HttpResponse<String> response) {
@@ -101,34 +129,46 @@ public class DeepSeekModelClient implements ModelClient {
                 if (doc == null) return new Reply(AttemptOutcome.OK, null, null, null);
                 JsonNode content = doc.at("/choices/0/message/content");
                 JsonNode u = doc.path("usage");
-                Usage usage =
-                        u.isObject() && !u.isEmpty()
-                                ? new Usage(
-                                        tokens(u, "prompt_cache_miss_tokens"),
-                                        tokens(u, "prompt_cache_hit_tokens"),
-                                        null,
-                                        tokens(u, "completion_tokens"))
-                                : null;
+                Usage usage = decodeUsage(u);
                 return new Reply(AttemptOutcome.OK, content.textValue(), usage, null);
             } catch (JsonProcessingException malformed) {
                 return new Reply(AttemptOutcome.OK, null, null, null);
             }
         }
+        return statusReply(status, response.headers());
+    }
+
+    private static Usage decodeUsage(JsonNode u) {
+        if (!u.isObject()) return null;
+        Integer miss = tokens(u, "prompt_cache_miss_tokens");
+        Integer hit = tokens(u, "prompt_cache_hit_tokens");
+        Integer total = tokens(u, "prompt_tokens");
+        Integer output = tokens(u, "completion_tokens");
+        if (miss == null && hit == null && total != null) {
+            return new Usage(total, null, null, output, true);
+        }
+        return new Usage(miss, hit, null, output);
+    }
+
+    private Reply statusReply(int status, HttpHeaders headers) {
+        if (status >= 200 && status < 300) return new Reply(AttemptOutcome.OK, null, null, null);
         AttemptOutcome outcome =
                 switch (status) {
                     case 400 -> AttemptOutcome.HTTP_400;
                     case 401 -> AttemptOutcome.HTTP_401;
+                    case 402 -> AttemptOutcome.HTTP_402;
                     case 403 -> AttemptOutcome.HTTP_403;
                     case 422 -> AttemptOutcome.HTTP_422;
                     case 429 -> AttemptOutcome.HTTP_429;
-                    default -> status >= 500 ? AttemptOutcome.HTTP_5XX : AttemptOutcome.HTTP_OTHER;
+                    default -> {
+                        if (status >= 500 && status < 600) yield AttemptOutcome.HTTP_5XX;
+                        if (status >= 400 && status < 500) yield AttemptOutcome.HTTP_4XX;
+                        yield AttemptOutcome.HTTP_OTHER;
+                    }
                 };
         Duration delay =
                 status == 429
-                        ? response.headers()
-                                .firstValue("Retry-After")
-                                .map(this::retryAfter)
-                                .orElse(null)
+                        ? headers.firstValue("Retry-After").map(this::retryAfter).orElse(null)
                         : null;
         return new Reply(outcome, null, null, delay);
     }

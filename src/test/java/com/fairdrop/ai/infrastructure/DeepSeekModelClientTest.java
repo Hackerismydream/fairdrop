@@ -12,8 +12,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.*;
 import org.springframework.core.io.ClassPathResource;
 
+import java.math.BigDecimal;
 import java.net.*;
+import java.net.http.HttpConnectTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
@@ -26,11 +29,15 @@ class DeepSeekModelClientTest {
     private HttpServer server;
 
     private AiProperties config(boolean header) {
+        return config(header, fake);
+    }
+
+    private AiProperties config(boolean header, String key) {
         var deep =
                 new AiProperties.DeepSeek(
                         URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
                         "test-model",
-                        fake,
+                        key,
                         Duration.ofSeconds(1),
                         header);
         return new AiProperties(
@@ -65,9 +72,9 @@ class DeepSeekModelClientTest {
                     authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
                     byte[] bytes =
                             """
-                            {"choices":[{"message":{"content":"{}"}}],"usage":{"prompt_tokens":12,"prompt_cache_miss_tokens":5,
-                            "prompt_cache_hit_tokens":7,"completion_tokens":3}}
-                            """
+{"choices":[{"message":{"content":"{}"}}],"usage":{"prompt_tokens":12,"prompt_cache_miss_tokens":5,
+"prompt_cache_hit_tokens":7,"completion_tokens":3}}
+"""
                                     .getBytes(StandardCharsets.UTF_8);
                     exchange.sendResponseHeaders(200, bytes.length);
                     exchange.getResponseBody().write(bytes);
@@ -90,6 +97,7 @@ class DeepSeekModelClientTest {
             assertThat(tag.get()).isEqualTo(header ? "gateway-probe@v1" : null);
             assertThat(body.get().path("max_tokens").intValue()).isEqualTo(17);
             assertThat(body.get().path("model").textValue()).isEqualTo("test-model");
+            assertThat(body.get().at("/thinking/type").textValue()).isEqualTo("disabled");
             assertThat(body.get().path("temperature").intValue()).isZero();
             assertThat(body.get().at("/response_format/type").textValue()).isEqualTo("json_object");
             assertThat(body.get().at("/messages/0/role").textValue()).isEqualTo("system");
@@ -124,6 +132,119 @@ class DeepSeekModelClientTest {
             if (expected == AttemptOutcome.HTTP_429)
                 assertThat(reply.retryAfter()).isEqualTo(Duration.ofSeconds(2));
         }
+    }
+
+    @Test
+    void disconnectAfterSuccessHeadersKeepsReservedCost() {
+        server.createContext(
+                "/chat/completions",
+                e -> {
+                    e.getRequestBody().readAllBytes();
+                    e.sendResponseHeaders(200, 64);
+                    e.getResponseBody().write('{');
+                    e.getResponseBody().flush();
+                    e.close();
+                });
+        server.start();
+        var reply = send(config(false));
+        assertThat(reply.outcome()).isEqualTo(AttemptOutcome.OK);
+        assertThat(reply.content()).isNull();
+        assertThat(reply.usage()).isNull();
+        assertThat(SettlementRule.settle(reply.outcome(), reply.usage(), null, 90000))
+                .isEqualTo(new SettlementRule.Charge(90000L, 90000, true));
+    }
+
+    @Test
+    void refusedConnectionRefundsReservation() {
+        var properties = config(false);
+        server.start();
+        server.stop(0);
+        var reply = send(properties);
+        assertThat(reply.outcome()).isEqualTo(AttemptOutcome.CONNECT);
+        assertThat(SettlementRule.settle(reply.outcome(), null, null, 90000).budget()).isZero();
+    }
+
+    @Test
+    void connectTimeoutRefundsButResetBeforeHeadersMayHaveBeenBilled() {
+        assertThat(
+                        DeepSeekModelClient.beforeHeadersFailure(
+                                new HttpConnectTimeoutException("connect")))
+                .isEqualTo(AttemptOutcome.CONNECT);
+        assertThat(DeepSeekModelClient.beforeHeadersFailure(new SocketException("reset")))
+                .isEqualTo(AttemptOutcome.TIMEOUT);
+    }
+
+    @Test
+    void malformedCredentialsDoNotAppearInDiagnostics(CapturedOutput logs) {
+        var withTrailingCr = config(true, fake + "\r");
+        assertThat(withTrailingCr.deepseek().apiKey()).isEqualTo(fake);
+        assertThat(withTrailingCr.toString()).doesNotContain(fake);
+        var invalid = config(true, fake + "\rignored");
+        assertThat(invalid.deepseek().apiKey()).isEmpty();
+        var client = new DeepSeekModelClient(withTrailingCr, json, Clock.systemUTC());
+        assertThatThrownBy(
+                        () -> client.complete("bad\nheader", List.of(), 1, Duration.ofSeconds(1)))
+                .hasMessage("模型请求头无效")
+                .hasNoCause()
+                .hasMessageNotContaining(fake);
+        assertThat(logs.getAll()).contains("DEEPSEEK_API_KEY 含非法字符").doesNotContain(fake);
+    }
+
+    @Test
+    void unsplitInputUsesHighestAvailableRateAndMarksEstimate() {
+        server.createContext(
+                "/chat/completions",
+                e -> {
+                    byte[] data =
+                            """
+                            {"usage":{"prompt_tokens":23,"completion_tokens":2}}
+                            """
+                                    .getBytes(StandardCharsets.UTF_8);
+                    e.sendResponseHeaders(200, data.length);
+                    e.getResponseBody().write(data);
+                    e.close();
+                });
+        server.start();
+        var reply = send(config(false));
+        assertThat(reply.usage()).isEqualTo(new Usage(23, null, null, 2, true));
+        var prices =
+                new SettlementRule.Prices(
+                        BigDecimal.ONE,
+                        BigDecimal.valueOf(3),
+                        BigDecimal.valueOf(5),
+                        BigDecimal.TEN);
+        assertThat(SettlementRule.settle(reply.outcome(), reply.usage(), prices, 90000))
+                .isEqualTo(new SettlementRule.Charge(135L, 135, true));
+    }
+
+    @Test
+    void rejected4xxRefundAndOnly402CountsAsBreakerFailureAmongTheseStatuses() {
+        var codes = new ArrayDeque<>(List.of(402, 404, 413, 302));
+        server.createContext(
+                "/chat/completions",
+                e -> {
+                    e.sendResponseHeaders(codes.removeFirst(), -1);
+                    e.close();
+                });
+        server.start();
+        for (var outcome :
+                List.of(
+                        AttemptOutcome.HTTP_402,
+                        AttemptOutcome.HTTP_4XX,
+                        AttemptOutcome.HTTP_4XX,
+                        AttemptOutcome.HTTP_OTHER)) {
+            var reply = send(config(false));
+            assertThat(reply.outcome()).isEqualTo(outcome);
+            assertThat(outcome.retryable()).isFalse();
+            assertThat(outcome.breakerFailure()).isEqualTo(outcome == AttemptOutcome.HTTP_402);
+            assertThat(SettlementRule.settle(outcome, null, null, 90000).budget())
+                    .isEqualTo(outcome == AttemptOutcome.HTTP_OTHER ? 90000L : 0L);
+        }
+    }
+
+    private ModelClient.Reply send(AiProperties properties) {
+        return new DeepSeekModelClient(properties, json, Clock.systemUTC())
+                .complete("test", List.of(), 10, Duration.ofSeconds(2));
     }
 
     @Test

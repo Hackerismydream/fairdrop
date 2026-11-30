@@ -12,8 +12,10 @@ import java.util.EnumMap;
 import java.util.concurrent.Semaphore;
 
 @Configuration
-@org.springframework.scheduling.annotation.EnableScheduling
 class AiConfiguration {
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(AiConfiguration.class);
+
     @Bean
     FeatureGuards featureGuards(AiProperties config, Clock clock) {
         var guards = new EnumMap<LlmFeature, FeatureGuards.Checks>(LlmFeature.class);
@@ -33,6 +35,14 @@ class AiConfiguration {
             var breaker =
                     new CircuitBreaker(
                             clock, b.window(), b.minCalls(), b.failureRate(), b.openFor());
+            var reserve =
+                    ReservePolicy.forLimits(
+                            AiProperties.micros(f.reservePerAttemptYuan()),
+                            f.maxInputTokens(),
+                            f.maxOutputTokens(),
+                            config.prices());
+            if (reserve.configured() < reserve.formula())
+                log.warn("{} 单次预留额低于 token 上限对应的费用，按公式预留", feature);
             guards.put(
                     feature,
                     new FeatureGuards.Checks(
@@ -42,7 +52,8 @@ class AiConfiguration {
                                             || !config.deepseek().apiKey().isBlank()),
                             new CircuitBreakerCheck(breaker),
                             new ConcurrencyCheck(
-                                    new Semaphore(f.maxConcurrency()), f.acquireTimeout())));
+                                    new Semaphore(f.maxConcurrency()), f.acquireTimeout()),
+                            reserve));
         }
         return new FeatureGuards(guards);
     }

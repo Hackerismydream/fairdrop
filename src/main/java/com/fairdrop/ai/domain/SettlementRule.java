@@ -8,7 +8,14 @@ public final class SettlementRule {
             BigDecimal inputUncached,
             BigDecimal cacheRead,
             BigDecimal cacheWrite,
-            BigDecimal output) {}
+            BigDecimal output) {
+        public BigDecimal highestInputRate() {
+            return java.util.stream.Stream.of(inputUncached, cacheRead, cacheWrite)
+                    .filter(java.util.Objects::nonNull)
+                    .max(BigDecimal::compareTo)
+                    .orElse(null);
+        }
+    }
 
     public record Charge(Long recorded, long budget, boolean estimated) {}
 
@@ -31,7 +38,10 @@ public final class SettlementRule {
             usage.uncachedInput(), usage.cacheRead(), usage.cacheWrite(), usage.output()
         };
         BigDecimal[] rates = {
-            prices.inputUncached(), prices.cacheRead(), prices.cacheWrite(), prices.output()
+            usage.estimatedInput() ? prices.highestInputRate() : prices.inputUncached(),
+            prices.cacheRead(),
+            prices.cacheWrite(),
+            prices.output()
         };
         for (int i = 0; i < counts.length; i++) {
             if (counts[i] == null || counts[i] == 0) continue;
@@ -39,7 +49,7 @@ public final class SettlementRule {
             total = total.add(rates[i].multiply(BigDecimal.valueOf(counts[i])));
         }
         long cost = total.setScale(0, RoundingMode.CEILING).longValueExact();
-        return new Charge(cost, cost, false);
+        return new Charge(cost, cost, usage.estimatedInput());
     }
 
     private SettlementRule() {}

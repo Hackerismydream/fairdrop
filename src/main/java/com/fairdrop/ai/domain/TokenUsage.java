@@ -10,7 +10,14 @@ public interface TokenUsage {
 
     Integer output();
 
+    default boolean estimatedInput() {
+        return false;
+    }
+
     default boolean reported() {
-        return uncachedInput() != null || cacheRead() != null || cacheWrite() != null || output() != null;
+        return uncachedInput() != null
+                || cacheRead() != null
+                || cacheWrite() != null
+                || output() != null;
     }
 }

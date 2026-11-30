@@ -9,7 +9,8 @@ public record FeatureGuards(Map<LlmFeature, Checks> byFeature) {
     public record Checks(
             AvailabilityCheck availability,
             CircuitBreakerCheck circuit,
-            ConcurrencyCheck concurrency) {
+            ConcurrencyCheck concurrency,
+            ReservePolicy reserve) {
         public List<AdmissionCheck> chain() {
             return List.of(availability, circuit, concurrency);
         }

@@ -12,13 +12,13 @@ class AiArchitectureTest {
     static final ArchRule domainDependencies =
             classes()
                     .that()
-                    .resideInAPackage("..ai.domain..")
+                    .resideInAPackage("com.fairdrop.ai.domain..")
                     .should()
                     .onlyDependOnClassesThat(
                             com.tngtech.archunit.core.domain.JavaClass.Predicates
                                     .resideInAnyPackage(
                                             "java..",
-                                            "..ai.domain..",
+                                            "com.fairdrop.ai.domain..",
                                             "com.baomidou.mybatisplus.annotation..",
                                             "com.baomidou.mybatisplus.extension.handlers..",
                                             "org.springframework.stereotype")
@@ -29,11 +29,20 @@ class AiArchitectureTest {
                                                                     .class)));
 
     @ArchTest
+    static final ArchRule domainHasNoHttpOrDatabaseClient =
+            noClasses()
+                    .that()
+                    .resideInAPackage("com.fairdrop.ai.domain..")
+                    .should()
+                    .dependOnClassesThat()
+                    .resideInAnyPackage("java.net.http..", "java.sql..", "javax.sql..");
+
+    @ArchTest
     static final ArchRule infrastructureIsPrivate =
             noClasses()
                     .that()
-                    .resideOutsideOfPackage("..ai..")
+                    .resideOutsideOfPackage("com.fairdrop.ai..")
                     .should()
                     .dependOnClassesThat()
-                    .resideInAPackage("..ai.infrastructure..");
+                    .resideInAPackage("com.fairdrop.ai.infrastructure..");
 }

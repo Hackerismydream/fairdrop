@@ -63,7 +63,7 @@ public class StructuredCallService implements LlmGateway {
                 AttemptTicket ticket = call.beginAttempt();
                 if (!ticket.allowed()) {
                     // 守卫只知道上次 HTTP 是 2xx；结构化结论取上次实际的解析结果。
-                    if (ticket.denyStatus() == LlmStatus.OK && parseCode != null)
+                    if (ticket.lastOutcome() == AttemptOutcome.OK && parseCode != null)
                         return call.finish(LlmStatus.PARSE_FAILED, parseCode, null);
                     return call.finish(ticket.denyStatus(), ticket.denyCode(), null);
                 }
@@ -80,7 +80,7 @@ public class StructuredCallService implements LlmGateway {
                     if (checked.code == null)
                         return call.finish(LlmStatus.OK, null, checked.output);
                     parseCode = checked.code;
-                    if (reasks++ >= policy.schemaReask() || call.singleAttempt())
+                    if (reasks++ >= policy.schemaReask())
                         return call.finish(LlmStatus.PARSE_FAILED, checked.code, null);
                     messages.add(
                             new ModelClient.Message(
@@ -88,14 +88,9 @@ public class StructuredCallService implements LlmGateway {
                     retries = 0;
                     continue;
                 }
-                if (!reply.outcome().retryable()
-                        || retries >= policy.maxRetries()
-                        || call.singleAttempt()) {
-                    LlmStatus status =
-                            reply.outcome() == AttemptOutcome.TIMEOUT
-                                    ? LlmStatus.TIMEOUT
-                                    : LlmStatus.ERROR;
-                    return call.finish(status, reply.outcome().errorCode(), null);
+                if (!reply.outcome().retryable() || retries >= policy.maxRetries()) {
+                    return call.finish(
+                            reply.outcome().terminalStatus(), reply.outcome().errorCode(), null);
                 }
                 Duration delay = retryDelay(retries++, reply.retryAfter());
                 if (!clock.instant().plus(delay).isBefore(expires))

@@ -3,6 +3,7 @@ package com.fairdrop.ai.interfaces;
 import com.fairdrop.ai.application.AiCallQueryService;
 import com.fairdrop.ai.domain.*;
 import com.fairdrop.common.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import jakarta.validation.constraints.*;
 
@@ -19,17 +20,20 @@ import java.time.OffsetDateTime;
 public class AiAdminController {
     private final AiCallQueryService query;
 
-    public AiAdminController(AiCallQueryService query) {
+    private final ObjectMapper json;
+
+    public AiAdminController(AiCallQueryService query, ObjectMapper json) {
         this.query = query;
+        this.json = json;
     }
 
     @GetMapping("/features")
-    public AiCallQueryService.Features features() {
-        return query.features();
+    public AiAdminResponse.Features features() {
+        return AiAdminResponse.features(query.features());
     }
 
     @GetMapping("/calls")
-    public PageResult<AiCallQueryService.Call> calls(
+    public PageResult<AiAdminResponse.Call> calls(
             @RequestParam(required = false) LlmFeature feature,
             @RequestParam(required = false) LlmStatus status,
             @RequestParam(required = false) String refType,
@@ -40,33 +44,33 @@ public class AiAdminController {
             @RequestParam(required = false) OffsetDateTime to,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        if (from != null && to != null && !from.isBefore(to))
-            throw BizException.badRequest("INVALID_REQUEST", "时间范围无效");
-        return query.page(
-                new AiCallRepository.Filter(
+        var filter =
+                new AiCallQueryService.CallQuery(
                         feature,
                         status,
                         refType,
                         refKey,
                         evalRunId,
                         promptId,
-                        AiCallQueryService.local(from),
-                        AiCallQueryService.local(to)),
-                page,
-                size);
+                        AiAdminResponse.local(from),
+                        AiAdminResponse.local(to),
+                        page,
+                        size);
+        return AiAdminResponse.page(query.page(filter));
     }
 
     @GetMapping("/calls/{id}")
-    public AiCallQueryService.Detail detail(@PathVariable long id) {
-        return query.detail(id);
+    public AiAdminResponse.Detail detail(@PathVariable long id) {
+        return AiAdminResponse.detail(query.detail(id), json);
     }
 
     @GetMapping("/summary")
-    public AiCallQueryService.Summary summary(
+    public AiAdminResponse.Summary summary(
             @RequestParam(required = false) LlmFeature feature,
             @RequestParam OffsetDateTime from,
             @RequestParam OffsetDateTime to) {
-        return query.summary(feature, from, to);
+        return AiAdminResponse.summary(
+                query.summary(feature, AiAdminResponse.local(from), AiAdminResponse.local(to)));
     }
 
     @ExceptionHandler({

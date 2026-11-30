@@ -2,15 +2,10 @@ package com.fairdrop.ai.application;
 
 import com.fairdrop.ai.domain.*;
 import com.fairdrop.common.*;
-import com.fasterxml.jackson.annotation.JsonUnwrapped;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.*;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -20,7 +15,7 @@ public class AiCallQueryService {
     public record Prompt(String promptId, String version, String sha256) {}
 
     public record Today(
-            LocalDate day, int calls, int callCap, String costYuan, String costCapYuan) {}
+            LocalDate day, int calls, int callCap, long costMicroYuan, BigDecimal costCapYuan) {}
 
     public record Feature(
             LlmFeature feature,
@@ -36,35 +31,6 @@ public class AiCallQueryService {
 
     public record Features(List<Feature> features, List<Prompt> prompts) {}
 
-    public record Call(
-            long id,
-            String callKey,
-            LlmFeature feature,
-            String refType,
-            String refKey,
-            String evalRunId,
-            String model,
-            String promptId,
-            String promptVersion,
-            LlmStatus status,
-            String errorCode,
-            int attempts,
-            Integer uncachedInputTokens,
-            Integer cacheReadTokens,
-            Integer cacheWriteTokens,
-            Integer outputTokens,
-            String costYuan,
-            boolean costEstimated,
-            Integer latencyMs,
-            OffsetDateTime startedAt,
-            OffsetDateTime finishedAt) {}
-
-    public record Detail(
-            @JsonUnwrapped Call call,
-            String promptSha256,
-            String inputSha256,
-            JsonNode outputSummary) {}
-
     public record Latency(Integer p50, Integer p95) {}
 
     public record Tokens(long uncachedInput, long cacheRead, long cacheWrite, long output) {}
@@ -75,18 +41,30 @@ public class AiCallQueryService {
             int calls,
             double okRate,
             Latency latencyMs,
-            String costYuan) {}
+            long costMicroYuan) {}
 
     public record Summary(
-            OffsetDateTime from,
-            OffsetDateTime to,
+            LocalDateTime from,
+            LocalDateTime to,
             int calls,
             Map<LlmStatus, Long> byStatus,
             double degradedRate,
             Latency latencyMs,
-            String costYuan,
+            long costMicroYuan,
             Tokens tokens,
             List<PromptStats> byPromptVersion) {}
+
+    public record CallQuery(
+            LlmFeature feature,
+            LlmStatus status,
+            String refType,
+            String refKey,
+            String evalRunId,
+            String promptId,
+            LocalDateTime from,
+            LocalDateTime to,
+            int page,
+            int size) {}
 
     private final AiCallRepository calls;
     private final BudgetRepository budgets;
@@ -94,7 +72,6 @@ public class AiCallQueryService {
     private final AiProperties config;
     private final Clock clock;
     private final PromptCatalog prompts;
-    private final ObjectMapper json;
 
     public AiCallQueryService(
             AiCallRepository calls,
@@ -102,15 +79,13 @@ public class AiCallQueryService {
             FeatureGuards guards,
             AiProperties config,
             Clock clock,
-            PromptCatalog prompts,
-            ObjectMapper json) {
+            PromptCatalog prompts) {
         this.calls = calls;
         this.budgets = budgets;
         this.guards = guards;
         this.config = config;
         this.clock = clock;
         this.prompts = prompts;
-        this.json = json;
     }
 
     public Features features() {
@@ -126,10 +101,8 @@ public class AiCallQueryService {
                             day,
                             balance.callsUsed(),
                             policy.dailyCallCap(),
-                            yuan(balance.costMicroYuan()),
-                            policy.dailyCostCapYuan()
-                                    .setScale(2, RoundingMode.HALF_UP)
-                                    .toPlainString());
+                            balance.costMicroYuan(),
+                            policy.dailyCostCapYuan());
             features.add(
                     new Feature(
                             feature,
@@ -151,63 +124,38 @@ public class AiCallQueryService {
                         .toList());
     }
 
-    public PageResult<Call> page(AiCallRepository.Filter filter, int page, int size) {
-        var rows = calls.page(filter, PageResult.offsetOf(page, size), size);
-        return new PageResult<>(
-                rows.stream().map(this::view).toList(), calls.count(filter), page, size);
+    public PageResult<AiCall> page(CallQuery query) {
+        if (query.from() != null && query.to() != null && !query.from().isBefore(query.to()))
+            throw BizException.badRequest("INVALID_REQUEST", "时间范围无效");
+        var filter =
+                new AiCallRepository.Filter(
+                        query.feature(),
+                        query.status(),
+                        query.refType(),
+                        query.refKey(),
+                        query.evalRunId(),
+                        query.promptId(),
+                        query.from(),
+                        query.to());
+        var rows =
+                calls.page(filter, PageResult.offsetOf(query.page(), query.size()), query.size());
+        return new PageResult<>(rows, calls.count(filter), query.page(), query.size());
     }
 
-    public Detail detail(long id) {
-        var c = calls.byId(id);
-        if (c == null) throw BizException.notFound("AI_CALL_NOT_FOUND", "找不到这次模型调用");
-        try {
-            return new Detail(
-                    view(c),
-                    c.promptSha256,
-                    c.inputSha256,
-                    c.outputSummary == null ? null : json.readTree(c.outputSummary));
-        } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("调用摘要不是合法 JSON");
-        }
+    public AiCall detail(long id) {
+        var row = calls.byId(id);
+        if (row == null) throw BizException.notFound("AI_CALL_NOT_FOUND", "找不到这次模型调用");
+        return row;
     }
 
-    private Call view(AiCall c) {
-        return new Call(
-                c.id,
-                c.callKey,
-                c.feature,
-                c.refType,
-                c.refKey,
-                c.evalRunId,
-                c.model,
-                c.promptId,
-                c.promptVersion,
-                c.status,
-                c.errorCode,
-                c.attempts,
-                c.uncachedInputTokens,
-                c.cacheReadTokens,
-                c.cacheWriteTokens,
-                c.outputTokens,
-                c.costMicroYuan == null ? null : yuan(c.costMicroYuan),
-                c.costEstimated,
-                c.latencyMs,
-                offset(c.startedAt),
-                offset(c.finishedAt));
-    }
-
-    private static OffsetDateTime offset(LocalDateTime time) {
-        return time == null ? null : time.atOffset(ZoneOffset.ofHours(8));
-    }
-
-    public Summary summary(LlmFeature feature, OffsetDateTime from, OffsetDateTime to) {
+    public Summary summary(LlmFeature feature, LocalDateTime from, LocalDateTime to) {
         Duration range = Duration.between(from, to);
         if (range.isZero() || range.isNegative() || range.compareTo(Duration.ofDays(31)) > 0)
             throw BizException.badRequest("INVALID_REQUEST", "统计范围必须大于零且不超过 31 天");
         var rows =
                 calls.forSummary(
                         new AiCallRepository.Filter(
-                                feature, null, null, null, null, null, local(from), local(to)));
+                                feature, null, null, null, null, null, from, to));
         var byStatus =
                 rows.stream().collect(Collectors.groupingBy(c -> c.status, Collectors.counting()));
         var groups =
@@ -254,27 +202,16 @@ public class AiCallQueryService {
                 stats);
     }
 
-    public static LocalDateTime local(OffsetDateTime time) {
-        return time == null
-                ? null
-                : time.withOffsetSameInstant(ZoneOffset.ofHours(8)).toLocalDateTime();
-    }
-
     private static double ratio(long n, int count) {
         return count == 0 ? 0 : Math.round(n * 10000.0 / count) / 10000.0;
     }
 
-    private static String yuan(long micros) {
-        return BigDecimal.valueOf(micros, 6).setScale(4, RoundingMode.HALF_UP).toPlainString();
-    }
-
-    private static String cost(List<AiCall> rows) {
-        return yuan(
-                rows.stream()
-                        .map(c -> c.costMicroYuan)
-                        .filter(Objects::nonNull)
-                        .mapToLong(Long::longValue)
-                        .sum());
+    private static long cost(List<AiCall> rows) {
+        return rows.stream()
+                .map(c -> c.costMicroYuan)
+                .filter(Objects::nonNull)
+                .mapToLong(Long::longValue)
+                .sum();
     }
 
     private static Latency latency(List<AiCall> group) {

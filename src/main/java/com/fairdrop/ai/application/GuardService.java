@@ -45,13 +45,6 @@ public class GuardService implements LlmGuard {
         this.clock = clock.withZone(ZoneId.of("Asia/Shanghai"));
         tx = new TransactionTemplate(transactions);
         tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        config.features()
-                .forEach(
-                        (feature, policy) -> {
-                            if (AiProperties.micros(policy.reservePerAttemptYuan())
-                                    < policy.minimumReserve(config.prices()))
-                                log.warn("{} 单次预留额低于 token 上限对应的费用，按公式预留", feature);
-                        });
     }
 
     @Override
@@ -132,7 +125,6 @@ public class GuardService implements LlmGuard {
         private final FeatureGuards.Checks checks;
         private final AdmissionCheck.Admission admission = new AdmissionCheck.Admission();
         private final Instant expires;
-        private final long defaultReserve;
         private AttemptTicket active;
         private AttemptOutcome last;
         private LlmResult result;
@@ -144,10 +136,6 @@ public class GuardService implements LlmGuard {
             policy = config.features().get(row.feature);
             checks = guards.byFeature().get(row.feature);
             expires = clock.instant().plus(policy.deadline());
-            defaultReserve =
-                    Math.max(
-                            AiProperties.micros(policy.reservePerAttemptYuan()),
-                            policy.minimumReserve(config.prices()));
         }
 
         @Override
@@ -156,32 +144,20 @@ public class GuardService implements LlmGuard {
         }
 
         @Override
-        public boolean singleAttempt() {
-            return admission.permit() != null && admission.permit().singleAttempt();
-        }
-
-        @Override
         public AttemptTicket beginAttempt() {
-            return beginAttempt(defaultReserve);
+            return beginAttempt(0);
         }
 
         @Override
         public AttemptTicket beginAttempt(long reserveMicroYuan) {
             requireIdle();
-            if (reserveMicroYuan < 0) throw new IllegalArgumentException("预留额必须非负");
+            long reserve = checks.reserve().reserve(reserveMicroYuan);
             Duration remaining = Duration.between(clock.instant(), expires);
             if (remaining.isNegative() || remaining.isZero())
                 return AttemptTicket.denied(LlmStatus.TIMEOUT, "DEADLINE");
             if (!checks.circuit().breaker().begin(admission.permit())) {
-                if (last == null) return AttemptTicket.denied(LlmStatus.CIRCUIT_OPEN, null);
-                // 2xx 再问被挡住时由结构化层保留实际的 JSON / Schema 错误码。
-                if (last == AttemptOutcome.OK)
-                    return AttemptTicket.denied(LlmStatus.OK, null);
-                return AttemptTicket.denied(
-                        last == AttemptOutcome.TIMEOUT ? LlmStatus.TIMEOUT : LlmStatus.ERROR,
-                        last.errorCode());
+                return AttemptTicket.blockedAfter(last);
             }
-            long reserve = Math.max(defaultReserve, reserveMicroYuan);
             LocalDate day = LocalDate.now(clock);
             try {
                 return tx.execute(
@@ -200,7 +176,9 @@ public class GuardService implements LlmGuard {
                                 t.setRollbackOnly();
                                 return AttemptTicket.denied(LlmStatus.TIMEOUT, "DEADLINE");
                             }
-                            active = new AttemptTicket(true, null, null, day, reserve, timeLeft);
+                            active =
+                                    new AttemptTicket(
+                                            true, null, null, day, reserve, timeLeft, null);
                             return active;
                         });
             } catch (RuntimeException failure) {
@@ -267,7 +245,8 @@ public class GuardService implements LlmGuard {
                     active = null;
                     finish(LlmStatus.ERROR, "INTERNAL", null);
                 }
-            } catch (DataAccessException unavailable) {
+            } catch (DataAccessException
+                    | org.springframework.transaction.TransactionException unavailable) {
                 log.warn("调用 {} 收尾失败，等待清理过期记录", row.id);
             } finally {
                 admission.close();

@@ -152,7 +152,8 @@ class GatewayIntegrationTest extends AdminApiTestBase {
     }
 
     @Test
-    void incrementalSettlementCrossesMidnightAndSurvivesOuterRollback() {
+    void incrementalSettlementCrossesMidnightAndSurvivesOuterRollback(
+            org.springframework.boot.test.system.CapturedOutput logs) {
         var outer = new TransactionTemplate(transactions);
         outer.setIsolationLevel(
                 org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -175,6 +176,7 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                     }
                     tx.setRollbackOnly();
                 });
+        assertThat(logs.getAll()).contains("网关收到活动事务中的调用");
         var row = calls.byKey("direct");
         assertThat(row.outputSummary).isNull();
         assertThat(row.cacheWriteTokens).isNull();
@@ -208,6 +210,69 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                                 .slots()
                                 .availablePermits())
                 .isEqualTo(2);
+    }
+
+    @Test
+    void simultaneousSameKeyOnlySendsOnce() throws Exception {
+        var sends = new AtomicInteger();
+        stub.enqueue(
+                () -> {
+                    sends.incrementAndGet();
+                    return reply(AttemptOutcome.OK, valid);
+                });
+        var results = simultaneous(2, unused -> gateway.call(request("shared")));
+        assertThat(sends).hasValue(1);
+        assertThat(results)
+                .filteredOn(r -> !r.reused())
+                .singleElement()
+                .satisfies(r -> assertThat(r.status()).isEqualTo(OK));
+        assertThat(results)
+                .filteredOn(LlmResult::reused)
+                .singleElement()
+                .satisfies(r -> assertThat(r.status()).isIn(IN_FLIGHT, OK));
+        assertThat(calls.byKey("shared").attempts).isOne();
+        assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day).callsUsed()).isOne();
+    }
+
+    @Test
+    void directGuardDeniesAtDailyCapAndReopensNextDay() {
+        configure(1, 1, "5", 10, 1, Duration.ofSeconds(5));
+        try (var first = guard.open(meta("first"))) {
+            attempt(first, AttemptOutcome.OK, null);
+            first.finish(OK, null, null);
+        }
+        try (var limited = guard.open(meta("limited"))) {
+            var ticket = limited.beginAttempt();
+            assertThat(ticket.allowed()).isFalse();
+            assertThat(ticket.denyCode()).isEqualTo("DAILY_CALLS");
+            var result = limited.finish(ticket.denyStatus(), ticket.denyCode(), null);
+            assertThat(result.status()).isEqualTo(BUDGET_EXCEEDED);
+            assertThat(result.attempts()).isZero();
+        }
+        time.updateAndGet(i -> i.plusSeconds(2));
+        try (var reopened = guard.open(meta("next-day"))) {
+            attempt(reopened, AttemptOutcome.OK, null);
+            reopened.finish(OK, null, null);
+        }
+        assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day).callsUsed()).isOne();
+        assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day.plusDays(1)).callsUsed()).isOne();
+    }
+
+    @Test
+    void directGuardNeverSuggestsSuccessForBlockedFollowup() {
+        configure(2, 100, "5", 1, 1, Duration.ofSeconds(3));
+        try (var call = guard.open(meta("stream"));
+                var other = guard.open(meta("other"))) {
+            var ticket = call.beginAttempt();
+            attempt(other, AttemptOutcome.HTTP_402, null);
+            other.finish(ERROR, "HTTP_402", null);
+            call.endAttempt(ticket, AttemptOutcome.OK, null);
+            var blocked = call.beginAttempt();
+            assertThat(blocked.allowed()).isFalse();
+            assertThat(blocked.lastOutcome()).isEqualTo(AttemptOutcome.OK);
+            assertThat(call.finish(blocked.denyStatus(), blocked.denyCode(), null).status())
+                    .isEqualTo(ERROR);
+        }
     }
 
     @Test
@@ -326,26 +391,32 @@ class GatewayIntegrationTest extends AdminApiTestBase {
         assertThat(timed.costMicroYuan()).isZero();
     }
 
-    @Test
-    void missingKeyAndUnknownPromptNeverSend() {
-        var blank =
+    @ParameterizedTest
+    @ValueSource(strings = {"", "test-only-private-marker\rwrong"})
+    void missingKeyAndUnknownPromptNeverSend(String credential) {
+        var unavailable =
                 new AiProperties.DeepSeek(
                         config.deepseek().baseUrl(),
                         "deepseek-flash",
-                        "",
+                        credential,
                         Duration.ofSeconds(2),
                         false);
         wire(
                 new AiProperties(
                         "deepseek",
                         config.pendingStaleAfter(),
-                        blank,
+                        unavailable,
                         config.pricing(),
                         config.prompts(),
                         config.features()));
         var denied = gateway.call(request("disabled"));
         assertThat(denied.errorCode()).isEqualTo("NO_API_KEY");
         assertThat(denied.attempts()).isZero();
+        assertThat(
+                        jdbc.queryForMap("SELECT * FROM fd_ai_call WHERE call_key=?", "disabled")
+                                .values()
+                                .toString())
+                .doesNotContain("test-only-private-marker");
         assertThatThrownBy(
                         () ->
                                 gateway.call(
@@ -439,7 +510,9 @@ class GatewayIntegrationTest extends AdminApiTestBase {
             call.endAttempt(ticket, AttemptOutcome.OK, null);
             var next = call.beginAttempt(90000);
             assertThat(next.reservedMicroYuan()).isEqualTo(90000);
+            assertThat(storedCost(day)).isEqualTo(165000);
             call.endAttempt(next, AttemptOutcome.CONNECT, null);
+            assertThat(storedCost(day)).isEqualTo(75000);
             assertThat(call.finish(ERROR, "CONNECT", null).costMicroYuan()).isEqualTo(75000);
         }
         assertThat(logs.getAll()).contains("单次预留额低于");
@@ -447,12 +520,22 @@ class GatewayIntegrationTest extends AdminApiTestBase {
 
     @Test
     void adminFiltersAndSummary() throws Exception {
-        stub.enqueue(() -> reply(AttemptOutcome.OK, valid));
+        stub.enqueue(
+                () -> new ModelClient.Reply(AttemptOutcome.OK, valid, new Usage(1, 1, 0, 2), null));
         var row = gateway.call(request("query"));
         mvc.perform(bearer(get("/api/admin/ai/features"), userToken()))
                 .andExpect(status().isForbidden());
         String admin = adminToken();
         mvc.perform(bearer(get("/api/admin/ai/features"), admin))
+                .andExpect(fields("", "features prompts"))
+                .andExpect(
+                        fields(
+                                "/features/0",
+                                "feature enabled available provider model maxConcurrency inFlight"
+                                    + " breaker today"))
+                .andExpect(fields("/features/0/breaker", "state windowCalls failureRate"))
+                .andExpect(fields("/features/0/today", "day calls callCap costYuan costCapYuan"))
+                .andExpect(fields("/prompts/0", "promptId version sha256"))
                 .andExpect(jsonPath("$.features.length()").value(3))
                 .andExpect(jsonPath("$.prompts[0].version").value("v1"));
         mvc.perform(
@@ -461,6 +544,14 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                                         .param("evalRunId", "eval")
                                         .param("refType", "PROBE"),
                                 admin))
+                .andExpect(fields("", "items total page size"))
+                .andExpect(
+                        fields(
+                                "/items/0",
+                                "id callKey feature refType refKey evalRunId model promptId"
+                                    + " promptVersion status attempts uncachedInputTokens"
+                                    + " cacheReadTokens cacheWriteTokens outputTokens costYuan"
+                                    + " costEstimated latencyMs startedAt finishedAt"))
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].attempts").value(1))
                 .andExpect(jsonPath("$.items[0].outputSummary").doesNotExist());
@@ -476,6 +567,17 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                                         .param("from", "2036-12-01T00:00:00+08:00")
                                         .param("to", "2036-12-02T00:00:00+08:00"),
                                 admin))
+                .andExpect(
+                        fields(
+                                "",
+                                "from to calls byStatus degradedRate latencyMs costYuan tokens"
+                                    + " byPromptVersion"))
+                .andExpect(fields("/latencyMs", "p50 p95"))
+                .andExpect(fields("/tokens", "uncachedInput cacheRead cacheWrite output"))
+                .andExpect(
+                        fields(
+                                "/byPromptVersion/0",
+                                "promptId promptVersion calls okRate latencyMs costYuan"))
                 .andExpect(jsonPath("$.byStatus.OK").value(1))
                 .andExpect(jsonPath("$.latencyMs.p95").value(0))
                 .andExpect(jsonPath("$.byPromptVersion[0].okRate").value(1));
@@ -487,6 +589,16 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                                 admin))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    private org.springframework.test.web.servlet.ResultMatcher fields(
+            String pointer, String names) {
+        return result -> {
+            var node = json.readTree(result.getResponse().getContentAsByteArray()).at(pointer);
+            var fields = new HashSet<String>();
+            node.fieldNames().forEachRemaining(fields::add);
+            assertThat(fields).as("JSON %s", pointer).containsExactlyInAnyOrder(names.split(" "));
+        };
     }
 
     private static List<LlmResult> simultaneous(

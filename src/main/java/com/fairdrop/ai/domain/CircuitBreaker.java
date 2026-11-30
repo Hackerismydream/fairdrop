@@ -24,10 +24,6 @@ public class CircuitBreaker {
             this.generation = generation;
             this.probe = probe;
         }
-
-        public boolean singleAttempt() {
-            return probe;
-        }
     }
 
     private final Clock clock;

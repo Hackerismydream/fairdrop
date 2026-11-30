@@ -6,12 +6,9 @@ import com.fairdrop.ai.domain.SettlementRule.Prices;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
-import java.util.Objects;
-import java.util.stream.Stream;
 
 @ConfigurationProperties("fairdrop.ai")
 public record AiProperties(
@@ -27,6 +24,16 @@ public record AiProperties(
             String apiKey,
             Duration connectTimeout,
             boolean promptHeader) {
+        public DeepSeek {
+            apiKey = apiKey == null ? "" : apiKey.strip();
+            if (apiKey.chars().anyMatch(c -> c < 33 || c > 126)) {
+                // 配置绑定异常可能回显原值。标为不可用，诊断消息只包含配置项的名称。
+                org.slf4j.LoggerFactory.getLogger(DeepSeek.class)
+                        .warn("DEEPSEEK_API_KEY 含非法字符，模型客户端不可用");
+                apiKey = "";
+            }
+        }
+
         @Override
         public String toString() {
             return "DeepSeek[model=" + model + "]";
@@ -48,28 +55,13 @@ public record AiProperties(
             int dailyCallCap,
             BigDecimal dailyCostCapYuan,
             BigDecimal reservePerAttemptYuan,
-            Breaker breaker) {
-        long minimumReserve(Prices prices) {
-            if (prices == null) return 0;
-            BigDecimal input =
-                    Stream.of(prices.inputUncached(), prices.cacheRead(), prices.cacheWrite())
-                            .filter(Objects::nonNull)
-                            .max(BigDecimal::compareTo)
-                            .orElse(BigDecimal.ZERO);
-            return input.multiply(BigDecimal.valueOf(maxInputTokens))
-                    .add(
-                            Objects.requireNonNullElse(prices.output(), BigDecimal.ZERO)
-                                    .multiply(BigDecimal.valueOf(maxOutputTokens)))
-                    .setScale(0, RoundingMode.CEILING)
-                    .longValueExact();
-        }
-    }
+            Breaker breaker) {}
 
     public static long micros(BigDecimal yuan) {
         return yuan.movePointRight(6).longValueExact();
     }
 
-    Prices prices() {
+    public Prices prices() {
         return pricing.get(deepseek.model());
     }
 }

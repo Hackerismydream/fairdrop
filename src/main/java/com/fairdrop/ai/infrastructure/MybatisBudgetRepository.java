@@ -20,7 +20,7 @@ public class MybatisBudgetRepository implements BudgetRepository {
             LlmFeature feature, LocalDate day, long reserve, int callCap, long costCap) {
         mapper.ensure(feature, day);
         if (mapper.reserve(feature, day, reserve, callCap, costCap) == 1) return null;
-        return balance(feature, day).callsUsed() >= callCap ? "DAILY_CALLS" : "DAILY_COST";
+        return balance(feature, day).denialAfterFailedReserve(callCap);
     }
 
     @Override

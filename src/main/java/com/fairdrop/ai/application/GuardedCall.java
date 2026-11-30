@@ -22,9 +22,6 @@ public interface GuardedCall extends AutoCloseable {
     /** 持久化整次调用的终态。结构化调用只传通过校验的输出，客服传 null。 */
     LlmResult finish(LlmStatus status, String errorCode, JsonNode output);
 
-    /** 半开探测只允许一次 HTTP 请求，调用方据此结束重试或再问。 */
-    boolean singleAttempt();
-
     @Override
     void close();
 }
