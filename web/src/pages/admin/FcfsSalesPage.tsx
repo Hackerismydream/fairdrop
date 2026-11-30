@@ -1,3 +1,4 @@
+import '../fcfs.css';
 import { useState, type SubmitEvent } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { Button, Popconfirm } from 'antd';
@@ -51,8 +52,8 @@ export function FcfsSalesPage() {
   }
   function detail(s: AdminSale) {
     return (
-      <section key={s.saleId} className="fd-card fd-section">
-        <h2>
+      <section key={s.saleId} className="fd-card fd-section fd-fcfs-box">
+        <h2 className="fd-section-title">
           场次 #{s.saleId} · {s.status === 'SETTLED' ? '已结算' : fcfsCopy.phase[s.phase]}
         </h2>
         <p>
@@ -118,15 +119,15 @@ export function FcfsSalesPage() {
     );
   }
   return (
-    <main className="fd-page">
+    <main className="fd-page fd-narrow fd-fcfs-admin">
       <Link to="/admin/drops">返回发售列表</Link>
       <h1>{fcfsCopy.title}</h1>
       <p>
         {data.backfillFinished ? '递补已结束' : '递补尚未结束'}{' '}
         {data.backfillDeadline && time(data.backfillDeadline)}
       </p>
-      <form className="fd-card fd-section" onSubmit={create}>
-        <h2>新建场次</h2>
+      <form className="fd-card fd-section fd-fcfs-box" onSubmit={create}>
+        <h2 className="fd-section-title">新建场次</h2>
         <label>
           开售时间（北京时间） <input type="datetime-local" name="open" required />
         </label>

@@ -1,3 +1,4 @@
+import '../fcfs.css';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from 'antd';
@@ -103,16 +104,18 @@ function BuyerPanel({ id, session }: { id: number; session: ReturnType<typeof us
   const resolved =
     rejected.some((e) => e.orderNo === result?.orderNo) || compensated.some((e) => e.orderNo === result?.orderNo);
   return (
-    <section className="fd-card fd-section" aria-label={copy.title}>
-      <h2>{copy.title}</h2>
+    <section className="fd-card fd-section fd-fcfs-box" aria-label={copy.title}>
+      <h2 className="fd-section-title">{copy.title}</h2>
       {sale && (
         <>
           <p>
             {copy.phase[sale.phase]} {sale.phase === 'UPCOMING' && ` · 距开售 ${countdown} 秒`}
           </p>
           {sale.skus.map((s) => (
-            <div key={s.skuId}>
-              <strong>{s.skuName}</strong> · ¥{(s.priceCents / 100).toFixed(2)} 共 {s.quantity} 件
+            <div className="fd-fcfs-sku" key={s.skuId}>
+              <span>
+                <strong>{s.skuName}</strong> · ¥{(s.priceCents / 100).toFixed(2)} · 共 {s.quantity} 件
+              </span>
               <Button
                 type="primary"
                 disabled={busy || session.meLoading || s.soldOut || sale.phase !== 'OPEN' || !!order || !!pending}
