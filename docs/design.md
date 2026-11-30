@@ -527,4 +527,4 @@ v1 匿名编号是 UTF-8 的十进制 `drop_id:user_id` 用 entry-pepper 计算 
 
 FixedBeacon 的 randomness 是 UTF-8 字符串 `fixed:<种子>:<轮次>` 的 SHA-256。它到约定时间才供 runner 读取。快照内的链身份同时绑定固定种子、genesis 和周期，运行中改配置的实例无法替换先前承诺的源。seed 等于 randomness，HMAC 密钥是十六进制解码后的 32 个字节，消息为 UTF-8 的 `drop_id:entry_ref`。每桶按小写十六进制分数、匿名编号升序排名，前 K 名中签，保留全部候补。每批 1000 条的结果与 DRAWN 状态同一个事务提交。下一事务同时写 PUBLISHED 与发售 DRAWN，提交后触发 drawn 通知，送达后记 notified_at。提交后宕机或通知失败时，后续扫描按 dropId 补送，接收方要能重复处理。
 
-公示日志绑定 draw.json 里不可变的 commitment 对象。drawJsonSha256 是该对象规范 JSON 的 SHA-256。每个外壳一条链，seq 从 1 开始，首个 prevHash 为 64 个 0。entryHash 输入按顺序为 prevHash、skin、seq、dropId、roundNo、drawJsonSha256、createdAt，各字段之间为 LF，最后无 LF。日志仅追加。外部提前保存快照、承诺和日志后，可以核对轮次并发现历史改写。无人留档时，控制整库的平台仍能重写整条链。复算只验证给定名单和种子产生的顺序，验证不了账号是否代表不同真人。FixedBeacon 仅演示时间门槛和复算，种子可预测，公开随机数认证由 draw-web 接入 drand 后提供。
+公示日志绑定 draw.json 里不可变的 commitment 对象。drawJsonSha256 是该对象规范 JSON 的 SHA-256。每个外壳一条链，seq 从 1 开始，首个 prevHash 为 64 个 0。entryHash 输入按顺序为 prevHash、skin、seq、dropId、roundNo、drawJsonSha256、createdAt，各字段之间为 LF，最后无 LF。日志仅追加。外部提前保存快照、承诺和日志后，可以核对轮次并发现历史改写。无人留档时，控制整库的平台仍能重写整条链。复算只验证给定名单和种子产生的顺序，验证不了账号是否代表不同真人。FixedBeacon 仅演示时间门槛和复算，种子可预测，外部随机数核对留给后续 drand 接入。

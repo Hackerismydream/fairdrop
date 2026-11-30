@@ -1,0 +1,76 @@
+# draw-core 改了什么
+
+## 表与付款交接
+
+- `fd_drop` 新增 `config_hash CHAR(64)`、`config_snapshot MEDIUMTEXT`、`draw_freeze_at DATETIME(3)`。三列可空，旧场次第一次访问公示或开抽时补齐。已有开发库执行 `make db-migrate`。
+- `fd_draw` 按 `(drop_id,round_no)` 唯一，记录链参数、轮次、状态、阶段时间、人数、哈希和租约。`fd_draw_entry` 固化入围名单。`fd_draw_exclusion` 记录管理员决定。`fd_draw_commit_log` 留存承诺。`fd_draw_log_head` 串行分配本外壳的日志序号。
+- payment 模块的发单扫描条件是 `fd_draw.status='PUBLISHED'`。用同一 `drop_id,round_no` 读取 `fd_draw_result`，`won=1` 的 `user_id,bucket_key,bucket_rank` 分别对应收单人、桶、首轮名额。桶内名次从 1 开始。`won=0` 的所有行按 `bucket_rank` 递增供 backfill 取下一人。付款窗口读配置快照的 `paymentWindowMinutes`。抽签轮次从 1 开始，付款模块首轮名额分配从 0 开始。
+- 入围、剔除和结果文件中的公开键都是 `entry_ref`。入围和结果保留内部 `user_id`、`seats=1`、`weight=NULL`。订单、递补游标和分配记录归后续模块。
+
+## 接口
+
+### draw-web 调用约定
+
+时间字符串采用 `+08:00`，精确到毫秒。首轮 `roundNo=1`。公开接口允许匿名访问。管理接口使用 `Authorization: Bearer <token>`。
+
+| 方法与路径 | 请求 | 成功响应 |
+|---|---|---|
+| GET `/api/drops/{id}/draw` | 无 | 200 公示 JSON，下载时命名为 `draw.json`。发布后即可查询 |
+| GET `/api/drops/{id}/draw/entries.csv` | 无 | 200 UTF-8，每行 `entry_ref,bucket_key,seats`，按匿名编号升序 |
+| GET `/api/drops/{id}/draw/exclusions.csv` | 无 | 200 UTF-8，每行 `entry_ref,reason_code`，按匿名编号升序 |
+| GET `/api/drops/{id}/draw/results.csv` | 无 | 200 UTF-8，每行 `bucket_key,bucket_rank,entry_ref,score,won`，按桶名、数值名次升序，won 为 true 或 false |
+| GET `/api/draws/log?after=0` | 可选游标，默认 0 | 200 NDJSON，每行 `{seq,skin,dropId,roundNo,drawJsonSha256,prevHash,entryHash,createdAt}`。每页最多 500 行，下一页传本页最后一个 seq，空响应表示结束 |
+| GET `/api/admin/drops/{id}/draw` | 无 | 200 同公示 JSON，前端据此显示状态和时间线 |
+| POST `/api/admin/drops/{id}/draw` | 无请求体 | 200 同公示 JSON。通过开抽前检查后可提前冻结，已冻结时返回当前进度 |
+| GET `/api/admin/drops/{id}/draw/exclusions` | 无 | 200 数组，每项 `{userId,reasonCode,note?,decidedBy}` |
+| POST `/api/admin/drops/{id}/draw/exclusions` | JSON `{"userId":23,"reasonCode":"MANUAL","note":"审核确认"}` | 204。userId 为正整数，原因限 MULTI_ACCOUNT、RATE_ABUSE、MANUAL；note 可省略，最多 255 字，请填写非个人信息 |
+| DELETE `/api/admin/drops/{id}/draw/exclusions?userId=23` | 正整数查询参数 | 204。未冻结时重复删除仍返回 204 |
+
+公示 JSON 随状态增加字段，空字段省略。
+
+- `PENDING` 起含 `status,configSnapshot,configHash,freezeAt,waitingForRandomness`。`configSnapshot` 是可直接保存或计算 SHA-256 的原文字符串。解析后含 `schemaVersion,dropId,skin,opensAt,closesAt,drawAt,paymentWindowMinutes,skus:[{id,name,quota}],commitLeadMillis,beacon:{chain:{source,chainHash,genesis,period},round}`。genesis 为 Unix 秒，period 为秒。
+- `COMMITTED` 起含不可变对象 `commitment:{algorithmVersion,dropId,roundNo,configHash,listHash,exclusionHash,entryCount,excludedCount,originalRound,beaconRound,lateCommit,frozenAt,committedAt}`。两个名单 CSV 开放。界面在此状态轮询；`waitingForRandomness` 仅在此时为 true。
+- `SEEDED` 起含 `randomness,seed,seededAt`，信标提供签名时有 `signature`。`DRAWN` 增加 `drawnAt`。`PUBLISHED` 增加 `publishedAt,winnersByBucket`，例如 `{"sku:1":2,"sku:2":0}`，同时开放结果 CSV。
+- 开抽前检查沿用 `GET /api/admin/drops/{id}/draw-readiness` 的 `ready,reasons,settleAfterCloseMillis`。编辑页可用截止时间、静置期和提前量提示排期。个人结果 `/draw/me` 和 drand 核验留给后续 API，draw-web 对接页面。
+
+错误沿用 Problem Details，业务判断读 `code`。
+
+| 状态 | code | 条件 |
+|---|---|---|
+| 400 | INVALID_REQUEST | 参数越界、请求体字段校验失败 |
+| 400 | INVALID_REQUEST_BODY | JSON 或字段类型错误、未知 reasonCode |
+| 400 | Spring 默认参数错误 | 路径、查询参数类型不对或缺少必填查询参数，可能没有 code |
+| 401 / 403 | UNAUTHENTICATED / FORBIDDEN | 管理路由缺少登录态或 ADMIN 权限 |
+| 404 | DROP_NOT_FOUND | 发售不存在、外壳不匹配；公示及状态查询对草稿、已取消发售也回 404 |
+| 409 | DRAW_NOT_READY | 立即冻结时检查未通过，扩展字段 `reasons` 为中文原因数组 |
+| 409 | DRAW_FILE_UNAVAILABLE | 名单尚未承诺或结果尚未公布 |
+| 409 | DRAW_NOT_OPEN / DRAW_FROZEN | 发售状态不支持本次写入，或名单已经冻结 |
+| 409 | DRAW_ALREADY_EXCLUDED / DRAW_REF_COLLISION | 重复剔除，或本轮匿名编号冲突导致整次冻结回滚 |
+
+## 行为与课程
+
+- 第 07 章原有发布条件保留。发布事务同时固定抽签时间对应的原轮次、链身份、款式名额和配置哈希。第 04 章表清单增加第 4.2 节的六张表。第 10–12 章的开抽前检查成为冻结的实际门槛。
+- 第 14 章可以从公开接口取四个文件，然后运行标准库脚本逐行复算。匿名编号参与打分，同分按匿名编号排。款式决定桶和名额，付款后再选门店，候补保存到最后一人。冻结与承诺一起提交，PUBLISHED 与发售 DRAWN 一起提交。发售详情中的 status 变为 DRAWN，登记阶段 phase 依旧按已截止显示 CLOSED。requirements.md 第 4.4 节和 architecture.md 第 7.2 节的标题去掉“计划中”。database.md 第 4.2 节把三个单表小节合成六表对照，课程文件没有引用这些旧锚点。
+- FixedBeacon 是本地可预测的信标。公开 drand 和个人查询留给后续 API，draw-web 对接页面。编写课程时请保留这条实现边界。
+- bench-scaffold 合入后补压测入口、脚本、窗口指标和一万条冒烟。正式十万条用时留到统一窗口。
+
+## 说明里的缺口
+
+1. 原说明把预计冻结时间同时用作自动扫描的开始点和承诺的最晚完成点。当前按实际承诺时间保留完整提前量，扫描和写库耗时也可能造成顺延。管理员可以在 ready 后提前冻结。若要自动抽签通常命中原轮次，需要确认允许提前多久开始。
+2. draw.json 在取种和公布后增加字段。日志绑定其中固定的 commitment 对象，配置哈希绑定发布时保存的规范 JSON。按外壳记录链头和连续序号，外部存档用于发现历史改写。旧发售在首次公示或开抽时补配置。
+3. 当前配套的缓存和公开发售详情路由尚待接入。公布提交后的 drawn 通知会在失败时补送。保留原取消规则，已承诺的发售若在公布前取消，就停止推进，已追加的日志仍可查。承诺后是否应禁止取消，需要产品规则决定。
+4. bench-scaffold 合入后再补压测脚本、统一窗口和一万条冒烟。正式十万条用时留白。
+
+## 本地验证
+
+- 基线后端 226 项、前端 60 项。
+- `make test` 233 项，失败 0、错误 0、跳过 0，3 分 22 秒。新增 3 项单元、4 项集成。
+- `make web-test` 的 lint、类型检查通过，12 个文件共 60 项测试通过。
+- Python 标准库单测 2 项通过。Java 集成另通过 CLI 校验本地文件、公示 HTTP 接口和日志，并覆盖四类篡改。
+- `bench/check-migrations.sh origin/main` 通过。旧版 ff4c7a7 连跑两遍迁移与新建库的表结构一致，新库再跑迁移也一致。
+- 最终针对抽签事务另跑 DrawIntegrationTest，3 项全过，覆盖发售列表状态与 bench 提前截止保留原轮次。
+- `npm run e2e` 走查用户端和管理端，1 项通过（5.0 分钟）。首次走查在 Redis 重启后读取验证码时收到 LOADING。复跑保留原用例、断言和真实重启，在重启命令返回前等 Redis 可以读键。共享开发库 fairdrop 为本次走查执行了增量迁移。走查进程关闭了自动抽签扫描，自动公布由 ScheduledDrawIntegrationTest 单独验证。
+
+## 提交
+
+功能提交 `6be3abd` 位于 feat/draw-core，合并提交由 main 合入后记录。

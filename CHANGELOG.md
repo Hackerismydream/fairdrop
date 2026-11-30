@@ -6,7 +6,7 @@
 
 ### draw-core 可复算抽签后端
 
-发布时固定轮次和配置，截止后冻结并承诺匿名名单。FixedBeacon 到点后按款式排出中签和完整候补，结果公布后可用 Python 标准库复算四个文件及承诺日志。新增表与 API 见 database.md 第 4.2 节与 api.md「抽签公示与管理」。旧库执行 `make db-migrate`。requirements.md 第 4.4 节、architecture.md 第 7.2 节标题去掉了“计划中”，课程目录没有引用这两个旧锚点。
+发布时固定轮次和配置，截止后冻结并承诺匿名名单。FixedBeacon 到点后按款式排出中签和完整候补，结果公布后可用 Python 标准库复算四个文件及承诺日志。新增表与 API 见 database.md 第 4.2 节与 api.md「抽签公示与管理」。旧库执行 `make db-migrate`。requirements.md 第 4.4 节、architecture.md 第 7.2 节标题去掉了“计划中”，database.md 第 4.2 节把原来三个单表小节汇入六表对照表。课程目录没有引用这些旧锚点。
 
 ### walkfix：走查问题修复和公共基础
 

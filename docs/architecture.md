@@ -184,7 +184,7 @@ flowchart LR
 | 依赖 | 用在哪 | 状态 |
 |---|---|---|
 | 本地缓存（比如 Caffeine） | 发售页的一级缓存，多实例之间的失效通知 | **计划中**，「发售页缓存」一章 |
-| 公开随机数源（比如 drand） | 抽签种子 | FixedBeacon 已实现，drand 在 draw-web 接入 |
+| 公开随机数源（比如 drand） | 抽签种子 | FixedBeacon 已实现，drand 待后续 API 接入 |
 | 大模型接口 | 帖子审核、公告校验 | **计划中**，接哪家没定 |
 | 模拟支付渠道 | 演示支付回调、重复回调、晚到的回调 | **计划中**，不接真实渠道 |
 
@@ -389,7 +389,7 @@ sequenceDiagram
 | DRAWN | runner | 同时把抽签改为 PUBLISHED、发售改为 DRAWN。提交后调用 DropChangeNotifier.drawn |
 | PUBLISHED | 公开接口 | 提供 results.csv 和各桶中签人数。付款模块可从同一批完整排名发单 |
 
-失败时保留最后一次提交的状态。实例退出后其他实例可在租约过期时接手。FixedBeacon 支持本地复算，公开 drand 接入在 draw-web。
+失败时保留最后一次提交的状态。实例退出后其他实例可在租约过期时接手。FixedBeacon 支持本地复算，公开 drand 接入留给后续 API。
 
 ### 7.3 付款、关单、递补（计划中）
 
