@@ -75,6 +75,13 @@ common、config、auth 是全局基础设施。新模块可以直接用 `auth.Us
   - `com.fasterxml.jackson.databind.JsonNode`：JSON 列的值（比如调用记录的 `output_summary`、校验的 `fields`），只当数据用；
   - `org.springframework.stereotype.*`：让无状态的领域服务能注入。
 
+**定时任务和线程池**（11-30 定，#26 审查时发现）：
+
+- `@EnableScheduling` 只在 `config/SchedulingConfiguration` 写一次（#25 加的）。全局的调度线程池用 Spring Boot 自动配置的 `taskScheduler`，线程数在 `application.yml` 的 `spring.task.scheduling.pool.size` 设（默认 1 太少），线程名前缀 `scheduling-`。
+- 各模块只在 interfaces 写 `@Scheduled`，不写 `scheduler = …`，不建 `TaskScheduler`、`ScheduledExecutorService` 类型的 bean。容器里只要有一个这样的 bean，Spring Boot 就不建默认的 `taskScheduler`（`TaskSchedulingConfigurations` 上的 `@ConditionalOnMissingBean`），别的模块没写名字的 `@Scheduled` 都会跑到它上面。
+- 要隔离的模块（任务会等外部、会跑很久）用自己的线程池：在组件里自己建，`@PreDestroy` 里关，照 `BrokerConfirmPublisher` 的写法；不注册成 `Executor` 类型的 bean（会让 Spring Boot 不建默认的 `applicationTaskExecutor`）。`@Scheduled` 方法只把这一轮交给它就返回；同一个任务上一轮还没跑完，这一轮跳过。
+- 要隔离的模块加一条测试：任务跑在自己线程池的线程上，`DrawSchedule` 的任务仍在 `scheduling-` 线程上。
+
 **架构测试**（硬性要求，只管新模块；11-30 定，要改成建议由协调人或主人定）：每个新模块带一个 ArchUnit 测试（`com.tngtech.archunit:archunit-junit5`，test 范围；第一个用到的模块加依赖），审查时看它过没过。只查两条：
 
 1. `<模块>.domain` 不依赖本模块的其他三层，不依赖上面列出的以外的框架包；
@@ -101,6 +108,7 @@ common、config、auth 是全局基础设施。新模块可以直接用 `auth.Us
 - 别的模块要数据，调这个模块 application 里的接口。
 - 别的模块给这张表加了列，在说明里写明这些列由谁写；写这些列的 SQL 放在加列的那个模块的 infrastructure 里。
 - 例外：bench 脚本、对账和审计脚本可以直接查任何表。迁移文件和 `schema.sql` 不算访问。
+- 例外：`fd_drop_sku.price_cents` 由 payment 的迁移加，读写却在 drop 的代码里（主人 11-30 定）。草稿的款式由 drop 的表单整组替换，价格是款式的一部分；放到 payment 写，建草稿就要分两步。见 `build/payment.md` 第 15 节。
 
 **领域事件**：
 
