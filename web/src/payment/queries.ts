@@ -4,7 +4,7 @@ import { getSessionVersion, subscribeToken } from '../api/session';
 import type { MyOrders, OrderStatus, OrderView } from './domain/order';
 import { adminOrders, backfill, myOrder, myOrders } from './infrastructure/orderApi';
 
-export { useChannelReceipts, rememberAcceptance, forgetSettledOrder } from './infrastructure/channelReceipts';
+export { useChannelReceipts, rememberPayment, forgetSettledOrder } from './infrastructure/channelReceipts';
 export { forfeit, startPayment, succeed } from './infrastructure/orderApi';
 
 export const usePaymentScope = () => useSyncExternalStore(subscribeToken, getSessionVersion);
@@ -21,8 +21,9 @@ export function useOrders(page = 1, dropId?: number, pollEmptyMs: number | false
     refetchInterval: q => {
       const data = q.state.data;
       if (q.state.status === 'error' || !data) return false;
+      if (pollEmptyMs && !data.page.items.some(o => o.source !== 'FCFS')) return pollEmptyMs;
       if (data.pending.length || data.page.items.some(o => o.status === 'PENDING_PAYMENT')) return 3000;
-      return data.page.items.length ? false : pollEmptyMs;
+      return false;
     },
   });
 }

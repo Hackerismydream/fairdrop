@@ -100,6 +100,16 @@ it('模拟渠道的 202 不代表已入账，到账以重新读取的订单为�
   expect(await screen.findByText('已付款')).toBeVisible();
 });
 
+it('旧版已受理回执在升级后继续阻止该订单付款和放弃', async () => {
+  sessionStorage.setItem('fairdrop.accepted-payments.1', JSON.stringify([{ paymentNo: 'PY1', orderNo: 'OD1' }]));
+  const { calls } = responses({ 'GET /api/orders/OD1': { body: order } });
+  renderPage(<OrderPage />, detail);
+  expect(await screen.findByText('渠道已受理，正在核对订单状态')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '去付款' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '放弃这个名额' })).toBeNull();
+  expect(calls.filter(c => c.method === 'POST')).toHaveLength(0);
+});
+
 it.each([
   { status: 409, code: 'MOCK_EXPIRED', message: '支付已过期' },
   { status: 404, code: 'PAYMENT_NOT_FOUND', message: '支付不存在' },

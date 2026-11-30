@@ -8,6 +8,7 @@ for (const terminal of ['PAID', 'CLOSED'] as const) {
     const orderUrl = '/orders/OD1';
     const cashUrl = '/mock-cashier/PY1';
     const writes: string[] = [];
+    let created = 0;
     let expired = false;
     let status = 'PENDING_PAYMENT';
     await page.addInitScript(() => {
@@ -20,11 +21,18 @@ for (const terminal of ['PAID', 'CLOSED'] as const) {
       if (req.method() === 'POST') writes.push(account + ' ' + path);
       if (path === '/api/skin') return route.fulfill({ json: { skin: 'trendy-toy' } });
       if (path === '/api/users/me') return route.fulfill({ json: { id: account, nickname: '用户' + account, role: 'USER', realNameVerified: true } });
-      if (path === '/api/orders/OD1' && account === 1) return route.fulfill({ json: {
+      const order = {
         orderNo: 'OD1', dropId: 1, dropTitle: '夏日发售', skuId: 2, skuName: '星光款', source: 'DRAW', amountCents: 1999,
         status, serverTime: new Date().toISOString(), expireAt: new Date(Date.now() + (expired ? -10000 : 3600000)).toISOString(),
-      } });
-      if (path === '/api/orders/OD1/payments' && account === 1) return route.fulfill({ status: 201, json: { paymentNo: 'PY1', cashierPath: cashUrl } });
+      };
+      if (path === '/api/orders/OD1' && account === 1) return route.fulfill({ json: order });
+      if (path === '/api/orders/me') return route.fulfill({ json: { pending: [], page: {
+        items: account === 1 ? [order] : [], total: account === 1 ? 1 : 0, page: 1, size: 10,
+      } } });
+      if (path === '/api/orders/OD1/payments' && account === 1) {
+        const paymentNo = 'PY' + ++created;
+        return route.fulfill({ status: 201, json: { paymentNo, cashierPath: '/mock-cashier/' + paymentNo } });
+      }
       if (path === '/api/mock-channel/payments/PY1/succeed' && account === 1) return route.fulfill({ status: 202, json: { channelTxnId: 'TX1' } });
       return route.fulfill({ status: 404, json: { detail: '没有这张订单' } });
     });
@@ -32,10 +40,32 @@ for (const terminal of ['PAID', 'CLOSED'] as const) {
     await page.getByRole('button', { name: '去付款' }).click();
     // 只打开收银台，没有向渠道提交，返回后仍可付款。
     await page.getByRole('link', { name: '返回订单' }).click();
-    await page.getByRole('button', { name: '去付款' }).click();
+    await expect(page.getByRole('button', { name: '去付款' })).toBeEnabled();
+    if (terminal === 'CLOSED') {
+      await page.getByRole('button', { name: '去付款' }).click();
+      await expect(page).toHaveURL(/\/mock-cashier\/PY2$/);
+    }
+    // 用户在同一标签页重新输入第一个支付地址，此次导航没有 React Router 的订单 state。
+    await page.goto(cashUrl);
     await page.getByRole('button', { name: '模拟支付成功' }).click();
     const checking = page.getByText('渠道已受理，正在核对订单状态');
     await expect(checking).toBeVisible();
+    const expectedWrites = [...Array<string>(terminal === 'CLOSED' ? 2 : 1).fill('1 /api/orders/OD1/payments'),
+      '1 /api/mock-channel/payments/PY1/succeed'];
+    expect(writes).toEqual(expectedWrites);
+    await page.getByRole('link', { name: '我的订单' }).click();
+    const row = page.getByRole('article').filter({ hasText: 'OD1' });
+    await expect(row.getByRole('link', { name: '去付款' })).toHaveCount(0);
+    await row.getByRole('link', { name: '查看订单' }).click();
+    await expect(checking).toBeVisible();
+    await expect(page.getByRole('button', { name: '去付款' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '放弃这个名额' })).toHaveCount(0);
+    if (terminal === 'CLOSED') {
+      await page.goto('/mock-cashier/PY2');
+      await expect(checking).toBeVisible();
+      await expect(page.getByRole('button', { name: '模拟支付成功' })).toHaveCount(0);
+    }
+    await page.goto(cashUrl);
     expired = true;
     await page.reload();
     await expect(checking).toBeVisible();
@@ -50,6 +80,10 @@ for (const terminal of ['PAID', 'CLOSED'] as const) {
     await page.goto(orderUrl);
     await expect(page.getByText('找不到这张订单')).toBeVisible();
     await expect(checking).toHaveCount(0);
+    await page.goto(cashUrl);
+    await expect(page.getByRole('link', { name: '我的订单' })).toBeVisible();
+    await expect(checking).toHaveCount(0);
+    await expect(page.getByText('夏日发售')).toHaveCount(0);
     await page.evaluate(() => sessionStorage.setItem('fairdrop.token', 'fixture-A'));
     await page.goto(cashUrl);
     await expect(checking).toBeVisible();
@@ -62,7 +96,8 @@ for (const terminal of ['PAID', 'CLOSED'] as const) {
     await expect(checking).toHaveCount(0);
     await page.getByRole('link', { name: '返回订单' }).click();
     await expect(page.getByText(label, { exact: true })).toBeVisible();
-    expect(writes).toEqual(['1 /api/orders/OD1/payments', '1 /api/orders/OD1/payments', '1 /api/mock-channel/payments/PY1/succeed']);
+    expect(writes).toEqual(expectedWrites);
+    console.log('收银台直达回执 ' + JSON.stringify({ terminal, writes, writesAfterAcceptance: writes.length - expectedWrites.length }));
   });
 }
 
@@ -71,6 +106,7 @@ test('真实结果卡按快照版本、本人身份和订单状态选择入口',
   let outcome = 'WON';
   let issued = false;
   const listReads: number[] = [];
+  const myResultReads: number[] = [];
   const route = '/drops/7';
   const result = page.getByRole('region', { name: '我的结果' });
   await page.addInitScript(() => {
@@ -79,7 +115,8 @@ test('真实结果卡按快照版本、本人身份和订单状态选择入口',
   await page.route(url => url.pathname.startsWith('/api/'), async request => {
     const url = new URL(request.request().url());
     const path = url.pathname;
-    const owner = request.request().headers().authorization === 'Bearer fixture-A' ? 1 : 2;
+    const account = request.request().headers().authorization;
+    const owner = account === 'Bearer fixture-A' ? 1 : account === 'Bearer fixture-B' ? 2 : 3;
     const entry = { orderNo: 'OD' + owner, dropId: 7, dropTitle: '星夜发售', skuId: 1, skuName: '星夜',
       source: owner === 1 ? 'DRAW' : 'BACKFILL', slotRound: owner === 1 ? 0 : 1, amountCents: 230,
       status: 'PENDING_PAYMENT', serverTime: new Date().toISOString(), expireAt: new Date(Date.now() + 3600_000).toISOString() };
@@ -94,10 +131,13 @@ test('真实结果卡按快照版本、本人身份和订单状态选择入口',
       ], beacon: { round: 10, chain: { genesis: 1700000000, period: 3, source: 'fixed' } } }),
     } });
     if (path === '/api/draws/log') return request.fulfill({ contentType: 'application/x-ndjson', body: '' });
-    if (path === '/api/drops/7/draw/me') return request.fulfill({ json: {
-      drawStatus: 'PUBLISHED', entry: 'ENTERED', skuId: 1, skuName: '星夜', quota: 1,
-      entryRef: 'entry-' + owner, drawResult: { outcome, bucketRank: owner, waitlistPosition: 1 },
-    } });
+    if (path === '/api/drops/7/draw/me') {
+      myResultReads.push(owner);
+      return request.fulfill({ json: {
+        drawStatus: 'PUBLISHED', entry: 'ENTERED', skuId: 1, skuName: '星夜', quota: 1,
+        entryRef: 'entry-' + owner, drawResult: { outcome, bucketRank: owner, waitlistPosition: 1 },
+      } });
+    }
     if (path === '/api/orders/me') {
       expect(url.searchParams.get('dropId')).toBe('7');
       listReads.push(owner);
@@ -138,11 +178,29 @@ test('真实结果卡按快照版本、本人身份和订单状态选择入口',
   await expect(result).toContainText('你从候补递补上来，第 1 轮');
   await expect(go).toHaveAttribute('href', '/orders/OD2');
 
-  const readsBeforeLost = listReads.length;
+  // 另一位未递补的候补者停在原卡，后端只有本人抽签结果会转为 LOST。
+  await page.clock.install();
+  await page.evaluate(() => sessionStorage.setItem('fairdrop.token', 'fixture-C'));
+  issued = false;
+  await page.goto(route);
+  await expect(result).toContainText('entry-3');
+  await expect(result).toContainText('候补第 1 位');
+  await expect.poll(() => listReads.filter(id => id === 3).length).toBeGreaterThan(0);
+  await page.waitForLoadState('networkidle');
+  const initialResultReads = myResultReads.filter(id => id === 3).length;
+  const initialOrderReads = listReads.filter(id => id === 3).length;
+  await expect(result.getByRole('link')).toHaveCount(0);
   outcome = 'LOST';
-  await page.reload();
-  await expect(result).toContainText('候补没有轮到');
+  await expect(result).toContainText('候补没有轮到', { timeout: 24_000 });
   await expect(result).toContainText('名额已转先到先得');
   await expect(result.getByRole('link')).toHaveCount(0);
-  expect(listReads).toHaveLength(readsBeforeLost);
+  expect(myResultReads.filter(id => id === 3)).toHaveLength(initialResultReads + 1);
+  expect(listReads.filter(id => id === 3)).toHaveLength(initialOrderReads + 1);
+  const readsAtLost = listReads.length;
+  await page.clock.fastForward(31_000);
+  await page.waitForLoadState('networkidle');
+  await expect(result).toContainText('候补没有轮到');
+  expect(listReads).toHaveLength(readsAtLost);
+  console.log('常驻候补回执 ' + JSON.stringify({ userId: 3, myDrawReads: myResultReads.filter(id => id === 3).length,
+    orderReads: listReads.filter(id => id === 3).length, orderReadsAfterLost: listReads.length - readsAtLost, observedMsAfterLost: 31_000 }));
 });

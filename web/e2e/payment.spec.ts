@@ -88,6 +88,8 @@ test('真实中签付款、放弃后递补、空名额区间和管理端流水',
   await shot(buyer, 'pending-mobile', 375);
   await buyer.getByRole('button', { name: '去付款' }).click();
   await expect(buyer).toHaveURL(/\/mock-cashier\//);
+  await buyer.goto(buyer.url());
+  await expect(buyer.getByRole('link', { name: '返回订单' })).toHaveAttribute('href', '/orders/' + paying.order.orderNo);
   await expect(buyer.getByText('模拟渠道，不会真的扣钱')).toBeVisible();
   await shot(buyer, 'cashier', 375);
   await buyer.getByRole('button', { name: '模拟支付成功' }).click();

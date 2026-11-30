@@ -14,7 +14,9 @@ export function ResultLabel({ result }: { result: DrawResult }) {
   }
 }
 
-export function MyResult({ data, config }: { data: MyDraw; config: DrawConfig }) {
+export function MyResult({ data, config, recheckWaitlist }: {
+  data: MyDraw; config: DrawConfig; recheckWaitlist?: () => void;
+}) {
   if (data.entry === 'NOT_FROZEN') return null;
   const price = config.skus.find(sku => sku.id === data.skuId)?.priceCents;
   return <section className="fd-card fd-section" aria-label="我的结果">
@@ -26,7 +28,7 @@ export function MyResult({ data, config }: { data: MyDraw; config: DrawConfig })
     {data.entryRef && <p>你的编号 <code>{data.entryRef}</code>。{data.entry === 'EXCLUDED'
       ? '在 exclusions.csv 里找你的编号，可以自己核对。' : '公布后在 results.csv 里找你的编号，可以自己核对。'}</p>}
     {data.drawStatus === 'PUBLISHED' && data.drawResult &&
-      <DrawOrder dropId={config.dropId} schemaVersion={config.schemaVersion} outcome={data.drawResult.outcome} />}
+      <DrawOrder dropId={config.dropId} schemaVersion={config.schemaVersion} outcome={data.drawResult.outcome} recheckWaitlist={recheckWaitlist} />}
   </section>;
 }
 
@@ -37,5 +39,5 @@ export function PersonalDraw({ config, userId, status }: { config: DrawConfig; u
     queryFn: ({ signal }) => mine(id, signal),
   });
   if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
-  return query.data && <MyResult data={query.data} config={config} />;
+  return query.data && <MyResult data={query.data} config={config} recheckWaitlist={query.refetch} />;
 }

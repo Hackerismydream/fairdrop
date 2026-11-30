@@ -12,7 +12,7 @@ import { formatCountdown } from '../../lib/time';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { useSkin } from '../../theme/SkinContext';
 import { pendingForDisplay } from '../application/orders';
-import { forfeit, startPayment, succeed, forgetSettledOrder, rememberAcceptance, useChannelReceipts, paymentKeys, useOrder, useOrders, usePaymentScope } from '../queries';
+import { forfeit, startPayment, succeed, forgetSettledOrder, rememberPayment, useChannelReceipts, paymentKeys, useOrder, useOrders, usePaymentScope } from '../queries';
 import { orderPath, payable, paymentTime, yuan, type OrderView, type PaymentView } from '../domain/order';
 import { OrderStatusTag } from './OrderStatusTag';
 import './orders.css';
@@ -32,6 +32,7 @@ export function OrdersPage() {
   useDocumentTitle(c.orders);
   const [page, setPage] = useState(1);
   const query = useOrders(page);
+  const receipts = useChannelReceipts(useSession().me?.id);
   const now = useServerNow();
   const data = query.data;
   const pending = data ? pendingForDisplay(data) : [];
@@ -45,7 +46,8 @@ export function OrdersPage() {
         <div><OrderStatusTag order={o} /><h2><Link to={orderPath(o.orderNo)}>{o.dropTitle}</Link></h2>
         <p>{o.skuName} · {c.source[o.source]}</p><small>{c.number} {o.orderNo}</small></div>
         <div className="fd-order-side"><Amount cents={o.amountCents} /><Remaining order={o} now={now} />
-          <LinkButton to={orderPath(o.orderNo)}>{import.meta.env.DEV && payable(o, now) ? c.go : c.view}</LinkButton>
+          <LinkButton to={orderPath(o.orderNo)}>{import.meta.env.DEV && payable(o, now) &&
+            !receipts.some(r => r.orderNo === o.orderNo && r.accepted) ? c.go : c.view}</LinkButton>
         </div></article>)}
       {!pending.length && !data.page.total && <EmptyState title={c.empty} />}
       <Pagination current={page} pageSize={data.page.size} total={data.page.total} hideOnSinglePage showSizeChanger={false} onChange={setPage} />
@@ -53,12 +55,12 @@ export function OrdersPage() {
   </div>;
 }
 
-function useForgetSettledReceipt(userId: number | undefined, receiptOrder: string | undefined, order?: OrderView) {
+function useForgetSettledReceipt(userId: number | undefined, order?: OrderView) {
   useEffect(() => {
-    if (userId !== undefined && receiptOrder && order?.orderNo === receiptOrder && order.status !== 'PENDING_PAYMENT') {
-      forgetSettledOrder(userId, receiptOrder);
+    if (userId !== undefined && order && order.status !== 'PENDING_PAYMENT') {
+      forgetSettledOrder(userId, order.orderNo);
     }
-  }, [userId, receiptOrder, order]);
+  }, [userId, order]);
 }
 
 function CheckingPayment({ refresh }: { refresh: () => void }) {
@@ -80,8 +82,8 @@ export function OrderPage() {
   const write = usePaymentWrite<PaymentView | OrderView>(refresh);
   const session = useSession();
   const userId = session.me?.id;
-  const accepted = useChannelReceipts(userId).find(r => r.orderNo === orderNo);
-  useForgetSettledReceipt(userId, accepted?.orderNo, query.data);
+  const accepted = useChannelReceipts(userId).find(r => r.orderNo === orderNo && r.accepted);
+  useForgetSettledReceipt(userId, query.data);
   const o = query.data;
   if (query.isError) return <>
     {accepted && <p role="status">{c.sent}</p>}
@@ -92,7 +94,12 @@ export function OrderPage() {
   const pending = o.status === 'PENDING_PAYMENT';
   const submit = (intent: 'pay' | 'forfeit') => {
     if (!payable(o, serverNow())) { refresh(); return; }
-    write.run(() => intent === 'pay' ? startPayment(orderNo) : forfeit(orderNo), result => {
+    write.run(async () => {
+      if (intent === 'forfeit') return forfeit(orderNo);
+      const payment = await startPayment(orderNo);
+      rememberPayment(userId, { paymentNo: payment.paymentNo, orderNo, accepted: false });
+      return payment;
+    }, result => {
       if ('cashierPath' in result) {
         void navigate(result.cashierPath, { state: { orderNo, userId } });
       } else {
@@ -146,7 +153,7 @@ export function CashierPage() {
   const stateOrder = state && typeof state === 'object' && 'orderNo' in state && typeof state.orderNo === 'string' &&
     (!('userId' in state) || state.userId === userId) ? state.orderNo : undefined;
   const no = receipt?.orderNo ?? stateOrder;
-  const accepted = receipt ?? (no ? records.find(r => r.orderNo === no) : undefined);
+  const accepted = records.find(r => r.accepted && (r.paymentNo === paymentNo || (no && r.orderNo === no)));
   const query = useOrder(no);
   const now = useServerNow();
   const scope = usePaymentScope();
@@ -159,7 +166,7 @@ export function CashierPage() {
       void navigate(location.pathname, { replace: true, state: { orderNo: no, userId } });
     }
   }, [userId, no, stateOrder, navigate, location.pathname]);
-  useForgetSettledReceipt(userId, accepted?.orderNo, order);
+  useForgetSettledReceipt(userId, order);
   let content;
   if (session.meError) {
     content = <ErrorState error={session.meError} onRetry={session.retryMe} />;
@@ -181,7 +188,7 @@ export function CashierPage() {
         if (order && !payable(order, serverNow())) return;
         action.run(async () => {
           await succeed(paymentNo);
-          rememberAcceptance(userId, paymentNo, no);
+          rememberPayment(userId, { paymentNo, orderNo: no, accepted: true });
         });
       }}>{c.success}</Button>
     );
@@ -193,6 +200,9 @@ export function CashierPage() {
       {order && !query.isError && <><h2>{order.dropTitle}</h2><p>{order.skuName}</p><Amount cents={order.amountCents} /></>}
       {content}
       {action.error && <Alert type="error" title={errorMessage(action.error)} />}
-      <Link to={no ? orderPath(no) : '/me/orders'}>{no ? c.returnOrder : c.orders}</Link>
+      <div className="fd-order-actions">
+        {no && <Link to={orderPath(no)}>{c.returnOrder}</Link>}
+        <Link to="/me/orders">{c.orders}</Link>
+      </div>
     </section></div>;
 }
