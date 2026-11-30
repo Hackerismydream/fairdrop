@@ -87,7 +87,7 @@ def render_item(split, i, rng, copy, revisions):
     second_fault = bad and i % 9 == 0
     pay = payment + 15 if fault == FAULTS[3] or second_fault else payment
     if pay != payment:
-        change(fault, None, payment, pay)
+        change("paymentWindowMinutes", None, payment, pay)
     pay_text = copy["pay"].format(pay=digits(str(pay)))
     truth["paymentWindowMinutes"] = pair(pay, pay_text)
     if not bad and i % 4 == 0:

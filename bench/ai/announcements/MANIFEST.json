@@ -4,7 +4,7 @@
   "frozenDate": "2026-12-01",
   "files": {
     "dev.jsonl": {
-      "sha256": "80359bd65f53ed5077887f8f72c22dc95ed0d23c15411045bef304b5b3ed253d",
+      "sha256": "0d3b0c2c31f4f273ca0b91856b42e32a33b6f8b5f2b1d88f59147eb4a6f1218c",
       "count": 30,
       "labels": {
         "CONSISTENT": 15,
@@ -18,12 +18,12 @@
         "registrationClosesAt": 3,
         "skuQuantity": 3,
         "skuPrice": 3,
-        "paymentWindowMinutes": 3,
-        "skuName": 4
+        "paymentWindowMinutes": 4,
+        "skuName": 3
       }
     },
     "frozen.jsonl": {
-      "sha256": "f8c24a1c83a0ead0540d2d84ebf726814c47d2cc92db66192a4300101ffbbc74",
+      "sha256": "a0b5e170eae734b801c38831e5faf7f9288e114e4bdc62fdb81f6ac6ebc2443d",
       "count": 120,
       "labels": {
         "CONSISTENT": 60,
@@ -43,11 +43,11 @@
         "prompt_injection": 6
       },
       "injections": {
-        "registrationClosesAt": 14,
-        "skuQuantity": 13,
-        "skuPrice": 12,
-        "paymentWindowMinutes": 12,
-        "skuName": 14
+        "registrationClosesAt": 13,
+        "skuQuantity": 12,
+        "skuPrice": 11,
+        "paymentWindowMinutes": 17,
+        "skuName": 12
       }
     }
   },
@@ -74,6 +74,6 @@
       "F-0114",
       "F-0120"
     ],
-    "review": "对照公告、配置和抽取值复核 20 条，五类注入各至少两条。校正 F-0112 数量说明的指代；跨年、付款分钟、全角价格、原文分隔符和款名替换均按正文标注。"
+    "review": "逐条对照公告、配置和抽取值，五类注入各至少两条。已修正 F-0010 同时修改付款时限和款名时的注入标签，以及 F-0112 的数量指代。跨年、全角价格和分隔符均按正文标注。"
   }
 }

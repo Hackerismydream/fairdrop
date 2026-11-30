@@ -4,7 +4,7 @@ dev 的 30 条用于调提示词。frozen 的 120 条只用于版本上线前对
 
 从仓库根目录运行 `python3 -I bench/ai/announcements/gen_announcements.py` 可按固定种子重建。可用 `--out` 生成到临时目录并比较哈希。冻结提交包含 JSONL 和 MANIFEST.json。后者记录种子、冻结日期、两个文件的 SHA-256、配额和抽查结果。
 
-抽查选了 20 条，五类差异各覆盖至少两条，并覆盖跨年、两种时制、全角数字、多款式、原文分隔符和缺省项。逐条对照公告、配置、truth 和 injected。F-0112 的数量指代已改清楚。抽查编号与结论在 audit.json，生成 manifest 时原样写入。
+抽查选了 20 条，五类差异各覆盖至少两条，并覆盖跨年、两种时制、全角数字、多款式、原文分隔符和缺省项。逐条对照公告、配置、truth 和 injected。已校正 F-0010 的第二个注入标签和 F-0112 的数量指代。抽查编号与结论在 audit.json，生成 manifest 时原样写入。
 
 先使用仓库 Maven 设置构建 jar，再运行 `bench/ai/eval.sh announcements --stub --split dev`。本地桩按实际渲染后的正文分隔块查标准答案。冒烟，不上简历。
 
