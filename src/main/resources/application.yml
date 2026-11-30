@@ -92,6 +92,37 @@ fairdrop:
     fixed-seed: local-draw-demo
     genesis: 1704067200
     period: 30
+  moderation:
+    rules-version: v1
+    content-max-chars: 500
+    rate-limit: { per-minute: 5, per-day: 50 }
+    max-model-attempts: 3
+    model-claim-lease: 60s
+    in-flight-redispatch-after: 4m
+    relay: { interval: 500ms, batch: 200, sensitive-batch: 20, confirm-timeout: 2s, retry-backoff: 2s }
+    consumer:
+      concurrency: 4
+      max-per-second: 20
+      db-retry-backoff: 200ms
+      db-retry-max-backoff: 5s
+    throttle:
+      enabled: true
+      check-interval: 5s
+      sensitive-concurrency: 1
+      sensitive-max-per-second: 2
+      windows:
+        opens: { before: 2m, after: 10m }
+        closes: { before: 10m, after: 5m }
+        draw: { before: 5m, after: 15m }
+    lead:
+      lookback: 90d
+      sync-interval: 30s
+    rabbit:
+      exchange: fairdrop.moderation
+      queue: fairdrop.moderation
+      routing-key: post
+      dead-letter-exchange: fairdrop.moderation.dlx
+      dead-letter-queue: fairdrop.moderation.dlq
   ai:
     provider: deepseek
     pending-stale-after: 3m
@@ -106,6 +137,7 @@ fairdrop:
     prompts:
       gateway-probe: v1
       announcement-extract: v1
+      post-moderation: v1
     features:
       announcement-check:
         enabled: true
@@ -122,7 +154,7 @@ fairdrop:
         reserve-per-attempt-yuan: 0.05
         breaker: { window: 20, min-calls: 10, failure-rate: 0.5, open-for: 30s }
       post-moderation:
-        enabled: false
+        enabled: true
         max-concurrency: 4
         acquire-timeout: 0s
         attempt-timeout: 3s

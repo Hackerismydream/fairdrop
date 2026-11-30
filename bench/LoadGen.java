@@ -134,8 +134,10 @@ public class LoadGen {
             summary.put("users", userIds.length);
             summary.put("concurrency", concurrency);
 
-            Map<String, Object> drop = Json.obj(adminPost("/api/admin/bench/drops?title="
-                    + URLEncoder.encode(String.valueOf(summary.get("label")), StandardCharsets.UTF_8)));
+            Map<String, Object> drop = a.has("drop-id")
+                    ? Map.of("dropId", a.getLong("drop-id", 0), "skuIds", List.of(a.getLong("sku-id", 0)))
+                    : Json.obj(adminPost("/api/admin/bench/drops?title="
+                            + URLEncoder.encode(String.valueOf(summary.get("label")), StandardCharsets.UTF_8)));
             dropId = Json.num(drop.get("dropId"));
             List<?> skuIds = (List<?>) drop.get("skuIds");
             skuId = Json.num(skuIds.get(0));

@@ -48,7 +48,7 @@
 
 #49 已合入 main（`79babd9`）。`RuleConfigTranslator` 从快照读取 priceCents。历史 v1 使用已发布的 draw 公示样本解析；v2 使用真实草稿、校验和 HTTP 发布入口：0 分与 1998 分对 19.99 元均被拦截，0 分对 0.00 元、1999 分对 19.99 元可发布。发布锚定的配置哈希与校验记录、已固定快照一致。
 
-两份标注逐字节复验。#48 与 #50 的后合者负责 posts、announcements 两套评测入口、窗口编排和凭据隔离。课程第 21 章讲评测时可用派发记录区分未发请求和费用未决的请求。
+两份公告标注逐字节复验。#48 后续先合入主线，共用评测由 #50 完成接线。课程第 21 章讲评测时可用派发记录区分未发请求和费用未决的请求。
 
 本地使用 `python3 -BI bench/ai/announcements/test_eval.py` 复验重算、DONE 和传输中断，6 项通过。`python3 -BI bench/test_scaffold.py` 的 31 项窗口回归和支付审计的 10 项回归通过。`bench/window.sh --window local-pr50-r1 --only ai --dry-run` 列出网关三轮和公告 frozen 三轮，公告每轮 120 条、并发 4。
 
@@ -77,3 +77,12 @@
 `800fbf82f7de3b546c32c8b33de0b74e817f5379` 合入 #51 的主线提交 `d1dbf781db256a1d0250b9c4a278d94a8efbc581`。走查等待旧门店表单卸载，按本轮名称搜索，等目标行出现再点编辑。随后仍核对发售就绪、冻结、本人结果、公示与取消。相对 #51，走查文件只多一行说明历史门店分页的注释。后端源码、测试、数据库和评测脚本与前述 406 项实跑头逐文件相同。
 
 #51 增加了门店六字段回填的浏览器用例；此前生产预览的 3/4 记录属于合并前。合并后 `make web-test` 通过 lint、类型检查及 21 个文件的 130 项组件测试（49.25 秒），`make web-build` 成功。原件位于上述目录的 `merged-web.log` 和 `merged-build.log`。合并后的 dev 走查与生产预览使用独立日志 `merged-browser-dev.log`、`merged-browser-preview.log`，运行条件和结果列在 PR #50 及该目录的 `report.md`。
+
+
+### 合入帖子审核与评测
+
+合并 #48 的主线提交 `e7bd0f0886a690357d88eaa3477125dac835f6e4` 后，`bench/ai/eval.sh` 共享参数、临时 JAR、网关 JVM 和凭据交付。各套件的轮次脚本保留自己的成绩、归档和续跑约定。帖子保留 dev/frozen/human、规则和 Schema 身份、脱敏输出、按轮补跑与生产超时对照。公告保留实际数据与提示词散列核验、调用预留、逐项派发记录和断连后的核对。旧原件保存在创建它的窗口，按原提交解读。
+
+`bench/ai/stub_llm.py` 依提示词选择网关探针、帖子标签或公告抽取标注。`compare.py` 核对数据散列及条目来源，帖子联系方式变化只显示变更事实。统一窗口编排网关演练、审核演练、三轮帖子常规评测、一轮帖子生产超时对照和三轮公告评测。两个评测 JVM 均关闭帖子后台作业。使用合成标记检查真实评测应用、只读复用及其余子进程的凭据边界。
+
+离线回归包括 `python3 -BI bench/ai/announcements/test_eval.py`（7 项）、`python3 -BI -m unittest discover -s bench/ai/posts`（15 项）及 `python3 -BI bench/test_scaffold.py`（31 项）。两个冻结文件与各自父提交逐字节相同；网关、帖子、公告三组提示词和 Schema 均符合 LOCK，测试库逆序清理覆盖 28 张表。两个 dev 桩与浏览器的实跑回执见 PR #50 及本地报告。

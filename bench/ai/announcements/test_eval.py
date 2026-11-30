@@ -8,6 +8,8 @@ import socket
 from threading import Event, Thread
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
+from urllib.request import Request, build_opener, ProxyHandler
+from urllib.error import HTTPError
 from pathlib import Path
 import json
 import sys
@@ -21,9 +23,50 @@ import run_eval
 from score import rescore, score, minute
 from eval_common import rows, write_json, evaluate
 from compare import compare
+import stub_llm
 
 
 class EvaluationTest(unittest.TestCase):
+    def test_stub_routes_two_oracles_by_prompt_even_when_contents_match(self):
+        block = "同一段输入"
+        key = hashlib.sha256(block.encode()).hexdigest()
+        truth = {"skus": [], "perUserLimit": None}
+        with tempfile.TemporaryDirectory() as temp:
+            announcements, posts = (Path(temp) / name for name in ("ann", "posts"))
+            announcements.write_text(json.dumps(dict(promptKey=key, truth=truth)) + "\n")
+            posts.write_text(json.dumps(dict(promptKey=key, label="SCALPER")) + "\n")
+            http = build_opener(ProxyHandler({}))
+            with ThreadingHTTPServer(("127.0.0.1", 0), stub_llm.Handler) as server:
+                args = ["stub", "--port", "0", "--posts-oracle", str(posts), "--oracle", str(announcements)]
+                # Configure the real CLI and its handlers on a pre-bound ephemeral port.
+                with patch.object(stub_llm, "ThreadingHTTPServer", return_value=server), \
+                        patch.object(sys, "argv", args), patch.object(server, "serve_forever"):
+                    stub_llm.main()
+                thread = Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    endpoint = f"http://127.0.0.1:{server.server_port}"
+                    def post(path, payload, prompt=""):
+                        req = Request(endpoint + path, json.dumps(payload).encode(),
+                                      headers={"Content-Type": "application/json", "X-Fairdrop-Prompt": prompt})
+                        with http.open(req, timeout=3) as reply:
+                            return json.load(reply)
+                    payload = {"messages": [{}, {"content": f"<<<正文开始>>>\n{block}\n<<<正文结束>>>"}]}
+                    for prompt, expected in (("announcement-extract", truth),
+                                             ("post-moderation", {"verdict":"SCALPER","categories":["OTHER"],"evasion":[]}),
+                                             ("gateway-probe", {"ok":True, "echo":block})):
+                        result = post("/chat/completions", payload, prompt + "@v1")
+                        self.assertEqual(json.loads(result["choices"][0]["message"]["content"]), expected)
+                    with self.assertRaises(HTTPError) as invalid:
+                        post("/chat/completions", payload, "unknown@v1")
+                    self.assertEqual(invalid.exception.code, 400)
+                    post("/__config", {"schema_bad_rate":1})
+                    result = post("/chat/completions", payload, "post-moderation@v1")
+                    self.assertEqual(result["choices"][0]["message"]["content"], "{}")
+                finally:
+                    server.shutdown()
+                    thread.join()
+
     def test_frozen_regenerates_with_quotas_and_original_quotes(self):
         with tempfile.TemporaryDirectory() as tmp:
             build(SEED, Path(tmp))
@@ -396,7 +439,8 @@ class EvaluationTest(unittest.TestCase):
                     skipped=False,
                 )
             )
-        meta = dict(set="announcements", split="dev", runId="a", stub=True)
+        meta = dict(set="announcements", split="dev", runId="a", stub=True,
+                    datasetSha256=hashlib.sha256((ROOT / "dev.jsonl").read_bytes()).hexdigest())
         report = score(meta, items, results)
         self.assertEqual(report["interceptRate"], 1)
         self.assertEqual(report["interceptRateStrict"], 0.5)
@@ -418,6 +462,12 @@ class EvaluationTest(unittest.TestCase):
                 )
             compare(old, new)
             self.assertIn("D-0002 verdict", (new / "compare.md").read_text())
+            for folder in (old, new):
+                legacy = json.loads((folder / "score.json").read_text())
+                del legacy["datasetSha256"]
+                write_json(folder / "score.json", legacy)
+            with self.assertRaises(ValueError):
+                compare(old, new)
         results[-1].update(skipped=True, reusedCalls=1)
         report = score(meta, items, results)
         self.assertEqual(

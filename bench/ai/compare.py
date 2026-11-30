@@ -37,6 +37,8 @@ def numeric_metrics(values, prefix=""):
 
 def load(folder):
     score = json.loads((folder / "score.json").read_text())
+    if not score.get("datasetSha256"):
+        raise ValueError("对比缺少标注来源 datasetSha256")
     if (
         not score["valid"]
         or score["split"] == "human"
@@ -54,6 +56,9 @@ def compare(old, new):
     before, a = load(old)
     after, b = load(new)
     if a.keys() != b.keys() or any(
+        a[key].get(field) != b[key].get(field)
+        for key in a.keys() & b.keys() for field in ("label", "tags", "source", "expectedContacts")
+    ) or any(
         before.get(k) != after.get(k) for k in ("set", "split", "stub", "timeouts", "datasetSha256")
     ):
         raise ValueError("评测集或运行条件不一致")
@@ -74,6 +79,9 @@ def compare(old, new):
         for field in sorted((a[key].keys() | b[key].keys()) - CALL_FIELDS):
             left, right = a[key].get(field), b[key].get(field)
             if left != right:
+                if field == "contacts":
+                    lines.append(f"- {key} 提取到的联系方式发生变化")
+                    continue
                 lines.append(
                     f"- {key} {field}　{json.dumps(left, ensure_ascii=False)} → {json.dumps(right, ensure_ascii=False)}"
                 )

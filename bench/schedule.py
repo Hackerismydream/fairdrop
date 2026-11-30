@@ -86,9 +86,17 @@ def payment_runs(a):
         yield [Run("payment", "race", f"run-{i}", 4, 300 if a.smoke else 3000)]
 
 
-def window_ai(a):
+def gateway_drills(a):
     for round_number in range(1, a.rounds + 1):
         yield [Run("ai", "gateway-drill", f"gateway-drill-{round_number}", 20, 225)]
+
+
+def ai_runs(a):
+    yield from gateway_drills(a)
+    yield [Run("ai", "moderation-drill", "moderation-drill-1", 100, 2000)]
+    for n in range(1, (a.rounds if a.smoke else 3) + 1):
+        yield [Run("ai", "posts", f"posts-frozen-{n}", 4, 350)]
+    yield [Run("ai", "posts", "posts-prodtimeout-frozen-1", 4, 350)]
     split, items = ("dev", 30) if a.smoke else ("frozen", 120)
     for round_number in range(1, (a.rounds if a.smoke else 3) + 1):
         yield [Run("ai", "announcements", f"announcements-{split}-{round_number}", 4, items)]
@@ -97,9 +105,15 @@ def window_ai(a):
 def ai_command(run, a):
     if run.mode == "gateway-drill":
         return ["ai/gateway-drill.sh"]
-    split = "dev" if a.smoke else "frozen"
-    return ["ai/eval.sh", "announcements", "--split", split, "--concurrency",
-            str(run.concurrency), "--max-calls", "200"] + (["--stub"] if a.smoke else [])
+    if run.mode == "moderation-drill":
+        return ["ai/moderation-drill.sh"]
+    if run.mode == "announcements":
+        split = "dev" if a.smoke else "frozen"
+        return ["ai/eval.sh", "announcements", "--split", split, "--concurrency",
+                str(run.concurrency), "--max-calls", "200"] + (["--stub"] if a.smoke else [])
+    profile = "prod" if "prodtimeout" in run.name else "eval"
+    return ["ai/eval.sh", "posts", "--round", run.name.rsplit("-", 1)[1], "--timeouts", profile,
+            "--concurrency", str(run.concurrency)] + (["--stub"] if a.smoke else [])
 
 
 def drill_command(run, a):
@@ -122,7 +136,7 @@ BLOCKS = {
     "modes": Block(window_modes, mode_command),
     "draw": Block(window_draws, lambda run, a: ["draw-bench.sh", "--seed", run.mode, "--users", str(run.users)]),
     "payment": Block(payment_runs, lambda run, a: ["payment-race.sh"]),
-    "ai": Block(window_ai, ai_command),
+    "ai": Block(ai_runs, ai_command),
 }
 
 
@@ -150,11 +164,11 @@ def run_path(root, run):
     return root / run.block / run.name if os.getenv("BENCH_WINDOW") else root / run.name
 
 
-def estimate(run):
+def estimate(run, smoke=False):
     candidates = []
-    gateway = run.block == "ai" and run.mode == "gateway-drill"
-    announcements = run.block == "ai" and run.mode == "announcements"
-    filename = "drill-summary.json" if gateway else "score.json" if announcements else "summary.json"
+    drill = run.mode in ("gateway-drill", "moderation-drill")
+    evaluation = run.mode in ("posts", "announcements")
+    filename = "drill-summary.json" if drill else "score.json" if evaluation else "summary.json"
     for p in RESULTS.glob("**/DONE"):
         parent = p.parent
         if any(part.startswith(".") or part.endswith(".partial") for part in parent.relative_to(RESULTS).parts):
@@ -170,20 +184,20 @@ def estimate(run):
             continue
         if not all(isinstance(done.get(k), (int, float)) for k in ("end", "seconds")):
             continue
-        if gateway:
+        if drill:
             # 六段探针数与并发固定，轮次不影响规模。
-            if re.fullmatch(r"gateway-drill-[0-9]+", parent.name):
+            if re.fullmatch(rf"{run.mode}-[0-9]+", parent.name):
                 candidates.append((done["end"], done["seconds"]))
             continue
         s = read(source)
         if not isinstance(s, dict):
             continue
-        if announcements:
-            # Separate local-oracle and model latency and compare only the same corpus and concurrency.
-            split = "dev" if "-dev-" in run.name else "frozen"
-            if (s.get("set") == "announcements" and s.get("split") == split
-                    and s.get("stub") is (split == "dev") and s.get("valid") is True
-                    and s.get("items") == run.users and s.get("concurrency") == run.concurrency):
+        if evaluation:
+            # Only an equivalent corpus and timeout profile can supply a duration.
+            if (s.get("set") == run.mode and s.get("split") in ("dev", "frozen")
+                    and re.sub(r"-[0-9]+$", "", parent.name) == re.sub(r"-[0-9]+$", "", run.name)
+                    and s.get("items") == run.users and s.get("concurrency") == run.concurrency
+                    and s.get("stub") is smoke and s.get("valid") is True):
                 candidates.append((done["end"], done["seconds"]))
             continue
         if run.block not in ("modes", "drill"):
@@ -199,28 +213,32 @@ def estimate(run):
     return f"约 {max(candidates)[1]:.0f} 秒" if candidates else "未测"
 
 
-def execute(group, root, a, identity, block_clock="", model_key=""):
+def execute(group, root, a, identity, block_clock="", credential=""):
     paths = [run_path(root, run) for run in group]
     base = paths[0].parent
     base.mkdir(parents=True, exist_ok=True)
     receipt = base / (".group-" + paths[0].name + ".json")
     spec = dict(build=identity, runs=[asdict(run) for run in group], smoke=a.smoke,
                 warmup=a.warmup, failover=a.failover_at if group[0].block == "drill" else None)
+    eval_round = group[0].mode in ("posts", "announcements")
+    completed = False
     if receipt.exists():
         previous = read(receipt)
         if previous["spec"] != spec:
             sys.exit(f"{receipt.name} 的配置或构建已经变化，请换窗口")
-        if previous["complete"] and all((p / "DONE").is_file() for p in paths):
-            for run in group:
-                if run.mode == "announcements":
+        completed = previous["complete"] and all((p / "DONE").is_file() for p in paths)
+        if completed:
+            if eval_round:
+                for run in group:
                     args = ai_command(run, a)
                     flags = ["--smoke"] if a.smoke else []
-                    subprocess.run([HERE / args[0], *flags, *args[1:], "--verify-done"],
+                    subprocess.run([HERE / args[0], *args[1:], *flags, "--verify-done"],
                                    env=dict(os.environ, BENCH_RUN_NAME=run.name), check=True)
             return
-    elif any(p.exists() for p in paths):
+    elif group[0].mode != "posts" and any(p.exists() for p in paths):
         sys.exit(f"{base} 下已有同名结果，无法确认来自同一配对，请换窗口")
-    write(receipt, dict(spec=spec, complete=False))
+    if not completed:
+        write(receipt, dict(spec=spec, complete=False))
 
     def restart():
         # 同轮已发布的成员整组移走，仍参与窗口不变量检查。
@@ -234,9 +252,7 @@ def execute(group, root, a, identity, block_clock="", model_key=""):
                 p.rename(dest / p.name)
 
     for attempt in range(3):
-        # After a crash between publishing DONE and completing its group receipt,
-        # let eval.sh verify the singleton round before reusing it.
-        if attempt or group[0].mode != "announcements":
+        if not eval_round or (attempt and group[0].mode == "announcements"):
             restart()
         for run, path in zip(group, paths):
             check_stop()
@@ -247,7 +263,8 @@ def execute(group, root, a, identity, block_clock="", model_key=""):
                 gate = subprocess.run([HERE / "hostcheck.sh", "--sample", *flags], stdout=snapshot)
                 snapshot.flush()
                 if gate.returncode == 2 and not a.smoke:
-                    restart()
+                    if not eval_round:
+                        restart()
                     subprocess.run([HERE / "hostcheck.sh"], check=True)
                     break
                 if gate.returncode != 2 or not a.smoke:
@@ -255,12 +272,13 @@ def execute(group, root, a, identity, block_clock="", model_key=""):
                 env = dict(os.environ, BENCH_HOST_BEFORE=snapshot.name, BENCH_RUN_NAME=run.name,
                            BENCH_WARMUP_USERS=str(a.warmup))
                 args = BLOCKS[run.block].command(run, a)
-                if args[0] == "ai/eval.sh" and not a.smoke:
-                    if not model_key:
-                        sys.exit("正式公告评测需要 DEEPSEEK_API_KEY")
-                    env["DEEPSEEK_API_KEY"] = model_key
                 try:
-                    subprocess.run([HERE / args[0], *flags, *args[1:]], env=env, check=True)
+                    if eval_round and not a.smoke:
+                        if not credential:
+                            sys.exit("正式评测需要 DEEPSEEK_API_KEY")
+                        env["DEEPSEEK_API_KEY"] = credential
+                    command = [HERE / args[0], *args[1:], *flags] if eval_round else [HERE / args[0], *flags, *args[1:]]
+                    subprocess.run(command, env=env, check=True)
                 except subprocess.CalledProcessError as exc:
                     if exc.returncode == 3:
                         restart()
@@ -284,13 +302,10 @@ def execute(group, root, a, identity, block_clock="", model_key=""):
 
 def main():
     entry = sys.argv[1]
-    # window.sh uses a pipe so the scheduler can keep the credential out of child environments.
     os.environ.pop("DEEPSEEK_API_KEY", None)
-    model_key = ""
-    if entry == "window" and os.environ.pop("BENCH_AI_KEY_PRESENT", ""):
-        model_key = sys.stdin.read()
     p = argparse.ArgumentParser(prog="bench/window.sh" if entry == "window" else "bench/run-mode-matrix.sh")
     if entry == "window":
+        p.add_argument("--credential-fd", type=int, help=argparse.SUPPRESS)
         p.add_argument("--window", required=True)
         p.add_argument("--segment", type=int, choices=SEGMENTS)
         choice = p.add_mutually_exclusive_group()
@@ -312,6 +327,10 @@ def main():
     p.add_argument("--warmup", type=int, default=20000)
     p.add_argument("--cooldown", type=int, default=60)
     a = p.parse_args(sys.argv[2:])
+    credential = ""
+    if entry == "window" and a.credential_fd is not None:
+        with os.fdopen(a.credential_fd) as pipe:
+            credential = pipe.read()
     if a.window and (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.window) or a.window.endswith(".partial")):
         p.error("无效的窗口名")
     if a.smoke and not (a.window or "").startswith("local-"):
@@ -348,10 +367,9 @@ def main():
     if a.dry_run:
         for g in groups:
             for run in g:
-                unit = "次探针 峰值并发" if run.block == "ai" else "人 并发"
-                if run.mode == "announcements":
-                    unit = "条公告 并发"
-                print(f"{run.block}/{run.name}  {run.users} {unit} {run.concurrency}  {estimate(run)} + 冷却 {a.cooldown} 秒")
+                unit = {"gateway-drill": "次探针 峰值并发", "posts": "条帖子 并发",
+                        "announcements": "条公告 并发"}.get(run.mode, "人 并发")
+                print(f"{run.block}/{run.name}  {run.users} {unit} {run.concurrency}  {estimate(run, a.smoke)} + 冷却 {a.cooldown} 秒")
         return
     root.mkdir(exist_ok=True)
     identity = build()
@@ -378,7 +396,7 @@ def main():
             probe.check_returncode()
             block_clock = "blockClock " + probe.stdout
             previous = g[0].block
-        execute(g, root, a, identity, block_clock, model_key)
+        execute(g, root, a, identity, block_clock, credential)
     check_stop()
     if entry == "window":
         complete = all((root / name / "DONE").is_file() for name in data["planned"])

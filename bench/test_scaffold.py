@@ -52,36 +52,55 @@ class ScaffoldTest(unittest.TestCase):
                     row = next(l for l in (root / "INDEX.md").read_text().splitlines() if "| range |" in l)
                     self.assertIn("失败" if rc else "5.383–5.383", row)
 
-    def test_window_routes_the_model_credential_only_to_formal_announcement_runs(self):
+    def test_ai_window_rounds_and_scoped_credential(self):
         for smoke in (False, True):
-            options = SimpleNamespace(rounds=1, smoke=smoke, warmup=1, cooldown=0)
+            options = SimpleNamespace(smoke=smoke, rounds=1, warmup=20, cooldown=0)
             groups = list(schedule.BLOCKS["ai"].plan(options))
+            rounds = range(1, 2 if smoke else 4)
             split = "dev" if smoke else "frozen"
-            rounds = 1 if smoke else 3
-            self.assertEqual([r.name for r, in groups],
-                             ["gateway-drill-1"] + [f"announcements-{split}-{i}" for i in range(1, rounds + 1)])
-            with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"BENCH_WINDOW": "local-test"}, clear=True):
+            expected = ["gateway-drill-1", "moderation-drill-1"] + [f"posts-frozen-{i}" for i in rounds]
+            expected += ["posts-prodtimeout-frozen-1"] + [f"announcements-{split}-{i}" for i in rounds]
+            self.assertEqual([r.name for r, in groups], expected)
+            marker = "synthetic-window-only"
+            with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"BENCH_WINDOW": "w"}, clear=True):
                 root = pathlib.Path(tmp)
-
-                def launch(args, **kwargs):
-                    env = kwargs.get("env", os.environ)
-                    is_eval = args[0].name == "eval.sh"
-                    self.assertEqual(env.get("DEEPSEEK_API_KEY"), "test-marker" if is_eval and not smoke else None)
-                    if "env" in kwargs:
-                        if is_eval:
-                            self.assertEqual(("--stub" in args, args[args.index("--split") + 1]), (smoke, split))
-                        dest = root / "ai" / env["BENCH_RUN_NAME"]
-                        dest.mkdir()
-                        (dest / "DONE").write_text('{"otherCpuMean": 0}')
-                    return subprocess.CompletedProcess(args, 0)
-
-                with patch.object(subprocess, "run", side_effect=launch):
-                    for group in groups:
-                        schedule.execute(group, root, options, {}, model_key="test-marker")
+                for group in groups:
+                    run, = group
+                    def invoke(argv, **kwargs):
+                        env = kwargs.get("env", os.environ)
+                        eval_cmd = argv[0].name == "eval.sh"
+                        verify = "--verify-done" in argv
+                        expected_key = marker if eval_cmd and not smoke and not verify else None
+                        self.assertEqual(env.get("DEEPSEEK_API_KEY"), expected_key)
+                        self.assertNotIn(marker, str(argv))
+                        if argv[0].name != "hostcheck.sh" and not verify:
+                            dest = root / "ai" / env["BENCH_RUN_NAME"]
+                            dest.mkdir()
+                            (dest / "DONE").write_text('{"otherCpuMean": 0}')
+                        if eval_cmd:
+                            self.assertEqual(argv[1], run.mode)
+                            self.assertEqual("--stub" in argv, smoke)
+                            if run.mode == "posts":
+                                self.assertEqual(argv[argv.index("--round")+1], run.name.split("-")[-1])
+                                self.assertEqual(argv[argv.index("--timeouts")+1], "prod" if "prodtimeout" in run.name else "eval")
+                            else:
+                                self.assertEqual(argv[argv.index("--split")+1], split)
+                                self.assertEqual(argv[argv.index("--max-calls")+1], "200")
+                        elif "env" in kwargs:
+                            self.assertEqual(argv[0].name, run.mode + ".sh")
+                        return subprocess.CompletedProcess(argv, 0)
+                    with patch.object(subprocess, "run", side_effect=invoke) as launched:
+                        schedule.execute(group, root, options, {}, credential=marker)
+                        launched.reset_mock()
+                        schedule.execute(group, root, options, {}, credential=marker)
+                        if run.mode in ("posts", "announcements"):
+                            self.assertIn("--verify-done", launched.call_args.args[0])
+                        else:
+                            launched.assert_not_called()
 
     def test_completed_announcement_group_checks_live_conditions_on_resume(self):
         options = SimpleNamespace(rounds=1, smoke=True, warmup=1, cooldown=0)
-        group = list(schedule.window_ai(options))[-1]
+        group = next(g for g in schedule.ai_runs(options) if g[0].mode == "announcements")
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"BENCH_WINDOW": "local-test"}, clear=True):
             root = pathlib.Path(tmp)
             dest = schedule.run_path(root, group[0])
@@ -102,8 +121,8 @@ class ScaffoldTest(unittest.TestCase):
             self.assertTrue((dest / "DONE").exists())
 
     def test_gateway_rounds_audit_each_receipt_and_keep_archived_overruns(self):
-        options = SimpleNamespace(rounds=3, smoke=False)
-        groups = [g for g in schedule.BLOCKS["ai"].plan(options) if g[0].mode == "gateway-drill"]
+        options = SimpleNamespace(rounds=3)
+        groups = list(schedule.gateway_drills(options))
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)
             root = base / "results/local-ai"

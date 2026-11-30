@@ -169,7 +169,7 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 | GET `/api/admin/drops/{id}/draw` | 无 | 200 同公示 JSON，前端据此显示状态和时间线 |
 | POST `/api/admin/drops/{id}/draw` | 无请求体 | 200 同公示 JSON。通过开抽前检查后可提前冻结，已冻结时返回当前进度 |
 | GET `/api/admin/drops/{id}/draw/exclusions` | 无 | 200 数组，每项 `{userId,reasonCode,note?,decidedBy}` |
-| POST `/api/admin/drops/{id}/draw/exclusions` | JSON `{"userId":23,"reasonCode":"MANUAL","note":"审核确认"}` | 204。userId 为正整数，原因限 MULTI_ACCOUNT、RATE_ABUSE、MANUAL。note 可省略，最多 255 字，请填写非个人信息 |
+| POST `/api/admin/drops/{id}/draw/exclusions` | JSON `{"userId":23,"reasonCode":"MANUAL","note":"审核确认"}` | 204。userId 为正整数，手工新增允许 MULTI_ACCOUNT、RATE_ABUSE、MANUAL，SCALPER_LEAD 由线索复核写入和撤销。note 可省略，最多 255 字，请填写非个人信息 |
 | DELETE `/api/admin/drops/{id}/draw/exclusions?userId=23` | 正整数查询参数 | 204。未冻结时重复删除仍返回 204 |
 
 公示 JSON 随状态增加字段，空字段省略。
@@ -230,6 +230,30 @@ bench profile 另提供管理员探针 `POST /api/admin/bench/ai/probe`，请求
 发布门槛的 409 依次为 ANNOUNCEMENT_REQUIRED、ANNOUNCEMENT_NOT_CHECKED、ANNOUNCEMENT_STALE、ANNOUNCEMENT_BLOCKED。重复校验返回 CHECK_IN_PROGRESS，被回收的旧请求返回 CHECK_ABORTED。放行只对最新版最新一次已完成的校验有效，重复申请、同人确认及对一致结果申请均返回 409。
 
 公开接口 `GET /api/drops/{dropId}/announcement` 返回版本、正文、摘要、发布时间、配置哈希和 verification。人工放行时，verification.override 含公开原因、时间和逐项名称。不可见发售返回 404 DROP_NOT_FOUND，可见发售没有已发布公告时返回 404 ANNOUNCEMENT_NOT_FOUND。
+
+## 晒单、评论和黄牛线索
+
+帖子和评论的正文去首尾空白后为 1–500 个 Unicode 码点。分页从 1 开始，默认每页 20 条，最多 50 条。
+
+| 路径 | 请求 | 响应 |
+|---|---|---|
+| GET `/api/drops/{id}/posts` | 公开，page、size | 可见帖子，按 id 倒序 |
+| GET `/api/posts/{id}/comments` | 公开，page、size | 可见评论，按 id 正序。父帖不可见回 404 |
+| POST 上述任一路径 | 登录并实名，JSON 含 content、UUID 格式 clientRequestId | 新建 201，重试 200。限频 429 带 Retry-After |
+| GET `/api/me/posts` | 登录，page、size | 本人发帖和评论，status 为 PUBLISHED、REVIEWING 或 REJECTED |
+| GET `/api/admin/moderation/posts` | status、dropId、autoStage、decidedBy、from、to、page、size | 含规则命中、模型结论、自动和最终判定 |
+| GET `/api/admin/moderation/reviews` | status 默认为 OPEN，page、size | 人审任务，附管理端帖子详情 |
+| POST `/api/admin/moderation/posts/{id}/judge` | decision、expectedStatus、labels | 判定后的帖子。状态已变或重复原结论回 409 |
+| POST `/api/admin/moderation/posts/{id}/redispatch` | 无正文 | 204。排队帖重新进入转发扫描 |
+| GET `/api/admin/moderation/stats` | from、to | 审核环节、降级、人审、队列积压、降速窗口 |
+| GET `/api/admin/moderation/export` | from、to | 管理员下载 NDJSON，Cache-Control 为 no-store |
+| GET `/api/admin/drops/{id}/scalper-leads` | 可选 status | 发售、冻结状态、复核汇总、证据列表 |
+| POST `/api/admin/drops/{id}/scalper-leads/sync` | 无正文 | 刷新后的列表 |
+| POST `/api/admin/drops/{id}/scalper-leads/{leadId}/decision` | EXCLUDE 或 DISMISS、expectedStatus、evidenceLinkId、可选 note | 复核后的线索。名单冻结、证据撤销后尝试剔除或状态冲突回 409 |
+
+公开列表仅含 QUEUED_VISIBLE、VISIBLE 的帖子。原因码 SCALPER_LEAD 表示「关联到黄牛帖，经人工复核」。撤销从线索页操作，手工删除该原因回 409 EXCLUSION_FROM_LEAD。
+
+`GET /api/admin/moderation/stats` 的 `human.rejudgedByStage` 按该次被修改的上一条有效结论计数。管理员首次改动自动终局时计入 RULE、MODEL 或 KEYWORD。管理员改动另一条人工结论时计入 HUMAN，包括模型 UNSURE 经人审后再次改判。
 
 ## 中签订单与模拟支付
 

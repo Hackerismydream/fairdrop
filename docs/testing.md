@@ -220,6 +220,12 @@ draw-api 的 Java 与 Python 测试使用本地 HTTP 中继和录制的 quicknet
 
 运行 `python3 -IB bench/ai/announcements/test_eval.py` 检查冻结文件再生成、配额、原文引文、重试预算、打分分母和版本比较。测试与日常冒烟使用桩。
 
+## 审核与线索
+
+用 `make test` 运行 moderation 的归一化和审核链单元测试、ArchUnit、RabbitMQ / MySQL 集成测试、抽签前后的一致性和离线数据校验。进程内 StubModelClient 可编排超时、熔断和 UNSURE。租约测试控制 Clock，并发判定用屏障控制投递时机。外部接口冒烟用回环地址的模型桩。
+
+在共享环境使用 `bench/with-compose-lock.sh <命令>`。生产超时对照以 `bench/ai/eval.sh posts --stub --smoke --split dev --timeouts prod --timeout-rate 0.3` 运行。检查结果中的首次发送状态、重试后跳过的条目和退出码。
+
 ## 支付边界
 
 `PaymentIntegrationTest` 让关单、回调与放弃竞争同一订单，核对退款与 outbox。同一名额重复投递经过测试队列；接力游标、释放记录和先到先得开卖前的共享锁都用真实 MySQL 验证。测试关闭支付定时任务，单独的 `PaymentSchedulingTest` 验证抽签和支付的线程隔离。渠道密钥在测试进程内生成。

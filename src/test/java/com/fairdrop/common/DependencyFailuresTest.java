@@ -67,6 +67,25 @@ class DependencyFailuresTest {
     }
 
     @Test
+    void brokerWriteCanRetryMysqlFailuresThatStayVisibleToHttpCallers() {
+        var operation = DependencyFailures.Operation.BACKGROUND_MYSQL_WRITE;
+        for (SQLException sql : List.of(
+                new SQLException("read only", "HY000", 1290),
+                new SQLException("read only transaction", "25006"),
+                new SQLTimeoutException("statement"),
+                new SQLException("lost connection", "08S01"),
+                new SQLException("lock wait timeout", "HY000", 1205))) {
+            var error = new UncategorizedSQLException("write", "UPDATE", sql);
+            assertThat(DependencyFailures.classify(error)).isEmpty();
+            assertThat(DependencyFailures.classify(error, operation))
+                    .contains(new DependencyFailures.Match(MYSQL, sql));
+        }
+        assertThat(DependencyFailures.classify(new SQLException("bad row", "23000", 1062), operation)).isEmpty();
+        assertThat(DependencyFailures.classify(new RedisReadOnlyException("replica"), operation))
+                .get().extracting(DependencyFailures.Match::dependency).isEqualTo(REDIS);
+    }
+
+    @Test
     void limitsClassificationToTenCauses() {
         Throwable cause = new RedisConnectionException("connect");
         for (int i = 1; i < 10; i++) {

@@ -293,7 +293,20 @@ dev 30 条用于调提示词，frozen 120 条包含 60 条一致和 60 条不一
 
 桩冒烟用 `bench/ai/eval.sh announcements --stub --split dev`。统一窗口运行 `bench/ai/eval.sh announcements --split frozen --runs 3 --concurrency 4 --max-calls 200`，从每轮 score.json 读取 interceptRate、falseBlockRate、interceptRateStrict、undeterminedRate。前两项都把无法判定计入拦截。skipped 或调用复用会使该轮无效。模型名、提示词版本、哈希和单价核对日期保存在 build.txt。真模型结果待统一评测。
 
-统一窗口的 ai 块先执行网关桩演练，再评测公告。正式窗口执行三轮 frozen，每轮 120 条，并发 4，最多 200 次模型请求。启动窗口前由运行者设置环境变量。窗口只将凭据传给正式评测命令。local 窗口带 `--smoke` 时改用 dev 和本机桩，每轮 30 条。
+统一窗口的 ai 块运行网关桩、审核演练、帖子和公告评测。公告正式窗口执行三轮 frozen，每轮 120 条，并发 4，最多 200 次模型请求。local 窗口带 `--smoke` 时，公告改用 dev 和本机桩，每轮 30 条。窗口通过匿名管道读入模型凭据，只在实际发起正式评测时交给对应的应用。两个评测应用均关闭帖子后台消费者。
+
+## 帖子评测与审核演练
+
+先从本分支打包。开发集 120 条，用于编写规则和提示词。独立作者在规则提交之后制作冻结集 350 条。评测前校验变体拆分、近似样本、模板分布和 git 提交顺序。运行环境、调用明细和口径都保存在窗口结果目录。
+
+```sh
+bench/ai/eval.sh posts --stub --smoke --split dev --runs 1 --concurrency 4 --max-calls 300
+bench/ai/moderation-drill.sh --smoke
+```
+
+帖子正式窗口在 frozen 上跑三轮 eval（每轮最多 800 次）及一轮 prod 超时对照（最多 1500 次）。窗口里的 posts 桩模式沿用其冻结分组，直接 dev 命令使用 120 条开发集。共享桩按提示词区分 gateway-probe、post-moderation 与 announcement-extract。相同正文也会从各自的标注取答案。
+
+脚本自行持有 compose 锁，启动 bench 应用和本地桩。审核演练的五段分别核对正常、故障、重投、开售窗口内 2000 人登记、证据复核到冻结并独立复算。每轮输出 drill-summary.json。开发机记录为「冒烟，不上简历」。真实模型评测的入口和口径见 [帖子评测说明](../bench/ai/posts/README.md)。
 
 ## 支付到期边界
 

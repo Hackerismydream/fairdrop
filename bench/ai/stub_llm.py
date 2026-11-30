@@ -2,7 +2,6 @@
 """本机演练用的非流式模型桩。控制接口只监听回环地址。"""
 import argparse
 import hashlib
-from pathlib import Path
 import json
 import random
 import re
@@ -107,8 +106,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def completion(self, data):
         tag = self.headers.get("X-Fairdrop-Prompt", "")
-        announcement = tag.startswith("announcement-extract@") and bool(self.server.announcements)
-        outcome, config = self.server.state.begin(tag.startswith("gateway-probe@") or announcement)
+        prompt_id = tag.partition("@")[0] if "@" in tag else ""
+        outcome, config = self.server.state.begin(prompt_id in ("gateway-probe", "post-moderation", "announcement-extract"))
         try:
             time.sleep(config["latency_ms"] / 1000)
             if outcome == "timeout":
@@ -126,11 +125,14 @@ class Handler(BaseHTTPRequestHandler):
             if not match:
                 raise ValueError("缺少正文")
             block = match.group(1)
-            if announcement:
-                key = hashlib.sha256(block.encode()).hexdigest()
-                answer = self.server.announcements[key]
-            else:
+            if prompt_id == "gateway-probe":
                 answer = {"ok": True, "echo": block}
+            else:
+                key = hashlib.sha256(block.encode()).hexdigest()
+                answer = self.server.oracles[prompt_id].get(key)
+                if answer is None:
+                    self.send_json(400, {"error": "未知条目"})
+                    return
             content = json.dumps(answer, ensure_ascii=False)
             if outcome == "malformed":
                 content = "{"
@@ -151,13 +153,22 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     for key in RATES:
         parser.add_argument("--" + key.replace("_", "-"), type=float, default=0)
-    parser.add_argument("--oracle", nargs="+", type=Path, default=[])
+    parser.add_argument("--posts-oracle", nargs="+", default=[])
+    parser.add_argument("--oracle", nargs="+", default=[])
     params = vars(parser.parse_args())
     server = ThreadingHTTPServer(("127.0.0.1", params.pop("port")), Handler)
-    server.announcements = {}
-    for path in params.pop("oracle"):
-        for item in map(json.loads, path.read_text().splitlines()):
-            server.announcements[item["promptKey"]] = item["truth"]
+    server.oracles = {"post-moderation": {}, "announcement-extract": {}}
+    for option, prompt_id in (("posts_oracle", "post-moderation"), ("oracle", "announcement-extract")):
+        for path in params.pop(option):
+            with open(path, encoding="utf-8") as rows:
+                for line in rows:
+                    row = json.loads(line)
+                    if prompt_id == "post-moderation":
+                        label = row["label"]
+                        answer = {"verdict": label, "categories": ["OTHER"] if label == "SCALPER" else [], "evasion": []}
+                    else:
+                        answer = row["truth"]
+                    server.oracles[prompt_id][row["promptKey"]] = answer
     server.state = State(params, params.pop("seed"))
     server.serve_forever()
 

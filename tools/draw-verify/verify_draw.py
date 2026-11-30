@@ -186,7 +186,7 @@ def verify(doc, files, log=None, drop_id=None, archive=()):
                     f"匿名编号无效、重复或乱序 {ref}")
             refs.add(ref)
             previous = ref
-    require(all(reason in {"MULTI_ACCOUNT", "RATE_ABUSE", "MANUAL"} for _, reason in exclusions), "剔除原因无效")
+    require(all(reason in {"MULTI_ACCOUNT", "RATE_ABUSE", "MANUAL", "SCALPER_LEAD"} for _, reason in exclusions), "剔除原因无效")
 
     if status == "CANCELLED":
         verify_cancelled(doc, c, (chain["genesis"] + (actual - 1) * chain["period"]) * 1000, lines)

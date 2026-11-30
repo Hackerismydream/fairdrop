@@ -84,10 +84,20 @@ public class BenchController {
     }
 
     @PostMapping
-    public BenchDrop create(@RequestParam(defaultValue = "压测发售") String title,
-                            @RequestParam(required = false) Integer quota,
-                            @RequestParam(defaultValue = "0") int priceCents,
-                            @RequestParam(defaultValue = "30") int paymentWindowMinutes) {
+    public BenchDrop create(
+            @RequestParam(defaultValue = "压测发售") String title,
+            @RequestParam(defaultValue = "-60") long opensInSeconds,
+            @RequestParam(required = false) Long drawInSeconds,
+            @RequestParam(required = false) Integer quota,
+            @RequestParam(defaultValue = "0") int priceCents,
+            @RequestParam(defaultValue = "30") int paymentWindowMinutes) {
+        long drawOffset = drawInSeconds == null ? (quota == null ? 10800 : 150) : drawInSeconds;
+        if (opensInSeconds < -86400
+                || opensInSeconds > 3600
+                || drawOffset < opensInSeconds + 60
+                || drawOffset > 86400) {
+            throw BizException.badRequest("BENCH_WINDOW_INVALID", "演练发售时间超出范围");
+        }
         if ((quota != null && quota < 1) || priceCents < 0 || priceCents > 10_000_000
                 || paymentWindowMinutes < 1 || paymentWindowMinutes > 1440) {
             throw BizException.badRequest("INVALID_REQUEST", "名额、金额或付款窗口超出范围");
@@ -97,9 +107,9 @@ public class BenchController {
         Drop drop = new Drop();
         drop.setTitle(title.length() > 100 ? title.substring(0, 100) : title);
         drop.setSkin(skins.activeSkin());
-        drop.setOpensAt(now.minusMinutes(1));
-        drop.setClosesAt(quota == null ? now.plus(WINDOW) : now.plusMinutes(2));
-        drop.setDrawAt(quota == null ? now.plus(WINDOW).plusHours(1) : drop.getClosesAt().plusSeconds(30));
+        drop.setOpensAt(now.plusSeconds(opensInSeconds));
+        drop.setClosesAt(now.plusSeconds(Math.min(WINDOW.toSeconds(), drawOffset - 30)));
+        drop.setDrawAt(now.plusSeconds(drawOffset));
         drop.setPaymentWindowMinutes(paymentWindowMinutes);
         drop.setStatus(DropStatus.PUBLISHED);
         List<Long> skuIds = tx.execute(status -> {
