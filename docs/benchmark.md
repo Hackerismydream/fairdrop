@@ -144,7 +144,7 @@ python3 -I bench/summarize.py --window w1
 
 `bench/with-compose-lock.sh bench/hostcheck.sh --baseline 10` 采十分钟，每次记第二个 `top -l 2` 样本的 idle、两次 `ps` 采样的其他进程 CPU 合计，以及 Colima 中 compose 项目标签不等于 fairdrop 的运行容器数。进程采样扣除本次入口及后代、bench JVM、`hostcheck.conf` 的默认进程和 `hostcheck.local.conf` 逐行列出的本机进程。进程合计 100% 对应一核。运行前后另存 uptime、CPU 占用较高的进程名、fairdrop 容器 stats。
 
-在空闲的机器取 idle 的 P10 作下限，其他 CPU 的 P90 作上限，写入 `bench/hostcheck.conf`。若十分钟始终有其他运行容器，用观测到的最高 idle 和最低其他 CPU 给出候选门槛，正式测量前须在空闲机器复核。正式开跑要求其他运行容器为零。判忙每 30 秒复查，`--wait N` 最多等 N 分钟，默认 10，超时返回 2。时钟探针在同一 MySQL 会话查询五次 `UNIX_TIMESTAMP(NOW(3))`，取往返最短样本与宿主机发送、接收时刻的中点比较。每块开始前检查，绝对偏差超过 50 ms 返回 3。
+在空闲的机器取 idle 的 P10 作下限，其他 CPU 的 P90 作上限，写入 `bench/hostcheck.conf`。若十分钟始终有其他运行容器，用观测到的最高 idle 和最低其他 CPU 给出候选门槛，正式测量前须在空闲机器复核。正式开跑要求其他运行容器为零。判忙每 30 秒复查，`--wait N` 最多等 N 分钟，默认 10，超时返回 2。时钟探针在同一 MySQL 会话查询五次 `UNIX_TIMESTAMP(NOW(3))`，取往返最短样本与宿主机发送、接收时刻的中点比较。每块开始、每次运行开始和发布前均检查，正式窗口绝对偏差超过 50 ms 返回 3；发布前发现超限，调度器保留该次配对供复核。
 
 ### 正式窗口前校时
 
@@ -178,7 +178,7 @@ BENCH_WINDOW=w1 bench/run-mode-matrix.sh --mysql-cpus 0.5 --modes SYNC_DB,BROKER
 
 顺序为轮、并发、模式。三轮依次从 SYNC_DB、BROKER_CONFIRM、REDIS_STREAM 开始，其余模式按相同顺序轮转。A/A 的每组是同模式连续两次。每次都重新准备、启动 `dev,bench`、预热 2 万人，主轮 N 人各登一次，截止、等 ready、查名单。相邻运行默认冷却 60 秒。`--profile bench` 是当前支持的配置。窗口先跑并发 200 的 A/A，再跑三模式矩阵和半核组。
 
-`db-cost.json` 的 before、after 和 delta 保存 MySQL 全局 Com_commit、Com_insert、可用的 InnoDB fsync 计数器，以及 MySQL 容器 cgroup v2 的 usage_usec。采样从主轮第一批请求之前，到首次查到本场 N 行；每隔约 250 ms 查一次。Com_commit 只统计执行的 COMMIT 语句次数，自动提交的 INSERT 可在该计数为零时正常落库；fsync 也可能合并多次事务。计数包含此期间同一 MySQL 实例的后台开销及探针开销。分母是 N 个主轮请求，归一化为每千次登记；应用 CPU 是主轮 JVM 累计 CPU 毫秒增量除以 N。限核组在开始前记录原始 `cpu.max`，退出时恢复并与原值比较，结果在 host-after.txt。
+`db-cost.json` 的 before、after 和 delta 保存 MySQL 全局 Com_commit、Com_insert、可用的 InnoDB fsync 计数器，以及 MySQL 容器 cgroup v2 的 usage_usec。采样从主轮第一批请求之前，到首次查到本场 N 行；每秒最多主动轮询一次，收到结束通知时复核最后的行数。Com_commit 只统计执行的 COMMIT 语句次数，自动提交的 INSERT 可在该计数为零时正常落库；fsync 也可能合并多次事务。计数包含此期间同一 MySQL 实例的后台开销及探针开销。分母是 N 个主轮请求，归一化为每千次登记；应用 CPU 是主轮 JVM 累计 CPU 毫秒增量除以 N。各次运行在 build.txt 记录 MySQL 的 `cpu.max`，发现已有配额则在准备数据前停止。限核组退出时恢复不限核并与原值比较，结果在 host-after.txt。
 
 普通演练和换款式演练分别按 BROKER_CONFIRM、REDIS_STREAM 交替三轮，另有 SYNC_DB 的三轮普通演练。默认延迟 1000 ms、第 20 秒切主、并发 200、10 万人。每场的 `drill-summary.json` 给出主轮 200、202、提示成功却没有库行的人数、补登后库行数、最后一个人首次得到 200 距主轮结束的秒数，另记隔离时刻和主轮时长。最后一项在主轮内全部成功时记 0，还有人没拿到 200 时为空。主轮与补登按用户去重，换款式响应另外核对 sku。每个请求的延迟保存在本机 `requests.csv`。
 
@@ -191,14 +191,33 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 
 ### 结果、续跑与指标索引
 
-`BENCH_WINDOW` 把每项放在 `bench/results/<窗口>/<块>/<名字>/`，单独跑老入口时仍可用扁平目录。写入期间名字以 `.partial` 结尾。结束后将 DONE 与结果目录一同发布。DONE 记录开始、结束 epoch 秒、用时、运行中其他 CPU 平均值和时钟是否超限。下次清理未完成的 .partial，已有 DONE 的整组跳过。遇到只有一部分完成的配对，或运行前被判忙、运行中其他 CPU 平均值过高，整组重新测；被替换的数据归档在块下的 `.rejected/`。每组最多尝试三次；连续受干扰就退出，等空闲后用同一窗口续跑。旧版无 DONE 的历史目录保留，请另取名字。改变构建或测量条件也请另取窗口名。
+`BENCH_WINDOW` 把每项放在 `bench/results/<窗口>/<块>/<名字>/`，单独跑老入口时仍可用扁平目录。写入期间名字以 `.partial` 结尾。结束后将 DONE 与结果目录一同发布。DONE 记录开始、结束 epoch 秒、用时、运行中其他 CPU 平均值和时钟是否超限。续跑时，原有 .partial 整目录移到该块的 `.failed/<尝试编号>/<运行名>/`；已有 DONE 的完整配对跳过。遇到只有一部分完成的配对，或运行前被判忙、运行中其他 CPU 平均值过高，整组重新测；被替换的数据归档在块下的 `.rejected/`。每组最多尝试三次；连续受干扰就退出，等空闲后用同一窗口续跑。旧版无 DONE 的历史目录保留，请另取名字。改变构建或测量条件也请另取窗口名。
 
 | 文件 | 记录内容 |
 |---|---|
 | window.json | 窗口构建、机器规格、阈值、计划和起止时间 |
 | build.txt | git 提交、src 修改数、jar SHA-256、JDK 版本、Spring 启动时读取的确认模式和开关值 |
 | env.txt | 经 Redis 应用代理 PING、经常驻 docker exec MySQL 客户端 SELECT 1 各 100 次的往返 P50/P99，以及 VM 时钟差 |
-| host-before.txt、host-after.txt | 开跑前空闲判定及运行前后机器快照 |
+| host-before.txt、host-after.txt | 开跑前空闲判定、运行前后机器快照与结束时的时钟偏差 |
 | host-cpu.csv | 每五秒一次的非压测进程 CPU 合计 |
 
 指标在 `bench/resume-metrics.yaml` 登记，采用标准库可读的 JSON 语法（YAML 的子集）。最外层键是条目 id；每组给出文件 glob、可选的 dimensions 和指标名对应的「点分 JSON 字段路径、聚合方式」。索引按模式、并发和场景分别取值。可选聚合为 range、all-zero、all-true、sum。`python3 -I bench/summarize.py --window w1` 生成该窗口的 `INDEX.md`，每行可回到源文件和字段；文件缺失、窗口未完成或断言不成立时返回非零并列出原因。冒烟时钟超限的运行在索引顶端逐项标出「时钟超限，不作数」，可从 DONE 对照同目录的偏差记录。只跑一个块时，尚未运行的指标也会被列出。无参数保留原汇总表。
+
+
+### 如何解释失败现场和隔离后的 202
+
+普通登记和补登的 200 按用户去重，对照最终 MySQL 名单写入 `lost-users.csv`。换款式的 200 独立去重，缺席用户写入 `switch-lost-users.csv`，同一人可能在两份清单中出现。库中有该用户但款式不同的响应仍在 `sku-mismatch.csv`。BROKER_CONFIRM 要求上述丢失和款式错误均为零，补登后所有人均已收到 200 并进名单。BROKER_CONFIRM 和 REDIS_STREAM 还须在主轮内切主，并从新旧主快照确认新主实际少了去重位。
+
+`drill-summary.json` 的 `main202Percent` 以全主轮人数为分母。隔离前后的人数分别为 `main202BeforeIsolation`、`main202AfterIsolation`，对应的 Percent 字段以各段内主轮响应数为分母。请求按响应结束时刻归段，恰好等于隔离时刻归入后段。某段没有响应时，该段比例为空，索引会注明缺少有效的数值。另登记 `main202AfterIsolationPercentOfMain`，表示隔离后 202 占全轮人数。第 1 条简历引用时需写明分母，隔离前收到的 202 仅进全轮统计。
+
+对账或有效性检查失败会留下 `checks.txt`、`FAILED` 和已取得的原始数据；演练在判定结果前写出 drill-summary.json。索引的范围统计只使用当前窗口计划内、配对已完成的运行。索引同时列出在途 .partial、.failed 和 .rejected；对 all-zero、all-true 的检查会追查同一窗口中各次尝试。历史现场违反不变量、存在 FAILED 或缺少验证所需证据时，索引返回非零。复跑成功仍须说明之前发生过的失败。旧构建缺少新字段时索引报告缺失，历史冒烟不能据此补写为零。
+
+### 后面的模块怎么加块
+
+以新增 `draw` 为例：
+
+1. 在 `bench/schedule.py` 的 `SEGMENTS` 将块名加入对应段。块名同时是窗口下的目录名。在 `BLOCKS` 注册生成配对的 `plan(options)` 和生成子命令参数的 `command(run, options)`。plan 每次 yield 时间上必须相邻的一组 Run，命名包含场景、并发及轮次；command 返回脚本名和位置参数组成的列表。调度器会在脚本名后插入可选的第一个参数 `--smoke`。
+2. 块脚本 source `bench/lib.sh`，先处理 `bench_smoke_option`，持共享 compose 锁，使用调度器传入的 `BENCH_RUN_NAME` 调用 `bench_begin draw <运行名> [--smoke]`。已有 DONE 时跳过。bench_begin 自动消费 `BENCH_HOST_BEFORE`，`BENCH_WARMUP_USERS` 是当次预热人数。使用函数设置的 `dir` 写数据，处理 HUP、INT、TERM 并在退出时恢复资源。检查失败时写清原因到 checks.txt 和 FAILED，保留 .partial 并返回非零；只有检查和恢复全部成功才调用 `bench_end`。
+3. 汇总文件独立定义，例如 `draw-summary.json`。估时只使用同块已经发布的 DONE，旧扁平目录若未记录块名就跳过。新块提供 `summary.json` 的正整数 `users` 后可用同名运行按规模估时；没有可比样本显示「未测」。若规模口径或配对维度不同，需在 estimate 中定义对应的换算。
+4. 在 `bench/resume-metrics.yaml` 对相应条目追加 JSON 对象。例如 `{"glob":"draw/scenario-r*/draw-summary.json","metrics":{"遗漏人数":["lostUsers","all-zero"]}}`。字段路径相对于该 JSON 根对象。`range` 和 `sum` 聚合正式纳入的运行，`all-zero` 和 `all-true` 同时核对归档现场。用 `bench/window.sh --window local-plan --only draw --dry-run` 核对列表，再用本地小窗口验证证据和 INDEX。
+5. AI 块接入时须在 `window.sh` 及调度入口调整密钥传递，仅在运行 eval.sh 的单条命令注入。当前入口在启动其他块前移除密钥，未来块不能从其子进程环境取回。

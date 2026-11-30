@@ -1,5 +1,6 @@
 """macOS 宿主机、Colima 和 bench 中间件的采样。"""
 import argparse
+import hashlib
 import math
 import os
 import pathlib
@@ -19,16 +20,25 @@ def output(*args):
     return subprocess.check_output(args, text=True, timeout=30).strip()
 
 
+def allowed_names():
+    allowed = set(CONF["ALLOW_NAMES"].split(","))
+    local = HERE / "hostcheck.local.conf"
+    if local.is_file():
+        allowed.update(name.strip() for name in local.read_text().splitlines() if name.strip())
+    return allowed
+
+
+def allowlist_digest():
+    return hashlib.sha256("\n".join(sorted(allowed_names())).encode()).hexdigest()
+
+
 def other_cpu():
     root = int(os.environ.get("BENCH_ROOT_PID", os.getpid()))
     ignored = {root, os.getpid()}
     pid_file = HERE / "out/app.pid"
     if pid_file.exists():
         ignored.add(int(pid_file.read_text()))
-    allowed = set(CONF["ALLOW_NAMES"].split(","))
-    local = HERE / "hostcheck.local.conf"
-    if local.is_file():
-        allowed.update(name.strip() for name in local.read_text().splitlines() if name.strip())
+    allowed = allowed_names()
     processes = [line.split(None, 3) for line in output("ps", "-axo", "pid=,ppid=,pcpu=,comm=").splitlines()]
     parents = {int(pid): int(ppid) for pid, ppid, _, _ in processes}
 
@@ -139,6 +149,8 @@ def main():
     a = p.parse_args()
     if a.smoke and not re.fullmatch(r"local-[A-Za-z0-9._-]+", os.getenv("BENCH_WINDOW", "")):
         p.error("--smoke 需要 local- 窗口")
+    if a.sample:
+        print(f"allowlistSha256={allowlist_digest()}", flush=True)
     if a.monitor:
         print("epochSeconds,otherCpuPercent", flush=True)
         while True:

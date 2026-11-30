@@ -272,16 +272,38 @@ bench_snapshot() {
   bench_stats
 }
 
+bench_require_unlimited_mysql() {
+  local quota="$1"
+  if [[ ! "$quota" =~ ^max[[:space:]][0-9]+$ ]]; then
+    log "MySQL 已有限核 ${quota}，恢复预期配额后再测"
+    return 1
+  fi
+}
+
+bench_archive_partial() {
+  local archive="$(dirname "$result")/$1" attempt
+  mkdir -p "$archive"
+  attempt="$(mktemp -d "$archive/$(date +%s).XXXXXX")"
+  mv "$dir" "$attempt/${result##*/}"
+}
+
 bench_begin() {
+  bench_block="$1"
   result="$(bench_path "$1" "$2")"
   shift 2
   dir="$result.partial"
   bench_skipped=0
   if [[ -f "$result/DONE" ]]; then bench_skipped=1; log "已完成 $result"; return; fi
-  [[ ! -e "$result" ]] || { log "保留已有结果 $result，请换名字"; return 1; }
-  rm -rf "$dir"
+  [[ ! -e "$result" ]] || { log "保留已有结果 ${result}，请换名字"; return 1; }
+  if [[ -e "$dir" ]]; then
+    bench_archive_partial .failed
+  fi
   mkdir -p "$dir"
+  mysql_cpu_before="$(docker exec "$MYSQL" cat /sys/fs/cgroup/cpu.max)"
+  echo "mysql cpu.max before=$mysql_cpu_before" >"$dir/build.txt"
+  bench_require_unlimited_mysql "$mysql_cpu_before" || return 1
   bench_started="$(date +%s)"
+  bench_probe_flags=("$@")
   export BENCH_ROOT_PID="${BENCH_ROOT_PID:-$$}"
   if [[ -n "${BENCH_HOST_BEFORE:-}" ]]; then
     cp "$BENCH_HOST_BEFORE" "$dir/host-before.txt"
@@ -297,7 +319,7 @@ bench_begin() {
     echo "src 未提交的改动：$(git -C "$REPO_DIR" status --porcelain -- src | wc -l | tr -d ' ') 个文件"
     shasum -a 256 "$JAR" | awk '{print "jar " $1}'
     java -version 2>&1
-  } >"$dir/build.txt"
+  } >>"$dir/build.txt"
   "$BENCH_DIR/hostcheck.sh" --monitor >"$dir/host-cpu.csv" &
   bench_cpu_pid=$!
 }
@@ -313,21 +335,28 @@ bench_stop_monitor() {
 bench_end() {
   bench_stop_monitor
   bench_snapshot >>"$dir/host-after.txt"
+  local rc=0
+  "$BENCH_DIR/hostcheck.sh" --clock ${bench_probe_flags[@]+"${bench_probe_flags[@]}"} >>"$dir/host-after.txt" || rc=$?
+  [[ "$rc" == 0 || "$rc" == 3 ]] || return "$rc"
   local ended
   ended="$(date +%s)"
-  python3 -I - "$dir" "$bench_started" "$ended" <<'PY'
+  python3 -I - "$dir" "$bench_started" "$ended" "$bench_block" <<'PY'
 import csv, json, pathlib, sys
 d = pathlib.Path(sys.argv[1])
-start, end = map(int, sys.argv[2:])
+start, end = map(int, sys.argv[2:4])
 with (d / "host-cpu.csv").open() as f:
     cpu = [float(r["otherCpuPercent"]) for r in csv.DictReader(f)]
 if not cpu:
     sys.exit("缺少运行中 CPU 样本")
-(d / "DONE").write_text(json.dumps(dict(start=start, end=end, seconds=end-start,
+(d / "DONE").write_text(json.dumps(dict(block=sys.argv[4], start=start, end=end, seconds=end-start,
                                         otherCpuMean=sum(cpu)/len(cpu),
                                         clockExceeded=any("时钟超限，不作数" in (d / f).read_text()
-                                                          for f in ["host-before.txt", "env.txt"]))) + "\n")
+                                                          for f in ["host-before.txt", "env.txt", "host-after.txt"]))) + "\n")
 PY
+  if (( rc == 3 )); then
+    bench_archive_partial .rejected
+    return 3
+  fi
   # DONE 随目录一起发布。即使进程恰好在 rename 前退出，也只有 .partial 可见。
   mv "$dir" "$result"
 }

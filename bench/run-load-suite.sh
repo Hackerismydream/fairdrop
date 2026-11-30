@@ -24,16 +24,20 @@ names=("$tag-smoke" "$tag-warmup")
 for c in $levels; do names+=("$tag-c$c"); done
 for name in "${names[@]}"; do
   target="$(bench_path modes "$name")"
-  [[ ! -e "$target" || -f "$target/DONE" ]] || { log "保留历史目录 $target，请换结果名"; exit 1; }
+  [[ ! -e "$target" || -f "$target/DONE" ]] || { log "保留历史目录 ${target}，请换结果名"; exit 1; }
   [[ -f "$target/DONE" ]] || complete=false
 done
 if $complete; then log "整套已完成 $tag"; exit 0; fi
+bench_require_unlimited_mysql "$(docker exec "$MYSQL" cat /sys/fs/cgroup/cpu.max)"
 cleanup() {
-  "$BENCH_DIR/app.sh" stop
+  local failed=0
+  "$BENCH_DIR/app.sh" stop || failed=1
   if [[ -n "${scratch:-}" ]]; then rm -rf "$scratch"; fi
   compose_lock_release
+  if (( failed )); then exit 1; fi
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 "$BENCH_DIR/prepare.sh"

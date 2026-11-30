@@ -16,6 +16,7 @@ cleanup() {
   compose_lock_release
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 if [[ -z "${BENCH_LOAD_DIR:-}" ]]; then

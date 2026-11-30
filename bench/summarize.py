@@ -199,6 +199,18 @@ def aggregate(values, op):
     raise ValueError(f"未知聚合方式 {op}")
 
 
+def prior_attempts(root):
+    """同一逻辑轮次可以有多个现场；保留现场目录名和原来的块名/运行名。"""
+    attempts = []
+    for pattern in ("*/.failed/*/*", "*/.rejected/*/*", "*/*.partial"):
+        for path in sorted(root.glob(pattern)):
+            if path.is_dir():
+                block = path.relative_to(root).parts[0]
+                name = path.name.removesuffix(".partial")
+                attempts.append((f"{block}/{name}", path))
+    return attempts
+
+
 def window_index(root):
     registry = json.loads((RESULTS.parent / "resume-metrics.yaml").read_text())
     manifest = root / "window.json"
@@ -209,7 +221,8 @@ def window_index(root):
     exceeded = []
     for receipt in sorted(root.glob("*/*/DONE")):
         name = str(receipt.parent.relative_to(root))
-        known.add(name)
+        if not manifest.exists():
+            known.add(name)
         try:
             if json.loads(receipt.read_text()).get("clockExceeded"):
                 exceeded.append(f"[{name}]({name}/DONE)")
@@ -220,10 +233,37 @@ def window_index(root):
         lines.extend(["冒烟，不上简历。", ""])
     if exceeded:
         lines.extend(["时钟超限，不作数。涉及运行：" + "、".join(exceeded), ""])
+    archives = prior_attempts(root)
+    if archives:
+        lines.extend(["## 失败、中断与被替换的运行", ""])
+        for _, path in archives:
+            rel = path.relative_to(root)
+            marker = path / "FAILED"
+            if marker.is_file():
+                reason = marker.read_text().strip().replace("\n", "，")
+                errors.append(f"{rel}/FAILED：{reason}")
+                lines.append(f"- [{rel}/FAILED]({rel}/FAILED) {reason}")
+            else:
+                lines.append(f"- [{rel}/]({rel}/)")
+            if path.name.endswith(".partial"):
+                errors.append(f"{rel} 尚未发布")
+        lines.append("")
     lines.extend(["| 条目 | 运行组 | 指标 | 聚合 | 结果 | 原始文件与字段 |", "|---|---|---|---|---|---|"])
-    for receipt in sorted(root.glob("*/.group-*.json")):
-        if not json.loads(receipt.read_text())["complete"]:
+    complete_runs = set()
+    scheduled = set()
+    receipts = sorted(root.glob("*/.group-*.json"))
+    for receipt in receipts:
+        group = json.loads(receipt.read_text())
+        runs = {f"{r['block']}/{r['name']}" for r in group["spec"]["runs"]}
+        scheduled.update(runs)
+        if group["complete"]:
+            complete_runs.update(runs)
+        else:
             errors.append(f"{receipt.parent.name}/{receipt.name} 的配对尚未完成")
+    if receipts and not manifest.exists():
+        known = scheduled
+    for name in sorted(planned - complete_runs):
+        errors.append(f"{name} 缺少已完成的配对回执")
     if manifest.exists() and "end" not in window:
         errors.append("窗口尚未完成")
     for item, groups in registry.items():
@@ -236,16 +276,25 @@ def window_index(root):
                     values, sources, problems = [], [], []
                     if not names:
                         problems.append(f"缺少 {glob}")
-                    for name in names:
-                        path = root / name / glob.name
+                    attempts = [(root / name, True) for name in names]
+                    if op in ("all-zero", "all-true"):
+                        attempts.extend((p, False) for name, p in archives if fnmatch.fnmatchcase(name, str(glob.parent)))
+                    for attempt, published in attempts:
+                        path = attempt / glob.name
                         rel = path.relative_to(root)
                         sources.append(f"[{rel}]({rel}) `{field}`")
+                        if not published and (attempt / "FAILED").is_file():
+                            problems.append(f"{rel} 的运行检查失败，不能证明 {field}")
                         try:
-                            if not (path.parent / "DONE").is_file():
+                            if published and (manifest.exists() or receipts) and str(attempt.relative_to(root)) not in complete_runs:
+                                raise ValueError("缺少已完成的配对回执")
+                            if published and not (attempt / "DONE").is_file():
                                 raise ValueError("缺少 DONE")
                             value = json.loads(path.read_text())
                             for part in field.split("."):
                                 value = value[part]
+                            if not published and op in ("all-zero", "all-true"):
+                                aggregate([value], op)
                             values.append(value)
                         except (OSError, KeyError, TypeError, ValueError) as e:
                             problems.append(f"{rel} {field} 读取失败（{e}）")

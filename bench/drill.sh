@@ -42,23 +42,27 @@ if [[ -n "${BENCH_RUN_NAME:-}" ]]; then label="$BENCH_RUN_NAME"; fi
 warmup="${BENCH_WARMUP_USERS:-20000}"
 seed_users=$(( users > warmup ? users : warmup ))
 trap 'bench_stop_monitor; compose_lock_release' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 bench_begin drill "$label" ${smoke_args[@]+"${smoke_args[@]}"}
 (( ! bench_skipped )) || exit 0
 
 restore() {
-  "$BENCH_DIR/app.sh" stop && "$BENCH_DIR/restore-redis.sh"
+  local rc=0
+  "$BENCH_DIR/app.sh" stop || rc=1
+  "$BENCH_DIR/restore-redis.sh" || rc=1
+  return "$rc"
 }
 cleanup() {
-  local rc=$?
-  if [[ "$needs_restore" == 1 ]]; then restore || rc=1; fi
+  local failed=0
+  if [[ "$needs_restore" == 1 ]]; then restore || failed=1; fi
   bench_stop_monitor
   compose_lock_release
-  exit "$rc"
+  if (( failed )); then exit 1; fi
 }
 needs_restore=1
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 "$BENCH_DIR/restore-redis.sh"
 toxi_reset
 "$BENCH_DIR/prepare.sh"
@@ -81,9 +85,12 @@ curl -sf -X POST "$TOXI/proxies/redis-replication/toxics" -H 'Content-Type: appl
   -d "{\"name\":\"repl_latency\",\"type\":\"latency\",\"stream\":\"downstream\",\"attributes\":{\"latency\":$latency}}" >/dev/null
 sleep 2
 
-BENCH_LOAD_DIR="$dir" "$BENCH_DIR/load.sh" "$label" "$concurrency" "$users" --failover-at-s "$at" --redis-db "$REDIS_DB" ${extra[@]+"${extra[@]}"}
+load_rc=0
+BENCH_LOAD_DIR="$dir" "$BENCH_DIR/load.sh" "$label" "$concurrency" "$users" --failover-at-s "$at" --redis-db "$REDIS_DB" ${extra[@]+"${extra[@]}"} || load_rc=$?
 # 主轮按隔离前后切两段的 QPS、延迟，和最后一个人第一次拿到 200 的时刻（requests.csv 不进 git，这份进）
-python3 -I "$BENCH_DIR/failover_windows.py" "$dir" >"$dir/windows.json"
+if [[ -f "$dir/failover.json" && -s "$dir/requests.csv" ]]; then
+  python3 -I "$BENCH_DIR/failover_windows.py" "$dir" >"$dir/windows.json" || log "隔离前后分段失败，保留现场供检查"
+fi
 
 # 应用日志里和这次切主有关的几类行，记个数
 app_log="$(cat "$OUT_DIR/app.log.path")"
@@ -100,39 +107,11 @@ grep -- '登记进入核对模式\|登记退出核对模式\|核对模式这次�
   >"$dir/verify-mode.log" || true
 log "演练完成：$dir/summary.json"
 
-# ---------- 检查 ----------
-data_rows() { if [[ -f "$1" ]]; then echo $(( $(wc -l <"$1") - 1 )); else echo "没有这个文件"; fi; }
-python3 -I - "$dir" "$mode" "$(data_rows "$dir/lost-users.csv")" "$(data_rows "$dir/sku-mismatch.csv")" \
-    "$(grep -c '登记进入核对模式' "$dir/verify-mode.log" || true)" "${extra[*]-}" <<'EOF' | tee "$dir/checks.txt"
-import json, pathlib, sys
-d, mode, lost, mismatch, entered, extra = pathlib.Path(sys.argv[1]), *sys.argv[2:]
-isolated = json.loads((d / "failover.json").read_text())["isolatedAtMsSinceMainStart"]
-main_ms = json.loads((d / "summary.json").read_text())["mainDurationMs"]
-checks = [(f"切主时刻 {isolated}ms 小于主轮用时 {main_ms:.0f}ms", 0 <= isolated < main_ms)]
-if mode == "BROKER_CONFIRM":
-    checks.append((f"lost-users.csv 数据行 {lost}，要求 0", lost == "0"))
-    if "--sku-switch" in extra:
-        checks.append((f"sku-mismatch.csv 数据行 {mismatch}，要求 0", mismatch == "0"))
-    checks.append((f"verify-mode.log 里进入核对模式 {entered} 行，要求至少 1 行", entered.isdigit() and int(entered) > 0))
-for text, ok in checks:
-    print(("通过   " if ok else "没通过 ") + text)
-sys.exit(0 if all(ok for _, ok in checks) else 1)
-EOF
-
-python3 -I - "$dir" <<'PYTHON'
-import json, pathlib, sys
-d = pathlib.Path(sys.argv[1])
-s = json.loads((d / "summary.json").read_text())
-w = json.loads((d / "windows.json").read_text())
-m, r = s["main"], s["reconcile"]
-last = w["allToldSuccessAtMs"] if w["usersToldSuccess"] == s["users"] else None
-result = dict(main200=m["http200"], main202=m["http202"], lostUsers=r["toldSuccessButNotInDb"],
-              finalRows=r["dbRows"], main202Percent=100*m["http202"]/m["requests"],
-              usersToldSuccess=w["usersToldSuccess"], skuMismatch=r["toldSkuDiffersFromDb"],
-              lastFirst200AfterMainSeconds=max(0, (last-s["mainDurationMs"])/1000) if last is not None else None,
-              isolatedAtMsSinceMainStart=w["isolatedAtMsSinceMainStart"], mainSeconds=s["mainDurationMs"]/1000)
-(d / "drill-summary.json").write_text(json.dumps(result, indent=2) + "\n")
-PYTHON
+switch_check=()
+for arg in ${extra[@]+"${extra[@]}"}; do
+  if [[ "$arg" == --sku-switch ]]; then switch_check=(--sku-switch); fi
+done
+python3 -I "$BENCH_DIR/check-run.py" drill "$dir" "$mode" --load-exit "$load_rc" ${switch_check[@]+"${switch_check[@]}"}
 restore
 needs_restore=0
 bench_end

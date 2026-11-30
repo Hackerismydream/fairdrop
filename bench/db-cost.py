@@ -35,20 +35,21 @@ def main():
     with Mysql() as db:
         before = snapshot(db)
         print("ready", flush=True)
-        while True:
-            n = int(db.query(f"SELECT COUNT(*) FROM fairdrop_bench.fd_registration WHERE drop_id={drop}"))
-            if n == users:
+        count_sql = f"SELECT COUNT(*) FROM fairdrop_bench.fd_registration WHERE drop_id={drop}"
+        while int(db.query(count_sql)) != users:
+            # 关闭 stdin 表示父进程已经结束对账。用结束后的行数复核上一笔采样。
+            if select.select([sys.stdin], [], [], 1.0)[0]:
+                n = int(db.query(count_sql))
+                if n != users:
+                    sys.exit(f"发售 {drop} 观测到 {n}/{users} 行")
                 break
-            # 父进程完成对账仍不足 N 行或中断，放弃这份成本。
-            if select.select([sys.stdin], [], [], .25)[0]:
-                sys.exit(f"发售 {drop} 观测到 {n}/{users} 行")
         after = snapshot(db)
     delta = {k: after[k] - v for k, v in before.items()}
     if min(delta.values()) < 0:
         sys.exit("采样期间计数器被重置")
     fsync = "Innodb_os_log_fsyncs" if "Innodb_os_log_fsyncs" in delta else "Innodb_data_fsyncs"
     per_k = 1000 / users
-    cost = dict(dropId=drop, requests=users, dbRows=n, before=before, after=after, delta=delta, fsyncCounter=fsync,
+    cost = dict(dropId=drop, requests=users, dbRows=users, before=before, after=after, delta=delta, fsyncCounter=fsync,
                 commitsPer1000=delta["Com_commit"] * per_k, insertsPer1000=delta["Com_insert"] * per_k,
                 fsyncsPer1000=delta[fsync] * per_k, mysqlCpuSecondsPer1000=delta["usage_usec"] * per_k / 1e6)
     (directory / "db-cost.json").write_text(json.dumps(cost, indent=2) + "\n")

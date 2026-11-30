@@ -1,11 +1,13 @@
 """编排配对、续跑、机器空闲检查。块按 segment 的先后顺序登记。"""
 import argparse
+from collections.abc import Callable
 import datetime as dt
 import hashlib
 import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -15,10 +17,22 @@ from dataclasses import asdict, dataclass
 HERE = pathlib.Path(__file__).resolve().parent
 RESULTS = HERE / "results"
 sys.path.insert(0, str(HERE))
-from hostcheck import CONF
+from hostcheck import CONF, allowlist_digest
 
 MODES = ["SYNC_DB", "BROKER_CONFIRM", "REDIS_STREAM"]
 SEGMENTS = {1: ["modes", "drill"], 2: [], 3: []}
+hung_up = False
+
+
+def request_stop(signum, frame):
+    # 共享锁由外层持有。终端挂断时等运行脚本恢复 MySQL 和 Redis 再退出。
+    global hung_up
+    hung_up = True
+
+
+def check_stop():
+    if hung_up:
+        sys.exit(129)
 
 
 @dataclass(frozen=True)
@@ -43,19 +57,38 @@ def mode_groups(modes, levels, rounds, users, cpus="", aa=False):
             yield group
 
 
-def window_groups(block, a):
-    if block == "modes":
-        yield from mode_groups(["BROKER_CONFIRM"] * 2, [200], 1, a.users, aa=True)
-        yield from mode_groups(MODES, [50, 200, 500], a.rounds, a.users)
-        yield from mode_groups(MODES[:2], [200], a.rounds, a.users, cpus="0.5")
-    elif block == "drill":
-        for switch in [False, True]:
-            kind = "skuswitch" if switch else "drill"
-            for r in range(1, a.rounds + 1):
-                yield [Run(block, m, f"{m}-{kind}-r{r}", a.concurrency, a.users, switch=switch)
-                       for m in MODES[1:]]
+def window_modes(a):
+    yield from mode_groups(["BROKER_CONFIRM"] * 2, [200], 1, a.users, aa=True)
+    yield from mode_groups(MODES, [50, 200, 500], a.rounds, a.users)
+    yield from mode_groups(MODES[:2], [200], a.rounds, a.users, cpus="0.5")
+
+
+def window_drills(a):
+    for switch in [False, True]:
+        kind = "skuswitch" if switch else "drill"
         for r in range(1, a.rounds + 1):
-            yield [Run(block, "SYNC_DB", f"SYNC_DB-drill-r{r}", a.concurrency, a.users)]
+            yield [Run("drill", m, f"{m}-{kind}-r{r}", a.concurrency, a.users, switch=switch)
+                   for m in MODES[1:]]
+    for r in range(1, a.rounds + 1):
+        yield [Run("drill", "SYNC_DB", f"SYNC_DB-drill-r{r}", a.concurrency, a.users)]
+
+
+def drill_command(run, a):
+    return ["drill.sh", run.mode, "1000", str(a.failover_at), str(run.concurrency),
+            str(run.users), run.name] + (["--sku-switch"] if run.switch else [])
+
+
+def mode_command(run, a):
+    return ["mode-run.sh", run.mode, run.name, str(run.concurrency), str(run.users), run.cpus]
+
+
+@dataclass(frozen=True)
+class Block:
+    plan: Callable
+    command: Callable
+
+
+BLOCKS = {"drill": Block(window_drills, drill_command), "modes": Block(window_modes, mode_command)}
 
 
 def read(p):
@@ -88,14 +121,28 @@ def estimate(run):
         parent = p.parent
         if any(part.startswith(".") or part.endswith(".partial") for part in parent.relative_to(RESULTS).parts):
             continue
+        flat = parent.parent == RESULTS
+        if not flat and parent.parent.name != run.block:
+            continue
         if not (parent / "summary.json").is_file():
             continue
         s = read(parent / "summary.json")
-        is_drill = "failover" in s
-        if (s["ackMode"] == run.mode and s["concurrency"] == run.concurrency and
-                is_drill == (run.block == "drill") and ("skuSwitch" in s.get("failover", {})) == run.switch and
+        if not isinstance(s, dict):
+            continue
+        done = read(p)
+        if not isinstance(done, dict) or (flat and done.get("block") != run.block):
+            continue
+        if not all(isinstance(done.get(k), (int, float)) for k in ("end", "seconds")):
+            continue
+        if run.block not in ("modes", "drill"):
+            if parent.name == run.name and isinstance(s.get("users"), int) and s["users"] > 0:
+                candidates.append((done["end"], done["seconds"] * run.users / s["users"]))
+            continue
+        is_drill = isinstance(s.get("failover"), dict)
+        if (s.get("ackMode") == run.mode and s.get("concurrency") == run.concurrency and
+                isinstance(s.get("users"), int) and s["users"] > 0 and
+                is_drill == (run.block == "drill") and ("skuSwitch" in (s.get("failover") or {})) == run.switch and
                 (parent.name.startswith("cpu" + run.cpus + "-") if run.cpus else not parent.name.startswith("cpu"))):
-            done = read(p)
             candidates.append((done["end"], done["seconds"] * run.users / s["users"]))
     return f"约 {max(candidates)[1]:.0f} 秒" if candidates else "未测"
 
@@ -118,7 +165,7 @@ def execute(group, root, a, identity, block_clock=""):
     write(receipt, dict(spec=spec, complete=False))
 
     def restart():
-        # 留下完整的被打断/受干扰配对，指标 glob 只看块的第一层。
+        # 同轮已发布的成员整组移走，仍参与窗口不变量检查。
         old = [p for p in paths if p.exists()]
         if old:
             dest = base / ".rejected" / str(time.time_ns())
@@ -131,6 +178,7 @@ def execute(group, root, a, identity, block_clock=""):
     for attempt in range(3):
         restart()
         for run, path in zip(group, paths):
+            check_stop()
             with tempfile.NamedTemporaryFile(mode="w+", dir=base) as snapshot:
                 snapshot.write(block_clock)
                 snapshot.flush()
@@ -145,13 +193,19 @@ def execute(group, root, a, identity, block_clock=""):
                     gate.check_returncode()
                 env = dict(os.environ, BENCH_HOST_BEFORE=snapshot.name, BENCH_RUN_NAME=run.name,
                            BENCH_WARMUP_USERS=str(a.warmup))
-                if run.block == "drill":
-                    args = ["drill.sh", run.mode, "1000", str(a.failover_at), str(run.concurrency),
-                            str(run.users), run.name] + (["--sku-switch"] if run.switch else [])
-                else:
-                    args = ["mode-run.sh", run.mode, run.name, str(run.concurrency), str(run.users), run.cpus]
-                subprocess.run([HERE / args[0], *flags, *args[1:]], env=env, check=True)
-            busy = read(path / "DONE")["otherCpuMean"] > float(CONF["OTHER_CPU_MAX"])
+                args = BLOCKS[run.block].command(run, a)
+                try:
+                    subprocess.run([HERE / args[0], *flags, *args[1:]], env=env, check=True)
+                except subprocess.CalledProcessError as exc:
+                    if exc.returncode == 3:
+                        restart()
+                    raise
+            check_stop()
+            done = read(path / "DONE")
+            if done.get("clockExceeded") and not a.smoke:
+                restart()
+                sys.exit(3)
+            busy = done["otherCpuMean"] > float(CONF["OTHER_CPU_MAX"])
             if busy and not a.smoke:
                 restart()
                 time.sleep(a.cooldown)
@@ -208,7 +262,7 @@ def main():
             return
         if a.concurrency < 1:
             p.error("并发必须为正")
-        groups = [g for block in blocks for g in window_groups(block, a)]
+        groups = [g for block in blocks for g in BLOCKS[block].plan(a)]
     else:
         if not re.fullmatch(r"[0-9]+(,[0-9]+)*", a.concurrency):
             p.error("--concurrency 需要以逗号分隔的整数")
@@ -234,7 +288,7 @@ def main():
                        cores=cmd("sysctl", "-n", "hw.logicalcpu"),
                        memoryBytes=cmd("sysctl", "-n", "hw.memsize"),
                        vm=cmd("docker", "info", "-f", "{{.NCPU}} CPUs {{.MemTotal}} bytes"))
-        attributes = dict(**identity, machine=machine, thresholds=CONF, smoke=a.smoke)
+        attributes = dict(**identity, machine=machine, thresholds=CONF, allowlistSha256=allowlist_digest(), smoke=a.smoke)
         data = read(manifest) if manifest.exists() else dict(**attributes, start=now(), planned=[])
         if any(data[k] != v for k, v in attributes.items()):
             sys.exit("同名窗口的构建或环境已变，请换窗口")
@@ -243,6 +297,7 @@ def main():
         write(manifest, data)
     previous = None
     for g in groups:
+        check_stop()
         if g[0].block != previous:
             flags = ["--smoke"] if a.smoke else []
             probe = subprocess.run([HERE / "hostcheck.sh", "--clock", *flags], text=True, stdout=subprocess.PIPE)
@@ -251,6 +306,7 @@ def main():
             block_clock = "blockClock " + probe.stdout
             previous = g[0].block
         execute(g, root, a, identity, block_clock)
+    check_stop()
     if entry == "window":
         complete = all((root / name / "DONE").is_file() for name in data["planned"])
         if complete and all(read(p)["complete"] for p in root.glob("*/.group-*.json")):
@@ -263,6 +319,7 @@ def now():
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGHUP, request_stop)
     try:
         main()
     except subprocess.CalledProcessError as exc:

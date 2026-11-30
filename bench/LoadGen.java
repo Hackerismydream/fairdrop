@@ -44,6 +44,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -241,17 +242,17 @@ public class LoadGen {
 
             // ---------------- 对账
             summary.put("reconcile", reconcile(history, drill));
+            if (drill != null) {
+                summary.put("failover", drill.report);
+            }
+            summary.put("finishedAt", LocalDateTime.now(ZONE).toString());
+            Files.writeString(out.resolve("summary.json"), Json.write(summary, 0) + "\n");
             if (cost != null) {
                 cost.getOutputStream().close();
                 if (cost.waitFor() != 0) {
                     throw new IllegalStateException("MySQL 成本采样未完成");
                 }
             }
-            if (drill != null) {
-                summary.put("failover", drill.report);
-            }
-            summary.put("finishedAt", LocalDateTime.now(ZONE).toString());
-            Files.writeString(out.resolve("summary.json"), Json.write(summary, 0) + "\n");
             log("结果写到 %s", out.toAbsolutePath());
             System.out.println(Json.write(summary, 0));
         }
@@ -428,10 +429,16 @@ public class LoadGen {
             }
             Map<Long, Attempt> firstSuccess = new LinkedHashMap<>();
             Set<Long> attempted = new HashSet<>();
+            Set<Long> switchLost = new TreeSet<>();
             for (Attempt at : history) {
                 attempted.add(at.userId);
-                if (at.http == 200 && !at.switchPass) {
+                if (at.http != 200) {
+                    continue;
+                }
+                if (!at.switchPass) {
                     firstSuccess.putIfAbsent(at.userId, at);
+                } else if (!inDb.contains(at.userId)) {
+                    switchLost.add(at.userId);
                 }
             }
             List<Attempt> lost = new ArrayList<>();
@@ -446,6 +453,13 @@ public class LoadGen {
             m.put("usersToldSuccess", firstSuccess.size());
             m.put("dbRows", inDb.size());
             m.put("toldSuccessButNotInDb", lost.size());
+            m.put("switchToldSuccessButNotInDb", switchLost.size());
+            if (skuSwitch) {
+                try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("switch-lost-users.csv")))) {
+                    w.println("userId");
+                    switchLost.forEach(w::println);
+                }
+            }
             m.put("inDbButNeverToldSuccess", inDbNotToldSuccess);
             m.put("inDbButNeverAttempted", inDbNotAttempted);
             m.put("dbRowsEqualsUsers", inDb.size() == userIds.length);
@@ -476,7 +490,7 @@ public class LoadGen {
 
         /**
          * 「告诉了款式 X、库里最终是款式 Y」：凡是 HTTP 200 的响应，回显的 skuId 和库里这个人的 sku_id 不一样，就记这个人一次。
-         * 库里没有这个人的，算在「告诉了成功却不在库里」，这里不重复算。
+         * 库里没有这个人的，按主轮及补登、换款式分别记入 toldSuccessButNotInDb、switchToldSuccessButNotInDb。
          */
         Map<String, Object> skuMismatch(List<Attempt> history, Map<Long, Long> dbSku, Drill drill) throws IOException {
             Set<Long> users = new HashSet<>();

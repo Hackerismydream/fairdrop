@@ -4,6 +4,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,239 @@ import summarize
 
 
 class ScaffoldTest(unittest.TestCase):
+    def test_retry_preserves_failed_attempt_and_keeps_index_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            root = base / "results/local-test"
+            name = "BROKER_CONFIRM-drill-r1"
+            partial = root / "drill" / (name + ".partial")
+            partial.mkdir(parents=True)
+            (partial / "drill-summary.json").write_text('{"lostUsers":1}')
+            (partial / "FAILED").write_text("名单缺少一人")
+            # 在重新开始同名运行后终止探针，隔离实际的主机和中间件。
+            subprocess.run(["bash", "-c", """
+source "$1/lib.sh"
+RESULTS_DIR="$2"; BENCH_WINDOW=local-test; BENCH_DIR="$3"
+docker() { return 1; }
+bench_begin drill "$4"
+""", "_", str(schedule.HERE), str(root.parent), str(base), name], capture_output=True)
+            archive, = (root / "drill/.failed").glob("*/*/FAILED")
+            self.assertEqual(archive.read_text(), "名单缺少一人")
+            final = root / "drill" / name
+            partial.rename(final)
+            (final / "drill-summary.json").write_text('{"lostUsers":0}')
+            (final / "DONE").write_text("{}")
+            rejected = root / "drill/.rejected/1" / name
+            rejected.mkdir(parents=True)
+            (rejected / "DONE").write_text("{}")
+            (rejected / "drill-summary.json").write_text('{"lostUsers":2}')
+            (base / "resume-metrics.yaml").write_text(json.dumps({"confirm": [{
+                "glob": "drill/*-r*/drill-summary.json", "metrics": {"丢人": ["lostUsers", "all-zero"]}}]}))
+            with patch.object(summarize, "RESULTS", root.parent), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(summarize.window_index(root), 1)
+            index = (root / "INDEX.md").read_text()
+            self.assertIn(str(archive.relative_to(root)), index)
+            self.assertIn(str(rejected.relative_to(root)), index)
+            self.assertIn("all-zero 未成立", index)
+
+    def test_switch_success_missing_from_db_is_counted_once_even_without_sku(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp)
+            (d / "tokens.csv").write_text("id,token\n1,x\n2,y\n")
+            # 模拟最终名单：2 在库、1 不在。两次换款式 200 均来自 1，且没有回显 SKU。
+            (d / "docker").write_text("#!/bin/sh\nprintf '2\\t7\\n'\n")
+            (d / "docker").chmod(0o755)
+            (d / "SwitchLoss.java").write_text("""
+import java.util.List;
+public class SwitchLoss {
+    public static void main(String[] args) throws Exception {
+        var run = new LoadGen.Run(LoadGen.Args.parse(args));
+        var ok = new LoadGen.Attempt();
+        ok.userId = 2;
+        ok.http = 200;
+        var switched = new LoadGen.Attempt();
+        switched.userId = 1;
+        switched.http = 200;
+        switched.switchPass = true;
+        var counters = run.reconcile(List.of(ok, switched, switched), null);
+        System.out.println(LoadGen.Json.write(counters, 0));
+    }
+}
+""")
+            subprocess.run(["javac", "--release", "17", "-d", d, schedule.HERE / "LoadGen.java",
+                            d / "SwitchLoss.java"], check=True)
+            proc = subprocess.run(["java", "-cp", d, "SwitchLoss", "--out", d, "--tokens", d / "tokens.csv",
+                                   "--failover-at-s", "1", "--sku-switch"],
+                                  env=dict(os.environ, PATH=str(d) + os.pathsep + os.environ["PATH"]),
+                                  check=True, text=True, capture_output=True)
+            r = json.loads(proc.stdout)
+            self.assertEqual(r["toldSuccessButNotInDb"], 0)
+            self.assertEqual(r["switchToldSuccessButNotInDb"], 1)
+            self.assertEqual((d / "switch-lost-users.csv").read_text().splitlines(), ["userId", "1"])
+            self.assertEqual(self.drill_check(d, 2, r["switchToldSuccessButNotInDb"]).returncode, 1)
+            self.assertIn("换款式", (d / "FAILED").read_text())
+            self.assertFalse((d / "DONE").exists())
+
+    def drill_check(self, directory, bits, switch_lost=None):
+        s = {"ackMode": "BROKER_CONFIRM", "users": 4, "mainDurationMs": 80, "afterClose": {"ready": True},
+             "main": {"requests": 4, "http200": 2, "http202": 2},
+             "reconcile": {"toldSuccessButNotInDb": 0, "dbRows": 4, "switchToldSuccessButNotInDb": 0,
+                           "toldSkuDiffersFromDb": 0}}
+        args = []
+        if switch_lost is not None:
+            args.append("--sku-switch")
+            s["reconcile"]["switchToldSuccessButNotInDb"] = switch_lost
+            (directory / "switch-lost-users.csv").write_text("userId\n" + "1\n"*switch_lost)
+        (directory / "summary.json").write_text(json.dumps(s))
+        (directory / "failover.json").write_text(json.dumps({"isolatedAtMsSinceMainStart": 50,
+                          "lostOnFailover": {"bitsOnOldMasterNotOnNewMaster": bits}}))
+        for name in ("lost-users.csv", "sku-mismatch.csv"):
+            (directory / name).write_text("userId\n")
+        (directory / "verify-mode.log").write_text("登记进入核对模式\n")
+        (directory / "requests.csv").write_text(
+            "userId,http,switchPass,startMs,latencyMs,round,status,code,error\n"
+            "1,202,false,0,40,0,PROCESSING,,\n2,202,false,40,10,0,PROCESSING,,\n"
+            "3,200,false,40,20,0,REGISTERED,,\n4,200,false,45,25,0,REGISTERED,,\n"
+            "1,200,false,90,10,1,REGISTERED,,\n2,200,false,92,15,1,REGISTERED,,\n")
+        # 从正式演练入口验证汇总与发布顺序；隔离、负载和应用日志用同一份可控现场代替。
+        scripts = directory / "bench"
+        scripts.mkdir()
+        for name in ("drill.sh", "failover_windows.py", "check-run.py"):
+            if (schedule.HERE / name).exists():
+                shutil.copy(schedule.HERE / name, scripts / name)
+        (scripts / "lib.sh").write_text("""
+set -euo pipefail
+BENCH_DIR="$TEST_DIR/bench"; OUT_DIR="$TEST_DIR"; REDIS_DB=2; TOXI=fixture
+compose_lock_hold() { :; }; compose_lock_release() { :; }; bench_stop_monitor() { :; }
+bench_smoke_option() { return 1; }; bench_warmup() { :; }; toxi_reset() { :; }
+bench_begin() { dir="$TEST_DIR"; bench_skipped=0; }; bench_end() { touch "$dir/DONE"; }
+redis_master() { echo 1; }; redis_replica() { echo 1; }; log() { :; }; sleep() { :; }; curl() { :; }
+""")
+        for name in ("app.sh", "load.sh", "prepare.sh", "restore-redis.sh"):
+            (scripts / name).write_text("#!/bin/sh\nexit 0\n")
+            (scripts / name).chmod(0o755)
+        (directory / "app.log.path").write_text(str(directory / "app.log"))
+        (directory / "app.log").write_text("登记进入核对模式\n")
+        (directory / "tokens.csv").write_text("id,token\n1,x\n")
+        return subprocess.run(["bash", scripts / "drill.sh", "BROKER_CONFIRM", "1000", "1", "1", "4", "fixture", *args],
+                              env=dict(os.environ, TEST_DIR=str(directory)), capture_output=True, text=True)
+
+    def test_zero_lost_bits_invalidates_a_zero_loss_drill(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp)
+            self.assertEqual(self.drill_check(d, 0).returncode, 1)
+            self.assertEqual(json.loads((d / "drill-summary.json").read_text())["bitsLostOnFailover"], 0)
+            self.assertIn("去重位", (d / "FAILED").read_text())
+            self.assertFalse((d / "DONE").exists())
+
+    def test_processing_responses_split_at_isolation_by_completion_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp)
+            self.assertEqual(self.drill_check(d, 2).returncode, 0)
+            s = json.loads((d / "drill-summary.json").read_text())
+            self.assertEqual((s["main202BeforeIsolation"], s["main202AfterIsolation"], s["main202"]), (1, 1, 2))
+            self.assertEqual(s["main202BeforeIsolationPercent"], 100)
+            self.assertAlmostEqual(s["main202AfterIsolationPercent"], 100/3)
+            self.assertEqual(s["main202AfterIsolationPercentOfMain"], 25)
+            self.assertEqual(s["main202Percent"], 50)
+
+    def test_hup_restores_mysql_and_lingering_cap_prevents_next_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp)
+            (d / "lib.sh").write_text((schedule.HERE / "lib.sh").read_text() + """
+compose_lock_hold() { :; }
+compose_lock_release() { :; }
+bench_snapshot() { :; }
+JAR="$BENCH_DIR/quota"
+""")
+            (d / "mode-run.sh").write_bytes((schedule.HERE / "mode-run.sh").read_bytes())
+            stubs = {
+                "hostcheck.sh": "exit 0",
+                "prepare.sh": 'touch "$TEST_ROOT/prepared"',
+                "app.sh": '[ "$1" != start ] || { cat "$TEST_ROOT/quota" > "$TEST_ROOT/at-start"; kill -HUP "$PPID"; }',
+                "docker": """case "$1" in
+  exec) cat "$TEST_ROOT/quota" ;;
+  update) case "$2" in
+    --cpu-quota=-1) echo 'max 100000' > "$TEST_ROOT/quota" ;;
+    --cpu-quota=50000) echo '50000 100000' > "$TEST_ROOT/quota" ;;
+    *) exit 1 ;;
+  esac ;;
+  inspect) echo 0 ;;
+esac"""}
+            for name, body in stubs.items():
+                (d / name).write_text("#!/bin/bash\n" + body + "\n")
+                (d / name).chmod(0o755)
+            quota = d / "quota"
+            quota.write_text("max 100000\n")
+            def run(cpus, label):
+                return subprocess.run(["bash", d / "mode-run.sh", "SYNC_DB", label, "1", "1", cpus],
+                                      env=dict(os.environ, TEST_ROOT=tmp, PATH=tmp + os.pathsep + os.environ["PATH"],
+                                               BENCH_WINDOW="local-test"), capture_output=True)
+            self.assertIn(run("0.5", "interrupted").returncode, (129, -1))
+            self.assertEqual((d / "at-start").read_text().strip(), "50000 100000")
+            self.assertEqual(quota.read_text().strip(), "max 100000")
+            (d / "prepared").unlink()
+            quota.write_text("50000 100000\n")
+            for label, cap in [("regular", ""), ("limited", "0.5")]:
+                attempt = run(cap, label)
+                self.assertNotEqual(attempt.returncode, 0, attempt.stderr.decode(errors="replace"))
+                self.assertFalse((d / "prepared").exists())
+                self.assertIn("50000 100000", (d / f"results/local-test/modes/{label}.partial/build.txt").read_text())
+            self.assertEqual(quota.read_text().strip(), "50000 100000")
+
+    def test_dry_run_ignores_other_blocks_and_unknown_summary_formats(self):
+        run = next(schedule.mode_groups(["SYNC_DB"], [50], 1, 100))[0]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(schedule, "RESULTS", pathlib.Path(tmp)):
+            root = pathlib.Path(tmp) / "local-old"
+            for path, s, seconds in [
+                ("draw/unknown", {"draws": 10}, 1), ("modes/incomplete", {"ackMode": "SYNC_DB"}, 100),
+                ("modes/valid", {"ackMode": "SYNC_DB", "concurrency": 50, "users": 10}, 2),
+                ("draw/lookalike", {"ackMode": "SYNC_DB", "concurrency": 50, "users": 10}, 90)
+            ]:
+                d = root / path
+                d.mkdir(parents=True)
+                (d / "DONE").write_text(json.dumps({"end": seconds, "seconds": seconds}))
+                (d / "summary.json").write_text(json.dumps(s))
+            flat = schedule.RESULTS / "old-flat"
+            flat.mkdir()
+            (flat / "DONE").write_text('{"end": 99, "seconds": 99}')
+            (flat / "summary.json").write_text('{"ackMode":"SYNC_DB","users":10,"concurrency":50}')
+            self.assertEqual(schedule.estimate(run), "约 20 秒")
+
+    def test_formal_end_clock_failure_archives_pair_and_exits_three(self):
+        group = next(schedule.mode_groups(["SYNC_DB", "BROKER_CONFIRM"], [50], 1, 100))
+        a = SimpleNamespace(smoke=False, warmup=20, cooldown=0)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, BENCH_WINDOW="w"):
+            root = pathlib.Path(tmp)
+
+            def run(cmd, **kwargs):
+                if cmd[0].name == "mode-run.sh":
+                    path = root / "modes" / cmd[2]
+                    path.mkdir()
+                    (path / "DONE").write_text(json.dumps(dict(otherCpuMean=0, clockExceeded=cmd[1]=="BROKER_CONFIRM")))
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with patch.object(subprocess, "run", side_effect=run), self.assertRaises(SystemExit) as error:
+                schedule.execute(group, root, a, {})
+            self.assertEqual(error.exception.code, 3)
+            self.assertEqual(len(list(root.glob("modes/.rejected/*/*/DONE"))), 2)
+            self.assertFalse(list(root.glob("modes/*/DONE")))
+            script = root / "hostcheck.sh"
+            script.write_text("#!/bin/sh\necho '时钟超限，不作数'\nexit 3\n")
+            script.chmod(0o755)
+            direct = subprocess.run(["bash", "-c", """
+source "$1/lib.sh"
+BENCH_DIR="$2"; result="$2/direct"; dir="$result.partial"; bench_block=modes
+bench_started=0; bench_probe_flags=(); bench_snapshot() { :; }
+mkdir -p "$dir"; touch "$dir/host-before.txt" "$dir/env.txt"
+printf 'epochSeconds,otherCpuPercent\n1,0\n' > "$dir/host-cpu.csv"
+bench_end
+""", "_", str(schedule.HERE), str(root)], capture_output=True)
+            self.assertEqual(direct.returncode, 3)
+            self.assertFalse((root / "direct/DONE").exists())
+            rejected, = root.glob(".rejected/*/direct/DONE")
+            self.assertTrue(json.loads(rejected.read_text())["clockExceeded"])
+
     def test_other_cpu_excludes_local_processes_in_addition_to_defaults(self):
         processes = ("101 1 10.0 bin/System Console\n"
                      "102 1 20.0 bin/Local Editor\n"
@@ -79,12 +313,19 @@ class ScaffoldTest(unittest.TestCase):
                 p.mkdir(parents=True)
                 (p / "DONE").write_text(json.dumps({"clockExceeded": name == paths[1]}))
                 (p / "summary.json").write_text('{"reconcile":{"lost":0}}')
+            runs = [dict(block="drill", name=name.split("/")[1]) for name in paths]
+            (root / "drill/.group-mode.json").write_text(json.dumps(dict(complete=True, spec=dict(runs=runs))))
             (root / "window.json").write_text(json.dumps(dict(planned=paths, end="done")))
             spec = {"confirm": [{"glob": "drill/mode-r*/summary.json",
                                  "metrics": {"丢人": ["reconcile.lost", "all-zero"]}}]}
             (base / "resume-metrics.yaml").write_text(json.dumps(spec))
             with patch.object(summarize, "RESULTS", base / "results"), contextlib.redirect_stderr(io.StringIO()):
+                extra = root / "drill/mode-r3"
+                extra.mkdir()
+                (extra / "DONE").write_text("{}")
+                (extra / "summary.json").write_text('{"reconcile":{"lost":7}}')
                 self.assertEqual(summarize.window_index(root), 0)
+                self.assertNotIn("mode-r3/summary.json", (root / "INDEX.md").read_text())
                 self.assertIn("时钟超限，不作数。涉及运行：[drill/mode-r2]", (root / "INDEX.md").read_text())
                 (root / paths[0] / "summary.json").write_text('{"reconcile":{"lost":1}}')
                 self.assertEqual(summarize.window_index(root), 1)
