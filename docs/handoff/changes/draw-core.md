@@ -19,7 +19,7 @@
 | GET `/api/drops/{id}/draw/entries.csv` | 无 | 200 UTF-8，每行 `entry_ref,bucket_key,seats`，按匿名编号升序 |
 | GET `/api/drops/{id}/draw/exclusions.csv` | 无 | 200 UTF-8，每行 `entry_ref,reason_code`，按匿名编号升序 |
 | GET `/api/drops/{id}/draw/results.csv` | 无 | 200 UTF-8，每行 `bucket_key,bucket_rank,entry_ref,score,won`，按桶名、数值名次升序，won 为 true 或 false |
-| GET `/api/draws/log?after=0` | 可选游标，默认 0 | 200 NDJSON，每行 `{seq,skin,dropId,roundNo,drawJsonSha256,prevHash,entryHash,createdAt}`。每页最多 500 行，下一页传本页最后一个 seq，空响应表示结束 |
+| GET `/api/draws/log?after=0` | 可选游标，默认 0 | 200 NDJSON，每行 `{seq,skin,dropId,roundNo,drawJsonSha256,prevHash,entryHash,createdAt}`。`drawJsonSha256` 是不可变 `commitment` 对象的规范 JSON（键排序、UTF-8、无空白）的 SHA-256。每页最多 500 行，下一页传本页最后一个 seq，空响应表示结束 |
 | GET `/api/admin/drops/{id}/draw` | 无 | 200 同公示 JSON，前端据此显示状态和时间线 |
 | POST `/api/admin/drops/{id}/draw` | 无请求体 | 200 同公示 JSON。通过开抽前检查后可提前冻结，已冻结时返回当前进度 |
 | GET `/api/admin/drops/{id}/draw/exclusions` | 无 | 200 数组，每项 `{userId,reasonCode,note?,decidedBy}` |
@@ -31,7 +31,7 @@
 - `PENDING` 起含 `status,configSnapshot,configHash,freezeAt,waitingForRandomness`。`configSnapshot` 是可直接保存或计算 SHA-256 的原文字符串。解析后含 `schemaVersion,dropId,skin,opensAt,closesAt,drawAt,paymentWindowMinutes,skus:[{id,name,quota}],commitLeadMillis,beacon:{chain:{source,chainHash,genesis,period},round}`。genesis 为 Unix 秒，period 为秒。
 - `COMMITTED` 起含不可变对象 `commitment:{algorithmVersion,dropId,roundNo,configHash,listHash,exclusionHash,entryCount,excludedCount,originalRound,beaconRound,lateCommit,frozenAt,committedAt}`。两个名单 CSV 开放。界面在此状态轮询；`waitingForRandomness` 仅在此时为 true。
 - `SEEDED` 起含 `randomness,seed,seededAt`，信标提供签名时有 `signature`。`DRAWN` 增加 `drawnAt`。`PUBLISHED` 增加 `publishedAt,winnersByBucket`，例如 `{"sku:1":2,"sku:2":0}`，同时开放结果 CSV。
-- 开抽前检查沿用 `GET /api/admin/drops/{id}/draw-readiness` 的 `ready,reasons,settleAfterCloseMillis`。编辑页可用截止时间、静置期和提前量提示排期。draw-api 将提供 `DrandBeacon`、`GET /api/drops/{id}/draw/me`、「我的登记」的抽签字段和复算脚本的 `--online` 选项。
+- 开抽前检查沿用 `GET /api/admin/drops/{id}/draw-readiness` 的 `ready,reasons,settleAfterCloseMillis`。编辑页建议抽签时间至少为「截止 + 静置期 + 承诺提前量 + 自动冻结余量」。`freezeAt` 是原轮次最晚承诺时间；自动冻结可以提前一个余量开始，倒计时可标「原轮次承诺截止」。draw-api 将提供 `DrandBeacon`、`GET /api/drops/{id}/draw/me`、「我的登记」的抽签字段和复算脚本的 `--online` 选项。
 
 错误沿用 Problem Details，业务判断读 `code`。
 
@@ -47,19 +47,25 @@
 | 409 | DRAW_NOT_OPEN / DRAW_FROZEN | 发售状态不支持本次写入，或名单已经冻结 |
 | 409 | DRAW_ALREADY_EXCLUDED / DRAW_REF_COLLISION | 重复剔除，或本轮匿名编号冲突导致整次冻结回滚 |
 
+## 用到的模式
+
+- `BeaconSource` 和 `QuotaBucketing` 是可替换的策略。本模块用 FixedBeacon 取得承诺轮次的信标值，潮玩外壳按款式确定名额。
+- `DrawRunner` 按当前状态和租约推进抽签，`DropChangeNotifier` 在结果提交后发布 Spring 事件。
+- 抽签代码沿用 `com.fairdrop.draw`。发布快照、锁发售、读取登记和款式名额等九处跨模块访问按 D14 交给 draw-layering，公开接口见上节。全量测试中的 AiArchitectureTest 3 项通过，覆盖模型网关的分层约束。抽签模块的跨模块边界在 draw-layering 验收。
+
 ## 行为与课程
 
 - 第 07 章原有发布条件保留。发布事务同时固定抽签时间对应的原轮次、链身份、款式名额和配置哈希。第 04 章表清单增加第 4.2 节的六张表。第 10–12 章的开抽前检查成为冻结的实际门槛。
 - 第 14 章可以从公开接口取四个文件，然后运行标准库脚本逐行复算。匿名编号参与打分，同分按匿名编号排。款式决定桶和名额，付款后再选门店，候补保存到最后一人。冻结与承诺一起提交，PUBLISHED 与发售 DRAWN 一起提交。用户端 `GET /api/drops` 列表中，这场发售的 `status` 变为 `DRAWN`，登记阶段 `phase` 继续显示 `CLOSED`。requirements.md 第 4.4 节和 architecture.md 第 7.2 节的标题去掉“计划中”。database.md 第 4.2 节把三个单表小节合成六表对照，课程文件没有引用这些旧锚点。
 - 本模块使用可预测的本地 FixedBeacon。第 14 章当前可演示名单承诺和排名复算，公开 drand 信标的核对等 draw-api 交付后再演示。
-- bench-scaffold 合入后补压测入口、脚本、窗口指标和一万条冒烟。正式十万条用时留到统一窗口。
+- 压测脚手架已在 main。#11 合入后单独提交压测入口、脚本、窗口指标和一万条冒烟。正式十万条用时留到统一窗口。
 
 ## 说明里的缺口
 
-1. 原说明把预计冻结时间同时用作自动扫描的开始点和承诺的最晚完成点。当前按实际承诺时间保留完整提前量，扫描和写库耗时也可能造成顺延。管理员可以在 ready 后提前冻结。若要自动抽签通常命中原轮次，需要确认允许提前多久开始。
+1. 原说明把自动扫描开始与最晚承诺设在同一时刻，正常自动冻结也会迟到。审查 M2 已定：提前一个运行余量开始，默认 2 分钟，test 和 bench 为 2 秒。最晚承诺时间、原快照和顺延规则保持原有定义。准时和迟到均有自动路径测试。
 2. draw.json 在取种和公布后增加字段。日志绑定其中固定的 commitment 对象，配置哈希绑定发布时保存的规范 JSON。按外壳记录链头和连续序号，外部存档用于发现历史改写。旧发售在首次公示或开抽时补配置。
-3. 说明要求断言公开发售详情的阶段变化。`GET /api/drops/{id}` 由后续 cache 模块提供。当前集成测试直接读取 `fd_drop.status`，再通过用户端列表核对该场的 `status=DRAWN` 和 `phase=CLOSED`。cache 可监听公布事务提交后的 `DropChangeNotifier.drawn` 事件，通知失败可补送。保留原取消规则，已承诺的发售若在公布前取消，就停止推进，已追加的日志仍可查。承诺后是否应禁止取消，需要产品规则决定。
-4. bench-scaffold 合入后再补压测脚本、统一窗口和一万条冒烟。正式十万条用时留白。
+3. 说明要求断言公开发售详情的阶段变化。`GET /api/drops/{id}` 由后续 cache 模块提供。当前集成测试直接读取 `fd_drop.status`，再通过用户端列表核对该场的 `status=DRAWN` 和 `phase=CLOSED`。cache 可监听公布事务提交后的 `DropChangeNotifier.drawn` 事件，通知失败可补送。保留原取消规则，已承诺的发售若在公布前取消，就停止推进，已追加的日志仍可查。后续 draw-api 按已定规则实现：承诺后、信标轮次产生前允许取消，产生后禁止取消；已承诺的发售取消后保留公示和两份名单，并把原因写入日志。
+4. 本轮交付抽签后端；压测拆到 #11 合入后的独立 PR，正式十万条用时留到统一窗口。
 
 ## 本地验证
 
@@ -72,7 +78,11 @@
 - `npm run e2e` 走查用户端和管理端，1 项通过（5.0 分钟）。首次走查在 Redis 重启后读取验证码时收到 LOADING。复跑保留原用例、断言和真实重启，在重启命令返回前等 Redis 可以读键。共享开发库 fairdrop 为本次走查执行了增量迁移。走查进程关闭了自动抽签扫描，自动公布由 ScheduledDrawIntegrationTest 单独验证。
 - 第四版断言提交 `257b94a` 的前两次全量测试分别有 2 项、1 项登记并发用例未通过，抽签的 7 项两次均通过。第一次有重复消息和 Redis 超时，第二次有 49 个请求在确认超时后返回 202。相同提交将测试 JVM 限为 768 MiB 堆、4 个可见 CPU 后，全量 233 项通过，失败、错误、跳过均为 0，用时 7 分 32 秒。三次使用相同的并发数、业务配置和断言。
 - 合入第四版文档后运行 `make unit-test`，56 项通过，失败、错误、跳过均为 0，用时 34.375 秒。
+- 本轮把 12 处合并冲突解决后，首次全量 269 项中有 1 项发现测试删表顺序与建表逆序不一致。修正顺序后重跑 `make test`，269 项全部通过，失败、错误、跳过均为 0，用时 3 分 9 秒（测试 JVM 堆 768 MiB、4 个可见 CPU）。
+- 本轮 Python 3 项通过，包含独立的迟到公示文件及篡改用例。前端 lint、类型检查和 60 项测试通过。迁移检查验证新库重复执行、`b1e2ffe` 和 `3d867a0` 各跑两遍迁移后，三项表结构对比均一致。
 
 ## 提交
 
 抽签实现为 `6be3abd`，第四版公布状态断言为 `257b94a`。`5e29d2d` 将 main 的 `3d867a0` 合入本分支并解决四份文档的冲突。
+
+审查修订的合并提交为 `7d1973a`，调度入口与删表顺序为 `45a5fc9`，冻结余量和时钟为 `4919bc2`，复算提示及迟到用例为 `5cbed80`。

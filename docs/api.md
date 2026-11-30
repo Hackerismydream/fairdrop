@@ -159,7 +159,7 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 | GET `/api/drops/{id}/draw/entries.csv` | 无 | 200 UTF-8，每行 `entry_ref,bucket_key,seats`，按匿名编号升序 |
 | GET `/api/drops/{id}/draw/exclusions.csv` | 无 | 200 UTF-8，每行 `entry_ref,reason_code`，按匿名编号升序 |
 | GET `/api/drops/{id}/draw/results.csv` | 无 | 200 UTF-8，每行 `bucket_key,bucket_rank,entry_ref,score,won`，按桶名、数值名次升序，won 为 true 或 false |
-| GET `/api/draws/log?after=0` | 可选游标，默认 0 | 200 NDJSON，每行 `{seq,skin,dropId,roundNo,drawJsonSha256,prevHash,entryHash,createdAt}`。每页最多 500 行，下一页传本页最后一个 seq，空响应表示结束 |
+| GET `/api/draws/log?after=0` | 可选游标，默认 0 | 200 NDJSON，每行 `{seq,skin,dropId,roundNo,drawJsonSha256,prevHash,entryHash,createdAt}`。`drawJsonSha256` 是不可变 `commitment` 对象的规范 JSON（键排序、UTF-8、无空白）的 SHA-256。每页最多 500 行，下一页传本页最后一个 seq，空响应表示结束 |
 | GET `/api/admin/drops/{id}/draw` | 无 | 200 同公示 JSON，前端据此显示状态和时间线 |
 | POST `/api/admin/drops/{id}/draw` | 无请求体 | 200 同公示 JSON。通过开抽前检查后可提前冻结，已冻结时返回当前进度 |
 | GET `/api/admin/drops/{id}/draw/exclusions` | 无 | 200 数组，每项 `{userId,reasonCode,note?,decidedBy}` |
@@ -171,7 +171,7 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 - `PENDING` 起含 `status,configSnapshot,configHash,freezeAt,waitingForRandomness`。`configSnapshot` 是可直接保存或计算 SHA-256 的原文字符串。解析后含 `schemaVersion,dropId,skin,opensAt,closesAt,drawAt,paymentWindowMinutes,skus:[{id,name,quota}],commitLeadMillis,beacon:{chain:{source,chainHash,genesis,period},round}`。genesis 为 Unix 秒，period 为秒。
 - `COMMITTED` 起含不可变对象 `commitment:{algorithmVersion,dropId,roundNo,configHash,listHash,exclusionHash,entryCount,excludedCount,originalRound,beaconRound,lateCommit,frozenAt,committedAt}`。两个名单 CSV 开放。界面在此状态轮询。`waitingForRandomness` 仅在此时为 true。
 - `SEEDED` 起含 `randomness,seed,seededAt`，信标提供签名时有 `signature`。`DRAWN` 增加 `drawnAt`。`PUBLISHED` 增加 `publishedAt,winnersByBucket`，例如 `{"sku:1":2,"sku:2":0}`，同时开放结果 CSV。
-- 开抽前检查沿用 `GET /api/admin/drops/{id}/draw-readiness` 的 `ready,reasons,settleAfterCloseMillis`。编辑页可用截止时间、静置期和提前量提示排期。draw-api 将提供 `DrandBeacon`、`GET /api/drops/{id}/draw/me`、「我的登记」的抽签字段和复算脚本的 `--online` 选项。
+- 开抽前检查沿用 `GET /api/admin/drops/{id}/draw-readiness` 的 `ready,reasons,settleAfterCloseMillis`。编辑页建议抽签时间至少为「截止 + 静置期 + 承诺提前量 + 自动冻结余量」。`freezeAt` 是原轮次最晚承诺时间；自动冻结可以提前一个余量开始，倒计时可标「原轮次承诺截止」。draw-api 将提供 `DrandBeacon`、`GET /api/drops/{id}/draw/me`、「我的登记」的抽签字段和复算脚本的 `--online` 选项。
 
 错误沿用 Problem Details，业务判断读 `code`。
 
