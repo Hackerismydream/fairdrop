@@ -206,7 +206,7 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 
 ### 如何解释失败现场和隔离后的 202
 
-普通登记和补登的 200 按用户去重，对照最终 MySQL 名单写入 `lost-users.csv`。换款式的 200 独立去重，缺席用户写入 `switch-lost-users.csv`，同一人可能在两份清单中出现。库中有该用户但款式不同的响应仍在 `sku-mismatch.csv`。BROKER_CONFIRM 要求上述丢失和款式错误均为零，补登后所有人均已收到 200 并进名单。BROKER_CONFIRM 和 REDIS_STREAM 还须在主轮内切主，并从新旧主快照确认新主实际少了去重位。
+普通登记和补登的 200 按用户去重，对照最终 MySQL 名单写入 `lost-users.csv`。换款式的 200 独立去重，缺席用户写入 `switch-lost-users.csv`，同一人可能在两份清单中出现。库中有该用户但款式不同的响应仍在 `sku-mismatch.csv`。BROKER_CONFIRM 要求上述丢失和款式错误均为零，补登后所有人均已收到 200 并进名单。REDIS_STREAM 切主演练用作对照，丢人清单出现数据行符合预期，完整演练按各轮实测丢失人数报告范围。两种模式都须在主轮内切主，并从新旧主快照确认新主实际少了去重位。
 
 `drill-summary.json` 的 `main202Percent` 以全主轮人数为分母。隔离前后的人数分别为 `main202BeforeIsolation`、`main202AfterIsolation`，对应的 Percent 字段以各段内主轮响应数为分母。请求按响应结束时刻归段，恰好等于隔离时刻归入后段。某段没有响应时，该段比例为空，索引会注明缺少有效的数值。另登记 `main202AfterIsolationPercentOfMain`，表示隔离后 202 占全轮人数。第 1 条简历引用时需写明分母，隔离前收到的 202 仅进全轮统计。
 
@@ -216,7 +216,7 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 |---|---|
 | 演练既无 `failover.json`，也无对账清单或汇总 | 列出现场，标记「切主前中断，不作证据」。普通模式等不切主的块在对账前中断，同样只留记录。 |
 | 已有 `failover.json`，尚无 `summary.json` | 隔离尝试已开始，最终名单尚无法确认。对应断言及整窗索引失败。只有已写出的清单均可读取且没有数据行，才允许按现场和原因豁免这个缺口。 |
-| 普通模式或演练已写出对账清单，还没有 `summary.json` | INDEX 逐份链接 `lost-users.csv`、`switch-lost-users.csv`、`sku-mismatch.csv` 并列出数据行数。任一清单有数据行、表头缺失或记录不完整，都阻止豁免。仅有完整表头只能证明当时读到零条明细。 |
+| 普通模式或演练已写出对账清单，还没有 `summary.json` | INDEX 逐份链接 `lost-users.csv`、`switch-lost-users.csv`、`sku-mismatch.csv` 并列出数据行数。任一清单有数据行或无法核对，都会阻止豁免，包括 REDIS_STREAM 演练。若进程在创建清单到写出表头的几毫秒内中断，留下的 0 字节文件也会阻止豁免。只有表头完整且无数据行的清单才计为零条明细。 |
 | 已写 `summary.json` | 直接从 `reconcile` 核对丢人、换款式缺席、款式不符及确认入库人数，即使来不及写 `drill-summary.json` 或 `FAILED` 也能追到原值。核对的项目取决于该模式的指标约定。 |
 | 仅因切主时机、零丢位或环境问题被淘汰，实际对账通过 | 列出失败原因。实际丢位等有效性门槛由最终纳入的每次运行重新满足。索引保留 FAILED 和原始汇总中已记录的不变量失败。 |
 
@@ -230,7 +230,7 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 }
 ```
 
-索引同时链接豁免、原现场并展示原因。空原因和路径不匹配的豁免会使索引返回非零。缺少汇总的现场只要有清单记录异常或无法核实，写了豁免仍返回非零。已有完整对账的运行继续按相应模式的不变量核对。豁免的尝试不提供「零丢人」证据。旧版纯文本 FAILED 仍可读取。索引保留旧检查器已报告的对账异常，其他旧原因按原文列出，同时核查实际对账值。
+索引同时链接豁免、原现场并展示原因。空原因或路径不匹配的豁免会使索引返回非零。试图豁免已知对账失败时，索引仍返回非零。豁免的尝试不提供「零丢人」证据。旧版纯文本 FAILED 仍可读取。索引保留旧检查器已报告的对账异常，其他旧原因按原文列出，同时核查实际对账值。
 
 ### 后面的模块怎么加块
 
