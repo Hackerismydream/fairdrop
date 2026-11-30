@@ -44,7 +44,7 @@ public class CsFixtureMain {
         @Bean
         FilterRegistrationBean<OncePerRequestFilter> csFixtureFilter(Probe probe) {
             var bean =
-                    new FilterRegistrationBean<>(
+                    new FilterRegistrationBean<OncePerRequestFilter>(
                             new OncePerRequestFilter() {
                                 @Override
                                 protected void doFilterInternal(
