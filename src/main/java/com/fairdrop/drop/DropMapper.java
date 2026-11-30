@@ -19,6 +19,9 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface DropMapper extends BaseMapper<Drop> {
 
+    @Select("SELECT * FROM fd_drop WHERE id=#{id} FOR UPDATE")
+    Drop lockById(long id);
+
     /** 改草稿的基本信息。不是草稿（已经发布或取消）就改不到。 */
     @Update("""
             UPDATE fd_drop
@@ -27,6 +30,13 @@ public interface DropMapper extends BaseMapper<Drop> {
             WHERE id = #{id} AND status = 'DRAFT'
             """)
     int updateDraft(Drop drop);
+
+    @Update("""
+            UPDATE fd_drop SET closes_at=#{closesAt},config_hash=NULL
+            WHERE id=#{id} AND status='PUBLISHED' AND closes_at>#{closesAt}
+              AND NOT EXISTS (SELECT 1 FROM fd_draw WHERE drop_id=#{id})
+            """)
+    int benchClose(long id, java.time.LocalDateTime closesAt);
 
     /** 草稿 → 已发布。 */
     @Update("UPDATE fd_drop SET status = 'PUBLISHED' WHERE id = #{id} AND status = 'DRAFT'")

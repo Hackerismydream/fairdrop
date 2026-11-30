@@ -22,6 +22,11 @@ spring:
     password: fairdrop
 
 fairdrop:
+  draw:
+    entry-pepper: test-only-draw-entry-pepper
+    commit-lead: 5s
+    period: 2
+    scheduled: false
   real-name:
     pepper: test-only-pepper-for-mvn-test-0123456789
   registration:

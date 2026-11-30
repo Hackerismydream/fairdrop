@@ -1,0 +1,24 @@
+package com.fairdrop.draw;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
+
+import java.time.Duration;
+
+@Validated
+@ConfigurationProperties("fairdrop.draw")
+public record DrawProperties(
+        @NotBlank String entryPepper,
+        @NotBlank String fixedSeed,
+        long genesis,
+        @Positive int period,
+        Duration commitLead) {
+    public DrawProperties {
+        if (commitLead == null || commitLead.toMillis() <= 0) {
+            throw new IllegalArgumentException("抽签承诺提前量至少为 1 毫秒");
+        }
+    }
+}

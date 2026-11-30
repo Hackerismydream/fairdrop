@@ -257,3 +257,13 @@ make web-test       # 前端：lint、类型检查、Vitest
 ## License
 
 [MIT](LICENSE) © 2026 Hackerismydream
+
+## 复算一场抽签
+
+服务公布结果后执行下列命令。脚本只使用 Python 3 标准库，同时校验名单、承诺日志和每一条名次。将参数 1 换成发售 id。
+
+```sh
+python3 tools/draw-verify/verify_draw.py --base-url http://127.0.0.1:8080 --drop 1 --log
+```
+
+离线时将 draw.json、entries.csv、exclusions.csv 和 results.csv 放在同一目录，运行 `python3 tools/draw-verify/verify_draw.py <目录>`。带 `--log` 时一并保存完整的 log.ndjson。退出码 0 表示一致。接口和文件格式见 [抽签公示与管理](docs/api.md#抽签公示与管理)。

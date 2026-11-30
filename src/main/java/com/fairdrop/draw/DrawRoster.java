@@ -1,0 +1,261 @@
+package com.fairdrop.draw;
+
+import com.fairdrop.common.BizException;
+import com.fairdrop.drop.Drop;
+import com.fairdrop.drop.DropMapper;
+import com.fairdrop.drop.DropStatus;
+import com.fairdrop.registration.readiness.DrawReadinessService;
+import com.fairdrop.skin.QuotaBucketing.BucketingInput;
+import com.fairdrop.skin.SkinRegistry;
+
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import javax.crypto.Mac;
+
+@Service
+public class DrawRoster {
+    private final JdbcClient db;
+    private final JdbcTemplate batches;
+    private final DrawBatchMapper inserts;
+    private final DropMapper drops;
+    private final DrawReadinessService readiness;
+    private final EntrySource registrations;
+    private final DrawConfiguration configurations;
+    private final DrawProperties properties;
+    private final SkinRegistry skins;
+    private final Clock clock;
+    private final CommitLog log;
+
+    DrawRoster(
+            JdbcClient db,
+            JdbcTemplate batches,
+            DrawBatchMapper inserts,
+            DropMapper drops,
+            DrawReadinessService readiness,
+            EntrySource registrations,
+            DrawConfiguration configurations,
+            DrawProperties properties,
+            SkinRegistry skins,
+            Clock clock,
+            CommitLog log) {
+        this.db = db;
+        this.batches = batches;
+        this.inserts = inserts;
+        this.drops = drops;
+        this.readiness = readiness;
+        this.registrations = registrations;
+        this.configurations = configurations;
+        this.properties = properties;
+        this.skins = skins;
+        this.clock = clock;
+        this.log = log;
+    }
+
+    Drop lock(long id) {
+        Drop drop = drops.lockById(id);
+        if (drop == null || !skins.activeSkin().equals(drop.getSkin())) {
+            throw BizException.notFound("DROP_NOT_FOUND", "发售不存在");
+        }
+        return drop;
+    }
+
+    boolean frozen(long id) {
+        return db.sql("SELECT EXISTS(SELECT 1 FROM fd_draw WHERE drop_id=? AND round_no=1)")
+                .param(id)
+                .query(Boolean.class)
+                .single();
+    }
+
+    private void requireEditable(long id) {
+        Drop drop = lock(id);
+        if (frozen(id)) throw BizException.conflict("DRAW_FROZEN", "名单已冻结");
+        if (drop.getStatus() == DropStatus.CANCELLED || drop.getStatus() == DropStatus.DRAWN)
+            throw BizException.conflict("DRAW_NOT_OPEN", "当前发售状态不能修改剔除名单");
+    }
+
+    public enum Reason {
+        MULTI_ACCOUNT,
+        RATE_ABUSE,
+        MANUAL;
+
+        @com.fasterxml.jackson.annotation.JsonCreator
+        public static Reason parse(String code) {
+            return valueOf(code);
+        }
+    }
+
+    public record Exclusion(long userId, Reason reasonCode, String note, long decidedBy) {}
+
+    private record Excluded(long userId, String ref, Reason reason) {}
+
+    public List<Exclusion> exclusions(long id) {
+        return db.sql(
+                        "SELECT user_id,reason_code,note,decided_by FROM fd_draw_exclusion WHERE"
+                            + " drop_id=? ORDER BY user_id")
+                .param(id)
+                .query(Exclusion.class)
+                .list();
+    }
+
+    @Transactional
+    public void exclude(long id, Exclusion e) {
+        requireEditable(id);
+        try {
+            db.sql(
+                            "INSERT INTO"
+                                + " fd_draw_exclusion(drop_id,user_id,reason_code,note,decided_by)"
+                                + " VALUES (?,?,?,?,?)")
+                    .param(id)
+                    .param(e.userId)
+                    .param(e.reasonCode.name())
+                    .param(e.note)
+                    .param(e.decidedBy)
+                    .update();
+        } catch (DuplicateKeyException duplicate) {
+            throw BizException.conflict("DRAW_ALREADY_EXCLUDED", "用户已在剔除名单中");
+        }
+    }
+
+    @Transactional
+    public void remove(long id, long userId) {
+        requireEditable(id);
+        db.sql("DELETE FROM fd_draw_exclusion WHERE drop_id=? AND user_id=?")
+                .params(id, userId)
+                .update();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void freeze(long id, boolean automatic) {
+        Drop drop = lock(id);
+        if (frozen(id)) return;
+        if (drop.getStatus() != DropStatus.PUBLISHED)
+            throw BizException.conflict("DRAW_NOT_OPEN", "只有已发布的发售可以开抽");
+        var snapshot = configurations.load(drop);
+        if (automatic && clock.instant().isBefore(snapshot.freezeAt())) return;
+        var check = readiness.check(id);
+        if (!check.ready()) {
+            if (automatic) return;
+            throw BizException.conflict("DRAW_NOT_READY", "开抽前检查未通过")
+                    .with("reasons", check.reasons());
+        }
+
+        Mac mac = DrawAlgorithm.hmac(DrawAlgorithm.bytes(properties.entryPepper()));
+        Set<Long> excludedIds = new HashSet<>();
+        Set<String> refs = new HashSet<>();
+        List<Excluded> excluded = new ArrayList<>();
+        for (Exclusion e : exclusions(id)) {
+            String ref = uniqueRef(mac, id, e.userId, refs);
+            excluded.add(new Excluded(e.userId, ref, e.reasonCode));
+            excludedIds.add(e.userId);
+        }
+        List<DrawAlgorithm.Entry> entries = new ArrayList<>();
+        registrations.read(
+                id,
+                r -> {
+                    if (!excludedIds.contains(r.userId())) {
+                        String bucket =
+                                skins.quotaBucketing()
+                                        .bucketOf(new BucketingInput(id, r.userId(), r.skuId()));
+                        entries.add(
+                                new DrawAlgorithm.Entry(
+                                        r.userId(),
+                                        uniqueRef(mac, id, r.userId(), refs),
+                                        bucket,
+                                        1));
+                    }
+                });
+        entries.sort(Comparator.comparing(DrawAlgorithm.Entry::entryRef));
+        excluded.sort(Comparator.comparing(Excluded::ref));
+        var listCsv = new StringBuilder();
+        var excludedCsv = new StringBuilder();
+        entries.forEach(e -> listCsv.append(e.csv()));
+        excluded.forEach(e -> excludedCsv.append(e.ref).append(',').append(e.reason).append('\n'));
+        String listHash = DrawAlgorithm.hash(listCsv.toString());
+        String exclusionHash = DrawAlgorithm.hash(excludedCsv.toString());
+        String configHash = DrawAlgorithm.hash(snapshot.canonicalJson());
+        for (int i = 0; i < entries.size(); i += DrawBatchMapper.BATCH_SIZE) {
+            inserts.insertEntries(
+                    id,
+                    1,
+                    entries.subList(i, Math.min(i + DrawBatchMapper.BATCH_SIZE, entries.size())));
+        }
+        batches.batchUpdate(
+                "UPDATE fd_draw_exclusion SET entry_ref=? WHERE drop_id=? AND user_id=?",
+                excluded,
+                1000,
+                (s, e) -> {
+                    s.setString(1, e.ref);
+                    s.setLong(2, id);
+                    s.setLong(3, e.userId);
+                });
+
+        Instant frozen = clock.instant();
+        var head = log.lock(drop.getSkin());
+        Instant at = clock.instant().truncatedTo(ChronoUnit.MILLIS);
+        var chain = snapshot.beacon().chain();
+        long original = snapshot.beacon().round();
+        long round =
+                Math.max(
+                        original, chain.roundAtOrAfter(at.plusMillis(snapshot.commitLeadMillis())));
+        LocalDateTime committed = LocalDateTime.ofInstant(at, DropConfigSnapshot.OFFSET);
+        var c =
+                new DrawCommitment(
+                        "v1",
+                        id,
+                        1,
+                        configHash,
+                        listHash,
+                        exclusionHash,
+                        entries.size(),
+                        excluded.size(),
+                        original,
+                        round,
+                        round != original,
+                        DropConfigSnapshot.time(frozen),
+                        DropConfigSnapshot.time(at));
+        db.sql("""
+                INSERT INTO fd_draw(drop_id,status,entry_count,excluded_count,list_hash,exclusion_hash,config_hash,
+                  beacon,beacon_chain,beacon_genesis,beacon_period_s,beacon_round,late_commit,frozen_at,committed_at)
+                VALUES (?,'COMMITTED',?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """)
+                .params(
+                        id,
+                        c.entryCount(),
+                        c.excludedCount(),
+                        listHash,
+                        exclusionHash,
+                        configHash,
+                        chain.source(),
+                        chain.chainHash(),
+                        chain.genesis(),
+                        chain.period(),
+                        round,
+                        c.lateCommit(),
+                        LocalDateTime.ofInstant(
+                                frozen.truncatedTo(ChronoUnit.MILLIS), DropConfigSnapshot.OFFSET),
+                        committed)
+                .update();
+        log.append(drop.getSkin(), head, c, committed);
+    }
+
+    private static String uniqueRef(Mac mac, long id, long userId, Set<String> refs) {
+        String ref = DrawAlgorithm.entryRef(mac, id, userId);
+        if (!refs.add(ref)) throw BizException.conflict("DRAW_REF_COLLISION", "匿名编号冲突，冻结已回滚");
+        return ref;
+    }
+}

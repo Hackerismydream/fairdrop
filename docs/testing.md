@@ -173,3 +173,7 @@ curl -s -X POST localhost:8474/reset
 Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带的缓存，按 `pom.xml` 和 `web/package-lock.json` 的内容做 key。
 
 集成测试里有不少按时间判断的断言（确认超时、重发冷却、静置期），在 GitHub 的 runner 上还没有跑过，机器慢的时候可能要调。
+
+## 可复算抽签
+
+后端测试用 FixedBeacon 和真实时间，按两秒周期等待下一轮。DrawIntegrationTest 通过数据库约束让冻结、取种、写结果和公布各失败一次，然后检查整笔回滚和重试。它用十个并发调用冻结同一场次，检查 lease 竞争，并用 Python 复算 HTTP 导出的文件。ScheduledDrawIntegrationTest 从登记走到定时公布。独立算法测试在 Java 和 Python 共用四条已知结果。单独运行 Python 向量检查可执行 `python3 -m unittest discover -s tools/draw-verify`。

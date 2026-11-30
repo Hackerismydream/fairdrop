@@ -173,7 +173,7 @@ flowchart LR
 
 | 中间件 | 版本 | 现在做什么（已实现） | 计划中还要做什么 | 说明 |
 |---|---|---|---|---|
-| MySQL | 8.4.13 | 5 张表；登记名单的事实来源；开发库 `fairdrop`、测试库 `fairdrop_test`、压测库 `fairdrop_bench` | 抽签结果、订单、支付、递补、提货、帖子、公告、AI 调用记录（[database.md](database.md) 第 4 节）；本地消息表；分库分表 | 单实例；业务时区 `+08:00` |
+| MySQL | 8.4.13 | 登记名单、承诺、抽签结果的事实来源；开发库 `fairdrop`、测试库 `fairdrop_test`、压测库 `fairdrop_bench` | 订单、支付、递补、提货、帖子、公告、AI 调用记录（[database.md](database.md) 第 4 节）；本地消息表；分库分表 | 单实例；业务时区 `+08:00` |
 | Redis 主 | 7.4.12 | 验证码、发码冷却、登录 token；登记窗口、去重 BitMap、首次受理记录、重发冷却；对照组的 Stream | 发售页的二级缓存；先到先得的库存桶；附近门店（GEO）；限流和资格 token；提货时段计数（看实现方式） | 开了 AOF；`maxmemory 256mb`、`noeviction`：内存满了写入报错，不会悄悄淘汰去重位 |
 | Redis 从 | 7.4.12 | **只给切主演练用**，应用不读它。经 Toxiproxy 的 `redis-replication` 复制主节点，演练时在这条链路上加延迟 | 生产形态里换成 Sentinel 或 Cluster（6.2 节） | **没有 Sentinel**。切主由 `bench/LoadGen.java` 手动做：从节点 `REPLICAOF NO ONE`，再把 Toxiproxy 的 `redis-app` 指到从节点 |
 | RabbitMQ | 4.3.6 | 登记消息：交换机 `fairdrop.registration`、队列 `fairdrop.registration`，死信交换机和死信队列；带 `mandatory` 的 publisher confirm；发消息单独一条连接，挂了 `BlockedListener`；开抽前检查经管理 API 查队列深度 | 到期关单的延迟消息（TTL + 死信队列还是延迟插件，待定）；递补事件；帖子审核队列；先到先得的下单（如果走异步） | **单节点、classic 持久化队列**。broker 确认只说明这一个节点写了盘；它挂了期间登记全回 202 |
@@ -184,7 +184,7 @@ flowchart LR
 | 依赖 | 用在哪 | 状态 |
 |---|---|---|
 | 本地缓存（比如 Caffeine） | 发售页的一级缓存，多实例之间的失效通知 | **计划中**，「发售页缓存」一章 |
-| 公开随机数源（比如 drand） | 抽签种子 | **计划中**，选哪个实现时定 |
+| 公开随机数源（比如 drand） | 抽签种子 | FixedBeacon 已实现，drand 在 draw-web 接入 |
 | 大模型接口 | 帖子审核、公告校验 | **计划中**，接哪家没定 |
 | 模拟支付渠道 | 演示支付回调、重复回调、晚到的回调 | **计划中**，不接真实渠道 |
 
@@ -197,7 +197,7 @@ flowchart LR
 | 扩展点 | 回答什么 | 潮玩的实现 | 现在谁在调 | 计划中谁会调 |
 |---|---|---|---|---|
 | `EligibilityPolicy.check(Registrant, Drop)` | 这个人能不能登记这场发售。不管时间窗口、名额、重复 | 必须实名 | `DropController`（资格检查接口）、`RegistrationService`（在 Lua 之前判，不合格的人不占去重位） | |
-| `QuotaBucketing.bucketOf(BucketingInput)` | 一条登记落在哪个桶；同一个桶一起抽签、共享名额 | `sku:<款式 id>` | **没有调用方** | 抽签按桶排序（DRAW-4）；先到先得按桶扣库存（FCFS-5） |
+| `QuotaBucketing.bucketOf(BucketingInput)` | 一条登记落在哪个桶；同一个桶一起抽签、共享名额 | `sku:<款式 id>` | draw-core 冻结/排名 | 抽签按桶排序（DRAW-4）；先到先得按桶扣库存（FCFS-5） |
 | `FulfillmentMethod.type()` | 中签付款之后怎么履约 | `STORE_PICKUP` | **没有调用方** | 发核销码、核销、爽约回收（PICK-4～6） |
 
 和外壳有关的其他约定（**已实现**）：
@@ -378,39 +378,18 @@ sequenceDiagram
 - 202 的含义：这一次没等到确认。消息可能已经进了队列，也可能没有；用户查「我的登记」，或者冷却期过后再提交一次；
 - Redis 切主之后（核对模式），新登记确认了也只回 202，去重位已在的先查库，见 [design.md 的「一次登记怎么走」](design.md#一次登记怎么走)里「切主之后：核对模式」那一条。
 
-### 7.2 抽签（计划中）
+### 7.2 抽签
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Admin as 管理员
-    participant DS as 抽签服务
-    participant RD as 开抽前检查
-    participant DB as MySQL
-    participant B as 公开随机数源
-    participant Pub as 公示页
+发布事务记录配置快照与原轮次，用户可立即下载。DrawRunner 每秒扫描到期发售；管理员也可提前请求冻结。DrawRoster 锁发售行、检查 readiness、读取剔除名单及 EntrySource 游标，写入 fd_draw_entry 后追加承诺日志，一起提交。其他管理员修改剔除名单时须取得相同的锁。
 
-    Admin->>DS: 开抽
-    DS->>RD: 检查 ready
-    RD-->>DS: ready=true
-    DS->>DB: 锁住 fd_drop 这一行，读剔除名单和登记，按规范格式序列化
-    DS->>DB: INSERT fd_draw，状态 FROZEN，写名单哈希、配置哈希、随机数轮次
-    Note over DS,DB: 重复开抽撞 fd_draw 的 drop_id 唯一索引
-    DS->>Pub: 公布承诺，状态改 COMMITTED
-    loop 等到那一轮的随机数产生
-        DS->>B: 取指定轮次
-    end
-    B-->>DS: 随机数
-    DS->>DB: 写种子，状态改 SEEDED
-    DS->>DS: 每人分数 = HMAC-SHA256(种子, 发售 id 和用户 id)，按桶排序
-    DS->>DB: 批量写 fd_draw_result，前 K 名 won=true，状态改 DRAWN
-    DS->>DB: 为中签者写名额分配、订单、到期关单的本地消息，一个事务
-    DS->>Pub: 公布中签名单、候补顺序、复算脚本，状态改 PUBLISHED
-    DS->>DB: fd_drop 状态改 DRAWN
-```
+| 已提交状态 | 谁推进 | 事务内的操作 |
+|---|---|---|
+| COMMITTED | 取得 30 秒租约的 runner | 等约定轮次的 BeaconSource，取得 randomness 后把种子写入 SEEDED |
+| SEEDED | runner | 读冻结名单，按桶排序，每 1000 行插入结果并改 DRAWN |
+| DRAWN | runner | 同时把抽签改为 PUBLISHED、发售改为 DRAWN。提交后调用 DropChangeNotifier.drawn |
+| PUBLISHED | 公开接口 | 提供 results.csv 和各桶中签人数。付款模块可从同一批完整排名发单 |
 
-- 每一步都是带当前状态的条件更新，任务中途挂了可以从当前状态接着做；
-- 分数和排序只依赖公开的数据，外部复算者用同一份名单、同一轮随机数和复算脚本，能得到逐条相同的结果。
+失败时保留最后一次提交的状态。实例退出后其他实例可在租约过期时接手。FixedBeacon 支持本地复算，公开 drand 接入在 draw-web。
 
 ### 7.3 付款、关单、递补（计划中）
 
@@ -472,7 +451,7 @@ sequenceDiagram
 | 登记 | RabbitMQ 确认收下持久化消息（没有被退回） | 202，`/me` 以库为准 | **已实现** |
 | 登记窗口预热 | 发布的事务提交之后才写 Redis | 预热失败不影响发布，首次登记时补 | **已实现** |
 | 管理端改草稿、发布、取消 | 条件更新影响 1 行，事务提交 | 409，状态不变 | **已实现** |
-| 抽签 | 结果写库、提交之后才公布 | 不公布 | **计划中** |
+| 抽签 | 结果写库、提交之后才公布 | 不公布 | **已实现** |
 | 支付成功 | 支付记录和订单状态在一个事务里提交 | 前端轮询订单状态 | **计划中** |
 | 先到先得抢到 | broker 确认或订单落库，到实现时定（FCFS-4） | 202，「我的订单」显示「订单生成中」 | **计划中** |
 | 核销 | 预约状态改成已核销的条件更新提交 | 核销失败 | **计划中** |
@@ -494,7 +473,7 @@ sequenceDiagram
 
 | 场景 | 幂等键 |
 |---|---|
-| 开抽 | `fd_draw.drop_id` 唯一 |
+| 开抽 | `fd_draw(drop_id,round_no)` 唯一 |
 | 支付回调 | `fd_payment` 的条件更新；`(channel, channel_txn_id)` 唯一 |
 | 退款 | `fd_refund.payment_id` 唯一 |
 | 递补 | `fd_slot_assignment` 的 `(drop_id, bucket_key, slot_no, slot_round)` 唯一 |

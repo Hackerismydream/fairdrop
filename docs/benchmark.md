@@ -126,3 +126,7 @@ docker compose up -d --wait --force-recreate toxiproxy redis-replica
 ```
 
 想绕过代理直连主节点，启动应用时设 `SPRING_DATA_REDIS_PORT=16379`。
+
+## 抽签用时
+
+正式指标记录十万条登记的 seeded_at 到 published_at，不含等信标的时间。冻结、打分排序和写结果单独计时，三种固定种子分别复算。逐行一致、篡改能检出、承诺早于实际轮次是记录用时的前提。本次交付验证功能。压测脚手架合入后再接统一窗口和一万条冒烟。

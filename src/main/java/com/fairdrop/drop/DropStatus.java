@@ -9,7 +9,7 @@ public enum DropStatus {
     DRAFT,
     /** 已发布，按 opensAt / closesAt 自动处于未开始、登记中、已截止。 */
     PUBLISHED,
-    /** 已抽签。抽签流程还没实现，现在没有代码把状态改成它。 */
+    /** 抽签结果已经公布。 */
     DRAWN,
     /** 已取消。 */
     CANCELLED
