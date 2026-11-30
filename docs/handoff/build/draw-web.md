@@ -1,5 +1,7 @@
 # 模块 draw-web：抽签的 drand 接入、用户结果和前端页面
 
+> **第四版：前端部分由 Claude 做；后端部分（DrandBeacon、/draw/me、「我的登记」加抽签字段、verify_draw.py --online）建议拆成 draw-api 给 Codex（计划待定 D4），新说明发出之前不要照这份做。** 见 `docs/handoff/2026-11-30-plan-v4.md`。
+
 - 依赖（必须已经合进 main）：draw-core
 - 对应课程章节：第 14 章 可复算抽签（接口和页面部分）
 - 需求编号：DRAW-5, DRAW-6

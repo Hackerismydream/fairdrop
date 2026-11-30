@@ -1,5 +1,7 @@
 # 模块 pickup：门店分时提货、改约与核销
 
+> **第四版里 pickup 是备选，排在最后；这份依赖已经砍掉的 antiscalper，开工前由 Claude 重写，不要照这份做。** 见 `docs/handoff/2026-11-30-plan-v4.md`。
+
 - 依赖（必须已经合进 main）：payment-core
 - 对应课程章节：第 17 章 提货预约与核销
 - 需求编号：AUTH-5, PICK-1, PICK-2, PICK-3, PICK-4, PICK-5, PICK-6

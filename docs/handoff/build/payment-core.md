@@ -1,5 +1,7 @@
 # 模块 payment-core：中签订单、模拟支付、回调、超时关单与退款
 
+> **第四版把这个模块并入 payment，说明由 Claude 重写，不要照这份做。** 见 `docs/handoff/2026-11-30-plan-v4.md`。
+
 - 依赖（必须已经合进 main）：draw-web, ids
 - 对应课程章节：第 15 章 中签支付与递补（付款和关单部分）
 - 需求编号：PAY-1, PAY-2, PAY-3, PAY-4
