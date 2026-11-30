@@ -110,6 +110,28 @@
       }
     }
   ],
+  "ai-moderation": [
+    {
+      "glob": "ai/posts-frozen-*/score.json",
+      "metrics": {
+        "recallRuleOnly": ["recallRuleOnly", "range"],
+        "recallFull": ["recallFull", "range"],
+        "falsePositiveFull": ["falsePositiveFull", "range"],
+        "recallStrictRuleOnly": ["recallStrictRuleOnly", "range"],
+        "recallStrictFull": ["recallStrictFull", "range"],
+        "falseBlockFull": ["falseBlockFull", "range"],
+        "falsePositiveRuleOnly": ["falsePositiveRuleOnly", "range"],
+        "scalperReviewRateRuleOnly": ["scalperReviewRateRuleOnly", "range"],
+        "scalperReviewRateFull": ["scalperReviewRateFull", "range"],
+        "normalReviewRateRuleOnly": ["normalReviewRateRuleOnly", "range"],
+        "normalReviewRateFull": ["normalReviewRateFull", "range"],
+        "caughtByFullMissedByRuleOnly": ["caughtByFullMissedByRuleOnly", "range"],
+        "caughtByRuleOnlyMissedByFull": ["caughtByRuleOnlyMissedByFull", "range"],
+        "valid": ["valid", "all-true"],
+        "reusedCalls": ["reusedCalls", "all-zero"]
+      }
+    }
+  ],
   "ai-gateway": [
     {
       "glob": "ai/gateway-drill-*/drill-summary.json",

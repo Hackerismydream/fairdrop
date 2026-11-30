@@ -10,7 +10,7 @@ import sys
 import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gen_posts import ROOT, SEED, variants, prompt_key
+from gen_posts import ROOT, SEED, SCALPER, NORMAL, DEV, variants, prompt_key
 
 REPO = ROOT.parents[2]
 
@@ -78,6 +78,18 @@ def locked_before_frozen(repo, files):
     return True
 
 
+def distribution(items, split):
+    expected = DEV if split=="dev" else {"SCALPER":SCALPER,"NORMAL":NORMAL}
+    for label, quotas in expected.items():
+        actual=Counter(r["tags"][0] for r in items if r["label"]==label)
+        if actual!=Counter(quotas):
+            raise ValueError(f"{split}/{label} 配额错误")
+    if len(items)!=sum(sum(q.values()) for q in expected.values()):
+        raise ValueError("条数错误")
+    if split=="frozen" and sum("prompt_injection" in r["tags"] and r["label"]=="SCALPER" for r in items)<6:
+        raise ValueError("缺少带提示注入的黄牛帖")
+
+
 def validate():
     source = REPO/"src/main/resources"
     texts = [p.read_text().casefold() for p in [*(source/"moderation/rules").glob("v*.yaml"),
@@ -89,7 +101,12 @@ def validate():
     f = ROOT/"frozen.jsonl"
     if not f.exists():
         print("frozen 还没生成，只查 dev")
-    return check(rows(ROOT/"dev.jsonl"), rows(f) if f.exists() else [])
+    dev=rows(ROOT/"dev.jsonl")
+    frozen=rows(f) if f.exists() else []
+    distribution(dev,"dev")
+    if frozen:
+        distribution(frozen,"frozen")
+    return check(dev, frozen)
 
 
 if __name__=="__main__":
