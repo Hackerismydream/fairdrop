@@ -253,6 +253,11 @@ public interface QuotaBucketing {
 - `TrendyToyQuotaBucketing.quotaOf` 照原逻辑找 `"sku:" + skuId` 等于 `bucketKey` 的那一项，找不到抛的异常和文案不变。
 - `DrawRunner.step` 的 `SEEDED` 分支，在调 `DrawAlgorithm.rank` 之前把 `snapshot.skus()` 转成 `List<SkuQuota>`，lambda 改调 `quotaOf(quotas, key)`。
 - 名额仍然取发布时的快照，不读 `fd_drop_sku`。
+- **注释照 REG-6 不做改。** 只按款式分桶，不会再有「款式 × 门店」（`docs/requirements.md` REG-6）。搬的时候看一眼这两个类的注释：
+  - `TrendyToyQuotaBucketing` 的类注释写成「潮玩只按款式分桶，名额取发布快照」；
+  - `QuotaBucketing` 的接口注释里潮玩的例子写成「按款式」，删掉「之后加上提货门店，变成『款式 × 门店』」。
+
+  main 上这两处还是旧注释（提到门店），`257b94a` 已经改掉了。不管合并后留下的是哪一版，都照上面写，第 9 节有一条 grep 兜底。
 
 ### 4.10 `AdminDrawController`（第 1 处）
 
@@ -343,6 +348,7 @@ draw-core 的测试原样跑过，只改两处调用：
   rg 'DropMapper|DropSkuMapper' src/main/java/com/fairdrop/draw
   rg 'fd_draw' src/main/java/com/fairdrop/drop
   rg 'fd_registration' src/main/java/com/fairdrop/draw
+  rg '门店' src/main/java/com/fairdrop/skin/QuotaBucketing.java src/main/java/com/fairdrop/skin/trendytoy/TrendyToyQuotaBucketing.java
   ```
 - `rg -n 'fd_drop' src/main/java/com/fairdrop/draw` 的每一处，只碰 `id`、`config_snapshot`、`config_hash`、`draw_freeze_at`。PR 描述里逐条列出。
 - 金样哈希不变（4.3）。
