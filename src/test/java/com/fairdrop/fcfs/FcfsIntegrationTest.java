@@ -879,4 +879,63 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
                         BizException.class, e -> assertThat(e.code()).isEqualTo("NOTHING_TO_SELL"));
         assertThat(repo.skus(create(d[0], d[1], 2)).get(0).quantity()).isEqualTo(2);
     }
+
+    @Test
+    void interruptedWarmRetriesOnlyTheUnpreparedBucket() {
+        var d = drawn(10);
+        issuer.issueOnce();
+        long id = create(d[0], d[1], 0);
+        db.sql("UPDATE fd_fcfs_sale SET opens_at=NOW(3)-INTERVAL 1 SECOND WHERE id=?")
+                .param(id)
+                .update();
+        var s = sales.require(id);
+        org.mockito.Mockito.doThrow(
+                        new io.lettuce.core.RedisCommandTimeoutException("warm interrupted"))
+                .doCallRealMethod()
+                .when(stock)
+                .warm(
+                        org.mockito.ArgumentMatchers.eq(s),
+                        org.mockito.ArgumentMatchers.eq("1"),
+                        org.mockito.ArgumentMatchers.anyMap(),
+                        org.mockito.ArgumentMatchers.anyList());
+        assertThatThrownBy(() -> active.warm(s))
+                .isInstanceOf(io.lettuce.core.RedisCommandTimeoutException.class);
+        assertThat(sales.require(id).warmedAt()).isNull();
+        var f = new Fixture(s, d[1]);
+        long even = 2 * users.incrementAndGet();
+        var r = reserve(f, even);
+        assertThat(stock.reserve(s, even + 1, f.sku, payment.newOrderNo()))
+                .isEqualTo("SALE_NOT_READY");
+        active.warm(s);
+        assertThat(sales.require(id).warmedAt()).isNotNull();
+        assertThat(left(f)).isEqualTo(9);
+        writer.handle(r);
+        assertThat(repo.skus(id).get(0).sold()).isOne();
+    }
+
+    @Test
+    void temporaryDatabaseFailureRollsBackPaymentAndRetriesTheMessage() throws Exception {
+        var f = open(8);
+        var r = reserve(f, users.incrementAndGet());
+        org.mockito.Mockito.doThrow(
+                        new org.springframework.dao.TransientDataAccessResourceException("test"))
+                .doCallRealMethod()
+                .when(ledger)
+                .increment(r);
+        var container = registry.getListenerContainer("fcfs-orders");
+        assertThat(messages.publish(r).get(5, TimeUnit.SECONDS)).isTrue();
+        container.start();
+        try {
+            org.awaitility.Awaitility.await()
+                    .atMost(Duration.ofSeconds(10))
+                    .until(() -> ledger.purchased(r.orderNo()));
+        } finally {
+            container.stop();
+        }
+        assertThat(payment.orderOf(r.userId(), r.dropId()).orElseThrow().orderNo())
+                .isEqualTo(r.orderNo());
+        assertThat(ledger.facts(f.sale.id())).hasSize(1);
+        assertThat(repo.skus(f.sale.id()).get(0).sold()).isOne();
+        assertThat(messages.deadLetters()).isZero();
+    }
 }
