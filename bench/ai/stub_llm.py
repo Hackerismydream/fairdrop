@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """本机演练用的非流式模型桩。控制接口只监听回环地址。"""
 import argparse
+import hashlib
+from pathlib import Path
 import json
 import random
 import re
@@ -105,7 +107,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def completion(self, data):
         tag = self.headers.get("X-Fairdrop-Prompt", "")
-        outcome, config = self.server.state.begin(tag.startswith("gateway-probe@"))
+        announcement = tag.startswith("announcement-extract@") and bool(self.server.announcements)
+        outcome, config = self.server.state.begin(tag.startswith("gateway-probe@") or announcement)
         try:
             time.sleep(config["latency_ms"] / 1000)
             if outcome == "timeout":
@@ -122,7 +125,13 @@ class Handler(BaseHTTPRequestHandler):
             match = re.search(r"<<<正文开始>>>\n(.*?)\n<<<正文结束>>>", text, re.S)
             if not match:
                 raise ValueError("缺少正文")
-            content = json.dumps({"ok": True, "echo": match.group(1)}, ensure_ascii=False)
+            block = match.group(1)
+            if announcement:
+                key = hashlib.sha256(block.encode()).hexdigest()
+                answer = self.server.announcements[key]
+            else:
+                answer = {"ok": True, "echo": block}
+            content = json.dumps(answer, ensure_ascii=False)
             if outcome == "malformed":
                 content = "{"
             elif outcome == "schema_bad":
@@ -142,8 +151,13 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     for key in RATES:
         parser.add_argument("--" + key.replace("_", "-"), type=float, default=0)
+    parser.add_argument("--oracle", nargs="+", type=Path, default=[])
     params = vars(parser.parse_args())
     server = ThreadingHTTPServer(("127.0.0.1", params.pop("port")), Handler)
+    server.announcements = {}
+    for path in params.pop("oracle"):
+        for item in map(json.loads, path.read_text().splitlines()):
+            server.announcements[item["promptKey"]] = item["truth"]
     server.state = State(params, params.pop("seed"))
     server.serve_forever()
 

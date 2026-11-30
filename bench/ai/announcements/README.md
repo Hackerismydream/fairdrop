@@ -1,0 +1,13 @@
+# 公告抽取评测
+
+dev 的 30 条用于调提示词。frozen 的 120 条只用于版本上线前对比和统一评测。两个 split 各用自己的款名、标题和正文模板。冻结集中，105 条由模板生成，其中 20 条应用编辑过的措辞；另有 15 条手写难例。每条含配置、运营公告、人工标注或模板生成的标准抽取和有意注入的差异。模型只看到标题、正文和参考日期。
+
+从仓库根目录运行 `python3 -I bench/ai/announcements/gen_announcements.py` 可按固定种子重建。可用 `--out` 生成到临时目录并比较哈希。冻结提交包含 JSONL 和 MANIFEST.json。后者记录种子、冻结日期、两个文件的 SHA-256、配额和抽查结果。
+
+抽查选了 20 条，五类差异各覆盖至少两条，并覆盖跨年、两种时制、全角数字、多款式、原文分隔符和缺省项。逐条对照公告、配置、truth 和 injected。F-0112 的数量指代已改清楚。抽查编号与结论在 audit.json，生成 manifest 时原样写入。
+
+先使用仓库 Maven 设置构建 jar，再运行 `bench/ai/eval.sh announcements --stub --split dev`。本地桩按实际渲染后的正文分隔块查标准答案。冒烟，不上简历。
+
+正式评测由协调人提供环境变量，在统一窗口执行 `bench/ai/eval.sh announcements --split frozen --runs 3 --concurrency 4 --max-calls 200`。脚本在每轮第一次调用之前记录 RUNS.md。结果目录中 results.jsonl 可复算，运行 `python3 -I bench/ai/announcements/score.py <结果目录>`。各比例以 0 到 1 表示，skipped 从分母排除。严格拦截只计不一致，发布拦截同时计入无法判定。抽取准确率按标准答案中的标量值统计，包括缺省值；款式按归一化名称匹配，漏项与多出的项计错。
+
+版本对比运行 `python3 -I bench/ai/compare.py <旧目录> <新目录>`。新版本在同一冻结集上的漏拦数不能增加，误拦数最多增加一条。正式数字需要三轮有效结果。

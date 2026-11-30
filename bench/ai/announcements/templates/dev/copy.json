@@ -1,0 +1,23 @@
+{
+  "names": [
+    "露棋",
+    "虹拓",
+    "湖栖",
+    "井沿"
+  ],
+  "series": [
+    "榆枝巷",
+    "澄塔",
+    "纸猫邮局"
+  ],
+  "layouts": [
+    "报名入口将在{open}启用，到{close}关停。{draw}抽签。\\n此次可选：{skus}\\n{pay}",
+    "选购日历\\n开放 {open}\\n结束 {close}\\n结果 {draw}\\n商品 {skus}\\n{pay}"
+  ],
+  "item": "{name}，共{quantity}件，标价{price}元",
+  "pay": "付款请在{pay}分钟内办理。",
+  "opening": [
+    "网上预约启事",
+    "抽选报名单"
+  ]
+}
