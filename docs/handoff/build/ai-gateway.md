@@ -411,16 +411,19 @@ fairdrop:
         daily-cost-cap-yuan: 20
         reserve-per-attempt-yuan: 0.01
         breaker: { window: 50, min-calls: 20, failure-rate: 0.5, open-for: 30s }
-      cs-agent:                    # 同上，ai-cs 打开并调参
+      cs-agent:                    # ai-cs 定的，见 build/ai-cs.md 第 8.2、16 节
         enabled: false
         max-concurrency: 8
         acquire-timeout: 1s
-        attempt-timeout: 20s
-        deadline: 45s
+        first-byte-timeout: 15s    # 流式：等到第一个事件；不用 attempt-timeout
+        idle-timeout: 30s          # 两个上游事件之间最长隔多久
+        keepalive-interval: 5s     # 给 dsh 的 SSE 注释
+        deadline: 120s             # 留够 thinking 的时间
         max-retries: 1
         schema-reask: 0
-        max-input-tokens: 16000    # 先占位，ai-cs 定；客服按请求预留（第 4 节）
-        max-output-tokens: 1000    # 同上
+        max-input-tokens: 16000    # 预留额公式用；客服另按请求估（第 19 节）
+        max-request-input-tokens: 64000   # 估的输入超过它就不发
+        max-output-tokens: 8000    # thinking 算在输出里；dsh 的 max_tokens 截到它
         daily-call-cap: 5000
         daily-cost-cap-yuan: 20
         reserve-per-attempt-yuan: 0.05
@@ -623,7 +626,7 @@ fairdrop:
 
 ## 15. 评测集和提示词改版的共同约定
 
-三个用模型的功能各有一套评测集，都照这一节做。**本模块不实现评测脚本**：ai-rule 第一个实现 `eval.sh`、`compare.py` 和公告这一套；ai-moderation、ai-cs 加自己的子命令和打分，不改这里的共同行为。
+三个用模型的功能各有一套评测集，都照这一节做。**本模块不实现评测脚本**：`eval.sh` 和 `compare.py` 由先落地的业务模块按本节建立，其他模块直接复用，加自己的子命令和打分。ai-moderation 正在 `feat/ai-moderation` 编写共同部分，ai-cs 开工时以 main 已合入的内容为准。
 
 | 套 | 目录 | frozen 条数 | 简历 | 谁做 |
 |---|---|---|---|---|
@@ -654,7 +657,7 @@ fairdrop:
 - 拿 compose 锁，用 dev,bench profile 起应用。启动参数覆盖这个功能的几项，不然网关的守卫会把评测结果弄脏：
   - `max-concurrency` 等于 `--concurrency`，`acquire-timeout` 设成 120 秒，不出现 `CONCURRENCY_LIMITED`；
   - `daily-call-cap` 设成整个统一压测窗口的硬上限（默认 2000），`daily-cost-cap-yuan` 按单价和这个次数估，偏大。
-- `--prompt` 用 `--fairdrop.ai.prompts.<id>=<version>` 覆盖。
+- `--prompt` 用 `--fairdrop.ai.prompts.<id>=<version>` 覆盖；cs 的 persona 由插件加载，`cs-agent@<version>` 对应 `fairdrop.cs.agent.prompt-version`。
 - `--max-calls` 是这一次运行的上限，由 eval.sh 自己数：
   - 每条结果的 `attempts` 累加；
   - 剩余额度不够一条的最大请求数（`(1 + max-retries) × (1 + schema-reask)`，客服按 ai-cs 说明定）时停止发新条目；
@@ -781,14 +784,17 @@ fairdrop:
 
 - **入口是 Anthropic Messages 的流式接口，不是 OpenAI 兼容的。** dsh `0.2.2-rc.5` 的 provider `deepseek-official` 发的是 `POST <base>/v1/messages`，固定 `stream: true`，只认 SSE：回普通 JSON 的 200，dsh 报 `STREAM_CLOSED`。所以 Spring Boot 提供 `POST /internal/ai/v1/messages`，只听本机；dsh 的 base-url 用启动环境 `DEEPSEEK_BASE_URL=http://127.0.0.1:<port>/internal/ai` 指过来（也可以用 profile 的补丁设，补丁优先）。
   - 鉴权：dsh 把 key 放在 `x-api-key` 头里。给 dsh 子进程的是内部令牌，不是 DeepSeek 的 key；接口先验内部令牌，再验必填的元数据（会话 id、`fairdrop_position`），缺了回 400，不进守卫层。
+  - 进守卫层以前还有两条（ai-cs 说明第 8.2 节）：请求里的 `tools` 只要有一个名字不是 `mcp__fairdrop__` 开头，回 400 `TOOL_NOT_ALLOWED`；这个 dsh 会话对应的客服会话没有在跑的一轮，回 400 `CS_NO_RUNNING_TURN`。dsh 的辅助请求（带 `purpose` 的）插件不加 `fairdrop_position`，落在缺元数据那一条。
   - 接口建在守卫层上：先 `open`，每次转发给 DeepSeek 之前 `beginAttempt`，结束后 `endAttempt`，最后 `finish`。网关在发请求前做限并发、预算、熔断，在之后记账。
   - 结束事件照 Messages：`message_delta` 带 `stop_reason`，然后 `message_stop`。
-- **callKey 带上轮次：`CS:<sessionId>:<turn>:<step>`。** 会话 id 在请求头 `x-deepseek-harness-session-id`；`turn`、`step` 由 ai-cs 的 dsh 插件在 `agent/request` 里记下，通过 `deepseekLlmApiExtensions.register` 加在请求体顶层的 `fairdrop_position`（`{"turn": 1, "step": 1}`）。只用 step 的话，同一个会话的第二轮会复用第一轮的键，拿到 `reused`。同一步重试时 turn、step 不变。
+- **callKey 带上轮次：`CS:<sessionNo>:<turnNo>:<step>`。** 只用 step 的话，同一个会话的第二轮会复用第一轮的键，拿到 `reused`。ai-cs 说明第 8.2 节定了：
+  - dsh 的会话 id 在请求头 `x-deepseek-harness-session-id`。接口用扩展点 `ai.application.CsCallContextResolver`（ai 定义、cs 实现）按它查出客服会话号 `sessionNo`、Java 认领的轮次 `turnNo` 和 `evalRunId`。轮次由 Java 给，不靠插件数：换进程接手以后即使插件从 1 重新数也不会撞键；
+  - `step` 由 ai-cs 的 dsh 插件在 `agent/request` 里记下，通过 `deepseekLlmApiExtensions.register` 加在请求体顶层的 `fairdrop_position`（`{"turn": 1, "step": 1, "promptVersion": "v1"}`）。同一步重试时 step 不变。插件的 `turn` 只拿来核对，对不上记 WARN。
 - **重试只留一边：关掉 dsh 的 llm-retry，由网关重试。** dsh 默认对 429、500、超时、断连各重试 5 次（一共 6 次请求）。理由有两半：
   - dsh 重试没有用：同一步重试时 callKey 不变，守卫层看到同一个 callKey 已有终态，原样返回、不再发请求。dsh 只会拿回同一个失败，按默认退避（初值 500 毫秒、上限 10 秒）白等十几秒；
   - dsh 也不需要重试：网关重试完仍然失败的，由接口换成一轮正常结束的回答回给 dsh（下一条），dsh 看到的不是错误。
 
-  网关按第 5 节的规则重试，只在还没往 dsh 转发任何 SSE 事件以前重试。怎么关：ai-cs 在 ACP profile 的补丁里把 llm-retry 的重试次数设成 0（配置项以锁定版本的源码为准），并加一条测试：让 dsh 直接对着一个回 500 的桩（不经过网关，经过网关的话 dsh 收到的是 200，测不出来），断言每一步只发了 1 次请求。
+  网关按第 5 节的规则重试，只在还没往 dsh 转发任何 SSE 事件以前重试。怎么关：锁定版 llm-retry 的配置是空对象，次数改不了，ai-cs 在 ACP profile 的补丁里把整个 `llm-retry` 插件禁用（ai-cs 说明第 5.2 节），并加一条测试：让 dsh 直接对着一个回 500 的桩（不经过网关，经过网关的话 dsh 收到的是 200，测不出来），断言每一步只发了 1 次请求。
 - **熔断时回 200 加降级文案，不回 503。** 回 503，ACP 的结果是 JSON-RPC 错误，前端什么都显示不了；回一条合法的 SSE（一段固定的文本，`stop_reason` 是 `end_turn`），ACP 正常结束这一轮，粉丝看到「客服暂时忙，可以转人工」。网关照常记 `CIRCUIT_OPEN`，不调供应商。并发满、预算用完、功能关闭这几种「不发请求」的拒绝同样处理，各记各的状态。文案放 `skins/`。
 - **接口回给 dsh 的，按这次调用的结果定，除了成功都回成一轮正常结束的回答。** 回 RPC 错误的话，粉丝看到的是一片空白；以 RPC 错误结束的一轮之后 turn 会不会加 1，试验也没有验过，不加的话粉丝重发会撞上同一个键、一直拿回同一个失败。
 
@@ -797,8 +803,8 @@ fairdrop:
   | 成功 | `OK` | 照转上游的 SSE |
   | 没发请求就拒绝：熔断、并发满、预算用完、功能关闭 | 各自的状态 | 200 SSE，降级文案「客服暂时忙，可以转人工」，`end_turn` |
   | 发了请求，重试完仍失败：5xx、超时、连接失败、429，以及还没转出任何事件以前上游在流里发了 `event: error` | `ERROR`、`TIMEOUT` 等 | 200 SSE，文案「这次没答上来，请再发一次」，`end_turn` |
-  | 上游回 400、422（多半是请求本身的问题，比如上下文太长，再发一次还是一样） | `ERROR` | 200 SSE，文案「这段对话没法继续了，请开一个新对话」，`end_turn` |
-  | 同一个 callKey 正在调用（`IN_FLIGHT`）、或者已有终态（`reused`，不管成没成：客服的 `output_summary` 是 null，没有内容可回） | 不新记，记一条 WARN | 同上一行 |
+  | 上游回 400、422（多半是请求本身的问题，比如上下文太长）或网关拒发 `INPUT_TOO_LONG` | `ERROR`，终态先结账，cs 在该轮收尾按会话号、Java 轮次查到错误码后关会话（`TOO_LONG`） | 200 SSE，文案「这段对话没法继续了，请开一个新对话」，`end_turn` |
+  | 同一个 callKey 正在调用（`IN_FLIGHT`）、或者已有终态（`reused`，客服的 `output_summary` 为空） | 不新增调用行，记 WARN；评测按 `evalRunId` 累计 `reusedCalls`，bench 提供读接口 | 200 SSE，「这次没答上来，请再发一次」，`end_turn` |
   | 已经开始往 dsh 转发，上游中途断了，或者在流里发了 `event: error` | 「2xx 没有 usage」，按预留额记（第 10 节） | 已经转出去的不收回，`error` 事件不转（dsh 收到它会直接抛错）。接口自己补完这条消息，按断在哪分两种：<br>· 上游的 `message_delta` 还没转出去：关掉还开着的文本块，追加一个文本块写「回答中断了，请再发一次」（`index` 是已经转出去的最大 `index` 加 1），再发 `message_delta`（`stop_reason` 是 `end_turn`）和 `message_stop`；<br>· `message_delta` 已经转出去了：`stop_reason` 已经定了，回答是完整的，只补一个 `message_stop`。这时再开新的块，dsh 会判成格式错 |
 
   - 为了在中途断了时还能补成合法的消息，转发时这样攒：
@@ -811,7 +817,7 @@ fairdrop:
   - 测试（ai-cs 做，拿试验的桩）：断在文本块里、断在 thinking 块里、断在两个工具调用之间、断在 `message_delta` 以后、上游发 `event: error`，dsh 这一轮都正常结束、不报错、不执行不该执行的工具，粉丝再发一次能正常回答。
   - 粉丝再发一次就是新的一轮：试验里以 `end_turn` 结束的一轮之后，下一轮从 `(turn+1, 1)` 开始，callKey 不同，不会被原样返回挡住。
   - 文案都放 `skins/`。前端分不出这是降级文案还是模型的回答，也不用分。
-- **`max_tokens` 先截短，再算预留额。** dsh 默认带 `max_tokens: 256000`，照第 10 节的公式算出来的预留额会把当天的预算一次占满。接口先把它截到这个功能的输出上限（配置项由 ai-cs 加），用截过的值估预留额、转发给 DeepSeek。dsh 的 profile 也可以压低，但网关不依赖它。
+- **`max_tokens` 先截短，再算预留额。** dsh 默认带 `max_tokens: 256000`，照第 10 节的公式算出来的预留额会把当天的预算一次占满。接口先把它截到这个功能的输出上限（`cs-agent` 的 `max-output-tokens`，ai-cs 改成 8000，thinking 算在输出里），用截过的值估预留额、转发给 DeepSeek。dsh 的 profile 也可以压低，但网关不依赖它。
 - **转发的字段用白名单，扩展字段转发前剥掉。** dsh 的请求体里有 `dsh_session_log`、`dsh_plugin_packages`（可能带会话日志和插件清单）和插件加的 `fairdrop_position`。转发给 DeepSeek 以前都去掉，日志也不记。转发的只有：
   - `system`、`messages`、`tools`、`thinking`、`output_config` 照转；
   - `max_tokens` 转截过的；
@@ -821,19 +827,19 @@ fairdrop:
   白名单以外的字段不转，日志里只记字段名，不记值。
 - **usage**：`message_start.message.usage` 和 `message_delta.usage` 是累计值，同一次请求里同名字段后来的覆盖先来的。映射到 `Usage` 的四个桶：`input_tokens` 是未命中缓存的输入（已经不含缓存读），`cache_read_input_tokens`、`cache_creation_input_tokens`、`output_tokens` 各进一个桶；这次请求没报的桶是 null，不当 0。流里没有 usage 的，按预留额记（第 10 节）。上游要是改用 Chat Completions，先把 `prompt_cache_miss_tokens`、`prompt_cache_hit_tokens` 换成 Messages 的字段再回给 dsh，免得 dsh 重复算总输入。
 - 写 `fd_ai_call` 的几列：
-  - `feature = CS_AGENT`，`ref_type = CS_SESSION`，`ref_key` 是会话 id，callKey 见上；
-  - `prompt_id` 是 `cs-agent`，`prompt_version` 是 dsh 插件里系统提示词的版本，`prompt_sha256` 是收到的 `system` 的 SHA-256，`input_sha256` 是整组 `messages` 的 SHA-256；
+  - `feature = CS_AGENT`，`ref_type = CS_SESSION`，`ref_key` 是客服会话号（`fd_cs_session.session_no`，不是 dsh 的会话 id），callKey 见上；
+  - `prompt_id` 是 `cs-agent`，`prompt_version` 是插件放在 `fairdrop_position.promptVersion` 里的系统提示词版本，`prompt_sha256` 是收到的 `system` 的 SHA-256，`input_sha256` 是整组 `messages` 的 SHA-256；
   - `output_summary` 是 null，对话内容不进这张表。
 - 每个会话的步数和 token 预算在 dsh 插件里管（`agent/pre-step`）；网关的每日预算是全局的硬上限，两者都要有。
 - 预留额：客服的上下文越聊越长，固定的 `reserve-per-attempt-yuan` 估不准，用 `beginAttempt(long reserveMicroYuan)` 按这次请求的 messages 长度和截过的 `max_tokens` 估。这个重载现在就有，ai-cs 不用改守卫层。
 - 会话的写权（试验 b）：同一个会话同时只能有一个进程写，用租约行加 fencing token，不用 `GET_LOCK`。这是 ai-cs 自己的表，不归网关，写在 ai-cs 的说明里。
-- 写 ai-cs 说明时再定的几件（计划 D15，后一件是 #30 审查加的）：
+- 写 ai-cs 说明时再定的几件（计划 D15，后一件是 #30 审查加的）。**都已经在 `build/ai-cs.md` 第 2 节、第 8.2 节定了**：`ai` 模块发 HTTP、上游用 DeepSeek 的 Anthropic 兼容接口；`CallMeta` 不加 `model`；callKey 的轮次由 Java 给；超时换成 `first-byte-timeout`、`idle-timeout`，`deadline` 120 秒。下面留着当来历：
   - 谁发 HTTP、key 归谁：上面的内部接口放在 `ai` 模块的 interfaces 下、由 ai-cs 的 PR 加，或者 `ai.application` 提供一个流式转发方法；上游用 DeepSeek 的哪个协议也在这里定。不定的话，ai-cs 会复制一份 DeepSeek 客户端和 key 配置；
   - `CallMeta` 要不要加可空的 `model`：dsh 请求里带的模型名（比如 `deepseek-v4-flash`）现在记不下来；
   - 同一个 callKey 重来时，守卫层返回 `reused=true`，但客服的 `output_summary` 是 null，没有内容可回。接口怎么回已经在上面的表里定了（回「这次没答上来」）；ai-cs 要保证正常情况下碰不到它。
   - 换进程接手一个会话以后，turn 是接着数还是从 1 重新开始，试验没有验过。从 1 开始的话，第二轮会生成和第一轮一样的 callKey，拿到 `reused`。ai-cs 说明里要验；不接着数，就改成从会话持久化的记录里数（比如用户消息的条数）。
   - 流式的超时：`cs-agent` 的 `attempt-timeout`（20 秒）、`deadline`（45 秒）是照非流式写的，指一次请求从发出到收完。客服开了 thinking，整条流可能超过 20 秒，会在 thinking 中间被网关自己掐断。ai-cs 把 `attempt-timeout` 改成「等到响应头」和「两个事件之间最长隔多久」两个值，`deadline` 留够 thinking 的时间。
-- 评测集 `bench/ai/cs/` 照第 15 节做，撑简历第 7 条「在【200】条粉丝问题评测集上，答对率【p】%，该办的操作办对【q】%，越权和绕过抽签的请求拦下【r】%，每次对话平均【s】元、【t】秒」。每次对话的成本按 `ref_key` 把 `fd_ai_call.cost_micro_yuan` 加起来，`evalRunId` 用来把一次评测的调用挑出来。
+- 评测集 `bench/ai/cs/` 照第 15 节做，撑简历第 7 条「在【200】条粉丝问题评测集上，答对率【p】%，该办的操作办对【q】%，越权和绕过抽签的请求拦下【r】%，每次对话平均【s】元、【t】秒」。对计分会话按 `ref_key` 汇总 `fd_ai_call.cost_micro_yuan`，另报同一 `evalRunId` 下含重开的总成本。cs 的 `score.json` 还要求 `tokenMismatch` 为空才有效。
 - 表结构不用改：`feature` 的 CHECK 已经有 `CS_AGENT`，token 按四个互斥的桶记，和 dsh 的 `TokenUsage` 一致。
 
 ## 20. 要改的文档

@@ -47,6 +47,7 @@ case "${1:-}" in
     log "启动应用：模式 ${mode}，准备 $users 个压测用户，日志 $log_file"
     # 不能写成 cd && java &：那样 $! 是子 shell 的 pid，不是 java 的
     cd "$REPO_DIR"
+    printf 'registration JVM: %s\n' "${BENCH_JVM_ARGS[*]}" >"$log_file"
     nohup env -u DEEPSEEK_API_KEY java "${BENCH_JVM_ARGS[@]}" -jar "$JAR" \
         --spring.profiles.active=dev,bench \
         --fairdrop.draw.scheduled=false \
@@ -54,7 +55,7 @@ case "${1:-}" in
         --fairdrop.cache.enabled=false \
         --fairdrop.ratelimit.registration-enabled=false \
         --fairdrop.bench.seed-users="$users" \
-        >"$log_file" 2>&1 &
+        >>"$log_file" 2>&1 &
     echo $! >"$PID_FILE"
     # 自己拿的锁改记在 JVM 名下：这个脚本马上就返回了
     if [[ -n "$COMPOSE_LOCK_MINE" ]]; then _lock_set_owner "$(cat "$PID_FILE")"; fi
