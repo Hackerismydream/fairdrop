@@ -62,8 +62,14 @@ public class JdbcModerationStatistics implements ModerationStatistics {
         for (var g :
                 db.sql(
                                 """
-SELECT r.reason,r.decision,p.auto_stage stage,COUNT(*) count FROM fd_post_review r JOIN fd_post p ON r.post_id=p.id
-WHERE r.decided_at>=? AND r.decided_at<? GROUP BY r.reason,r.decision,p.auto_stage
+SELECT r.reason, r.decision,
+       CASE WHEN r.reason = 'REJUDGE' AND EXISTS (
+           SELECT 1 FROM fd_post_review prior
+           WHERE prior.post_id = r.post_id AND prior.status = 'DONE' AND prior.id < r.id
+       ) THEN 'HUMAN' ELSE p.auto_stage END AS stage,
+       COUNT(*) count
+FROM fd_post_review r JOIN fd_post p ON r.post_id = p.id
+WHERE r.decided_at >= ? AND r.decided_at < ? GROUP BY r.reason, r.decision, stage
 """)
                         .params(from, to)
                         .query(Group.class)

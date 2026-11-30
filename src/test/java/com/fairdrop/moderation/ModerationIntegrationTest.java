@@ -472,6 +472,10 @@ class ModerationIntegrationTest extends ModerationTestBase {
     @Test
     void reviewFeedbackAndNoModelRawText(CapturedOutput logs) throws Exception {
         String marker = "空盒测试标签13900009999";
+        var range = new ModerationQueryService.Range(now.minusSeconds(1), now.plusMinutes(5));
+        var before = json.valueToTree(queries.stats(range));
+        long modelBefore = before.at("/human/rejudgedByStage/MODEL").asLong();
+        long humanBefore = before.at("/human/rejudgedByStage/HUMAN").asLong();
         long id = post(marker);
         reply("UNSURE");
         moderate.moderate(id);
@@ -487,12 +491,22 @@ class ModerationIntegrationTest extends ModerationTestBase {
         assertThat(count("SELECT COUNT(*) FROM fd_scalper_link WHERE post_id=?", id)).isZero();
         long direct = post("排队");
         human.judge(direct, "NORMAL", PostStatus.QUEUED_VISIBLE, List.of(), 1);
-        var range =
-                new ModerationQueryService.Range(
-                        now.minusSeconds(1), LocalDateTime.now(clock).plusSeconds(1));
         var stats = json.valueToTree(queries.stats(range));
         assertThat(stats.at("/human/byReason/MODEL_UNSURE/SCALPER").asLong()).isPositive();
-        assertThat(stats.at("/human/rejudgedByStage/MODEL").asLong()).isPositive();
+        assertThat(stats.at("/human/rejudgedByStage/HUMAN").asLong()).isEqualTo(humanBefore + 1);
+        assertThat(stats.at("/human/rejudgedByStage/MODEL").asLong()).isEqualTo(modelBefore);
+        for (String initial : List.of("NORMAL", "SCALPER")) {
+            long auto = post("普通讨论" + initial);
+            reply(initial);
+            moderate.moderate(auto);
+            boolean visible = initial.equals("NORMAL");
+            human.judge(auto, visible ? "SCALPER" : "NORMAL",
+                    visible ? PostStatus.VISIBLE : PostStatus.REMOVED, List.of(), 1);
+            human.judge(auto, initial, visible ? PostStatus.REMOVED : PostStatus.VISIBLE, List.of(), 1);
+        }
+        var after = json.valueToTree(queries.stats(range));
+        assertThat(after.at("/human/rejudgedByStage/MODEL").asLong()).isEqualTo(modelBefore + 2);
+        assertThat(after.at("/human/rejudgedByStage/HUMAN").asLong()).isEqualTo(humanBefore + 3);
         assertThat(stats.at("/human/direct").asLong()).isPositive();
         mvc.perform(bearer(getRequest("/api/admin/moderation/export"), userToken()))
                 .andExpect(status().isForbidden());
