@@ -15,6 +15,9 @@ stop_app() {
     local pid
     pid="$(cat "$PID_FILE")"
     if kill -0 "$pid" 2>/dev/null; then
+      if [[ "$(ps -p "$pid" -o args=)" != *"-jar $JAR --spring.profiles.active=dev,bench "* ]]; then
+        log "pid 文件已过期，保留其他进程"; rm -f "$PID_FILE"; return
+      fi
       log "停应用 pid=$pid"
       kill "$pid"
       for _ in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
@@ -34,7 +37,7 @@ case "${1:-}" in
     users="${3:-100000}"
     stop_app
     compose_lock_acquire "bench/app.sh start $mode $users"
-    [[ -f "$JAR" ]] || (cd "$REPO_DIR" && mvn -q -DskipTests package)
+    [[ -f "$JAR" ]] || make -C "$REPO_DIR" --no-print-directory package
     if [[ -z "${FAIRDROP_REAL_NAME_PEPPER:-}" ]]; then
       FAIRDROP_REAL_NAME_PEPPER="$(sed -n 's/^FAIRDROP_REAL_NAME_PEPPER=//p' "$REPO_DIR/.env.example")"
       export FAIRDROP_REAL_NAME_PEPPER
@@ -44,9 +47,11 @@ case "${1:-}" in
     log "启动应用：模式 ${mode}，准备 $users 个压测用户，日志 $log_file"
     # 不能写成 cd && java &：那样 $! 是子 shell 的 pid，不是 java 的
     cd "$REPO_DIR"
-    nohup java -Xms2g -Xmx2g -jar "$JAR" \
+    nohup env -u DEEPSEEK_API_KEY java -Xms2g -Xmx2g -jar "$JAR" \
         --spring.profiles.active=dev,bench \
         --fairdrop.registration.ack-mode="$mode" \
+        --fairdrop.cache.enabled=false \
+        --fairdrop.ratelimit.registration-enabled=false \
         --fairdrop.bench.seed-users="$users" \
         >"$log_file" 2>&1 &
     echo $! >"$PID_FILE"

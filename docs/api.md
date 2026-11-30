@@ -186,3 +186,18 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 | 409 | DRAW_FILE_UNAVAILABLE | 名单尚未承诺或结果尚未公布 |
 | 409 | DRAW_NOT_OPEN / DRAW_FROZEN | 发售状态不支持本次写入，或名单已经冻结 |
 | 409 | DRAW_ALREADY_EXCLUDED / DRAW_REF_COLLISION | 重复剔除，或本轮匿名编号冲突导致整次冻结回滚 |
+
+## 模型调用管理
+
+以下路径都在 `/api/admin/ai` 下，要求管理员身份。
+
+| GET 路径 | 参数 | 返回 |
+|---|---|---|
+| `/features` | 无 | features 含可用性与原因、模型、并发、熔断窗口和当天额度；prompts 含 promptId、version、sha256 |
+| `/calls` | 可选 feature、status、refType、refKey、evalRunId、promptId、from、to。page 从 1 开始，size 默认 20，最大 100 | items、total、page、size，按 id 倒序，含业务引用、提示词版本、状态、尝试数、四桶 token、金额、估算标志、耗时、起止时间 |
+| `/calls/{id}` | 调用 id | 列表字段加 promptSha256、inputSha256、outputSummary；找不到回 404 AI_CALL_NOT_FOUND |
+| `/summary` | 可选 feature，必填 from、to，最长 31 天 | calls、byStatus、degradedRate、latencyMs、costYuan、tokens、byPromptVersion |
+
+时间参数用带偏移量的 ISO 时间，范围左闭右开。统计仅对 OK 的耗时取最近秩 P50/P95，降级率的分母是逻辑调用数。金额以元的字符串表示，四位小数，每日成本上限两位。参数无效回 400 INVALID_REQUEST。
+
+bench profile 另提供管理员探针 `POST /api/admin/bench/ai/probe`，请求字段为 feature、runId、n、token，使用 gateway-probe 提示词，返回调用 ID、状态、耗时、次数、成本与复用标志。

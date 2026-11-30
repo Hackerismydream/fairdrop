@@ -10,6 +10,8 @@
     <artifactId>dsh-spike</artifactId>
     <version>0.1.0</version>
     <properties>
+        <spike.buildDirectory>target</spike.buildDirectory>
+        <spike.testSources>src/test/java</spike.testSources>
         <java.version>17</java.version>
         <mcp.version>1.1.5</mcp.version>
     </properties>
@@ -35,6 +37,8 @@
         </dependency>
     </dependencies>
     <build>
+        <directory>${spike.buildDirectory}</directory>
+        <testSourceDirectory>${spike.testSources}</testSourceDirectory>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

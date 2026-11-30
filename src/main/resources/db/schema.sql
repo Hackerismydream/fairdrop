@@ -210,3 +210,51 @@ CREATE TABLE IF NOT EXISTS fd_draw_commit_log (
     PRIMARY KEY (skin, seq),
     UNIQUE KEY uk_log_draw (drop_id, round_no)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS fd_ai_call (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    call_key VARCHAR(128) COLLATE utf8mb4_0900_bin NOT NULL,
+    feature VARCHAR(32) NOT NULL,
+    ref_type VARCHAR(32) NOT NULL,
+    ref_key VARCHAR(64) NOT NULL,
+    eval_run_id VARCHAR(64),
+    provider VARCHAR(32) NOT NULL,
+    model VARCHAR(64) NOT NULL,
+    prompt_id VARCHAR(64) NOT NULL,
+    prompt_version VARCHAR(32) NOT NULL,
+    prompt_sha256 CHAR(64) NOT NULL,
+    input_sha256 CHAR(64) NOT NULL,
+    status VARCHAR(24) NOT NULL,
+    error_code VARCHAR(64),
+    attempts INT NOT NULL DEFAULT 0,
+    output_summary JSON,
+    uncached_input_tokens INT,
+    cache_read_tokens INT,
+    cache_write_tokens INT,
+    output_tokens INT,
+    cost_micro_yuan BIGINT,
+    cost_estimated BOOLEAN NOT NULL DEFAULT FALSE,
+    latency_ms INT,
+    started_at DATETIME(3) NOT NULL,
+    finished_at DATETIME(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ai_call_key (call_key),
+    KEY idx_ai_call_feature (feature, started_at),
+    KEY idx_ai_call_ref (ref_type, ref_key),
+    KEY idx_ai_call_status (status, started_at),
+    KEY idx_ai_call_eval (eval_run_id),
+    CONSTRAINT chk_ai_call_feature CHECK (feature IN ('ANNOUNCEMENT_CHECK','POST_MODERATION','CS_AGENT')),
+    CONSTRAINT chk_ai_call_status CHECK (status IN ('PENDING','OK','TIMEOUT','ERROR','PARSE_FAILED','CIRCUIT_OPEN',
+        'CONCURRENCY_LIMITED','BUDGET_EXCEEDED','DISABLED','ABANDONED')),
+    CONSTRAINT chk_ai_call_pending CHECK ((status = 'PENDING') = (finished_at IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS fd_ai_budget (
+    feature VARCHAR(32) NOT NULL,
+    day DATE NOT NULL,
+    calls_used INT NOT NULL DEFAULT 0 CHECK (calls_used >= 0),
+    cost_micro_yuan BIGINT NOT NULL DEFAULT 0 CHECK (cost_micro_yuan >= 0),
+    updated_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (feature, day),
+    CONSTRAINT chk_ai_budget_feature CHECK (feature IN ('ANNOUNCEMENT_CHECK','POST_MODERATION','CS_AGENT'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

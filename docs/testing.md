@@ -9,11 +9,11 @@ make test                       # 先拿 compose 锁，起中间件，再 mvn te
 make test MVN_ARGS="-s <settings 文件>"
 ```
 
-`make test`、`make integration-test`、`make test-slow`、`make e2e` 都先拿 compose 锁（见下文[compose 锁](#compose-锁)），已经在 `make lock-shell` 打开的 shell 里时不再拿。直接 `mvn test` 也能跑，但不拿锁，别的会话这时重启 Redis、切主或者跑压测，测试会互相干扰。
+`make test`、`make integration-test`、`make stress-test`、`make test-slow`、`make e2e` 都先拿 compose 锁（见下文[compose 锁](#compose-锁)），已经在 `make lock-shell` 打开的 shell 里时不再拿。直接 `mvn test` 也能跑，但不拿锁，别的会话这时重启 Redis、切主或者跑压测，测试会互相干扰。
 
 > `~/.m2/settings.xml` 配了内网镜像、下载很慢或卡住的话，换一份只连 Maven Central 的 settings 跑，写法见 [faq.md](faq.md#maven-下载卡住或者走了内网镜像)。下面的命令都一样，加上 `-s <settings 文件>` 就行。
 
-一共 226 个测试：53 个单元测试，173 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个），另有 2 个 slow 测试默认不跑（见下文[slow 测试](#slow-测试)）。其中管理接口占 73 个：`AdminStoreIntegrationTest` 30 个、`AdminDropIntegrationTest` 36 个、单元测试 `PublishRulesTest` 7 个。还是 90 个测试的时候，在作者机器上删掉 `target/` 之后跑一次 `mvn test` 用了 117 秒，含编译（2026-11-29，Apple M1 Pro，compose 已起好，依赖已下载）；加了管理接口的测试之后没有重新计时。前端加了 26 个集成测试：`SkinApiIntegrationTest` 24 个（外壳接口不用登录，带上路径花招也进不了管理接口；其中 8 个用真实 HTTP 发原样的路径，经过 Tomcat 自己的 URL 处理，MockMvc 测不到这一层），`MyRegistrationVerifyingIntegrationTest` 2 个（`/me` 的 `verifying` 字段）。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
+默认运行 226 个测试：53 个单元测试，173 个集成测试（类名以 `IntegrationTest` 结尾；参数化测试按每组参数算一个），另有 4 个 stress 测试和 2 个 slow 测试单独运行（见[登记压力测试](#登记压力测试)和 [slow 测试](#slow-测试)）。其中管理接口占 73 个：`AdminStoreIntegrationTest` 30 个、`AdminDropIntegrationTest` 36 个、单元测试 `PublishRulesTest` 7 个。还是 90 个测试的时候，在作者机器上删掉 `target/` 之后跑一次 `mvn test` 用了 117 秒，含编译（2026-11-29，Apple M1 Pro，compose 已起好，依赖已下载）；加了管理接口的测试之后没有重新计时。前端加了 26 个集成测试：`SkinApiIntegrationTest` 24 个（外壳接口不用登录，带上路径花招也进不了管理接口；其中 8 个用真实 HTTP 发原样的路径，经过 Tomcat 自己的 URL 处理，MockMvc 测不到这一层），`MyRegistrationVerifyingIntegrationTest` 2 个（`/me` 的 `verifying` 字段）。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
 
 集成测试起真实端口的 Tomcat，用 MockMvc 或 HTTP 调接口；MySQL、Redis、RabbitMQ 都是 compose 起的真实实例：
 
@@ -38,14 +38,29 @@ make test MVN_ARGS="-s <settings 文件>"
 只跑单元测试（不需要起 compose）：
 
 ```bash
-mvn test -DexcludedGroups=integration
+make unit-test
 ```
 
 只跑集成测试：`mvn test -Dgroups=integration`（要先起 compose）。用 make 的话分别是 `make test`、`make unit-test`、`make integration-test`，Maven 参数放进 `MVN_ARGS`，比如 `make test MVN_ARGS="-s ~/central-settings.xml"`。
 
+### 登记压力测试
+
+`make stress-test` 拿 compose 锁，单独执行 4 个标有 `@Tag("stress")` 的集成测试。默认的 Maven 和 Make 测试使用同一组功能断言和较小的请求数。压力测试验证原负载下的响应状态、入库结果及冷却期上限，沿用 test profile 的 1.5 秒 broker 确认时限。
+
+| 场景 | 默认套件（请求数 / 并发数） | stress（请求数 / 并发数） |
+| --- | ---: | ---: |
+| BROKER_CONFIRM，不同用户登记，全部 200 REGISTERED | 50 / 16 | 1000 / 200 |
+| BROKER_CONFIRM，同一用户重复登记，最终只有一行 | 16 / 16 | 200 / 200 |
+| 消费者暂停时，同一用户重试受重发冷却限制 | 16 / 16 | 200 / 200 |
+| SYNC_DB，不同用户登记，全部 200 REGISTERED | 50 / 16 | 200 / 50 |
+
+```bash
+make stress-test MVN_ARGS="-s <settings 文件>"
+```
+
 ### slow 测试
 
-带 `@Tag("slow")` 的测试会真的动整套 compose 共用的 Redis：`pom.xml` 里 surefire 默认排除 `slow`（属性 `excludedGroups`），`mvn test`、`make test`、`make integration-test`、`make unit-test` 都不跑它们。单独跑：
+带 `@Tag("slow")` 的测试会真的动整套 compose 共用的 Redis：`pom.xml` 里 surefire 默认排除 `slow` 和 `stress`（属性 `excludedGroups`），`mvn test`、`make test`、`make integration-test`、`make unit-test` 都不跑它们。单独跑：
 
 ```bash
 make test-slow MVN_ARGS="-s <settings 文件>"   # 拿锁，mvn test -Dgroups=slow -DexcludedGroups=
@@ -90,12 +105,12 @@ slow 测试会改变 Redis 的 uptime，重启以后开发库里开着的发售�
 
 ## 测试怎么模拟故障
 
-集成测试：`RegistrationIntegrationTest`（15 个）、`RegistrationResendIntegrationTest`（4 个）、`PublisherFaultIntegrationTest`（3 个）、`ConsumerDatabaseOutageIntegrationTest`（2 个）、`RedisStreamAckModeIntegrationTest`（4 个）、`SyncDbAckModeIntegrationTest`（8 个）、`RegistrationWriterIntegrationTest`（2 个）、`RegistrationFailoverSkuIntegrationTest`（3 个）、`RegistrationVerifyModeIntegrationTest`（4 个）、`RestartExemptionIntegrationTest`（1 个）、`RestartExemptionOffIntegrationTest`（1 个）、`MyRegistrationListIntegrationTest`（4 个）。都起真实端口的应用，用 HTTP 并发调接口。另有单元测试 `RegistrationWriterTest`（6 个），用假的 Mapper 按顺序抛指定的异常，测写库失败怎么分类；`SyncDbRegistrationServiceTest`（13 个），用假的 Mapper 和固定的时钟测同步写库的判阶段、判资格和重复登记；`SyncDbReadinessRulesTest`（4 个）、`AckModeConditionsTest`（2 个）。
+以下数量按默认集成套件统计：`RegistrationIntegrationTest`（15 个）、`RegistrationResendIntegrationTest`（4 个）、`PublisherFaultIntegrationTest`（3 个）、`ConsumerDatabaseOutageIntegrationTest`（2 个）、`RedisStreamAckModeIntegrationTest`（4 个）、`SyncDbAckModeIntegrationTest`（8 个）、`RegistrationWriterIntegrationTest`（2 个）、`RegistrationFailoverSkuIntegrationTest`（3 个）、`RegistrationVerifyModeIntegrationTest`（4 个）、`RestartExemptionIntegrationTest`（1 个）、`RestartExemptionOffIntegrationTest`（1 个）、`MyRegistrationListIntegrationTest`（4 个）。都起真实端口的应用，用 HTTP 并发调接口。另有单元测试 `RegistrationWriterTest`（6 个），用假的 Mapper 按顺序抛指定的异常，测写库失败怎么分类；`SyncDbRegistrationServiceTest`（13 个），用假的 Mapper 和固定的时钟测同步写库的判阶段、判资格和重复登记；`SyncDbReadinessRulesTest`（4 个）、`AckModeConditionsTest`（2 个）。
 
 | 测试 | 做法 | 断言 |
 |---|---|---|
-| 同一用户并发 200 次 | 200 个线程一起放行 | 响应是 200（成功或已登记）或冷却期内的 202，库里正好 1 行，BITCOUNT 是 1 |
-| 1000 个用户并发 | 200 个线程跑 1000 个请求 | 全部 200，库里正好 1000 行；抽一行看，`accepted_at` 就是接口返回的受理时间 |
+| 同一用户并发 200 次（stress） | 200 个线程一起放行 | 响应是 200（成功或已登记）或冷却期内的 202，库里正好 1 行，BITCOUNT 是 1 |
+| 1000 个用户登记（stress） | 200 个线程跑 1000 个请求 | 全部 200，库里正好 1000 行；抽一行看，`accepted_at` 就是接口返回的受理时间 |
 | 截止后 | 发售 3 秒后截止，等 Redis 时钟过了截止时间 | 新用户和已登记的人都是 409 |
 | broker 确认失败 | 临时解绑主队列，消息不可路由被退回 | 202 和「处理中，请稍后查看」，`/me` 是 PROCESSING；恢复绑定、等过重发冷却后同一用户重试是 200，随后落库 |
 | broker 断开 | Toxiproxy 禁用 `rabbitmq-app` | 202，库里没有；恢复、消费者重连、等过重发冷却后同一用户重试是 200，随后落库 |
@@ -103,7 +118,7 @@ slow 测试会改变 Redis 的 uptime，重启以后开发库里开着的发售�
 | 开抽前检查 | 停掉消费者再登记 20 人，等过了截止和静置期 | 没排空时 `ready=false`；启动消费者、排空后 `ready=true`，库里 20 行 |
 | 死信 | 往主队列直接塞格式不对的消息 | 进死信队列，开抽前检查是 false |
 | 对照组 | `ack-mode=REDIS_STREAM` 单独一个上下文 | 50 人并发立刻成功、经 Stream 落库；停掉 Stream 消费者时开抽前检查看到未投递数 |
-| 同步写库 | `ack-mode=SYNC_DB` 单独一个上下文 | 只注册同步的 Controller，登记不走 Servlet 异步；同一个人并发 50 次：1 个 REGISTERED、49 个 ALREADY_REGISTERED，库里 1 行，没有去重位；200 人并发全部 200；登记、`/me`、开抽前检查的字段和前端用的一样；换款式 409，库里还是第一个款式；按应用时钟截止后，新用户和已登记的人都是 409；开抽前检查截止前、静置期内是 false，静置期一过就 true |
+| 同步写库 | `ack-mode=SYNC_DB` 单独一个上下文 | 只注册同步的 Controller，登记不走 Servlet 异步；同一个人并发 50 次：1 个 REGISTERED、49 个 ALREADY_REGISTERED，库里 1 行，没有去重位；200 人以 50 并发登记全部 200（stress）；登记、`/me`、开抽前检查的字段和前端用的一样；换款式 409，库里还是第一个款式；按应用时钟截止后，新用户和已登记的人都是 409；开抽前检查截止前、静置期内是 false，静置期一过就 true |
 | 排队时换款式 | 停掉消费者，先登记 A 款，再提交 B 款 | 409 `REGISTRATION_SKU_LOCKED`；启动消费者后库里是 A 款、首次受理的时间 |
 | 202 之后换款式 | 解绑主队列让 A 款被退回（202），恢复后提交 B 款，再提交 A 款 | B 款 409；A 款 200，落库的受理时间是第一次的 |
 | 丢位后换款式（第一条还在排队） | 停掉消费者登记 A 款（200）；删掉这个人的去重位、首次受理记录、重发冷却，窗口的 `runId` 改成另一个（模拟切主）；提交 B 款，过了冷却再提交一次 B 款，再启动消费者 | 两次 B 都是 202、不带款式（改之前第一次 B 就回了 200「登记成功 B」）；库里是 A；之后 B 款 409、提示里是 A，A 款 200「已登记」 |
@@ -116,7 +131,7 @@ slow 测试会改变 Redis 的 uptime，重启以后开发库里开着的发售�
 | 窗口不在、库里有登记 | 登记一人落库后删掉登记窗口，再来一个新用户 | 预热直接进核对模式，新用户 202；落过库的人再提交 200「已登记」 |
 | 退出脚本的核对 | 进核对模式后把窗口的 `runId` 再改成另一个进程 | 拿当前进程退出被拒；下一次登记把 `verifySince` 重记成更晚的时间；拿旧的 `verifySince`、或者换了进程都退不出 |
 | 冷却期内重试 | 停掉消费者登记一次，冷却期内再提交 | 202，主队列只有 1 条（改之前回 200，又发了一条）；冷却过后再提交重发 1 条，200 |
-| 同一用户并发 200 次（队列积压） | 停掉消费者，200 个线程一起提交 | 发出的消息数不超过「这一波用时 ÷ 冷却期 + 1」（改之前 429ms 内发了 200 条，冷却期 1.5 秒） |
+| 同一用户并发 200 次（队列积压，stress） | 停掉消费者，200 个线程一起提交 | 发出的消息数不超过「这一波用时 ÷ 冷却期 + 1」（改之前 429ms 内发了 200 条，冷却期 1.5 秒） |
 | 握手不回 | 先禁用代理断开连接，加 Toxiproxy `timeout` 毒性（broker 发回的数据全部扣住）再启用；5 人登记，同时调一个不碰 MQ 的接口 | 5 个都是 202，每个都在 `confirm-timeout + 1 秒` 内返回（改之前第一个响应要 10 秒多）；`/me` 1 秒内返回 |
 | 重连太慢 | 断开连接，给下行加 600ms 延迟后启用，建连要好几个来回 | 202 且在 `confirm-timeout + 1 秒` 内返回（改之前 10 秒多之后回 200）；这条消息没发，排空后库里没有，重试 200 |
 | broker 阻塞发消息的连接 | `rabbitmqctl set_vm_memory_high_watermark absolute 1MB` 触发内存告警 | 收到 `connection.blocked` 之后的登记 500ms 内回 202（改之前等到 HTTP 客户端 30 秒超时）；解除告警后这条消息不会冒出来，重试 200 |
@@ -177,3 +192,7 @@ Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带
 ## 可复算抽签
 
 后端测试用 FixedBeacon 和真实时间，按两秒周期等待下一轮。DrawIntegrationTest 通过数据库约束让冻结、取种、写结果和公布各失败一次，然后检查整笔回滚和重试。它用十个并发调用冻结同一场次，检查 lease 竞争，并用 Python 复算 HTTP 导出的文件。ScheduledDrawIntegrationTest 从登记走到定时公布。独立算法测试在 Java 和 Python 共用四条已知结果。单独运行 Python 向量检查可执行 `python3 -m unittest discover -s tools/draw-verify`。
+
+## 模型网关
+
+`make test` 包含 AiArchitectureTest、DeepSeekModelClientTest 和 GatewayIntegrationTest。HTTP 适配器用本机 HttpServer 核对报文、鉴权头、usage 和超时；守卫测试使用真实 MySQL、可控 Clock 和进程内桩，检查并发同键、预算竞争、熔断探测、逐请求结账、跨天和调用方回滚。test profile 选择 stub，各功能启用。六段端到端演练另见 [benchmark.md](benchmark.md)。

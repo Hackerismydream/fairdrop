@@ -75,6 +75,13 @@ common、config、auth 是全局基础设施。新模块可以直接用 `auth.Us
   - `com.fasterxml.jackson.databind.JsonNode`：JSON 列的值（比如调用记录的 `output_summary`、校验的 `fields`），只当数据用；
   - `org.springframework.stereotype.*`：让无状态的领域服务能注入。
 
+**定时任务和线程池**（11-30 定，#26 审查时发现）：
+
+- `@EnableScheduling` 只在 `config/SchedulingConfiguration` 写一次（#25 加的）。全局的调度线程池用 Spring Boot 自动配置的 `taskScheduler`，线程数在 `application.yml` 的 `spring.task.scheduling.pool.size` 设（默认 1 太少），线程名前缀 `scheduling-`。
+- 各模块只在 interfaces 写 `@Scheduled`，不写 `scheduler = …`，不建 `TaskScheduler`、`ScheduledExecutorService` 类型的 bean。容器里只要有一个这样的 bean，Spring Boot 就不建默认的 `taskScheduler`（`TaskSchedulingConfigurations` 上的 `@ConditionalOnMissingBean`），别的模块没写名字的 `@Scheduled` 都会跑到它上面。
+- 要隔离的模块（任务会等外部、会跑很久）用自己的线程池：在组件里自己建，`@PreDestroy` 里关，照 `BrokerConfirmPublisher` 的写法；不注册成 `Executor` 类型的 bean（会让 Spring Boot 不建默认的 `applicationTaskExecutor`）。`@Scheduled` 方法只把这一轮交给它就返回；同一个任务上一轮还没跑完，这一轮跳过。
+- 要隔离的模块加一条测试：任务跑在自己线程池的线程上，`DrawSchedule` 的任务仍在 `scheduling-` 线程上。
+
 **架构测试**（硬性要求，只管新模块；11-30 定，要改成建议由协调人或主人定）：每个新模块带一个 ArchUnit 测试（`com.tngtech.archunit:archunit-junit5`，test 范围；第一个用到的模块加依赖），审查时看它过没过。只查两条：
 
 1. `<模块>.domain` 不依赖本模块的其他三层，不依赖上面列出的以外的框架包；
@@ -101,6 +108,7 @@ common、config、auth 是全局基础设施。新模块可以直接用 `auth.Us
 - 别的模块要数据，调这个模块 application 里的接口。
 - 别的模块给这张表加了列，在说明里写明这些列由谁写；写这些列的 SQL 放在加列的那个模块的 infrastructure 里。
 - 例外：bench 脚本、对账和审计脚本可以直接查任何表。迁移文件和 `schema.sql` 不算访问。
+- 例外：`fd_drop_sku.price_cents` 由 payment 的迁移加，读写却在 drop 的代码里（主人 11-30 定）。草稿的款式由 drop 的表单整组替换，价格是款式的一部分；放到 payment 写，建草稿就要分两步。见 `build/payment.md` 第 15 节。
 
 **领域事件**：
 
@@ -216,9 +224,10 @@ draw-core 写在这份约定之前，正在审，这次不要求它改。合进�
 | 5 | 锁发售行 | `DrawRoster.lock` 用 #11 新加的 `DropMapper.lockById`（`SELECT … FOR UPDATE`）。`DrawRunner` 的注释写明「先锁发售，再锁抽签，与取消和冻结的顺序相同」 | drop 加一个在调用方事务里锁发售行的方法 |
 | 6 | 读 registration 的表 | `RegistrationCursor` 在 draw 包里流式读 `fd_registration` | 搬进 registration |
 | 7 | drop import draw | `AdminDropService.publish` 在发布事务里调 `DrawConfiguration.pin`；`bench/BenchController`、`dev/DevDataInitializer` 也直接调 `pin` | `PublishHook` |
-| 8 | drop 碰 draw 的表 | #11 在 `DropMapper` 加的 `benchClose`：查 `fd_draw`（`NOT EXISTS`），还把 draw 的列 `config_hash` 置空 | 挪出 drop |
+| 8 | drop 碰 draw 的表 | #11 在 `DropMapper` 加的 `benchClose`：查 `fd_draw`（`NOT EXISTS`），还把 draw 的列 `config_hash` 置空 | 拆成两半，同一个事务：drop 改截止时间，draw 置空哈希 |
+| 9 | skin import draw | #11 让 `skin.QuotaBucketing.quotaOf` 收 `draw.DropConfigSnapshot`，draw 又 import `skin.SkinRegistry`：draw ↔ skin 是 #11 新加的环。drop 本来就 import skin，只打断 drop → draw 的话，drop → skin → draw → drop 还在（写 draw-layering 说明时补的） | `quotaOf` 改收 skin 自己的类型 |
 
-`DropConfigSnapshot.of(Drop, List<DropSku>)` 收 drop 的实体，第三节允许把没分层模块的实体当只读值用，不单列。发布路径改成从 `PublishingDrop` 算（下面第 1 条），其他地方可以不改。
+`DropConfigSnapshot.of(Drop, List<DropSku>)` 收 drop 的实体，第三节允许把没分层模块的实体当只读值用，不单列。但构造入口只留一个 `of(PublishingDrop, …)`：发布、bench 重新固定、ai-rule 校验草稿都从它算，免得两条路径算出的哈希对不上（`build/draw-layering.md` 4.3）。
 
 **draw-layering 做这几件：**
 
@@ -229,9 +238,12 @@ draw-core 写在这份约定之前，正在审，这次不要求它改。合进�
    - 其他读 drop 的地方（第 1 处）改成调 drop 的 `DropQueryService`、`AdminDropService`，缺的方法在 drop 里加。
 3. `RegistrationCursor` 搬进 registration，由 registration 提供「按发售流式读登记」的方法，draw 的 `EntrySource` 适配它（第 6 处）。10 万条用游标流式读的做法不变，只是 SQL 归 registration。
 4. `DrawRunner` 里 JOIN `fd_drop` 的三条 SQL（第 4 处）：改成调 drop 的方法，或者只用 draw 自己的列（`fd_drop` 上 draw 加的三列、`fd_draw`）。
-5. `benchClose` 挪出 drop（第 8 处），挪到 draw 或 bench。
-6. bench 和 dev 的种子数据：`BenchController.create`、`DevDataInitializer` 直接插已发布的发售，改成调 draw 给出的固定快照方法（收发售 id 或 `PublishingDrop`），不调 `pin`，也不绕开钩子去写 `fd_drop`。
-7. 加一个架构测试：drop 不 import draw，防止环回来。
+5. `benchClose` 拆成两半（第 8 处）：drop 只改 `closes_at`，draw 只置空 `config_hash`。draw 的 `closeForBench` 在一个事务里锁发售行、查冻结、调 drop 改截止时间、置空哈希，bench 只调它，测试也能直接测到。整条搬到哪边，都会让一个模块写另一个模块的列。
+6. bench 和 dev 的种子数据：`BenchController.create`、`DevDataInitializer` 直接插已发布的发售，改成调 draw 给出的固定快照方法 `pinPublished(dropId)`。不走钩子链（种子没有公告，ai-rule 的门槛会拒），也不绕开 draw 直接写那三列。
+7. 加一个架构测试：draw 直接和间接依赖的模块（drop、registration、skin、auth、common、config、user）都不 import draw，防止环回来。
+8. `skin.QuotaBucketing.quotaOf` 改收 skin 自己的「款式 id → 名额」类型，draw 从快照转过去（第 9 处）。
+
+每一条落到哪个类、哪个方法，见 `build/draw-layering.md`。
 
 估时一到两天。
 
@@ -245,6 +257,8 @@ public interface PublishHook {
      * 事务提交之前。提交以后才预热登记窗口（现状）。
      * 抛 BizException 就回滚整个发布，错误码原样回给前端。
      * 不能调模型、不能发外部 HTTP（第四节）。
+     * 必须加入发布事务，不能 REQUIRES_NEW：新事务改 fd_drop 或锁发售行，会等外层持有的锁到超时。
+     * 要锁自己的表时，发售行在前、自己的行在后；别的事务同时锁两者也照这个顺序，免得和发布事务成环。
      */
     void onPublishing(PublishingDrop drop);
 }

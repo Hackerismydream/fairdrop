@@ -8,6 +8,16 @@
 
 发布时固定轮次和配置，截止后冻结并承诺匿名名单。FixedBeacon 到点后按款式排出中签和完整候补，结果公布后可用 Python 标准库复算四个文件及承诺日志。新增表与 API 见 database.md 第 4.2 节与 api.md「抽签公示与管理」。旧库执行 `make db-migrate`。requirements.md 第 4.4 节、architecture.md 第 7.2 节标题去掉了“计划中”，database.md 第 4.2 节把原来三个单表小节汇入六表对照表。课程目录没有引用这些旧锚点。
 
+### bench-scaffold 统一压测窗口
+
+- `bench/window.sh` 编排三轮模式对照、A/A、MySQL 半核对照和 Redis 切主演练。每次记录运行条件、逐人对账及成本，完成的配对可以续跑。
+- `bench/summarize.py --window <名字>` 从结果文件生成带字段来源的指标索引。旧报告保留当时的构建和数字。
+- 准备压测只重建压测库，开发库迁移由 `make db-migrate` 显式执行。
+
+### ai-gateway 模型调用网关
+
+新增结构化调用与独立守卫接口，按请求预留和结算预算，按功能熔断、限并发。迁移 `0006-ai-gateway.sql` 建立调用记录与每日预算两张表。管理员可以查可用性、分页记录、单条详情和时间段统计。bench profile 提供桩探针和六段演练。
+
 ### walkfix：走查问题修复和公共基础
 
 开工时在 main 上实跑的测试数（基线）：后端 `make test` 215 个，前端 `make web-test` 56 个。做完以后：后端 226 个（单元 53、集成 173），另有 2 个 slow 测试默认不跑；前端 60 个。
