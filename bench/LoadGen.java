@@ -72,11 +72,107 @@ public class LoadGen {
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
                 .build();
+        if (a.has("fcfs")) {
+            new FcfsRun(a).execute();
+            return;
+        }
         adminToken = Files.readString(Path.of(a.get("admin-token", "bench/out/admin.token"))).trim();
         new Run(a).execute();
     }
 
     // ------------------------------------------------------------------------------------------------ 一次压测
+
+    /** 故障演练的主轮。父进程掌握 JVM 句柄，客户端在服务退出期间继续记录和重试。 */
+    static final class FcfsRun {
+        final long drop, sku;
+        final Path tokens, out;
+        final int concurrency;
+
+        FcfsRun(Args args) {
+            drop = Long.parseLong(args.req("drop"));
+            sku = Long.parseLong(args.req("sku"));
+            tokens = Path.of(args.req("tokens"));
+            out = Path.of(args.req("out"));
+            concurrency = args.getInt("concurrency", 200);
+        }
+
+        record Response(int status, Map<String, Object> data, long retryMs) {}
+
+        Response request(String path, String token, String body) throws InterruptedException {
+            var request = HttpRequest.newBuilder(URI.create(base + path))
+                    .timeout(Duration.ofSeconds(12)).header("Authorization", "Bearer " + token);
+            if (body != null) request.header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body));
+            try {
+                var response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+                var data = response.body().stripLeading().startsWith("{") ? Json.obj(response.body()) : Map.<String,Object>of();
+                return new Response(response.statusCode(), data,
+                        response.headers().firstValueAsLong("Retry-After").orElse(1) * 1000);
+            } catch (IOException disconnected) {
+                return new Response(0, Map.of(), 1000);
+            }
+        }
+
+        boolean visible(String token, String orderNo) throws InterruptedException {
+            long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+            while (System.nanoTime() < deadline) {
+                var response = request("/api/orders/me?dropId=" + drop, token, null);
+                if (response.status() == 200) {
+                    var page = Json.obj(response.data().get("page"));
+                    return java.util.stream.Stream.concat(Json.list(response.data().get("pending")).stream(),
+                            Json.list(page.get("items")).stream())
+                            .anyMatch(row -> orderNo.equals(Json.obj(row).get("orderNo")));
+                }
+                if (response.status() != 0 && response.status() != 503) return false;
+                Thread.sleep(response.retryMs());
+            }
+            return false;
+        }
+
+        void buy(long user, String token, PrintWriter csv) throws InterruptedException {
+            long firstFailure = 0;
+            while (true) {
+                long start = System.currentTimeMillis();
+                var response = request("/api/drops/" + drop + "/fcfs/purchases", token, "{\"skuId\":" + sku + "}");
+                long end = System.currentTimeMillis();
+                var data = response.data();
+                String no = (String) data.getOrDefault("orderNo", "");
+                String result = (String) data.getOrDefault("result", data.getOrDefault("code", ""));
+                if ((response.status() == 200 || response.status() == 202) && no.isEmpty())
+                    throw new IllegalStateException("抢购成功响应缺少单号");
+                String visible = response.status() == 200 ? Boolean.toString(visible(token, no)) : "";
+                synchronized (csv) {
+                    csv.println(user + "," + start + "," + end + "," + response.status() + "," + result + "," + no + "," + visible);
+                }
+                if (response.status() != 0 && response.status() != 503) return;
+                if (response.status() == 0 && user % 10 == 3) return;
+                if (firstFailure == 0) firstFailure = start;
+                if (System.currentTimeMillis() + response.retryMs() > firstFailure + 30_000) return;
+                Thread.sleep(response.retryMs());
+            }
+        }
+
+        void execute() throws Exception {
+            var executor = java.util.concurrent.Executors.newFixedThreadPool(concurrency);
+            try (var csv = new PrintWriter(Files.newBufferedWriter(out.resolve("requests.csv")))) {
+                csv.println("user,startMs,endMs,status,result,orderNo,visible");
+                var jobs = new ArrayList<java.util.concurrent.Future<Void>>();
+                try (var lines = Files.lines(tokens)) {
+                    lines.skip(1).forEach(line -> {
+                        var cols = line.split(",", 2);
+                        jobs.add(executor.submit(() -> {
+                            buy(Long.parseLong(cols[0]), cols[1], csv);
+                            return null;
+                        }));
+                    });
+                }
+                for (var job : jobs) job.get();
+                if (csv.checkError()) throw new IOException("写入 requests.csv 失败");
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+    }
 
     static final class Run {
         final Args a;

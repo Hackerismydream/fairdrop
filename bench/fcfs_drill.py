@@ -2,7 +2,6 @@
 
 import base64
 import signal
-import concurrent.futures
 import csv
 import datetime as dt
 import http.client
@@ -26,7 +25,7 @@ def run(jar, directory, count, work):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     logfile = directory / "app.log"
-    child = None
+    child = load = None
     monitor_stop = threading.Event()
     queue_depths = []
 
@@ -164,83 +163,75 @@ def run(jar, directory, count, work):
         other = [u for u in users[3:] if int(u["userId"]) % 8 != 0][: count - len(hot)]
         cohort = hot + other
         random.Random(16).shuffle(cohort)
-        attempts = []
+        selected = work / "cohort.csv"
+        if len(cohort) != count:
+            raise ValueError("压测账户数量不足")
+        with selected.open("w") as file:
+            writer = csv.DictWriter(file, fieldnames=["userId", "token"])
+            writer.writeheader()
+            writer.writerows(cohort)
         monitor.start()
-
-        def buy(u):
-            uid = int(u["userId"])
-            first_error = None
-            while True:
-                start = time.time()
-                status, data, retry = http(
-                    "POST",
-                    f"/api/drops/{drop}/fcfs/purchases",
-                    u["token"],
-                    {"skuId": sku},
-                )
-                a = dict(
-                    user=uid,
-                    start=start,
-                    end=time.time(),
-                    status=status,
-                    result=data.get("result", data.get("code", "")),
-                    orderNo=data.get("orderNo", ""),
-                )
-                attempts.append(a)
-                if status == 200:
-                    stop = time.monotonic() + 30
-                    while time.monotonic() < stop:
-                        code, page, delay = http(
-                            "GET", f"/api/orders/me?dropId={drop}", u["token"]
-                        )
-                        if code == 200 and any(
-                            o["orderNo"] == a["orderNo"]
-                            for o in page["pending"] + page["page"]["items"]
-                        ):
-                            a["visible"] = True
-                            break
-                        time.sleep(delay)
-                    else:
-                        a["visible"] = False
-                if status not in (0, 503) or (status == 0 and uid % 10 == 3):
-                    return
-                first_error = first_error or start
-                if time.time() + retry > first_error + 30:
-                    return
-                time.sleep(retry)
-
         wait_until(
             lambda: (
                 api("GET", f"/api/drops/{drop}/fcfs", admin)["sale"]["phase"] == "OPEN"
             ),
             30,
         )
-        with concurrent.futures.ThreadPoolExecutor(200) as pool:
-            jobs = [pool.submit(buy, u) for u in cohort]
-            wait_until(lambda: remaining(sid, sku) <= quantity * 0.6, 90, interval=0.2)
+        with (directory / "load.log").open("w") as log:
+            load = subprocess.Popen(
+                [
+                    "java",
+                    "--source",
+                    "17",
+                    "-Xmx1g",
+                    "-XX:ActiveProcessorCount=4",
+                    str(Path(__file__).with_name("LoadGen.java")),
+                    "--fcfs",
+                    "--base",
+                    f"http://127.0.0.1:{port}",
+                    "--drop",
+                    str(drop),
+                    "--sku",
+                    str(sku),
+                    "--out",
+                    str(directory),
+                    "--tokens",
+                    str(selected),
+                    "--concurrency",
+                    "200",
+                ],
+                stdout=log,
+                stderr=log,
+            )
+
+            def threshold():
+                if load.poll() is not None:
+                    raise RuntimeError("客户端在达到库存阈值以前退出")
+                return remaining(sid, sku) <= quantity * 0.6
+
+            wait_until(threshold, 90, interval=0.2)
             kill_at = time.time()
             child.kill()
             child.wait()
             time.sleep(5)
             restart_at = time.time()
             child = launch(0, 15)
-            for j in jobs:
-                j.result()
-        with (directory / "requests.csv").open("w") as f:
-            w = csv.DictWriter(
-                f,
-                fieldnames=[
-                    "user",
-                    "start",
-                    "end",
-                    "status",
-                    "result",
-                    "orderNo",
-                    "visible",
-                ],
-            )
-            w.writeheader()
-            w.writerows(attempts)
+            if load.wait(timeout=600):
+                raise RuntimeError("客户端未能完成，请检查 load.log")
+        attempts = []
+        with (directory / "requests.csv").open() as file:
+            for row in csv.DictReader(file):
+                attempts.append(
+                    dict(
+                        user=int(row["user"]),
+                        start=int(row["startMs"]) / 1000,
+                        end=int(row["endMs"]) / 1000,
+                        status=int(row["status"]),
+                        result=row["result"],
+                        orderNo=row["orderNo"],
+                        visible=row["visible"] == "true" if row["visible"] else None,
+                    )
+                )
         final = {a["user"]: a for a in attempts}
         save(
             directory / "summary.json",
@@ -291,6 +282,13 @@ def run(jar, directory, count, work):
             raise ValueError("演练有效性未通过")
     finally:
         monitor_stop.set()
+        if load and load.poll() is None:
+            load.terminate()
+            try:
+                load.wait(10)
+            except subprocess.TimeoutExpired:
+                load.kill()
+                load.wait()
         if child and child.poll() is None:
             child.terminate()
             try:
