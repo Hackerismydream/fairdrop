@@ -414,7 +414,7 @@ WHERE x.round_no = 1 AND x.drop_id IN (:dropIds)
 - `fd_drop.config_snapshot` 是 draw-core 加的列，draw 读自己的列不算越界。快照只有几百字节，一页最多 50 场。
 - 走的索引：`uk_draw_drop`、`uk_draw_entry_user`、`uk_draw_result_user`、`uk_draw_exclusion`。不逐行查。
 - 和 8.4 的单场查询共用同一套规则代码，只是 SQL 一个按一场、一个按一批。
-- SQL 条数：外壳下没有发售 1 条，这一页是空的 2 条（这两条断言不变）；否则 4 条（原来 3 条）。改 `MyRegistrationListIntegrationTest` 里断言 3 条的那个用例。
+- SQL 条数：外壳下没有发售 1 条，这一页是空的 2 条（这两条断言不变）；否则 4 条（原来 3 条）。改 `MyRegistrationListIntegrationTest` 里断言 3 条的那个用例。payment 实现了 LOST 的扩展点以后，这一页有候补时多一条，5 条（`build/payment.md` 17.1），那个断言由 payment 改。
 
 ## 10. 前端要用的已有接口（draw-core 做的，这里汇总）
 
@@ -955,7 +955,7 @@ README 写一段：怎么存日志（`curl` 翻页存成 `log.ndjson`），以�
    - 两个用户各查各的，看不到对方的；
    - 不写库：PENDING 的老发售（`config_snapshot` 为空）查完以后仍为空。
 5. 「我的登记」：
-   - 一页里同时有没冻结、冻结后入围、冻结后剔除、公布后中签、公布后候补、冻结后取消各一场：每项字段对；SQL 正好 4 条，第 4 条查的是 `fd_draw`，都不含 `COUNT`；
+   - 一页里同时有没冻结、冻结后入围、冻结后剔除、公布后中签、公布后候补、冻结后取消各一场：每项字段对；SQL 正好 4 条，第 4 条查的是 `fd_draw`，都不含 `COUNT`（这一页有候补，payment 合进来以后是 5 条，见 9.3）；
    - 外壳下没有发售 1 条、这一页为空 2 条，断言不变；
    - 同一场发售，列表里的 `drawResult` 和 `/draw/me` 的 `drawResult` 序列化后相等。
 6. 日志过滤：有日志的 `dropId` 返回一行，和不过滤时那一行相同；没有日志的返回空；`dropId=0` 回 400。
@@ -1009,7 +1009,7 @@ README 写一段：怎么存日志（`curl` 翻页存成 `log.ndjson`），以�
 - 取随机数不在事务里，有测试。
 - 按快照里的链选信标，有测试。
 - `/draw/me` 的每种状态有测试；DRAWN 不泄露结果。
-- 「我的登记」带 `entryRef`、`drawResult`，SQL 4 条。
+- 「我的登记」带 `entryRef`、`drawResult`，SQL 4 条（payment 以后有候补时 5 条）。
 - 日志能按 `dropId` 过滤。
 - `verify_draw.py --check-drand` 可用，README 有用法。
 - 手动冒烟（dev、联网，只做一次）：`make run`（默认 drand），建一场短周期发售跑到公布，`verify_draw.py --base-url … --drop … --log --check-drand` 通过，输出贴进 PR。
