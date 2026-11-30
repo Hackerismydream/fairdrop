@@ -52,9 +52,36 @@ class ScaffoldTest(unittest.TestCase):
                     row = next(l for l in (root / "INDEX.md").read_text().splitlines() if "| range |" in l)
                     self.assertIn("失败" if rc else "5.383–5.383", row)
 
+    def test_window_routes_the_model_credential_only_to_formal_announcement_runs(self):
+        for smoke in (False, True):
+            options = SimpleNamespace(rounds=1, smoke=smoke, warmup=1, cooldown=0)
+            groups = list(schedule.BLOCKS["ai"].plan(options))
+            split = "dev" if smoke else "frozen"
+            rounds = 1 if smoke else 3
+            self.assertEqual([r.name for r, in groups],
+                             ["gateway-drill-1"] + [f"announcements-{split}-{i}" for i in range(1, rounds + 1)])
+            with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"BENCH_WINDOW": "local-test"}, clear=True):
+                root = pathlib.Path(tmp)
+
+                def launch(args, **kwargs):
+                    env = kwargs.get("env", os.environ)
+                    is_eval = args[0].name == "eval.sh"
+                    self.assertEqual(env.get("DEEPSEEK_API_KEY"), "test-marker" if is_eval and not smoke else None)
+                    if "env" in kwargs:
+                        if is_eval:
+                            self.assertEqual(("--stub" in args, args[args.index("--split") + 1]), (smoke, split))
+                        dest = root / "ai" / env["BENCH_RUN_NAME"]
+                        dest.mkdir()
+                        (dest / "DONE").write_text('{"otherCpuMean": 0}')
+                    return subprocess.CompletedProcess(args, 0)
+
+                with patch.object(subprocess, "run", side_effect=launch):
+                    for group in groups:
+                        schedule.execute(group, root, options, {}, model_key="test-marker")
+
     def test_gateway_rounds_audit_each_receipt_and_keep_archived_overruns(self):
-        options = SimpleNamespace(rounds=3)
-        groups = list(schedule.BLOCKS["ai"].plan(options))
+        options = SimpleNamespace(rounds=3, smoke=False)
+        groups = [g for g in schedule.BLOCKS["ai"].plan(options) if g[0].mode == "gateway-drill"]
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)
             root = base / "results/local-ai"

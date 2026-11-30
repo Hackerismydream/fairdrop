@@ -51,6 +51,7 @@ def run(split, run_id, concurrency, cap, prompt, port, token_path, folder, stub)
     meta = dict(
         set="announcements",
         split=split,
+        concurrency=int(concurrency),
         runId=run_id,
         promptId=prompt_id,
         promptVersion=version,

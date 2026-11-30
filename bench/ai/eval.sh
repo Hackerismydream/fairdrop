@@ -8,6 +8,7 @@ unset DEEPSEEK_API_KEY
 source "$(dirname "$0")/../lib.sh"
 cd "$REPO_DIR"
 
+if [[ "${1:-}" == --smoke ]]; then smoke_args=(--smoke); shift; fi
 suite=${1:?指定评测集}
 shift
 case "$suite" in
@@ -80,7 +81,9 @@ for _ in {1..240}; do kill -0 "$app_pid" || { log "评测应用启动失败"; ex
 [[ -s "$work/admin.token" ]]
 failed=0
 for ((n=1;n<=runs;n++)); do
-  bench_begin ai "$suite-$split-$n" ${smoke_args[@]+"${smoke_args[@]}"}
+  name="$suite-$split-$n"
+  if (( runs == 1 )); then name=${BENCH_RUN_NAME:-$name}; fi
+  bench_begin ai "$name" ${smoke_args[@]+"${smoke_args[@]}"}
   expected_id=$run_id
   if [[ -n "$expected_id" && "$runs" != 1 ]]; then expected_id="$expected_id-$n"; fi
   if (( ! bench_skipped )); then

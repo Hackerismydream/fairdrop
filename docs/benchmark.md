@@ -292,3 +292,5 @@ python3 -I bench/summarize.py --window local-ai
 dev 30 条用于调提示词，frozen 120 条包含 60 条一致和 60 条不一致公告。评测用与生产相同的网关、引文校验和字段规则，每条取自己的参考日期与含价格配置。按模板分开生成，冻结文件 SHA-256 和抽查编号见 bench/ai/announcements/MANIFEST.json。
 
 桩冒烟用 `bench/ai/eval.sh announcements --stub --split dev`。统一窗口运行 `bench/ai/eval.sh announcements --split frozen --runs 3 --concurrency 4 --max-calls 200`，从每轮 score.json 读取 interceptRate、falseBlockRate、interceptRateStrict、undeterminedRate。前两项都把无法判定计入拦截。skipped 或调用复用会使该轮无效。模型名、提示词版本、哈希和单价核对日期保存在 build.txt。真模型结果待统一评测。
+
+统一窗口的 ai 块先执行网关桩演练，再评测公告。正式窗口执行三轮 frozen，每轮 120 条，并发 4，最多 200 次模型请求。启动窗口前由运行者设置环境变量。窗口只将凭据传给正式评测命令。local 窗口带 `--smoke` 时改用 dev 和本机桩，每轮 30 条。

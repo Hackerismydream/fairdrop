@@ -11,3 +11,5 @@ dev 的 30 条用于调提示词。frozen 的 120 条只用于版本上线前对
 正式评测由协调人提供环境变量，在统一窗口执行 `bench/ai/eval.sh announcements --split frozen --runs 3 --concurrency 4 --max-calls 200`。脚本在每轮第一次调用之前记录 RUNS.md。结果目录中 results.jsonl 可复算，运行 `python3 -I bench/ai/announcements/score.py <结果目录>`。各比例以 0 到 1 表示，skipped 从分母排除。严格拦截只计不一致，发布拦截同时计入无法判定。抽取准确率按标准答案中的标量值统计，包括缺省值。款式按归一化名称匹配，漏项与多出的项计错。
 
 版本对比运行 `python3 -I bench/ai/compare.py <旧目录> <新目录>`。新版本在同一冻结集上的漏拦数不能增加，误拦数最多增加一条。正式数字需要三轮有效结果。含跳过或复用调用的运行归档到同一窗口的 .failed 目录。重新执行时会保留成功轮次，用新 runId 补跑未完成轮次。
+
+统一窗口入口为 `bench/window.sh --window <窗口名> --only ai`。默认先运行网关演练，之后评测三轮 frozen。可用 `--dry-run` 查看轮次。加 `--smoke` 的 local 窗口改跑 dev 和本机桩。

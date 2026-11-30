@@ -81,9 +81,20 @@ def window_draws(a):
         yield [Run("draw", seed, f"seed-{i}", 10, a.users)]
 
 
-def gateway_drills(a):
+def window_ai(a):
     for round_number in range(1, a.rounds + 1):
         yield [Run("ai", "gateway-drill", f"gateway-drill-{round_number}", 20, 225)]
+    split, items = ("dev", 30) if a.smoke else ("frozen", 120)
+    for round_number in range(1, (a.rounds if a.smoke else 3) + 1):
+        yield [Run("ai", "announcements", f"announcements-{split}-{round_number}", 4, items)]
+
+
+def ai_command(run, a):
+    if run.mode == "gateway-drill":
+        return ["ai/gateway-drill.sh"]
+    split = "dev" if a.smoke else "frozen"
+    return ["ai/eval.sh", "announcements", "--split", split, "--concurrency",
+            str(run.concurrency), "--max-calls", "200"] + (["--stub"] if a.smoke else [])
 
 
 def drill_command(run, a):
@@ -105,7 +116,7 @@ BLOCKS = {
     "drill": Block(window_drills, drill_command),
     "modes": Block(window_modes, mode_command),
     "draw": Block(window_draws, lambda run, a: ["draw-bench.sh", "--seed", run.mode, "--users", str(run.users)]),
-    "ai": Block(gateway_drills, lambda run, a: ["ai/gateway-drill.sh"]),
+    "ai": Block(window_ai, ai_command),
 }
 
 
@@ -136,7 +147,8 @@ def run_path(root, run):
 def estimate(run):
     candidates = []
     gateway = run.block == "ai" and run.mode == "gateway-drill"
-    filename = "drill-summary.json" if gateway else "summary.json"
+    announcements = run.block == "ai" and run.mode == "announcements"
+    filename = "drill-summary.json" if gateway else "score.json" if announcements else "summary.json"
     for p in RESULTS.glob("**/DONE"):
         parent = p.parent
         if any(part.startswith(".") or part.endswith(".partial") for part in parent.relative_to(RESULTS).parts):
@@ -160,6 +172,14 @@ def estimate(run):
         s = read(source)
         if not isinstance(s, dict):
             continue
+        if announcements:
+            # Separate local-oracle and model latency and compare only the same corpus and concurrency.
+            split = "dev" if "-dev-" in run.name else "frozen"
+            if (s.get("set") == "announcements" and s.get("split") == split
+                    and s.get("stub") is (split == "dev") and s.get("valid") is True
+                    and s.get("items") == run.users and s.get("concurrency") == run.concurrency):
+                candidates.append((done["end"], done["seconds"]))
+            continue
         if run.block not in ("modes", "drill"):
             if parent.name == run.name and isinstance(s.get("users"), int) and s["users"] > 0:
                 candidates.append((done["end"], done["seconds"] * run.users / s["users"]))
@@ -173,7 +193,7 @@ def estimate(run):
     return f"约 {max(candidates)[1]:.0f} 秒" if candidates else "未测"
 
 
-def execute(group, root, a, identity, block_clock=""):
+def execute(group, root, a, identity, block_clock="", model_key=""):
     paths = [run_path(root, run) for run in group]
     base = paths[0].parent
     base.mkdir(parents=True, exist_ok=True)
@@ -220,6 +240,10 @@ def execute(group, root, a, identity, block_clock=""):
                 env = dict(os.environ, BENCH_HOST_BEFORE=snapshot.name, BENCH_RUN_NAME=run.name,
                            BENCH_WARMUP_USERS=str(a.warmup))
                 args = BLOCKS[run.block].command(run, a)
+                if args[0] == "ai/eval.sh" and not a.smoke:
+                    if not model_key:
+                        sys.exit("正式公告评测需要 DEEPSEEK_API_KEY")
+                    env["DEEPSEEK_API_KEY"] = model_key
                 try:
                     subprocess.run([HERE / args[0], *flags, *args[1:]], env=env, check=True)
                 except subprocess.CalledProcessError as exc:
@@ -245,6 +269,11 @@ def execute(group, root, a, identity, block_clock=""):
 
 def main():
     entry = sys.argv[1]
+    # window.sh uses a pipe so the scheduler can keep the credential out of child environments.
+    os.environ.pop("DEEPSEEK_API_KEY", None)
+    model_key = ""
+    if entry == "window" and os.environ.pop("BENCH_AI_KEY_PRESENT", ""):
+        model_key = sys.stdin.read()
     p = argparse.ArgumentParser(prog="bench/window.sh" if entry == "window" else "bench/run-mode-matrix.sh")
     if entry == "window":
         p.add_argument("--window", required=True)
@@ -305,6 +334,8 @@ def main():
         for g in groups:
             for run in g:
                 unit = "次探针 峰值并发" if run.block == "ai" else "人 并发"
+                if run.mode == "announcements":
+                    unit = "条公告 并发"
                 print(f"{run.block}/{run.name}  {run.users} {unit} {run.concurrency}  {estimate(run)} + 冷却 {a.cooldown} 秒")
         return
     root.mkdir(exist_ok=True)
@@ -332,7 +363,7 @@ def main():
             probe.check_returncode()
             block_clock = "blockClock " + probe.stdout
             previous = g[0].block
-        execute(g, root, a, identity, block_clock)
+        execute(g, root, a, identity, block_clock, model_key)
     check_stop()
     if entry == "window":
         complete = all((root / name / "DONE").is_file() for name in data["planned"])
