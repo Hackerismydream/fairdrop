@@ -2,8 +2,7 @@ package com.fairdrop.draw;
 
 import com.fairdrop.auth.UserContext;
 import com.fairdrop.common.BizException;
-import com.fairdrop.drop.DropMapper;
-import com.fairdrop.skin.SkinRegistry;
+import com.fairdrop.drop.DropQueryService;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -20,15 +19,13 @@ import java.util.List;
 class AdminDrawController {
     private final DrawPublication publication;
     private final DrawRoster roster;
-    private final DropMapper drops;
-    private final SkinRegistry skins;
+    private final DropQueryService drops;
 
     AdminDrawController(
-            DrawPublication publication, DrawRoster roster, DropMapper drops, SkinRegistry skins) {
+            DrawPublication publication, DrawRoster roster, DropQueryService drops) {
         this.publication = publication;
         this.roster = roster;
         this.drops = drops;
-        this.skins = skins;
     }
 
     @GetMapping
@@ -49,9 +46,7 @@ class AdminDrawController {
 
     @GetMapping("/exclusions")
     List<DrawRoster.Exclusion> exclusions(@PathVariable long id) {
-        var drop = drops.selectById(id);
-        if (drop == null || !skins.activeSkin().equals(drop.getSkin()))
-            throw BizException.notFound("DROP_NOT_FOUND", "发售不存在");
+        drops.requireInActiveSkin(id);
         return roster.exclusions(id);
     }
 

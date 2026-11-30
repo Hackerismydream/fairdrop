@@ -29,6 +29,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -62,6 +63,8 @@ class DevProfileIntegrationTest {
     private UserMapper userMapper;
     @Autowired
     private DropMapper dropMapper;
+    @Autowired
+    private JdbcClient db;
     @Autowired
     private DevDataInitializer initializer;
 
@@ -111,11 +114,15 @@ class DevProfileIntegrationTest {
         User admin = userMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getPhone, ADMIN_PHONE));
         assertThat(admin.getRole()).isEqualTo(UserRole.ADMIN);
 
-        mvc.perform(get("/api/drops"))
+        String body = mvc.perform(get("/api/drops"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.drops[0].skin").value("trendy-toy"))
                 .andExpect(jsonPath("$.drops[0].phase").value("OPEN"))
-                .andExpect(jsonPath("$.drops[0].skus.length()").value(2));
+                .andExpect(jsonPath("$.drops[0].skus.length()").value(2))
+                .andReturn().getResponse().getContentAsString();
+        Number seedId = JsonPath.read(body, "$.drops[0].id");
+        assertThat(db.sql("SELECT config_hash FROM fd_drop WHERE id=?")
+                .param(seedId.longValue()).query(String.class).single()).matches("[0-9a-f]{64}");
     }
 
     @Test

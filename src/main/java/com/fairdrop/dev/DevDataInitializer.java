@@ -140,7 +140,7 @@ public class DevDataInitializer implements ApplicationRunner {
             dropMapper.insert(drop);
             skuMapper.insert(DropSku.of(drop.getId(), "晴空·常规款", 300));
             skuMapper.insert(DropSku.of(drop.getId(), "晴空·限定金色款", 30));
-            drawConfiguration.pin(dropMapper.selectById(drop.getId()), skuMapper.selectByDropId(drop.getId()));
+            drawConfiguration.pinPublished(drop.getId());
             return drop.getId();
         });
     }
