@@ -412,7 +412,7 @@ DISMISSED、WITHDRAWN ──有比上次更新的证据──> PENDING
 
 请求里不发消息、不调模型。派发由转发任务做（第 10 节），一般 1 秒内进队列。
 
-`_architecture.md` 的依赖超时约定（#32 合了以后）：MySQL 等不到连接回 503 `SERVICE_BUSY` 加 `Retry-After`。发帖接口带 `clientRequestId`，同样的请求重试是安全的。
+`_architecture.md` 第四节的依赖超时约定（dep-timeouts，#32 已合）：MySQL 等不到连接回 503 `SERVICE_BUSY` 加 `Retry-After`，由全局异常处理统一翻，发帖接口不为这个去 catch。发帖接口带 `clientRequestId`，同样的请求重试是安全的，前端照 dep-timeouts 的做法重试。
 
 ### 9.2 规则粗筛
 
@@ -529,7 +529,7 @@ fd_post.next_dispatch_at ──转发任务──> fairdrop.moderation（direct�
 1. 解析不了、`postId` 不是正数：`nack(requeue=false)` 进死信，记 WARN。
 2. 等一个令牌（`ThrottleService.awaitPermit()`，第 13 节）。
 3. 调 `ModerationService.moderate(postId)`（第 11 节），返回 `CONCLUDED`、`ALREADY_DONE` 或 `DEFERRED`，都 `ack`。
-4. 数据库整体写不进去（连不上、只读、超时、连接池等不到）：不进死信，在这个线程上退避重试（200 毫秒起翻倍，最多 5 秒一次），通道断了就放弃、什么都不确认，broker 会重投。怎么分辨「库写不进去」：#32（依赖超时的约定）已经在 main 上，就用它的 `DependencyFailures.classify`，不在 common 以外按异常类名判断；还不在 main 上，就照 `RegistrationBatchListener` 的写法。实现的 PR 里写明用的是哪种。
+4. 数据库整体写不进去（连不上、只读、超时、连接池等不到）：不进死信，在这个线程上退避重试（200 毫秒起翻倍，最多 5 秒一次），通道断了就放弃、什么都不确认，broker 会重投。这是 `_architecture.md` 第四节说的「后台消费者有意自己接住」，在这里写明。怎么分辨「库写不进去」：调 `DependencyFailures.classify`（dep-timeouts 的实现加在 common 里），不在 common 以外按异常类名判断。开工时 dep-timeouts 的实现还没合进 main，就先照 `RegistrationBatchListener` 的写法，实现的 PR 里写明，等它合了换成 `classify`。
 5. 别的异常（代码 bug）：`nack(requeue=false)` 进死信，记 ERROR。帖子留在 `QUEUED_*`，管理端统计里能看到积压和死信条数，修好以后点「重新派发」。
 
 ### 10.4 幂等
@@ -937,7 +937,7 @@ draw-api 定了：被剔除的用户在 `/draw/me` 和「我的登记」里能�
 | broker 连不上、不确认 | 转发退避重试，帖子留在 `QUEUED_*`；发帖接口不受影响（请求不碰 broker） |
 | 消费者写库时 MySQL 写不进去 | 在消费者线程上退避重试，不进死信；通道断了就不确认，等重投 |
 | 消费者代码出错 | 进死信，帖子留在 `QUEUED_*`；管理端看得到死信和积压，修好后重新派发，或直接人工判 |
-| 发帖时 MySQL 等不到连接 | 503 `SERVICE_BUSY`（依赖超时的约定合了以后）；带 `clientRequestId` 重试安全 |
+| 发帖时 MySQL 等不到连接 | 503 `SERVICE_BUSY`（`_architecture.md` 第四节，dep-timeouts 的实现合了以后）；带 `clientRequestId` 重试安全 |
 | 读发售时间失败（降速） | 当成敏感时段 |
 | 开抽前检查里本模块查询失败 | 接住，记一条原因，算不 ready（第 16.1 节） |
 | 复核时剔除名单已经有这个人 | 不重复插，记实际原因（第 15.5 节） |

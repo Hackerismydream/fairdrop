@@ -9,6 +9,8 @@ import com.fairdrop.drop.AdminDropService;
 import com.fairdrop.drop.DropChangeNotifier;
 import com.fairdrop.drop.DropForm;
 import com.fairdrop.drop.DropView;
+import com.fairdrop.drop.DropStateService;
+import com.fairdrop.registration.RegistrationScanService;
 import com.fairdrop.support.AdminApiTestBase;
 import com.fairdrop.support.Await;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,6 +23,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
+import org.springframework.transaction.IllegalTransactionStateException;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -44,7 +47,9 @@ class DrawIntegrationTest extends AdminApiTestBase {
     @Autowired DrawPublication publication;
     @Autowired JdbcClient db;
     @Autowired AdminDropService drops;
-    @Autowired com.fairdrop.drop.DropMapper dropMapper;
+    @Autowired DropStateService dropState;
+    @Autowired DrawConfiguration configurations;
+    @Autowired RegistrationScanService registrations;
     @Autowired ObjectMapper json;
     @Autowired Clock clock;
     @Autowired ApplicationEvents events;
@@ -260,7 +265,7 @@ class DrawIntegrationTest extends AdminApiTestBase {
                         .single();
         var original = publication.document(drop.id());
         assertThat(original.configHash()).isEqualTo(hash);
-        assertThat(dropMapper.benchClose(drop.id(), close.minusMinutes(1))).isOne();
+        assertThat(roster.closeForBench(drop.id(), close.minusMinutes(1))).isTrue();
         var shortened = publication.document(drop.id());
         assertThat(shortened.configHash()).isNotEqualTo(hash);
         assertThat(shortened.freezeAt()).isEqualTo(original.freezeAt());
@@ -268,6 +273,130 @@ class DrawIntegrationTest extends AdminApiTestBase {
                 .isEqualTo(DropConfigSnapshot.parse(original.configSnapshot()).beacon());
         drops.cancel(drop.id());
         mvc.perform(get("/api/drops/" + drop.id() + "/draw")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void stateChangesLocksAndStreamingRequireCallerTransaction() {
+        var now = LocalDateTime.now(clock);
+        assertThatThrownBy(() -> dropState.lockForUpdate(1)).isInstanceOf(IllegalTransactionStateException.class);
+        assertThatThrownBy(() -> dropState.markDrawn(1)).isInstanceOf(IllegalTransactionStateException.class);
+        assertThatThrownBy(() -> dropState.shortenCloseForBench(1, now)).isInstanceOf(IllegalTransactionStateException.class);
+        assertThatThrownBy(() -> registrations.scan(1, row -> {})).isInstanceOf(IllegalTransactionStateException.class);
+    }
+
+    @Test
+    void publishedHashMatchesTheEditedDraftPreviewAndCannotBePinnedAgain() {
+        var now = LocalDateTime.now(clock);
+        var form = new DropForm("预览", now, now.plusHours(1), now.plusHours(2), 30,
+                List.of(new DropForm.SkuForm("甲", 1)));
+        long id = drops.createDraft(form).id();
+        var first = DrawAlgorithm.hash(configurations.preview(id).canonicalJson());
+        drops.updateDraft(id, new DropForm(form.title(), form.opensAt(), form.closesAt(), form.drawAt(),
+                form.paymentWindowMinutes(), List.of(new DropForm.SkuForm("乙", 3))));
+        var edited = DrawAlgorithm.hash(configurations.preview(id).canonicalJson());
+        assertThat(edited).isNotEqualTo(first);
+        drops.publish(id);
+        assertThat(configHash(id)).isEqualTo(edited);
+        assertThatThrownBy(() -> configurations.pinPublished(id)).isInstanceOf(IllegalStateException.class)
+                .hasMessage("发售已经固定过快照");
+        assertThat(configHash(id)).isEqualTo(edited);
+    }
+
+    // 模拟尚未固定快照的历史发售，登记和静置均已结束。
+    private long closedDrop() {
+        var now = LocalDateTime.now(clock);
+        long id = drops.createDraft(new DropForm("到期发售", now.minusHours(3), now.minusHours(2),
+                now.minusHours(1), 30, List.of(new DropForm.SkuForm("款式", 2)))).id();
+        db.sql("UPDATE fd_drop SET status='PUBLISHED' WHERE id=?").param(id).update();
+        return id;
+    }
+
+    @Test
+    void dueCandidatesRequireActivePublishedClosedUnfrozenDropWithinMargin() {
+        long id = closedDrop();
+        assertThat(runner.dueIds()).contains(id);
+        db.sql("UPDATE fd_drop SET skin='another-skin' WHERE id=?").param(id).update();
+        assertThat(runner.dueIds()).doesNotContain(id);
+        db.sql("UPDATE fd_drop SET skin='trendy-toy',status='CANCELLED' WHERE id=?").param(id).update();
+        assertThat(runner.dueIds()).doesNotContain(id);
+        db.sql("UPDATE fd_drop SET status='PUBLISHED',draw_freeze_at=? WHERE id=?")
+                .params(LocalDateTime.now(clock).plusHours(1), id).update();
+        assertThat(runner.dueIds()).doesNotContain(id);
+
+        db.sql("UPDATE fd_drop SET draw_freeze_at=NULL WHERE id=?").param(id).update();
+        roster.freeze(id, false);
+        assertThat(runner.dueIds()).doesNotContain(id);
+
+        var future = LocalDateTime.now(clock).plusHours(1);
+        long open = published(future, future).id();
+        db.sql("UPDATE fd_drop SET draw_freeze_at=NULL WHERE id=?").param(open).update();
+        assertThat(runner.dueIds()).doesNotContain(open);
+    }
+
+    @Test
+    void pendingCandidatesRespectDropStatusSkinLeaseAndNotificationReceipt() {
+        long id = closedDrop();
+        roster.freeze(id, false);
+        var committed = work(id);
+        assertThat(runner.pending()).contains(committed);
+        db.sql("UPDATE fd_draw SET lease_until=NOW(3)+INTERVAL 1 HOUR WHERE drop_id=?").param(id).update();
+        assertThat(runner.pending()).doesNotContain(committed);
+        db.sql("UPDATE fd_draw SET lease_until=NULL WHERE drop_id=?").param(id).update();
+        db.sql("UPDATE fd_drop SET status='CANCELLED' WHERE id=?").param(id).update();
+        assertThat(runner.pending()).doesNotContain(committed);
+        db.sql("UPDATE fd_drop SET status='PUBLISHED',skin='another-skin' WHERE id=?").param(id).update();
+        assertThat(runner.pending()).doesNotContain(committed);
+
+        db.sql("UPDATE fd_drop SET status='DRAWN',skin='trendy-toy' WHERE id=?").param(id).update();
+        db.sql("UPDATE fd_draw SET status='PUBLISHED',seed=REPEAT('0',64) WHERE drop_id=?").param(id).update();
+        var published = work(id);
+        assertThat(runner.pending()).contains(published);
+        db.sql("UPDATE fd_draw SET notified_at=NOW(3) WHERE drop_id=?").param(id).update();
+        assertThat(runner.pending()).doesNotContain(published);
+    }
+
+    @Test
+    void benchClosePreservesFrozenDeadlineAndHash() {
+        long id = closedDrop();
+        var close = drops.detail(id).closesAt();
+        roster.freeze(id, false);
+        String hash = configHash(id);
+        assertThat(roster.closeForBench(id, close.minusMinutes(1))).isFalse();
+        assertThat(drops.detail(id).closesAt()).isEqualTo(close);
+        assertThat(configHash(id)).isEqualTo(hash);
+    }
+
+    @Test
+    void benchCloseRollsBackDeadlineIfClearingHashFails() {
+        var now = LocalDateTime.now(clock);
+        long id = drops.createDraft(new DropForm("提前截止回滚", now, now.plusHours(1),
+                now.plusHours(2), 30, List.of(new DropForm.SkuForm("甲", 1)))).id();
+        var close = drops.publish(id).closesAt();
+        String hash = configHash(id);
+        failureConstraint("fd_drop", "title <> '提前截止回滚' OR config_hash IS NOT NULL",
+                () -> roster.closeForBench(id, close.minusMinutes(1)));
+        assertThat(drops.detail(id).closesAt()).isEqualTo(close);
+        assertThat(configHash(id)).isEqualTo(hash);
+    }
+
+    @Test
+    void benchCloseRejectsLaterDeadlineAndCancelledDrop() {
+        var future = LocalDateTime.now(clock).plusHours(1);
+        var drop = published(future, future.plusHours(1));
+        var close = drop.closesAt();
+        long id = drop.id();
+        String hash = configHash(id);
+        assertThat(roster.closeForBench(id, close)).isFalse();
+        assertThat(roster.closeForBench(id, close.plusMinutes(1))).isFalse();
+        assertThat(configHash(id)).isEqualTo(hash);
+        drops.cancel(id);
+        assertThat(roster.closeForBench(id, close.minusMinutes(1))).isFalse();
+        assertThat(configHash(id)).isEqualTo(hash);
+        assertThat(drops.detail(id).closesAt()).isEqualTo(close);
+    }
+
+    private String configHash(long id) {
+        return db.sql("SELECT config_hash FROM fd_drop WHERE id=?").param(id).query(String.class).single();
     }
 
     private String download(String path) throws Exception {
