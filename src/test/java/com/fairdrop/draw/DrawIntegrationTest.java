@@ -169,10 +169,17 @@ class DrawIntegrationTest extends AdminApiTestBase {
                                 .filter(e -> e.dropId() == id)
                                 .count())
                 .isEqualTo(2);
-        assertThat(drops.detail(id).status().name()).isEqualTo("DRAWN");
-        mvc.perform(get("/api/drops")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.drops[?(@.id == " + id + ")].status", org.hamcrest.Matchers.contains("DRAWN")))
-                .andExpect(jsonPath("$.drops[?(@.id == " + id + ")].phase", org.hamcrest.Matchers.contains("CLOSED")));
+        String dropStatus =
+                db.sql("SELECT status FROM fd_drop WHERE id=?")
+                        .param(id)
+                        .query(String.class)
+                        .single();
+        assertThat(dropStatus).isEqualTo("DRAWN");
+        String publicDrop = "$.drops[?(@.id == " + id + ")]";
+        mvc.perform(get("/api/drops"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(publicDrop + ".status", org.hamcrest.Matchers.contains("DRAWN")))
+                .andExpect(jsonPath(publicDrop + ".phase", org.hamcrest.Matchers.contains("CLOSED")));
         assertThat(count("fd_draw_result", id)).isEqualTo(2);
         Files.writeString(directory.resolve("draw.json"), download(url));
         for (String file : List.of("entries.csv", "exclusions.csv", "results.csv"))

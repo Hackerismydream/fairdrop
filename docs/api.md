@@ -171,7 +171,7 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 - `PENDING` 起含 `status,configSnapshot,configHash,freezeAt,waitingForRandomness`。`configSnapshot` 是可直接保存或计算 SHA-256 的原文字符串。解析后含 `schemaVersion,dropId,skin,opensAt,closesAt,drawAt,paymentWindowMinutes,skus:[{id,name,quota}],commitLeadMillis,beacon:{chain:{source,chainHash,genesis,period},round}`。genesis 为 Unix 秒，period 为秒。
 - `COMMITTED` 起含不可变对象 `commitment:{algorithmVersion,dropId,roundNo,configHash,listHash,exclusionHash,entryCount,excludedCount,originalRound,beaconRound,lateCommit,frozenAt,committedAt}`。两个名单 CSV 开放。界面在此状态轮询。`waitingForRandomness` 仅在此时为 true。
 - `SEEDED` 起含 `randomness,seed,seededAt`，信标提供签名时有 `signature`。`DRAWN` 增加 `drawnAt`。`PUBLISHED` 增加 `publishedAt,winnersByBucket`，例如 `{"sku:1":2,"sku:2":0}`，同时开放结果 CSV。
-- 开抽前检查沿用 `GET /api/admin/drops/{id}/draw-readiness` 的 `ready,reasons,settleAfterCloseMillis`。编辑页可用截止时间、静置期和提前量提示排期。个人结果 `/draw/me` 和 drand 核验留给后续 API，draw-web 对接页面。
+- 开抽前检查沿用 `GET /api/admin/drops/{id}/draw-readiness` 的 `ready,reasons,settleAfterCloseMillis`。编辑页可用截止时间、静置期和提前量提示排期。draw-api 将提供 `DrandBeacon`、`GET /api/drops/{id}/draw/me`、「我的登记」的抽签字段和复算脚本的 `--online` 选项。
 
 错误沿用 Problem Details，业务判断读 `code`。
 

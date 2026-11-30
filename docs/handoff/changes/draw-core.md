@@ -31,7 +31,7 @@
 - `PENDING` 起含 `status,configSnapshot,configHash,freezeAt,waitingForRandomness`。`configSnapshot` 是可直接保存或计算 SHA-256 的原文字符串。解析后含 `schemaVersion,dropId,skin,opensAt,closesAt,drawAt,paymentWindowMinutes,skus:[{id,name,quota}],commitLeadMillis,beacon:{chain:{source,chainHash,genesis,period},round}`。genesis 为 Unix 秒，period 为秒。
 - `COMMITTED` 起含不可变对象 `commitment:{algorithmVersion,dropId,roundNo,configHash,listHash,exclusionHash,entryCount,excludedCount,originalRound,beaconRound,lateCommit,frozenAt,committedAt}`。两个名单 CSV 开放。界面在此状态轮询；`waitingForRandomness` 仅在此时为 true。
 - `SEEDED` 起含 `randomness,seed,seededAt`，信标提供签名时有 `signature`。`DRAWN` 增加 `drawnAt`。`PUBLISHED` 增加 `publishedAt,winnersByBucket`，例如 `{"sku:1":2,"sku:2":0}`，同时开放结果 CSV。
-- 开抽前检查沿用 `GET /api/admin/drops/{id}/draw-readiness` 的 `ready,reasons,settleAfterCloseMillis`。编辑页可用截止时间、静置期和提前量提示排期。个人结果 `/draw/me` 和 drand 核验留给后续 API，draw-web 对接页面。
+- 开抽前检查沿用 `GET /api/admin/drops/{id}/draw-readiness` 的 `ready,reasons,settleAfterCloseMillis`。编辑页可用截止时间、静置期和提前量提示排期。draw-api 将提供 `DrandBeacon`、`GET /api/drops/{id}/draw/me`、「我的登记」的抽签字段和复算脚本的 `--online` 选项。
 
 错误沿用 Problem Details，业务判断读 `code`。
 
@@ -50,15 +50,15 @@
 ## 行为与课程
 
 - 第 07 章原有发布条件保留。发布事务同时固定抽签时间对应的原轮次、链身份、款式名额和配置哈希。第 04 章表清单增加第 4.2 节的六张表。第 10–12 章的开抽前检查成为冻结的实际门槛。
-- 第 14 章可以从公开接口取四个文件，然后运行标准库脚本逐行复算。匿名编号参与打分，同分按匿名编号排。款式决定桶和名额，付款后再选门店，候补保存到最后一人。冻结与承诺一起提交，PUBLISHED 与发售 DRAWN 一起提交。发售详情中的 status 变为 DRAWN，登记阶段 phase 依旧按已截止显示 CLOSED。requirements.md 第 4.4 节和 architecture.md 第 7.2 节的标题去掉“计划中”。database.md 第 4.2 节把三个单表小节合成六表对照，课程文件没有引用这些旧锚点。
-- FixedBeacon 是本地可预测的信标。公开 drand 和个人查询留给后续 API，draw-web 对接页面。编写课程时请保留这条实现边界。
+- 第 14 章可以从公开接口取四个文件，然后运行标准库脚本逐行复算。匿名编号参与打分，同分按匿名编号排。款式决定桶和名额，付款后再选门店，候补保存到最后一人。冻结与承诺一起提交，PUBLISHED 与发售 DRAWN 一起提交。用户端 `GET /api/drops` 列表中，这场发售的 `status` 变为 `DRAWN`，登记阶段 `phase` 继续显示 `CLOSED`。requirements.md 第 4.4 节和 architecture.md 第 7.2 节的标题去掉“计划中”。database.md 第 4.2 节把三个单表小节合成六表对照，课程文件没有引用这些旧锚点。
+- 本模块使用可预测的本地 FixedBeacon。第 14 章当前可演示名单承诺和排名复算，公开 drand 信标的核对等 draw-api 交付后再演示。
 - bench-scaffold 合入后补压测入口、脚本、窗口指标和一万条冒烟。正式十万条用时留到统一窗口。
 
 ## 说明里的缺口
 
 1. 原说明把预计冻结时间同时用作自动扫描的开始点和承诺的最晚完成点。当前按实际承诺时间保留完整提前量，扫描和写库耗时也可能造成顺延。管理员可以在 ready 后提前冻结。若要自动抽签通常命中原轮次，需要确认允许提前多久开始。
 2. draw.json 在取种和公布后增加字段。日志绑定其中固定的 commitment 对象，配置哈希绑定发布时保存的规范 JSON。按外壳记录链头和连续序号，外部存档用于发现历史改写。旧发售在首次公示或开抽时补配置。
-3. 当前配套的缓存和公开发售详情路由尚待接入。公布提交后的 drawn 通知会在失败时补送。保留原取消规则，已承诺的发售若在公布前取消，就停止推进，已追加的日志仍可查。承诺后是否应禁止取消，需要产品规则决定。
+3. 说明要求断言公开发售详情的阶段变化。`GET /api/drops/{id}` 由后续 cache 模块提供。当前集成测试直接读取 `fd_drop.status`，再通过用户端列表核对该场的 `status=DRAWN` 和 `phase=CLOSED`。cache 可监听公布事务提交后的 `DropChangeNotifier.drawn` 事件，通知失败可补送。保留原取消规则，已承诺的发售若在公布前取消，就停止推进，已追加的日志仍可查。承诺后是否应禁止取消，需要产品规则决定。
 4. bench-scaffold 合入后再补压测脚本、统一窗口和一万条冒烟。正式十万条用时留白。
 
 ## 本地验证
