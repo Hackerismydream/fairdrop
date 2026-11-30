@@ -1,3 +1,5 @@
 package com.fairdrop.moderation.domain;
 
-public interface ConsumerControl { void apply(int concurrency,int maxPerSecond); }
+public interface ConsumerControl {
+    void apply(int concurrency, int maxPerSecond);
+}

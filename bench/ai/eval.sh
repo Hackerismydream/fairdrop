@@ -47,6 +47,11 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 [[ -f "$JAR" ]] || { log "请先从本分支运行 make package"; exit 1; }
+if [[ -z "$(mysql_root -e "SHOW DATABASES LIKE 'fairdrop_bench'")" ]]; then
+  mysql_root -e "CREATE DATABASE fairdrop_bench CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; GRANT ALL PRIVILEGES ON fairdrop_bench.* TO 'fairdrop'@'%';"
+elif [[ -n "$(mysql_bench -e "SHOW TABLES LIKE 'fd_drop'")" ]]; then
+  "$REPO_DIR/db/migrate.sh" fairdrop_bench
+fi
 port=${AI_EVAL_PORT:-18090}
 stub_port=${AI_STUB_PORT:-18091}
 extra=()
