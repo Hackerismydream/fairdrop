@@ -232,6 +232,8 @@ com.fairdrop.announcement/
 - 校验：`… WHERE id=? AND status='RUNNING'`；
 - 放行：`… WHERE id=? AND status='REQUESTED' AND requested_by <> ?`。
 
+新建一版公告、申请放行、确认放行这三个写操作，在事务里先用 drop 的 `DropStateService.lockForUpdate` 锁发售行，再判断发售是草稿。不锁的话，新建一版读到草稿以后、插入之前，发布事务提交了，已发布的发售下面就多出一版草稿。先锁发售行也和 `PublishHook` 的约定一致（发售行在前、自己的行在后）。
+
 发布门槛不是一个存起来的状态，每次按第 12 节现算。
 
 ## 9. 一次校验怎么走
@@ -369,7 +371,7 @@ com.fairdrop.announcement/
   5. 否则这次校验有 `APPROVED` 的放行 → 通过；
   6. 否则 → 409 `ANNOUNCEMENT_BLOCKED`，扩展字段带 `verdict`、`reasonCode`、`checkId`。
 - 通过后在同一个事务里，照 `build/draw-api.md` 16.5：
-  1. 取一次发布时间 `at`；
+  1. 取一次发布时间 `at`，截到毫秒（`Instant.truncatedTo(MILLIS)`）。`published_at` 是 `DATETIME(3)`，MySQL 对多出来的小数位四舍五入，不截的话库里的时间可能比锚定对象里的晚 1 毫秒；
   2. 上面第 5 步凭放行通过的（门槛用的那次校验有 `APPROVED` 的放行），用 `DrawJson.canonical` 生成放行记录原文（五个键，不含管理员 id）；第 4 步直接通过的没有放行记录，`overrideSha256` 是 null；
   3. 用 `DrawJson.canonical` 生成锚定对象原文，`publishedAt` 是 `DrawJson.time(at)`，`configHash` 是上面的当前哈希；
   4. 一条条件更新把这一版公告改成 `PUBLISHED`，同时写 `published_at`（就是 `at`）、`anchor_json`、`override_record_json`；
@@ -493,6 +495,12 @@ com.fairdrop.announcement/
 }
 ```
 
+- 已发布的公告，从同一行的两段原文取值，不现读校验表和放行表：
+  - `verdict`、`configHash`、`publishedAt` 从 `anchor_json` 解析；
+  - `override` 的 `reason`、`fields`、`approvedAt` 从 `override_record_json` 解析；
+  - `checkedAt`、`model`、`promptVersion` 不进锚定对象，照旧现读。
+
+  这样详情页显示的就是锚定过的内容，改校验表或放行表不会改变粉丝看到的结论，读的是同一行，不多花什么。
 - 人工放行的，`verdict` 是那次校验的原结论（`INCONSISTENT` 或 `UNDETERMINED`），`override` 是：
 
   ```json
@@ -511,7 +519,10 @@ com.fairdrop.announcement/
 - 锚定对象带：公告正文的哈希、发布时的配置哈希、发布凭的那次校验和结论、放行记录的哈希、发布时间。
 - 不动 `DrawCommitment`。承诺里照旧只有配置哈希；公告是另一行，和承诺在同一条哈希链上。
 
-**公示文件**：draw 里加扩展点 `PublicationSection`（第 6 节）。生成公示文件（`DrawPublication.document`）的地方收集所有实现，每个实现给一个顶层字段名和内容。本模块提供 `announcement`：
+**公示文件**：draw 里加扩展点 `PublicationSection`（第 6 节）。生成公示文件（`DrawPublication.document`）的地方收集所有实现，每个实现给一个顶层字段名和内容。本模块提供 `announcement`。
+
+- **两个分支都要收集。** `DrawPublication.document` 有两个返回分支：还没冻结、`fd_draw` 里没有行时，提前返回一份 PENDING 文档；其他状态走到最后。两处都要收集 `PublicationSection`。发售发布以后，每个状态的公示文件都带 `announcement`。
+- 原因：粉丝最需要核对公告的是登记期间，这时抽签还是 PENDING。只在后一个分支加的话，登记期间的公示文件没有 `announcement`，复算脚本只核对公告的模式（`build/draw-api.md` 16.4）会报「结果尚未公布」。
 
 ```json
 "announcement": {
@@ -529,11 +540,16 @@ com.fairdrop.announcement/
 - 用户端发售详情的「发售公告」一节（第 20 节）读公开接口，那是方便显示的现读值；要核对，以公示文件和复算脚本为准。
 - 复算脚本的核对由 draw-api 加（`build/draw-api.md` 16.4）：正文对得上锚定的哈希，配置哈希对得上承诺里的，放行记录对得上锚定的哈希，有没有放行和结论相符；带 `--log` 时核对日志里的公告锚定行。有放行时打印「本场公告未通过模型校验，由人工确认」和原因。
 
-**能查出什么、查不出什么**（写进 `docs/design.md`，面试照这个说）：
+**能查出什么、查不出什么**（写进 `docs/design.md`，面试照这个说）。以 `build/draw-api.md` 16.6 为准，这里只补本模块的几条：
 
-- 能查出：发布以后改了公告正文（连库里的 `body_sha256` 一起改也查得出），改了校验结论，改了或删了放行记录，把人工放行改成「一致」。
-- 前提：有人在事后改动之前存过公示日志。控制整个库的平台能重写整条链，没人留档时查不出。
-- 锚的是发布时的那一版。发布以后不能再发新一版公告（第 3 节），所以登记期间粉丝看到的就是这一版。
+- 能查出、查不出的主体见 16.6：
+  - 发布以后改正文、改结论、改或删放行记录都查得出，登记期间就能查；
+  - 改了又改回来的，只有当时核对过或存过档的人能发现；
+  - 整条链被重写，要有人存过日志、用 `--log-archive` 比才查得出。
+- 「发布以后不能再发新一版」是接口上的规矩，挡不住直接改库。直接改库的，靠核对查出来。
+- 用户端发售详情的「发售公告」一节读公开接口，不在核对范围。已发布公告的结论、放行原因、配置哈希，公开接口也从锚定原文取（第 14 节）。但页面本身可以被改，要核对就去公示页，或者自己跑脚本。
+- 锚定只证明发布以后没被改。发布前那次校验的结论是不是模型真给的，锚定证明不了：平台可以在发布前写一行假的校验。
+- 模型名、提示词版本不进锚定对象，公开接口里的这两项不在核对范围。
 - 放行记录不含管理员 id（和公开接口一致），两人确认由库里的约束保证，复算脚本查不了。
 - 放行原因会永远公开、进哈希链。放行界面提示「不要填个人信息」（第 20 节）。
 
@@ -702,7 +718,7 @@ com.fairdrop.announcement/
   - 一场 `required=true` 的发售从写公告、校验、发布走到抽签公布：
     - 发布后公示日志多一行 `roundNo` 0，`drawJsonSha256` 等于 SHA-256（`anchor_json`），排在这场的承诺行前面；
     - 公示文件的 `announcement.anchor` 等于 `anchor_json`，`announcement` 只有 `anchor`、`title`、`body`、`overrideRecord` 这几个键；
-    - 结果公布前，`verify_draw.py --log` 只核对公告并通过（`build/draw-api.md` 16.4）；
+    - 登记期间（发售已发布、抽签还是 PENDING）：公示文件带 `announcement`，`verify_draw.py --log` 只核对公告并通过（`build/draw-api.md` 16.4）；冻结以后（COMMITTED）再跑一次，照样通过；
     - `verify_draw.py --log` 通过。
   - 有人工放行的：`overrideRecord` 有，里面没有管理员 id；`verify_draw.py --log` 通过，并打印「由人工确认」。
   - 发布后直接改库里的公告正文（连 `body_sha256` 一起改）：`verify_draw.py` 报正文哈希不符。
@@ -764,7 +780,8 @@ com.fairdrop.announcement/
    - 加「发售公告」一节，数据来自 `GET /api/drops/{id}/announcement`，404 就不显示这一节；
    - 正文下方：
      - 通过的写「发布前已由程序核对公告和后台配置一致」；
-     - 人工放行的写「本场公告未通过模型校验，由两位管理员人工确认」，加上原因和不一致的项。
+     - 人工放行的写「本场公告未通过模型校验，由两位管理员人工确认」，加上原因和不一致的项；
+     - 末尾加一个「去公示页核对」的链接（`/drops/:id/draw`）。
 5. 文案放 `skins/`，不放假数据，不写「敬请期待」。改完补 Playwright 走查：
    - `required=true` 用桩模型：写公告 → 校验通过 → 发布；
    - 再走一遍：不一致 → 两位管理员放行 → 发布。
