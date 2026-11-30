@@ -4,7 +4,7 @@ import { Alert, App, Button, DatePicker, Form, Input, InputNumber, Skeleton, Spa
 import { DeleteOutlined, PlusOutlined, RocketOutlined, SaveOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs, { type Dayjs } from 'dayjs';
-import { ApiError } from '../../api/client';
+import { ApiError, retryLaterSeconds } from '../../api/client';
 import { createDraft, fetchAdminDrop, fetchDrops, publishDrop, queryKeys, updateDraft } from '../../api/endpoints';
 import type { Drop, DropForm } from '../../api/types';
 import { ErrorState } from '../../components/PageStates';
@@ -123,9 +123,8 @@ export function DropEditPage() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminDrop(saved.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.drops });
       if (publishError) {
-        // 草稿已经存下了，发布前检查没过（比如截止时间已过、没有款式）
         modal.warning({
-          title: '草稿已保存，但没能发布',
+          title: retryLaterSeconds(publishError) === undefined ? '草稿已保存，但没能发布' : '草稿已保存，发布结果待确认',
           content: publishError instanceof Error ? publishError.message : '发布失败',
         });
         if (creating) void navigate(`/admin/drops/${saved.id}/edit`, { replace: true });
