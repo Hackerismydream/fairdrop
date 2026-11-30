@@ -2,6 +2,7 @@ package com.fairdrop.moderation.application;
 
 import com.fairdrop.common.*;
 import com.fairdrop.moderation.domain.*;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -167,12 +168,34 @@ public class ModerationQueryService {
         return t == null ? null : t.withOffsetSameInstant(ZoneOffset.ofHours(8)).toLocalDateTime();
     }
 
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    record QueueView(Long ready, Long unacked, Long deadLetters) {}
+
+    record WindowView(long dropId, String kind, OffsetDateTime from, OffsetDateTime to) {}
+
+    record ThrottleView(String mode, int consumers, int maxPerSecond, WindowView window) {}
+
     public Object stats(Range range) {
         var counts = stats.summarize(range.from(), range.to(), LocalDateTime.now(clock));
         counts.put("from", ScalperLeadQuery.time(range.from()));
         counts.put("to", ScalperLeadQuery.time(range.to()));
-        counts.put("queue", stats.queue());
-        counts.put("throttle", throttle.state());
+        var depth = stats.queue();
+        counts.put(
+                "queue",
+                new QueueView(depth.get("ready"), depth.get("unacked"), depth.get("deadLetters")));
+        var state = throttle.state();
+        var period = state.window();
+        var window =
+                period == null
+                        ? null
+                        : new WindowView(
+                                period.dropId(),
+                                period.kind(),
+                                ScalperLeadQuery.time(period.from()),
+                                ScalperLeadQuery.time(period.to()));
+        counts.put(
+                "throttle",
+                new ThrottleView(state.mode(), state.consumers(), state.maxPerSecond(), window));
         return counts;
     }
 
