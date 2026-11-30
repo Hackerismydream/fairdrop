@@ -648,7 +648,7 @@ VALUES(?,'CS_AGENT','CS_SESSION',?,'fixture','fixture','cs-agent','v1',REPEAT('0
         db.update(sql, "CS:" + otherNo + ":1:1", otherNo, fatal);
         db.update(sql, "CS:" + no + ":10:3", no, fatal);
         for (int turn = 1; turn <= 10; turn++) {
-            assertThat(prompt(path, owner, "turn-" + turn, "查询").body).contains("event:done");
+            assertThat(prompt(path, owner, "exact-turn-" + turn, "查询").body).contains("event:done");
             var detail = json.readTree(call(path, owner, null).body);
             assertThat(detail.get("status").asText()).isEqualTo(turn < 10 ? "ACTIVE" : "CLOSED");
             if (turn == 10) assertThat(detail.get("closeReason").asText()).isEqualTo("TOO_LONG");
