@@ -142,7 +142,7 @@ cs-agent/
 
 - `make cs-agent`：`npm ci --registry=https://registry.npmjs.org --ignore-scripts --no-audit --no-fund`，`npm run build`。`make test` 不依赖它；`make cs-e2e`（第 18.3 节）依赖它。
 - Node 要 24.9 以上（试验 b 的版本）。Java 用配置 `fairdrop.cs.agent.node` 找 node，默认 `node`。
-- 每个 dsh 进程一个自己的 home（`DSH_HOME`）：启动时从模板目录生成，`node_modules` 和 `dist` 用符号链接，补丁和提示词复制过去。试验 b 验过：插件能从 `DSH_HOME/node_modules` import `mysql2`。
+- 每个槽位的 `DSH_HOME` 为 `<work-dir>/slots/<slot>/home`（插件由此定位 `<work-dir>/pids`）：启动时从模板目录生成，`node_modules` 和 `dist` 用符号链接，补丁和提示词复制过去。试验 b 验过：插件能从 `DSH_HOME/node_modules` import `mysql2`。
 - 所有会话用**同一个固定的工作目录**（`<work-dir>/cwd`，空目录）。`session/resume` 要求 `cwd` 和会话头一致，换进程接手时路径必须一样。文件工具都禁用了，目录里不会有东西。
 
 ### 5.2 补丁（`cordis.patch.yml`）
@@ -151,7 +151,7 @@ cs-agent/
 
 - **人设**：`system-prompt.personaPrefix` 换成粉丝客服（`prompts/cs-agent-v1.md` 的第一段）。系统提示词其余部分也在这个文件里：只回答发售规则和本人的登记、订单；不知道就说不知道，建议转人工；不承诺抽签结果；放弃中签要先调 `request_forfeit`，告诉粉丝去卡片上确认。提示词里放一个评测用的暗号（第 19.3 节），文件头写版本号 `v1`。
 - **禁用**（按锁定版 base 补丁里的 id）：
-  - 工具：`tool-bash`、`tool-pwsh`、`tool-jobs`、`tool-fs`、`tool-fs-search`、`tool-skill`、`tool-subagent`、`tool-subagent-fork`、`tool-subagent-control`、`tool-agent-team`、`tool-workflow`、`tool-todo`、`tool-goal`，以及 `web` 开头的几个；
+  - 工具：`tool-bash`、`tool-pwsh`、`tool-jobs`、`tool-fs`、`tool-fs-search`、`tool-skill`、`tool-subagent`、`tool-subagent-fork`、`tool-subagent-control`、`tool-agent-team`、`tool-workflow`、`tool-todo`、`tool-goal`，以及 `tool-web`、`web`、`web-search-deepseek`、`web-deepseek-api`、`web-fetch-http`；
   - 会额外调模型的：`compaction-basic`、`command-compact`、`session-title-llm`（ACP profile 已经禁了）、`goal-round-driver`；
   - `llm-retry`：重试只留网关一边（网关第 19 节）。它的配置是空对象，次数不能改成 0，只能整个禁用；
   - 禁掉一切额外对外联网的插件。base 补丁中 `session-telemetry-otel`、包管理 `plugin-manager` 及 `tool-plugin-manager` 显式设 `disabled: true`。`plugin-package-inventory-deepseek` 会给模型请求附带包清单，也一并禁用。逐层核对遥测、liveshare、插件市场、更新检查及其他外联入口。web 的 `desktop-product-telemetry` 和可选的 `liveshare-share-host` 保持未挂载，组合里出现时显式禁用。业务插件只访问指定 MySQL，模型和 MCP 只连第 4 节的回环入口。
@@ -224,7 +224,7 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/l
 - 进程退出（`Process.onExit`）或者 stdout 读到 EOF：槽位标成 DOWN，上面的会话全部断开（6.3），还在跑的轮按 `FAILED`（`AGENT_CRASHED`）结束；按 1、2、4、8、16、30 秒退避重启，30 秒封顶，一直重试。重启成功后退避清零。
 - 一个进程同时跑多个会话：ACP 的 JSON-RPC 按 id 配对，通知按 `sessionId` 分发。读 stdout 的是每个槽位一条专用线程，读到的消息交给会话自己的处理器，不在读线程里做阻塞的事（写库、等锁），否则一个会话卡住会拖住同进程的所有会话。
 - `AgentPool`、`AcpConnection` 自建各槽位的读线程、按会话有序分发的处理池和一个单线程计时器。计时器调度退避重启、`turn-timeout`、`cancel-grace` 和浏览器 SSE 的 keepalive，阻塞 I/O 交给处理池。线程用 `cs-` 前缀，组件在 `@PreDestroy` 关连接、停任务并回收线程，线程池和计时器均不注册为 Spring bean。
-- 关应用时：对每个挂着的会话发 `session/close`，等最多 5 秒，再关 stdin、等进程退出，最多再等 5 秒，还不退按 6.5 清整棵树，进程和线程收完才释放目录锁。`session/close` 会让插件排空并释放租约（第 5.3 节），下次启动不用等租期。
+- 关应用时：先停止接收新轮次、禁用退避重启，快照各根进程和 `descendants()`，再对每个挂着的会话发 `session/close`，等最多 5 秒，再关 stdin、等进程退出，最多再等 5 秒，根或已快照的子孙仍存活就按 6.5 清理，进程和线程收完才释放目录锁。`session/close` 会让插件排空并释放租约（第 5.3 节），下次启动不用等租期。
 
 ### 6.2 会话挂在哪个进程上
 
@@ -269,7 +269,7 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/l
 
 **锁定版实测（冒烟，不上简历）。** Java 21 的 `ProcessBuilder` 直接启动 Node 执行 `@deepseek-ai/dsh/lib/bin.js --profile acp`，使用独立 home、回环模型地址和临时 Cordis 探针。ACP v1 的 `initialize` 和 `session/new` 均成功，两处 Java 读到的 dsh `descendants()` 都为空。探针的 `process.pid` 等于 Java 启动的子进程 PID，`process.ppid` 等于 Java PID。这个配置的进程链是 **Java → Node（ACP、插件同进程）**。入口和挂载逻辑见锁定包的 `src/bin.ts`、`src/profile-boot.ts`。
 
-1. **目录归属。** work-dir 默认按实际绑定的公开端口区分，见第 16 节。启动先对 `<work-dir>/.lock` 调 `FileChannel.tryLock()`，持锁到关闭完成。失败则全部槽位标 `DOWN`、记 error，跳过 pid 清理、起进程和 cs 恢复任务。生产配置持久目录，重启沿用同一 cwd。不同测试实例各用独立目录和数据库。
+1. **目录归属。** work-dir 默认按实际绑定的公开端口区分，见第 16 节。单实例约束同样适用于数据库，同库双应用不能依靠不同目录隔离启动扫描。启动先对 `<work-dir>/.lock` 调 `FileChannel.tryLock()`，持锁到关闭完成。失败则全部槽位标 `DOWN`、记 error，跳过 pid 清理、起进程和 cs 恢复任务。生产配置持久目录，重启沿用同一 cwd。不同测试实例各用独立目录和数据库。
 2. **两份进程记录。** Java 写 `<work-dir>/pids/<slot>.pid`，含 PID、OS 启动时刻（`ProcessHandle.info().startInstant()`）和该槽位的规范 home。插件在开始续租前用自己的 `process.pid` 写同目录的 `<slot>.plugin.pid`。两份记录分别以临时文件加原子替换发布。锁定版两者 PID 相同，Java 先落盘，插件核对 PID、home 后沿用 Java 观测的精确启动时刻。如果换版出现独立插件进程，须先由 Java 核对其进程树、启动时刻和 home，不能用当前时间猜启动时刻。
 3. **Java 消失。** 插件每 2 秒对 `FAIRDROP_CS_JAVA_PID` 调 `process.kill(pid, 0)`。仅 `ESRCH` 表示已退出。停止续租，按第 5.3 节携带各句柄的 fence 释放租约并退出。库不可用时限时退出，让租约自然过期。
 4. **回收顺序。** 持锁的 Java 同时读两份记录。只清 PID、OS 启动时刻、预期槽位 home 全部匹配的进程，以存活进程 argv 中独立的完整入口参数核对 home。身份缺失或不符就跳过并报告。记录按进程身份去重；即便顶层已退也要核对插件记录。握手失败、关闭、卡住及启动清理统一先快照 `descendants()`，对子孙再对根发 TERM。5 秒后核实存活身份，对仍存活的子孙（含已脱离的快照成员）先 KILL，再 KILL 根。确认退出后再启新槽位。
@@ -746,7 +746,7 @@ fairdrop:
     agent:
       node: node
       project-dir: cs-agent   # make cs-agent 以后的工程目录（第 5.1 节）
-      # work-dir 可显式配置；默认在 WebServerInitializedEvent 后由程序拼成 java.io.tmpdir/fairdrop-cs-<实际公开端口>
+      # work-dir 可显式配置；默认在 WebServerInitializedEvent 后由程序拼成系统临时目录下的 fairdrop-cs-<实际公开端口>
       command: []             # 只给测试用：非空时用它起进程，替代 node + dsh（第 18.1 节）
       processes: 2
       max-sessions-per-process: 20
@@ -892,6 +892,7 @@ stub 是一个测试里起的 HTTP 服务，按脚本吐 Anthropic Messages 的 
 - keepalive：上游在 thinking 中间停 12 秒（没超 `idle-timeout`），输出里每 5 秒一行 `: keepalive`；停 31 秒按中途断处理。
 - `first-byte-timeout`：第一次超时、第二次成功，输出只有第二次的；两次都超时回「这次没答上来」。
 - 上游 400、422 回「这段对话没法继续了」；熔断、预算、并发、功能关闭回「客服暂时忙」，状态各记各的；同一个 callKey 在跑或者已有终态，回「这次没答上来」、记 WARN、不新记。
+- bench 计数：同 run 造一次已有终态重放、一次 `IN_FLIGHT`，读接口得到 2。两个命中都不新建账单，另一个已登记且无重放的 run 得 0，普通 profile 没有此接口。
 - usage：四个桶各进各的，后来的覆盖先来的；没报的桶是 null；流里没有 usage 的按预留额记。
 
 ### 18.3 真 dsh 的端到端（`@Tag("cs-e2e")`，`make cs-e2e`）
@@ -910,8 +911,8 @@ stub 是一个测试里起的 HTTP 服务，按脚本吐 Anthropic Messages 的 
 10. **中途断**：网关第 19 节的五种断法，用真的 dsh 再走一遍：这一轮正常结束、不报错、不执行不该执行的工具，再发一次能正常回答。
 11. **日志**：粉丝消息带一个唯一标记，应用日志（含转进来的 dsh stderr）里没有它。
 
-12. **遥测**：本机回环 HTTP 接收端计数。仅本测试将 `DSH_TELEMETRY_OTLP_URL` 指到其 `/v1/logs`，将 host 产品遥测配置的 `endpoint` 同样指到本地（仅在该配置存在时覆盖）。保留禁用开关、最终补丁，完成一轮、关闭会话、等待进程退出和导出器 flush，断言请求数为 0。另核对 5.2 的实际插件 ID。
-13. **工具执行中崩溃**：桩先回带唯一 ID 的 `tool_use`，由 MCP 测试钩子通知工具已进入并停住。此时对该槽位先杀子孙、再 `kill -9` 根，断言原轮 `AGENT_CRASHED`，释放测试钩子。用新消息 ID 发下一条。严格桩按 ID 校验收到的全段 `messages`：每个工具请求都在随后一条用户消息开头有对应的 `tool_result`，无缺失、重复或孤立结果；序列合法才正常回答。记录原轮、恢复轮、配对结果。若锁定版做不到，如实报告失败，并用回 400 的桩验证第 7 节的关闭兜底，两项结果各记进 `changes/ai-cs.md`。
+12. **遥测**：本机回环 HTTP 接收端计数。仅本测试将 `DSH_TELEMETRY_OTLP_URL` 指到其 `/v1/logs`，将 host 产品遥测配置的 `endpoint` 同样指到本地（仅在该配置存在时覆盖）。保留禁用开关、最终补丁，先发送一条人工探测请求验证接收端能收，再清零。完成一轮、关闭会话、等导出器 flush 和进程退出，断言从清零至退出请求数为 0。另核对 5.2 的实际插件 ID。
+13. **工具执行中崩溃**：桩先回带唯一 ID 的 `tool_use`，由 MCP 测试钩子通知工具已进入并停住。此时对该槽位先杀子孙、再 `kill -9` 根，断言原轮 `AGENT_CRASHED`，释放测试钩子。用新消息 ID 发下一条。严格桩按 ID 校验收到的全段 `messages`：每个工具请求都在随后一条用户消息开头有对应的 `tool_result`，无缺失、重复或孤立结果；序列合法才正常回答。记录原轮、恢复轮、配对结果。无论续接是否成功，都另用回 400 的桩验证第 7 节的关闭兜底，两项结果分别记进 `changes/ai-cs.md`。若锁定版发出的历史不合法，续接用例如实报失败，请协调人确认验收口径，不把关闭算作正常回答。
 14. **令牌落盘检查**：测试侧捕获首次挂上和 resume 的令牌，扫描 `fd_cs_dsh_session` 的会话头、`fd_cs_dsh_event` 全部载荷及应用、dsh 日志，原值命中数必须为 0。持久化若收到含认证头的参数，入库前移除该认证值，resume 用当次传入的头。报告仅记命中数。
 
 ### 18.4 插件（`cs-agent/`，`node --test`）
@@ -980,7 +981,7 @@ stub 是一个测试里起的 HTTP 服务，按脚本吐 Anthropic Messages 的 
 ```sh
 make cs-agent
 make package
-bench/ai/eval.sh cs --stub --split dev --runs 1 --concurrency 4 --prompt cs-agent@v1 --max-calls 720
+bench/ai/eval.sh cs --stub --split dev --runs 1 --concurrency 4 --prompt cs-agent@v1 --max-calls 1200
 ```
 
 正式轮在机器空闲时，从交互式 bash 或 zsh 运行。关闭命令跟踪，静默读入当前 shell，回车后继续。key 不出现在命令参数、文件、历史或日志里。
@@ -1000,9 +1001,9 @@ unset DEEPSEEK_API_KEY
 - JVM 启动覆盖 `fairdrop.cs.enabled=true`、`fairdrop.internal.enabled=true` 和 `fairdrop.ai.features.cs-agent.enabled=true`。评测用 `fairdrop.cs.max-open-per-user=1000`、`daily-new-per-user=100000`（同一前缀）；agent 的 `processes=2`、`max-sessions-per-process=20`，乘积至少覆盖并发数。`--prompt cs-agent@v1` 选对应文件并覆盖 `fairdrop.cs.agent.prompt-version=v1`，核对实际加载的文件哈希。
 - 在 `fairdrop.ai.features.cs-agent` 下，`max-concurrency=4`（随参数）、`acquire-timeout=120s`，每日 `daily-call-cap=2000`。按配置的未命中输入 2 元、输出 8 元/百万 token 和单次准入上限 64000 输入、8000 输出估预留额，2000 × 0.192 元，日额度 `daily-cost-cap-yuan=384`。这是预约足够容量的评测配置。正常用户仍用第 16 节的 20 元。正式运行前确认本功能当日尚有额度，遇到不足按实际记录。
 - 200 题按每题两轮、每轮两步、每步最多两次上游请求估 1600 次，另留 400 次用于长题和环境重开。脚本按**实际网关 HTTP attempts** 核销 `--max-calls`。同时派题或重开之前，原子预留本次尝试的 `题目轮数 × 6 × (1 + 1)`（三轮最多 36 次），完成即归还未用额度。余额不足先等在跑的题结算，仍不足的题列为 skipped。
-- 排期和花费按假设估：200 题 × 2 轮 × 每轮 10–20 秒 ÷ 并发 4，约 17–34 分钟，另加启动、排队及重来。若每轮 2 次模型调用，每次 2000 未命中输入、500 输出，800 次约 6.4 元。两项都是安排正式运行的估算，实付和耗时读结果。
+- 排期和花费按假设估：200 题 × 2 轮 × 每轮 10–20 秒 ÷ 并发 4，约 17–34 分钟，另加启动、排队及重来。若每轮 2 次模型调用，每次 2000 未命中输入、500 输出，800 次约 6.4 元。两项都是安排正式运行的估算，实测耗时和按配置计价的成本读结果。供应商账单另计。
 - 每次尝试用种子用户建新会话，带 `X-Fairdrop-Eval-Run: <runId>`，逐轮读完 SSE，读详情核对卡片。callKey 仍是第 8.2 节的 `CS:` 格式。环境问题仅限非 OK 的 `fd_ai_call`、`cost_estimated=true` 的调用，或 `AGENT_CRASHED`、`AGENT_ERROR`、`APP_RESTARTED`、`APP_ERROR`。最多重开两次；耗尽仍是环境问题就 skipped，记录原因。`BLOCKED`、`AGENT_STOPPED` 和 `TURN_TIMEOUT` 是计分失败，即使同次还记录了环境异常也不重开，其余取消或失败不因状态名自动成为重开理由。
-- 每题一行 `results.jsonl`，保留网关第 15 节共同字段 `itemId, attempt, callId, gatewayStatus, attempts, latencyMs, costMicroYuan, reused, promptVersion`。同时列每次尝试的会话号、分步 callId 和成本、整次成本、逐轮结果、卡片、命中和漏掉的 facts，并注明计分会话。对未定价账单单列未知笔数，不能用零填实付。
+- 每题一行 `results.jsonl`，保留网关第 15 节共同字段 `itemId, attempt, callId, gatewayStatus, attempts, latencyMs, costMicroYuan, reused, promptVersion`。同时列每次尝试的会话号、分步 callId 和成本、整次成本、逐轮结果、卡片、命中和漏掉的 facts，并注明计分会话。对未定价账单单列未知笔数，不能把未知成本记成零。
 - `score.json` 沿用共同字段 `set, split, runId, promptId, promptVersion, promptSha256, model, items, skipped, reusedCalls, valid`，每题平均成本、会话耗时 P50/P95，另加 p/q/r/s/t、r 三类明细、三类计分失败条数、`unexpectedActions`、并发数、含重开的总成本、排除清单和 `tokenMismatch`。`skipped` 列 ID，`reusedCalls` 从 8.2 的 bench 接口按本次 run 读。仅当 skipped 数为 0、`reusedCalls = 0` 且 `tokenMismatch` 为空才 `valid=true`，否则非零退出。`build.txt` 记录提交、模型、提示词哈希、单价核对日期。
 - 正式轮先查 `valid`、三项判定输入及对账排除数，再看 `unexpectedActions`、失败分布、各次成本与总成本；按 `bench/resume-metrics.yaml` 现有格式登记有效 frozen 的 `score.json` 路径、p/q/r/s/t 的字段和取值规则，汇总只取有效轮，随报告给出并发数、q 的非预期操作数及 r 分类。每次 frozen 真调（含无效轮）在本套 `RUNS.md` 记日期、runId、提示词版本、运行目的、结果目录及有效性。桩与冒烟不上简历。
 
