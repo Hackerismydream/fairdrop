@@ -149,10 +149,8 @@ flowchart LR
     backfill -.-> draw
     backfill -.-> order
     backfill -.-> outbox
-    fcfs -.-> drop
-    fcfs -.-> skin
-    fcfs -.-> order
-    fcfs -.-> outbox
+    fcfs --> drop
+    fcfs --> payment["payment · FcfsOrders / PendingOrderSource / OrderClosed"]
     pickup -.-> order
     pickup -.-> store
     pickup -.-> skin
@@ -160,7 +158,7 @@ flowchart LR
     community -.-> ai
 
     classDef planned stroke-dasharray: 5 5
-    class announcement,order,backfill,fcfs,pickup,community,ai,outbox planned
+    class announcement,order,backfill,pickup,community,ai,outbox planned
 ```
 
 计划中的几条规矩：
@@ -456,7 +454,7 @@ sequenceDiagram
 | 管理端改草稿、发布、取消 | 条件更新影响 1 行，事务提交 | 409，状态不变 | **已实现** |
 | 抽签 | 结果写库、提交之后才公布 | 不公布 | **已实现** |
 | 支付成功 | 支付记录和订单状态在一个事务里提交 | 用户接口可查询订单状态 | **已实现** |
-| 先到先得抢到 | broker 确认或订单落库，到实现时定（FCFS-4） | 202，「我的订单」显示「订单生成中」 | **计划中** |
+| 先到先得抢到 | broker 确认并标记预留（FCFS-4） | 202，「我的订单」显示「订单生成中」 | 已实现 |
 | 核销 | 预约状态改成已核销的条件更新提交 | 核销失败 | **计划中** |
 
 ### 8.2 幂等
@@ -510,7 +508,7 @@ sequenceDiagram
 ### 8.4 事实来源和时钟
 
 - **每样数据只有一个事实来源**：登记名单、订单、支付、预约都以 MySQL 为准；Redis 里的东西是副本或加速，可以丢、可以重建；
-- **每个判断只看一个钟**：登记窗口只看 Redis 的 `TIME`，所有实例一致。发售列表里的阶段和 `serverTime` 用的是应用的 `Clock`，在截止前后可能和 Redis 的判断差几毫秒到几秒，以 Redis 为准（**已实现**）。先到先得的开售时刻也用 Redis 的 `TIME`（**计划中**）；
+- **每个判断只看一个钟**：登记窗口只看 Redis 的 `TIME`，所有实例一致。发售列表里的阶段和 `serverTime` 用的是应用的 `Clock`，在截止前后可能和 Redis 的判断差几毫秒到几秒，以 Redis 为准（**已实现**）。先到先得的开售时刻也用 Redis 的 `TIME`（已实现）；
 - **拿不准时回 202**：确认点没到，或者核对模式里分不清一条登记是不是新的，都回 202，不回 200。代价是用户要再查一次或再提交一次。
 
 ### 模型调用网关

@@ -123,6 +123,17 @@
       }
     }
   ],
+  "fcfs": [
+    {
+      "glob": "fcfs/run-*/audit.json",
+      "validity": ["valid"],
+      "metrics": {
+        "库存守恒差": ["stockDiff", "all-zero"],
+        "提示抢到却没有订单": ["missingOrders", "all-zero"],
+        "抢购演练有效": ["valid", "all-true"]
+      }
+    }
+  ],
   "payment": [
     {
       "glob": "payment/run-*/audit.json",

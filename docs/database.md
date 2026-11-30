@@ -383,7 +383,17 @@
 
 ### 4.6 先到先得库存
 
-先到先得按场次卖（`fd_fcfs_sale`，DROP-5）。库存的实时计数在 Redis 里，每个库存桶一组 key；库里存场次、各桶的初始数量、调拨和对账。订单用 4.3 节的 `fd_order`（`source = 'FCFS'`）。这一节其余的表（场次、场次的款式、订单属于哪个场次、关单退库存）照 `handoff/build/fcfs.md` 第 9 节，由 fcfs 的实现补进来。
+先到先得按场次卖（`fd_fcfs_sale`，DROP-5）。库存的实时计数在 Redis 里，每个库存桶一组 key；库里存场次、各桶的初始数量、调拨和对账。订单用 4.3 节的 `fd_order`（`source = 'FCFS'`）。
+
+| 表 | 库存或订单的依据 |
+|---|---|
+| fd_fcfs_sale | 锁发售行后创建。生成列 active_drop_id 唯一，结算后释放。 |
+| fd_fcfs_sale_sku | 每款 restock_qty、quantity、sold。quantity 与 sold 用 BIGINT，保留整型上界的释放量再加补货。 |
+| fd_fcfs_purchase | 同一事务建支付订单、按单号和订单 ID 记场次及原桶、更新 sold。 |
+| fd_fcfs_return | 关单事务写 NEW。减 sold 后为 COUNTED，退回原桶后 DONE，已结算为 SKIPPED。 |
+| fd_fcfs_compensation | 回收超龄 R 前独立提交，主键是单号。 |
+| fd_fcfs_rejection | 单号、原场次、款式、桶、用户、受理时间和拒绝原因。 |
+
 
 #### `fd_stock_bucket` 库存桶（FCFS-2、FCFS-5、FCFS-6）
 
@@ -393,7 +403,7 @@
 | `sale_id` | `BIGINT` | NOT NULL | 场次 |
 | `sku_id` | `BIGINT` | NOT NULL | |
 | `stock_bucket` | `VARCHAR(8)` | NOT NULL | 库存桶号 `'0'` 到 `'31'`，总池是 `'pool'`；和 Redis key 里的那一段一样，比如 `fcfs:{12:3}:stock` |
-| `initial_stock` | `INT` | NOT NULL，CHECK `>= 0` | 开售前分到这个桶的数量 |
+| `initial_stock` | `BIGINT` | NOT NULL，CHECK `>= 0` | 开售前分到这个桶的数量 |
 
 索引：`uk_stock_bucket (sale_id, sku_id, stock_bucket)`。
 
@@ -404,18 +414,7 @@
 
 #### `fd_stock_transfer` 调拨记录（FCFS-5）
 
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `transfer_no` | `VARCHAR(64)` | NOT NULL，唯一 | 幂等键 |
-| `drop_id` | `BIGINT` | NOT NULL | |
-| `from_bucket` | `VARCHAR(64)` | NOT NULL | |
-| `to_bucket` | `VARCHAR(64)` | NOT NULL | |
-| `quantity` | `INT` | NOT NULL，CHECK `> 0` | |
-| `status` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('STARTED','DONE')` | 先记 STARTED，Redis 两步都做完再改 DONE；停在 STARTED 的由对账处理 |
-| `created_at`、`updated_at` | `DATETIME(3)` | | |
-
-索引：`uk_stock_transfer_no (transfer_no)`、`idx_stock_transfer_drop (drop_id, created_at)`。
+`transfer_no` 唯一，`sale_id, sku_id` 指定场次及款式，`from_bucket, to_bucket` 指定来源和目的桶。先以 STARTED 记录 requested，再按凭据取、加，最后把实际数量 taken 和 DONE 一起写入。按 (status, created_at) 找中断的调拨，按 (sale_id, id) 看场次历史。
 
 #### `fd_reconcile_run` 对账记录（FCFS-6、提货时段和支付共用）
 
@@ -788,6 +787,12 @@ erDiagram
 ```mermaid
 erDiagram
     fd_drop ||--o{ fd_fcfs_sale : "先到先得场次"
+    fd_fcfs_sale ||--o{ fd_fcfs_sale_sku : "款式上限"
+    fd_fcfs_sale ||--o{ fd_stock_transfer : "两桶调拨"
+    fd_fcfs_sale ||--o{ fd_fcfs_purchase : "订单归属"
+    fd_fcfs_purchase ||--o| fd_fcfs_return : "关单退库"
+    fd_fcfs_sale ||--o{ fd_fcfs_compensation : "补偿凭据"
+    fd_fcfs_sale ||--o{ fd_fcfs_rejection : "异常订单"
     fd_fcfs_sale ||--o{ fd_stock_bucket : "库存桶"
     fd_drop ||--o{ fd_stock_transfer : "调拨"
     fd_drop ||--o{ fd_order : "先到先得订单"
@@ -883,7 +888,7 @@ erDiagram
 | STORE-1、STORE-2 | `fd_store` | `uk_store_name`；`enabled` 列 | **已实现** |
 | DROP-1～3 | `fd_drop`、`fd_drop_sku` | | **已实现** |
 | DROP-4 | `fd_drop`、`fd_drop_sku` | 带当前状态的条件更新；`uk_drop_sku_name` | **已实现** |
-| DROP-5 | `fd_fcfs_sale`（发售统一先登记抽签；递补结束后剩余的名额由 fcfs 按场次卖，`fd_drop` 不加玩法字段） | `uk_fcfs_sale_active` | 先到先得计划中 |
+| DROP-5 | `fd_fcfs_sale`（发售统一先登记抽签；递补结束后剩余的名额由 fcfs 按场次卖，`fd_drop` 不加玩法字段） | `uk_fcfs_sale_active` | 已实现 |
 | REG-1～5、CLOSE-1～2 | `fd_registration`（加 Redis、RabbitMQ） | `uk_registration_drop_user` | **已实现** |
 | REG-6 | — | — | **不做** |
 | DRAW-1 | `fd_draw_exclusion` | `uk_draw_exclusion` | 人工剔除已实现，黄牛线索复核待接入 |
@@ -894,9 +899,9 @@ erDiagram
 | PAY-4 | `fd_refund` | `uk_refund_payment` | **已实现** |
 | BACK-1、BACK-2 | `fd_order`、`fd_backfill_cursor`、`fd_outbox` | `uk_order_slot_round`、`uk_order_rank` | **已实现** |
 | BACK-3 | `fd_backfill_cursor.exhausted_at`、`fd_order_issue.backfill_deadline` | | **已实现** |
-| FCFS-2、FCFS-5 | `fd_stock_bucket`、`fd_stock_transfer`（加 Redis） | `uk_stock_transfer_no` | **计划中** |
-| FCFS-3、FCFS-4 | `fd_order` | `uk_order_drop_user` | **计划中** |
-| FCFS-6 | `fd_reconcile_run` | | **计划中** |
+| FCFS-2、FCFS-5 | `fd_stock_bucket`、`fd_stock_transfer`（加 Redis） | `uk_stock_transfer_no` | 已实现 |
+| FCFS-3、FCFS-4 | `fd_order` | `uk_order_drop_user` | 已实现 |
+| FCFS-6 | `fd_reconcile_run` | | 已实现 |
 | PICK-1 | `fd_store`、`fd_drop_store`（加 Redis GEO） | | **计划中** |
 | PICK-2、PICK-3、PICK-6 | `fd_pickup_slot`、`fd_pickup_booking` | `booked BETWEEN 0 AND capacity`；`uk_pickup_booking_order` | **计划中** |
 | PICK-4 | `fd_pickup_booking.code_hash` | `uk_pickup_booking_code` | **计划中** |

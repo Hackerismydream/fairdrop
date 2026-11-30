@@ -296,3 +296,7 @@ python3 -I bench/summarize.py --window local-ai
 用 `bench/with-compose-lock.sh python3 -B bench/audit_payment.py <发售号> <结果目录>` 结合原数据库重算。逐笔核对本单入账和全额退款是否恰有一个去向，再对照渠道原始流水。支付差异明细见 `paymentDifferences`。七项违例均为零且场景覆盖 `valid=true` 才通过。
 
 正式 payment 块每场 2000 个名额、3000 人登记，共三场。构建阶段的数据只作冒烟，不上简历。
+
+## 抢购进程故障演练
+
+打包后运行 `bench/with-compose-lock.sh bench/fcfs-kill-drill.sh --smoke`。只启动和终止该脚本的 dev,bench 子进程，使用 bench 库和 Redis DB 2。记录每次请求，逐单核对 HTTP 200，独立计算 quantity 减剩余减有效订单。有效性条件和原始计数写入 fcfs/run-1/audit.json。冒烟，不上简历。正式窗口的 fcfs 块运行三轮。

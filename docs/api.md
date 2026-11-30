@@ -226,3 +226,9 @@ bench profile 另提供管理员探针 `POST /api/admin/bench/ai/probe`，请求
 | GET `/api/admin/drops/{id}/orders` | ADMIN，订单按状态计数，退款 pending/succeeded/stuck 计数，附支付及退款记录的分页列表。支持 status、page、size |
 | GET `/api/admin/drops/{id}/backfill` | ADMIN，发单与递补截止时间、死信数、各桶游标与名额轮次。slots 每项从 slotNo 起连续 slotCount 个名额，共用该项的轮次和状态。初始连续空位合为一项，released 是名额总数。尚未发单返回 404 ORDERS_NOT_ISSUED |
 | POST `/api/admin/outbox/{id}/replay` | ADMIN，重新发送递补消息并等待确认，成功返回 204 |
+
+## 先到先得
+
+公开 GET `/api/drops/{dropId}/fcfs` 返回 serverTime、场次阶段及款式。本人 POST `/api/drops/{dropId}/fcfs/purchases`，传 skuId，200 PURCHASED、202 PROCESSING 均带 orderNo。409 返回 SOLD_OUT、ALREADY_HAS_ORDER 或场次状态。503 的 Retry-After 以秒计。GET 同路径前缀下的 `/me` 给出本人 rejected、compensated。
+
+管理员 GET `/api/admin/drops/{id}/fcfs` 查看递补和可售数量，POST `/api/admin/drops/{id}/fcfs-sales` 提交 opensAt、closesAt、restocks、可选 stockBuckets 和 poolPercent。GET `/api/admin/fcfs-sales/{id}` 查看详情，在该路径后 POST `/cancel` 或 `/reconcile` 取消或对账。
