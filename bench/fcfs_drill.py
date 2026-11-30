@@ -82,7 +82,7 @@ def run(jar, directory, count, work):
                 stderr=out,
             )
 
-    def http(method, path, token, body=None):
+    def request(method, path, token, body=None):
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=12)
         try:
             connection.request(
@@ -106,7 +106,7 @@ def run(jar, directory, count, work):
             connection.close()
 
     def api(method, path, token, body=None):
-        status, data, _ = http(method, path, token, body)
+        status, data, _ = request(method, path, token, body)
         if not 200 <= status < 300:
             raise RuntimeError(f"{method} {path} {status} {data.get('code')}")
         return data
