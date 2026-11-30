@@ -292,7 +292,7 @@ public interface CancelHook {
 public record CancellingDrop(long id, String skin, DropStatus status, String reason) {}
 ```
 
-- draw 的实现排 100：名单承诺以后，只有这一轮随机数产生以前才能取消，取消记录进公示日志（`build/draw-api.md` 第 23 节）。
+- draw 的实现排 100：名单承诺以后，只有这一轮随机数产生以前才能取消，取消记录进公示日志（`build/draw-api.md` 第 23 节）。排在 draw 后面的钩子仍在同一事务里运行，此时 draw 已判过取消截止时间，这些钩子不能等锁、不能做耗时的事。
 - 请求体（可选的 `reason`）和事务也由 draw-api 加（`build/draw-api.md` 23.2）。
 
 ## 八、说明和审查怎么体现

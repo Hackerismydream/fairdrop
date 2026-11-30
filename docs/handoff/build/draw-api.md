@@ -1216,7 +1216,7 @@ CREATE TABLE IF NOT EXISTS fd_draw_cancellation (
 - `round_no = −1`，`draw_json_sha256` = SHA-256（取消记录原文的 UTF-8 字节），`created_at` = `at`。
 - `entryHash` 的公式不变（16.2），`roundNo` 写成 `-1`。现有的 `verify_log` 不用改，认得出这一行。
 - 唯一键 `uk_log_draw (drop_id, round_no)` 保证一场最多一行取消行。它在承诺以后写，`seq` 一定比承诺行大。
-- `CommitLog.appendCancellation(String skin, long dropId, String recordJson, Instant at)`：包内可见，`@Transactional(propagation = MANDATORY)`。照 `appendAnchor` 的做法锁日志头、写行、更新日志头（`DrawCancelHook` 已经锁过日志头，同一个事务里再锁一次不会等）。写之前查一遍：`type`、`cancelVersion`、`dropId` 对，`cancelledAt` 等于 `DrawJson.time(at)`，`commitmentSha256` 等于本场承诺行的哈希；不对就抛 `IllegalArgumentException`。日志只能追加，写错一行就永远改不掉。
+- `CommitLog.appendCancellation(String skin, long dropId, String recordJson, Instant at)`：包内可见，`@Transactional(propagation = MANDATORY)`。照 `appendAnchor` 的做法锁日志头、写行、更新日志头（`DrawCancelHook` 已经锁过日志头，同一个事务里再锁一次不会等）。追加前校验 `type`、`cancelVersion`、`dropId`、`commitmentSha256`（本场承诺行的哈希）和 `cancelledAt`。取消时间须等于 `DrawJson.time(at)`，并且不早于本场承诺的 `committedAt`。任一项不符就抛 `IllegalArgumentException`，整次取消事务回滚。日志只能追加，写错一行就永远改不掉。
 
 ### 23.5 接口
 
@@ -1311,7 +1311,7 @@ interface DrawCancellation {
 - 承诺以后不带原因：400 `CANCEL_REASON_REQUIRED`，什么都没改。
 - 迟到顺延的发售：截止按 `beaconRound` 算，不按 `originalRound`。`originalRound` 已经产生、`beaconRound` 的截止还没到时，能取消。
 - **先拿锁再读时钟**：测试里另一个事务先锁住日志头（模拟别的发售正在冻结），这时发取消请求；等锁期间把时钟拨过截止；放锁以后取消回 409，没有取消记录。
-- `appendCancellation`：事务外调用抛 `IllegalTransactionStateException`；`cancelledAt` 和 `at` 对不上、`commitmentSha256` 不对：抛 `IllegalArgumentException`，不写行；同一场写第二次撞唯一键，事务回滚。
+- `appendCancellation`：事务外调用抛 `IllegalTransactionStateException`。以下三种情况各自抛 `IllegalArgumentException`，日志行数和日志头均保持原值：`cancelledAt` 与 `at` 不符、`cancelledAt` 与 `at` 一致但比本场 `committedAt` 早 1 毫秒、`commitmentSha256` 不符。取消时间恰等于承诺时间且其余字段合法时可以追加。同一场写第二次撞唯一键，事务回滚。
 - 启动校验：`cancel-guard` 为 0，或者不小于 `commit-lead`：启动失败。
 - 端到端：把承诺后取消的那一场导出成目录（`draw.json`、两份名单、`log.ndjson`），复算脚本带 `--log` 通过，打印取消那一行。
 - **取消钩子**（`CancelHookIntegrationTest`，放 `drop` 的测试包，写法同 draw-layering 的 `PublishHookIntegrationTest`：`@DirtiesContext`，`@Import` 一个 `@Order(150)` 的测试钩子，带模式字段）：
