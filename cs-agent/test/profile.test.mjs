@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -151,6 +151,7 @@ test('真实 ACP 入口只请求一次 500，关闭遥测，并在 Java 退出�
     );
     return rows[0];
   };
+  const pidFile = join(root, 'pids/0.pid');
   let nodePid;
   try {
     await fetch(url + '/v1/logs', { method: 'POST' });
@@ -160,9 +161,14 @@ test('真实 ACP 入口只请求一次 500，关闭遥测，并在 Java 退出�
     const failed = await newSession();
     await prompt(failed);
     assert.equal(requests, 1);
-    assert.deepEqual((firstBody.tools ?? []).map((t) => t.name), []);
+    assert.deepEqual(
+      (firstBody.tools ?? []).map((t) => t.name),
+      [],
+    );
     assert.deepEqual(firstBody.fairdrop_position, { turn: 1, step: 1, promptVersion: 'v1' });
-    await rpc('session/close', { sessionId: failed });
+    assert.ok((await rpc('session/close', { sessionId: failed })).result);
+    assert.equal((await expiry(failed)).expired, 1);
+    console.log('upstream 500 requests', requests, 'closed writer lease expired', true);
     fail = false;
     const normal = await newSession();
     assert.equal((await prompt(normal)).result?.stopReason, 'end_turn');
@@ -179,7 +185,6 @@ test('真实 ACP 入口只请求一次 500，关闭遥测，并在 Java 退出�
     await rpc('session/close', { sessionId: normal });
     assert.equal((await expiry(normal)).expired, 1);
     const orphan = await newSession();
-    const pidFile = join(root, 'pids/0.pid');
     const record = JSON.parse(await readFile(pidFile, 'utf8'));
     assert.deepEqual(JSON.parse(await readFile(join(root, 'pids/0.plugin.pid'), 'utf8')), record);
     assert.equal(record.home, home);
@@ -213,6 +218,29 @@ test('真实 ACP 入口只请求一次 500，关闭遥测，并在 Java 退出�
     );
   } finally {
     java.stdin.end();
+    // A failed assertion can precede the deliberate Java crash. Reap this profile's
+    // child before removing its home and parent monitor files.
+    const entry = join(home, 'node_modules/@deepseek-ai/dsh/lib/bin.js');
+    if (existsSync(pidFile)) {
+      const recorded = JSON.parse(await readFile(pidFile, 'utf8'));
+      const belongs = () =>
+        recorded.home === home &&
+        spawnSync('ps', ['-p', String(recorded.pid), '-o', 'command='], { encoding: 'utf8' })
+          .stdout?.trim()
+          .split(/\s+/)
+          .includes(entry);
+      for (const signal of ['SIGTERM', 'SIGKILL']) {
+        if (!belongs()) break;
+        try {
+          process.kill(recorded.pid, signal);
+        } catch (e) {
+          if (e.code !== 'ESRCH') throw e;
+        }
+        const deadline = Date.now() + 2000;
+        while (belongs() && Date.now() < deadline) await delay(25);
+      }
+      assert.ok(!belongs(), '测试启动的 dsh 仍在运行');
+    }
     if (java.exitCode === null && java.signalCode === null) java.kill('SIGKILL');
     reader.close();
     http.closeAllConnections();

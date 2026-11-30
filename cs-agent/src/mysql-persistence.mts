@@ -355,12 +355,13 @@ export async function apply(ctx: Context) {
     function inventory(filename: string) {
         const active = [...ctx.loader.entries()].filter((e) => e.fiber?.state === FiberState.ACTIVE);
         const provider = active.find((e) => e.options.id === 'llm-deepseek')?.fiber?.effectiveConfig as
-            { streamIdleTimeoutMs?: number } | undefined;
+            { streamIdleTimeoutMs?: number | { get(): number } } | undefined;
+        const timeout = provider?.streamIdleTimeoutMs;
         void writeFile(
             resolve(home, filename),
             JSON.stringify({
                 ids: [...new Set(active.map((e) => e.id))].sort(),
-                streamIdleTimeoutMs: provider?.streamIdleTimeoutMs,
+                streamIdleTimeoutMs: typeof timeout === 'number' ? timeout : timeout?.get(),
             }),
         ).catch(() => ctx.logger.warn('无法写入客服插件状态'));
     }
