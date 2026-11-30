@@ -12,6 +12,8 @@ dev 发布使用 drand quicknet；本人结果和登记列表给出匿名编号�
 
 发布时固定轮次和配置，截止后冻结并承诺匿名名单。FixedBeacon 到点后按款式排出中签和完整候补，结果公布后可用 Python 标准库复算四个文件及承诺日志。新增表与 API 见 database.md 第 4.2 节与 api.md「抽签公示与管理」。旧库执行 `make db-migrate`。requirements.md 第 4.4 节、architecture.md 第 7.2 节标题去掉了“计划中”，database.md 第 4.2 节把原来三个单表小节汇入六表对照表。课程目录没有引用这些旧锚点。
 
+抽签压测已接入窗口第二段。三个固定种子分别启动应用，记录数据库取种到公布的用时范围。独立复算、四类篡改和提前观察承诺的证据随每次运行保存。
+
 ### bench-scaffold 统一压测窗口
 
 - `bench/window.sh` 编排三轮模式对照、A/A、MySQL 半核对照和 Redis 切主演练。每次记录运行条件、逐人对账及成本，完成的配对可以续跑。

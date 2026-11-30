@@ -195,6 +195,10 @@ Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带
 
 后端测试用 FixedBeacon 和真实时间，按两秒周期等待下一轮。DrawIntegrationTest 通过数据库约束让冻结、取种、写结果和公布各失败一次，然后检查整笔回滚和重试。它用十个并发调用冻结同一场次，检查 lease 竞争，并用 Python 复算 HTTP 导出的文件。ScheduledDrawIntegrationTest 验证到期才 ready 的发售顺延，还验证扫描提前进入余量后自动使用原轮次，按信标时钟记录取种和公布。独立算法测试在 Java 和 Python 共用四条已知结果。单独运行 Python 向量检查可执行 `python3 -m unittest discover -s tools/draw-verify`。
 
+一万条登记的窗口冒烟包含冻结前后的公开观察、逐条复算、四项独立篡改和另一场的十请求竞争。运行方法和证据目录见 [抽签用时](benchmark.md#抽签用时)。
+
+`python3 -BI bench/test_draw_bench.py` 用手写公示文件和计时日志覆盖原轮次命中、顺延、零余裕、计时缺失和其他发售干扰。`DrawBenchFixturesIntegrationTest` 在 dev、bench、test 三个 profile 下通过管理员接口请求造数，检查用户不足时草稿、款式和已插入的登记一起回滚。
+
 `PublishHookIntegrationTest` 验证后续钩子能在发布事务内读到固定哈希，拒绝发布会连同快照一起回滚。`DrawLayeringArchitectureTest` 用 ArchUnit 检查 draw 的七个直接或间接依赖包。快照金样分别从实体和乱序发布视图构造。`DrawIntegrationTest` 直接检查扫描的候选集合、跨模块入口对事务的要求、种子重复固定和 bench 截止失败时的状态。`ScheduledDrawIntegrationTest` 使用可控时钟检查余量起点前 1 毫秒与起点的候选差异。
 
 ## 模型网关

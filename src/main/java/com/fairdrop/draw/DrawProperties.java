@@ -29,9 +29,8 @@ public record DrawProperties(
         if (cancelGuard == null || cancelGuard.isZero() || cancelGuard.isNegative() || cancelGuard.compareTo(commitLead) >= 0) {
             throw new IllegalArgumentException("取消余量必须大于零，且必须小于承诺提前量");
         }
-        if (freezeMargin == null || freezeMargin.toMillis() <= 0
-                || freezeMargin.compareTo(commitLead) >= 0) {
-            throw new IllegalArgumentException("自动冻结余量至少为 1 毫秒，且必须小于承诺提前量");
+        if (freezeMargin == null || freezeMargin.compareTo(Duration.ZERO) <= 0) {
+            throw new IllegalArgumentException("自动冻结余量必须大于零");
         }
     }
 }
