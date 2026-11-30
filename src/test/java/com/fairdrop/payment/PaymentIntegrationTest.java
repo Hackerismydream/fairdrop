@@ -33,6 +33,7 @@ class PaymentIntegrationTest extends IntegrationTestBase {
     @Autowired TransactionTemplate tx;
     @Autowired AdminDropService drops;
     @Autowired DrawOutcomes draw;
+    @Autowired MyDrawQuery drawQuery;
     @Autowired OrderIssuingService issuer;
     @Autowired OrderRepository orders;
     @Autowired BackfillRepository backfill;
@@ -404,12 +405,80 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                 .isEqualTo(2);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void lastWaitlistedOrderKeepsItsSlotUntilClosed(boolean pay) {
+        var f = fixture(1, 2, 120);
+        update(
+                "INSERT INTO fd_draw_entry(drop_id,user_id,entry_ref,bucket_key) SELECT"
+                    + " drop_id,user_id,entry_ref,bucket_key FROM fd_draw_result WHERE drop_id=?",
+                f.drop());
+        issuer.issueOnce();
+        var winner = order(f, 1);
+        closing.forfeit(winner.userId(), winner.orderNo());
+        var event = new BackfillEvent(f.drop(), f.bucket(), 1, 1);
+        consumer.handle(event);
+        var last = order(f, 2);
+        assertThat(last.status()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        assertThat(fcfs.backfillFinished(f.drop())).isTrue();
+        assertThat(drawQuery.find(last.userId(), f.drop()).drawResult().outcome())
+                .isEqualTo("WAITLIST");
+        assertThat(fcfs.releasedBySku(f.drop())).containsEntry(f.sku(), 0);
+
+        if (pay) {
+            var payment = payments.create(last.userId(), last.orderNo());
+            payments.onSucceeded(paid(payment.paymentNo(), 120), Payment.NoticeSource.HTTP);
+            assertThat(orders.byId(last.id()).status()).isEqualTo(OrderStatus.PAID);
+        } else {
+            update("UPDATE fd_order SET expire_at=NOW(3) WHERE id=?", last.id());
+            assertThat(closing.closeOne(last.id())).isTrue();
+            var closed = new BackfillEvent(f.drop(), f.bucket(), 1, 2);
+            consumer.handle(closed);
+            consumer.handle(closed);
+        }
+        consumer.handle(event);
+        assertThat(fcfs.releasedBySku(f.drop())).containsEntry(f.sku(), pay ? 0 : 1);
+        assertThat(drawQuery.find(last.userId(), f.drop()).drawResult().outcome())
+                .isEqualTo("WAITLIST");
+    }
+
+    @Test
+    void paymentFiftyMillisecondsBeforeExpirySurvivesTheNextScan() {
+        var f = fixture(1, 1, 90);
+        issuer.issueOnce();
+        var o = order(f, 1);
+        var receipt = paid(payments.create(o.userId(), o.orderNo()).paymentNo(), 90);
+        tx.executeWithoutResult(
+                st -> {
+                    long now = db.sql("SELECT FLOOR(UNIX_TIMESTAMP())").query(Long.class).single();
+                    try {
+                        db.sql("SET timestamp=?").param(now).update();
+                        update(
+                                "UPDATE fd_order SET expire_at=NOW(3)+INTERVAL 50000 MICROSECOND"
+                                    + " WHERE id=?",
+                                o.id());
+                        assertThat(closing.closeOne(o.id())).isFalse();
+                        payments.onSucceeded(receipt, Payment.NoticeSource.HTTP);
+                        var credited = orders.byId(o.id());
+                        assertThat(credited.status()).isEqualTo(OrderStatus.PAID);
+                        assertThat(Duration.between(credited.paidAt(), credited.expireAt()))
+                                .isEqualTo(Duration.ofMillis(50));
+                        db.sql("SET timestamp=?").param(now + 1).update();
+                        assertThat(orders.now()).isAfter(credited.expireAt());
+                        assertThat(closing.closeOne(o.id())).isFalse();
+                        assertThat(orders.byId(o.id()).status()).isEqualTo(OrderStatus.PAID);
+                    } finally {
+                        db.sql("SET timestamp=DEFAULT").update();
+                    }
+                });
+    }
+
     @Test
     void exactExpiryRacesWithPaymentAndForfeit() throws Exception {
         var f = fixture(1, 1, 90);
         // 每次创建独立的名额，以免上一轮的重试影响下一轮。
         issuer.issueOnce();
-        int nearPaid = 0, nearClosed = 0;
+        int earlyPaid = 0, nearPaid = 0, nearClosed = 0;
         for (int group = 0; group < 5; group++) {
             int rounds = group < 3 ? 200 : 100;
             for (int i = 0; i < rounds; i++) {
@@ -469,6 +538,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                 if (result.status() == OrderStatus.PAID) {
                     assertThat(result.paidAt()).isBefore(result.expireAt());
                     assertThat(closing.closeOne(order.id())).isFalse();
+                    if (group == 1) earlyPaid++;
                     if (group == 2) nearPaid++;
                 } else {
                     assertThat(
@@ -490,6 +560,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                         .isEqualTo(result.status() == OrderStatus.CLOSED ? 1 : 0);
             }
         }
+        assertThat(earlyPaid).isPositive();
         assertThat(nearPaid).isPositive();
         assertThat(nearClosed).isPositive();
     }
@@ -512,17 +583,49 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                                             await(release);
                                         }));
         await(locked);
+        var connection = new CompletableFuture<Long>();
+        var callback =
+                CompletableFuture.runAsync(
+                        () ->
+                                tx.executeWithoutResult(
+                                        s -> {
+                                            assertThat(
+                                                            orders.byNo(o.orderNo(), false)
+                                                                    .orElseThrow()
+                                                                    .status())
+                                                    .isEqualTo(OrderStatus.PENDING_PAYMENT);
+                                            connection.complete(
+                                                    db.sql("SELECT CONNECTION_ID()")
+                                                            .query(Long.class)
+                                                            .single());
+                                            payments.onSucceeded(
+                                                    paid(p.paymentNo(), 100),
+                                                    Payment.NoticeSource.HTTP);
+                                        }));
         try {
-            tx.executeWithoutResult(
-                    s -> {
-                        assertThat(orders.byNo(o.orderNo(), false).orElseThrow().status())
-                                .isEqualTo(OrderStatus.PENDING_PAYMENT);
-                        release.countDown();
-                        payments.onSucceeded(paid(p.paymentNo(), 100), Payment.NoticeSource.HTTP);
-                    });
+            long id = connection.get(5, TimeUnit.SECONDS);
+            // The closer holds this row. Wait until MySQL is executing the callback's credit
+            // UPDATE.
+            org.awaitility.Awaitility.await()
+                    .atMost(Duration.ofSeconds(5))
+                    .until(
+                            () ->
+                                    db.sql("SHOW FULL PROCESSLIST")
+                                            .query(
+                                                    (rs, n) ->
+                                                            rs.getLong("Id") == id
+                                                                    && Objects.toString(
+                                                                                    rs.getString(
+                                                                                            "Info"),
+                                                                                    "")
+                                                                            .contains(
+                                                                                    "paid_payment_id="))
+                                            .list()
+                                            .contains(true));
         } finally {
             release.countDown();
         }
+        callback.get(5, TimeUnit.SECONDS);
         closer.get(5, TimeUnit.SECONDS);
         assertThat(
                         number(
