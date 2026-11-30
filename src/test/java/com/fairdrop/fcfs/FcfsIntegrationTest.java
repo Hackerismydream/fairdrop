@@ -941,6 +941,7 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
         var f = open(8);
         var r = reserve(f, users.incrementAndGet());
         org.mockito.Mockito.doThrow(
+                        new org.springframework.jdbc.CannotGetJdbcConnectionException("test"),
                         new org.springframework.dao.TransientDataAccessResourceException("test"))
                 .doCallRealMethod()
                 .when(ledger)

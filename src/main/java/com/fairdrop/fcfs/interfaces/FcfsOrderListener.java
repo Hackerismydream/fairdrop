@@ -84,7 +84,11 @@ class FcfsOrderListener {
                     break;
                 } catch (RuntimeException e) {
                     boolean redis = recovery.observe(e);
-                    if (i == 3 || (!redis && !(e instanceof TransientDataAccessException))) throw e;
+                    boolean transientFailure =
+                            redis
+                                    || e instanceof TransientDataAccessException
+                                    || DependencyFailures.classify(e).isPresent();
+                    if (i == 3 || !transientFailure) throw e;
                     Thread.sleep(200L << i);
                 }
             }
