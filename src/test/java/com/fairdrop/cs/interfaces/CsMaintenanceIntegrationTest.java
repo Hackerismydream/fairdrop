@@ -114,6 +114,61 @@ class CsMaintenanceIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
+    void restartRevokesTokensAndRecoversOnlyUnclaimedInterruptedTurns() {
+        var old = seed("cs-recover", 1);
+        db.update(
+                "UPDATE fd_cs_session SET"
+                    + " status='ACTIVE',turn_state='RUNNING',turn_started_at=NOW(3),turns=2 WHERE"
+                    + " id=?",
+                old.id());
+        String hash = CsIds.hash("synthetic-previous-credential");
+        repo.token(old.id(), hash);
+        assertThat(repo.byToken(hash)).isPresent();
+        turns.recover(false);
+        assertThat(repo.messages(old.id())).hasSize(1);
+        turns.recover(true);
+        turns.recover(true);
+        assertThat(repo.byToken(hash)).isEmpty();
+        assertThat(repo.messages(old.id())).hasSize(2);
+        assertThat(repo.messages(old.id()).get(1).errorCode()).isEqualTo("APP_RESTARTED");
+        assertThat(repo.session(old.sessionNo()).orElseThrow().turnState()).isEqualTo("IDLE");
+        db.update(
+                "UPDATE fd_cs_session SET"
+                    + " turn_state='RUNNING',turn_started_at=TIMESTAMPADD(DAY,-1,NOW(3)),turns=3"
+                    + " WHERE id=?",
+                old.id());
+        turns.recover(false);
+        assertThat(repo.messages(old.id()).get(2).errorCode()).isEqualTo("APP_ERROR");
+    }
+
+    @Test
+    void idleSweepClosesOnlyInactiveAutomaticConversations() {
+        var active = seed("cs-idle", 2);
+        var handoff = seed("cs-handoff", 2);
+        db.update("UPDATE fd_cs_session SET status='ACTIVE' WHERE id=?", active.id());
+        var pool = mock(AgentGateway.class);
+        when(pool.ownsDirectory()).thenReturn(true);
+        var jobs = new CsJobs(repo, config, pool, turns, actions);
+        try {
+            jobs.idle();
+            org.awaitility.Awaitility.await()
+                    .atMost(Duration.ofSeconds(4))
+                    .until(
+                            () ->
+                                    repo.session(active.sessionNo())
+                                            .orElseThrow()
+                                            .status()
+                                            .equals("CLOSED"));
+            assertThat(repo.session(active.sessionNo()).orElseThrow().closeReason())
+                    .isEqualTo("IDLE");
+            assertThat(repo.session(handoff.sessionNo()).orElseThrow().status())
+                    .isEqualTo("HANDOFF");
+        } finally {
+            jobs.stop();
+        }
+    }
+
+    @Test
     void disabledModuleKeepsStatusPublicAndRejectsBusinessRequests() throws Exception {
         mvc.perform(get("/api/cs/status"))
                 .andExpect(status().isOk())

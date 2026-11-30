@@ -20,6 +20,7 @@ public class FakeAcpAgent {
     private final PrintStream rpc = System.out;
     private final Map<String, McpSyncClient> clients = new HashMap<>();
     private final Map<String, JsonNode> hanging = new HashMap<>();
+    private final Map<String, String> resumeFaults = new HashMap<>();
     private final Map<String, JsonNode> permission = new HashMap<>();
 
     public static void main(String[] args) throws Exception {
@@ -94,6 +95,15 @@ public class FakeAcpAgent {
                                             "sessionCapabilities",
                                             Map.of("resume", Map.of(), "close", Map.of()))));
             case "session/new", "session/resume" -> {
+                if (method.equals("session/resume") && resumeFaults.containsKey(id)) {
+                    write(
+                            Map.of(
+                                    "id",
+                                    request.get("id"),
+                                    "error",
+                                    Map.of("code", -32000, "message", resumeFaults.remove(id))));
+                    return;
+                }
                 var mcp = p.required("mcpServers").required(0);
                 var url = URI.create(mcp.required("url").asText());
                 if (!"127.0.0.1".equals(url.getHost())) throw new IllegalArgumentException();
@@ -131,7 +141,38 @@ public class FakeAcpAgent {
             }
             case "session/prompt" -> {
                 String text = p.at("/prompt/0/text").asText();
-                if (text.equals("等待取消")) {
+                if (text.equals("#hang-hard")) return;
+                if (text.equals("#crash")) {
+                    System.exit(31);
+                    return;
+                }
+                if (text.startsWith("#resume ")) {
+                    resumeFaults.put(id, text.substring(8));
+                    answer(request, "已接收", "end_turn");
+                } else if (text.equals("#blocked STEP_LIMIT")) {
+                    var env = System.getenv();
+                    String url =
+                            "jdbc:mysql://"
+                                    + env.get("FAIRDROP_CS_DB_HOST")
+                                    + ":"
+                                    + env.get("FAIRDROP_CS_DB_PORT")
+                                    + "/"
+                                    + env.get("FAIRDROP_CS_DB_NAME");
+                    try (var conn =
+                                    java.sql.DriverManager.getConnection(
+                                            url,
+                                            env.get("FAIRDROP_CS_DB_USER"),
+                                            env.get("FAIRDROP_CS_DB_PASSWORD"));
+                            var sql =
+                                    conn.prepareStatement(
+                                            "INSERT INTO"
+                                                + " fd_cs_turn_stat(dsh_session_id,kind,plugin_turn,steps,blocked_reason,started_at)"
+                                                + " VALUES(?,'BLOCK',1,7,'STEP_LIMIT',NOW(6))")) {
+                        sql.setString(1, id);
+                        sql.executeUpdate();
+                    }
+                    result(request, Map.of("stopReason", "end_turn"));
+                } else if (text.equals("等待取消") || text.equals("#hang")) {
                     hanging.put(id, request);
                 } else if (text.startsWith("#permission ")) {
                     String name = text.substring("#permission ".length());

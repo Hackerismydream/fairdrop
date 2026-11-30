@@ -554,7 +554,10 @@ public class AgentPool implements AgentGateway {
     }
 
     static void terminate(ProcessHandle root) {
-        var children = root.descendants().toList();
+        terminate(root, root.descendants().toList());
+    }
+
+    private static void terminate(ProcessHandle root, List<ProcessHandle> children) {
         children.forEach(ProcessHandle::destroy);
         root.destroy();
         try {
@@ -569,6 +572,8 @@ public class AgentPool implements AgentGateway {
                     .filter(ProcessHandle::isAlive)
                     .forEach(ProcessHandle::destroyForcibly);
             if (root.isAlive()) root.destroyForcibly();
+            for (var child : children) child.onExit().join();
+            root.onExit().join();
         }
     }
 
@@ -577,12 +582,40 @@ public class AgentPool implements AgentGateway {
         closing = true;
         ready = false;
         timer.shutdownNow();
-        for (var a : List.copyOf(routes.values())) detach(a.session);
+        // A graceful stdin close may let the root exit before its descendants.
+        var children = new HashMap<ProcessSlot, List<ProcessHandle>>();
         for (var slot : slots)
-            if (slot.process != null) {
-                if (slot.rpc != null) slot.rpc.close();
-                terminate(slot.process.toHandle());
+            if (slot.process != null) children.put(slot, slot.process.descendants().toList());
+        var closes = new ArrayList<CompletableFuture<?>>();
+        for (var a : List.copyOf(routes.values())) {
+            if (a.slot.rpc != null)
+                closes.add(a.slot.rpc.request("session/close", Map.of("sessionId", a.id)));
+            try {
+                repo.token(a.session.id(), null);
+            } catch (RuntimeException e) {
+                LOG.warn(
+                        "客服关闭时令牌撤销未完成 session={} type={}",
+                        a.session.sessionNo(),
+                        e.getClass().getSimpleName());
             }
+        }
+        try {
+            CompletableFuture.allOf(closes.toArray(CompletableFuture[]::new))
+                    .get(5, TimeUnit.SECONDS);
+        } catch (Exception failure) {
+            LOG.warn("客服关闭会话未全部完成 type={}", failure.getClass().getSimpleName());
+        }
+        for (var slot : children.keySet()) if (slot.rpc != null) slot.rpc.close();
+        try {
+            CompletableFuture.allOf(
+                            children.keySet().stream()
+                                    .map(slot -> slot.process.onExit())
+                                    .toArray(CompletableFuture[]::new))
+                    .get(5, TimeUnit.SECONDS);
+        } catch (Exception ignored) {
+            // The snapshots below still identify detached descendants.
+        }
+        children.forEach((slot, members) -> terminate(slot.process.toHandle(), members));
         workers.shutdownNow();
         try {
             if (lock != null) lock.release();

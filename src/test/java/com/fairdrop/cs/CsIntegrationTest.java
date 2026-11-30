@@ -31,21 +31,12 @@ import java.util.concurrent.atomic.AtomicReference;
 class CsIntegrationTest extends IntegrationTestBase {
     static final AtomicReference<byte[]> forwarded = new AtomicReference<>();
     static HttpServer upstream;
+    static final ExecutorService httpWorkers = Executors.newCachedThreadPool();
+    static final AtomicReference<com.sun.net.httpserver.HttpHandler> scripted =
+            new AtomicReference<>();
 
-    @DynamicPropertySource
-    static void config(DynamicPropertyRegistry registry) {
-        try {
-            upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        } catch (java.io.IOException e) {
-            throw new IllegalStateException(e);
-        }
-        upstream.createContext(
-                "/v1/messages",
-                exchange -> {
-                    forwarded.set(exchange.getRequestBody().readAllBytes());
-                    exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
-                    String data =
-                            """
+    static final String NORMAL =
+            """
 data: {"type":"message_start","message":{"id":"test","type":"message","role":"assistant","model":"stub","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}
 
 data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
@@ -59,12 +50,31 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"outpu
 data: {"type":"message_stop"}
 
 """;
-                    var bytes = data.getBytes(StandardCharsets.UTF_8);
+
+    @DynamicPropertySource
+    static void config(DynamicPropertyRegistry registry) {
+        try {
+            upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+        upstream.createContext(
+                "/v1/messages",
+                exchange -> {
+                    forwarded.set(exchange.getRequestBody().readAllBytes());
+                    exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+                    var custom = scripted.get();
+                    if (custom != null) {
+                        custom.handle(exchange);
+                        return;
+                    }
+                    var bytes = NORMAL.getBytes(StandardCharsets.UTF_8);
                     exchange.sendResponseHeaders(200, bytes.length);
                     try (var stream = exchange.getResponseBody()) {
                         stream.write(bytes);
                     }
                 });
+        upstream.setExecutor(httpWorkers);
         upstream.start();
         registry.add("fairdrop.ai.provider", () -> "deepseek");
         registry.add("fairdrop.ai.internal-token", () -> "fixture-internal");
@@ -77,6 +87,14 @@ data: {"type":"message_stop"}
                 () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
         registry.add("fairdrop.ai.features.cs-agent.enabled", () -> true);
         registry.add("fairdrop.cs.enabled", () -> true);
+        registry.add("fairdrop.cs.agent.processes", () -> 1);
+        registry.add("fairdrop.ai.features.cs-agent.first-byte-timeout", () -> "700ms");
+        registry.add("fairdrop.ai.features.cs-agent.idle-timeout", () -> "1200ms");
+        registry.add("fairdrop.ai.features.cs-agent.keepalive-interval", () -> "160ms");
+        registry.add("fairdrop.cs.agent.max-sessions-per-process", () -> 2);
+        registry.add("fairdrop.cs.turn-timeout", () -> "8s");
+        registry.add("fairdrop.cs.cancel-grace", () -> "1s");
+        registry.add("fairdrop.ai.features.cs-agent.deadline", () -> "5s");
         registry.add("fairdrop.internal.enabled", () -> true);
         registry.add("fairdrop.internal.port", () -> 0);
         registry.add(
@@ -102,6 +120,7 @@ data: {"type":"message_stop"}
     @AfterAll
     static void stopUpstream() {
         if (upstream != null) upstream.stop(0);
+        httpWorkers.shutdownNow();
     }
 
     Reply model(String id, String key, Object payload) throws Exception {
@@ -377,6 +396,175 @@ data: {"type":"message_stop"}
 
     private static String randomDigits() {
         return "%08d".formatted(ThreadLocalRandom.current().nextInt(100000000));
+    }
+
+    private Reply prompt(String session, String user, String id, String text) throws Exception {
+        return call(session + "/messages", user, Map.of("clientMessageId", id, "text", text));
+    }
+
+    private CompletableFuture<Reply> pending(String session, String user, String id, String text) {
+        return CompletableFuture.supplyAsync(
+                () -> {
+                    try {
+                        return prompt(session, user, id, text);
+                    } catch (Exception e) {
+                        throw new CompletionException(e);
+                    }
+                });
+    }
+
+    @Test
+    void anOccupiedSlotRejectsNewTurnsAndItsDeathReleasesEveryClaim() throws Exception {
+        String user = login("139" + randomDigits());
+        String first = create(user), second = create(user), third = create(user);
+        var waiting = pending(first, user, "first-hold", "#hang");
+        var companion = pending(second, user, "second-hold", "#hang");
+        await().atMost(Duration.ofSeconds(5)).until(() -> agents.slots().get(0).running() == 2);
+        assertThat(prompt(first, user, "first-hold", "#hang").body).contains("CS_TURN_IN_PROGRESS");
+        var busy = prompt(third, user, "third-message", "回执");
+        assertThat(busy.status).isEqualTo(503);
+        assertThat(busy.body).contains("SERVICE_BUSY");
+        assertThat(json.readTree(call(third, user, null).body).get("turns").asInt()).isZero();
+        call(second + "/handoff", user, Map.of("reason", "人工处理"));
+        assertThat(companion.get(4, TimeUnit.SECONDS).body).contains("CANCELLED");
+        assertThat(prompt(third, user, "third-message", "#crash").body).contains("AGENT_CRASHED");
+        assertThat(waiting.get(4, TimeUnit.SECONDS).body).contains("AGENT_CRASHED");
+        ready();
+        assertThat(prompt(first, user, "after-restart", "已恢复").body).contains("已恢复", "event:done");
+    }
+
+    @Test
+    void timedOutProcessAndPreviousBlockDoNotAffectLaterTurns() throws Exception {
+        String user = login("139" + randomDigits()), session = create(user);
+        assertThat(prompt(session, user, "blocked-turn", "#blocked STEP_LIMIT").body)
+                .contains("BLOCKED", "STEP_LIMIT");
+        assertThat(prompt(session, user, "next-turn", "第二轮回执").body)
+                .contains("第二轮回执", "\"OK\"")
+                .doesNotContain("STEP_LIMIT");
+        assertThat(prompt(session, user, "timed-out", "#hang-hard").body)
+                .contains("CANCELLED", "TURN_TIMEOUT");
+        ready();
+        assertThat(prompt(session, user, "new-process", "恢复回执").body).contains("恢复回执", "\"OK\"");
+    }
+
+    @Test
+    void evictionAndResumeErrorsKeepTheTurnCountAndCloseLostSessions() throws Exception {
+        String user = login("139" + randomDigits()),
+                first = create(user),
+                second = create(user),
+                third = create(user);
+        assertThat(prompt(first, user, "lease-fault", "#resume ownership unavailable").body)
+                .contains("已接收");
+        assertThat(prompt(second, user, "not-resumable", "#resume not resumable").body)
+                .contains("已接收");
+        assertThat(prompt(third, user, "evict-first", "第三个会话").body).contains("第三个会话");
+        assertThat(prompt(first, user, "resume-rejected", "重试").status).isEqualTo(503);
+        assertThat(json.readTree(call(first, user, null).body).get("turns").asInt()).isOne();
+        assertThat(prompt(second, user, "lost-session", "重试").body).contains("CS_SESSION_LOST");
+        assertThat(json.readTree(call(second, user, null).body).get("closeReason").asText())
+                .isEqualTo("LOST");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {"first-retry", "first-timeout", "thinking-resumed", "idle-timeout"})
+    void relayTimesFirstByteAndIdleGapsIndependentlyOfDownstreamKeepalives(String mode)
+            throws Exception {
+        String user = login("139" + randomDigits()),
+                path = create(user),
+                no = path.substring(path.lastIndexOf('/') + 1);
+        var held = pending(path, user, "timing-hold", "#hang");
+        var release = new CountDownLatch(1);
+        var seen = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            await().atMost(Duration.ofSeconds(4))
+                    .until(
+                            () ->
+                                    json.readTree(call(path, user, null).body)
+                                            .path("turnState")
+                                            .asText()
+                                            .equals("RUNNING"));
+            String id =
+                    db.queryForObject(
+                            "SELECT dsh_session_id FROM fd_cs_session WHERE session_no=?",
+                            String.class,
+                            no);
+            scripted.set(
+                    exchange -> {
+                        int request = seen.incrementAndGet();
+                        try {
+                            if (mode.equals("first-timeout")
+                                    || (mode.equals("first-retry") && request == 1)) {
+                                release.await(4, TimeUnit.SECONDS);
+                                return;
+                            }
+                            exchange.sendResponseHeaders(200, 0);
+                            var out = exchange.getResponseBody();
+                            if (mode.startsWith("first-")) {
+                                out.write(NORMAL.getBytes(StandardCharsets.UTF_8));
+                                return;
+                            }
+                            int content = NORMAL.indexOf("data: {\"type\":\"content_block_start\"");
+                            String start = NORMAL.substring(0, content);
+                            String thinking =
+                                    "data:"
+                                        + " {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n";
+                            out.write((start + thinking).getBytes(StandardCharsets.UTF_8));
+                            out.flush();
+                            if (mode.equals("idle-timeout")) {
+                                release.await(4, TimeUnit.SECONDS);
+                                return;
+                            }
+                            release.await(650, TimeUnit.MILLISECONDS);
+                            out.write(
+                                    ("data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+                                                    + NORMAL.substring(content)
+                                                            .replace("\"index\":0", "\"index\":1"))
+                                            .getBytes(StandardCharsets.UTF_8));
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        } finally {
+                            exchange.close();
+                        }
+                    });
+            String response =
+                    model(
+                                    id,
+                                    credential.childToken(),
+                                    Map.of(
+                                            "messages",
+                                            List.of(Map.of("role", "user", "content", "本地计时样本")),
+                                            "tools",
+                                            List.of(),
+                                            "fairdrop_position",
+                                            Map.of("turn", 1, "step", 1, "promptVersion", "v1")))
+                            .body;
+            assertThat(response).contains("message_stop");
+            var bill =
+                    db.queryForMap(
+                            "SELECT attempts,status,error_code,cost_estimated FROM fd_ai_call WHERE"
+                                + " call_key=?",
+                            "CS:" + no + ":1:1");
+            assertThat(seen.get()).isEqualTo(mode.startsWith("first-") ? 2 : 1);
+            assertThat(bill.get("attempts")).isEqualTo(seen.get());
+            if (mode.equals("first-retry") || mode.equals("thinking-resumed")) {
+                assertThat(response).contains("收到").doesNotContain("回答中断");
+                assertThat(bill.get("status")).isEqualTo("OK");
+            } else if (mode.equals("idle-timeout")) {
+                assertThat(response).contains("回答中断").doesNotContain("thinking_delta");
+                assertThat(bill.get("error_code")).isEqualTo("STREAM_INTERRUPTED");
+            } else {
+                assertThat(response).contains("这次没答上来").doesNotContain("收到");
+                assertThat(bill.get("status")).isEqualTo("TIMEOUT");
+            }
+            if (mode.equals("thinking-resumed"))
+                assertThat(response.split(":keepalive", -1).length - 1).isGreaterThanOrEqualTo(2);
+        } finally {
+            release.countDown();
+            scripted.set(null);
+            call(path + "/handoff", user, Map.of("reason", "已完成计时验证"));
+            held.get(5, TimeUnit.SECONDS);
+        }
     }
 
     @Test
