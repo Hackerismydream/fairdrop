@@ -260,8 +260,9 @@ def window_index(root):
             complete_runs.update(runs)
         else:
             errors.append(f"{receipt.parent.name}/{receipt.name} 的配对尚未完成")
+    paired_blocks = {p.parent.name for p in receipts}
     if receipts and not manifest.exists():
-        known = scheduled
+        known = scheduled | {name for name in known if name.split("/")[0] not in paired_blocks}
     for name in sorted(planned - complete_runs):
         errors.append(f"{name} 缺少已完成的配对回执")
     if manifest.exists() and "end" not in window:
@@ -286,7 +287,8 @@ def window_index(root):
                         if not published and (attempt / "FAILED").is_file():
                             problems.append(f"{rel} 的运行检查失败，不能证明 {field}")
                         try:
-                            if published and (manifest.exists() or receipts) and str(attempt.relative_to(root)) not in complete_runs:
+                            needs_receipt = manifest.exists() or attempt.parent.name in paired_blocks
+                            if published and needs_receipt and str(attempt.relative_to(root)) not in complete_runs:
                                 raise ValueError("缺少已完成的配对回执")
                             if published and not (attempt / "DONE").is_file():
                                 raise ValueError("缺少 DONE")

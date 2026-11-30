@@ -19,8 +19,8 @@
 #   4. 主轮里没拿到 200 的人等过冷却再提交（最多 3 轮），截止，等开抽前检查 ready，和 DB 对账；
 #   5. 停应用，恢复拓扑；
 #   6. 检查（结果写进 checks.txt，没过的话脚本退出码非 0）：切主时刻（failover.json 的 isolatedAtMsSinceMainStart）
-#      要小于主轮用时，否则切主落在主轮之后，这次演练没测到东西；BROKER_CONFIRM 还要 lost-users.csv 没有数据行、
-#      verify-mode.log 里有进入核对模式的一行，带 --sku-switch 时 sku-mismatch.csv 也没有数据行。
+#      要在主轮内。BROKER_CONFIRM 和 REDIS_STREAM 都要求新主实际少了去重位。
+#      BROKER_CONFIRM 要进入核对模式，补登后所有人均收到成功且入库；换款式还要核对缺席和款式不符两份名单。
 # 整个演练拿着 compose 锁（见 lib.sh），里面调的 prepare.sh、app.sh、restore-redis.sh 不再重复拿。
 source "$(dirname "$0")/lib.sh"
 if bench_smoke_option "${1:-}"; then shift; fi

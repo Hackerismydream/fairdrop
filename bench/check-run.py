@@ -47,20 +47,25 @@ def drill_checks(d, s, mode, switch):
     if mode in ("BROKER_CONFIRM", "REDIS_STREAM"):
         checks.append((bits > 0, f"新主比旧主少 {bits} 个去重位，要求大于 0"))
     if mode == "BROKER_CONFIRM":
-        checks.extend([(summary["lostUsers"] == 0 and data_rows(d / "lost-users.csv") == 0, "主轮及补登零丢人"),
-                       (summary["allUsersConfirmed"], "补登后所有用户均已收到成功并入库"),
-                       ("登记进入核对模式" in (d / "verify-mode.log").read_text(), "已进入核对模式")])
+        lost = summary["lostUsers"]
+        lost_rows = data_rows(d / "lost-users.csv")
+        checks.extend([(lost == 0 and lost_rows == 0, f"主轮及补登确认后缺席 {lost} 人，清单 {lost_rows} 行，要求均为 0"),
+                       (summary["allUsersConfirmed"], f"已确认 {w['usersToldSuccess']} 人，入库 {r['dbRows']} 人，要求各 {users} 人"),
+                       ("登记进入核对模式" in (d / "verify-mode.log").read_text(), "日志应包含进入核对模式的记录")])
         if switch:
-            checks.extend([(summary["switchToldSuccessButNotInDb"] == 0 and data_rows(d / "switch-lost-users.csv") == 0,
-                            "换款式收到成功但不在名单的人数为 0"),
-                           (summary["skuMismatch"] == 0 and data_rows(d / "sku-mismatch.csv") == 0,
-                            "换款式演练没有回显款式不符的用户")])
+            missing = summary["switchToldSuccessButNotInDb"]
+            missing_rows = data_rows(d / "switch-lost-users.csv")
+            mismatch = summary["skuMismatch"]
+            mismatch_rows = data_rows(d / "sku-mismatch.csv")
+            checks.extend([(missing == 0 and missing_rows == 0, f"换款式确认后缺席 {missing} 人，清单 {missing_rows} 行，要求均为 0"),
+                           (mismatch == 0 and mismatch_rows == 0, f"款式回显错误 {mismatch} 人，清单 {mismatch_rows} 行，要求均为 0")])
     return checks
 
 
 def mode_checks(d, s):
     r = s["reconcile"]
-    checks = [(r["dbRowsEqualsUsers"] and r["toldSuccessButNotInDb"] == 0, "主轮及补登零丢人且名单人数相符")]
+    checks = [(r["dbRowsEqualsUsers"] and r["toldSuccessButNotInDb"] == 0,
+               f"确认后缺席 {r['toldSuccessButNotInDb']} 人，要求 0；名单 {r['dbRows']} 人，要求 {s['users']} 人")]
     if (d / "db-cost.json").is_file():
         cost = read(d, "db-cost.json")
         cost["appCpuMillisPerRequest"] = s["cpu"]["appCpuMillis"] / cost["requests"]

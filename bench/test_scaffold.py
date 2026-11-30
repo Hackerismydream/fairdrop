@@ -89,7 +89,7 @@ public class SwitchLoss {
             self.assertEqual(r["switchToldSuccessButNotInDb"], 1)
             self.assertEqual((d / "switch-lost-users.csv").read_text().splitlines(), ["userId", "1"])
             self.assertEqual(self.drill_check(d, 2, r["switchToldSuccessButNotInDb"]).returncode, 1)
-            self.assertIn("换款式", (d / "FAILED").read_text())
+            self.assertIn("换款式确认后缺席 1 人，清单 1 行", (d / "FAILED").read_text())
             self.assertFalse((d / "DONE").exists())
 
     def drill_check(self, directory, bits, switch_lost=None):
@@ -302,6 +302,25 @@ bench_end
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                 hostcheck.main()
             self.assertEqual(error.exception.code, 2)
+
+    def test_standalone_block_can_share_a_window_with_a_scheduled_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "results/local-mixed"
+            for name, lost in [("drill/direct", 0), ("modes/paired", 0), ("modes/unplanned", 1)]:
+                path = root / name
+                path.mkdir(parents=True)
+                (path / "DONE").write_text("{}")
+                (path / "summary.json").write_text(json.dumps({"lost": lost}))
+            group = {"complete": True, "spec": {"runs": [{"block": "modes", "name": "paired"}]}}
+            (root / "modes/.group-paired.json").write_text(json.dumps(group))
+            spec = {"confirm": [{"glob": f"{block}/*/summary.json", "metrics": {"丢人": ["lost", "all-zero"]}}
+                                for block in ["drill", "modes"]]}
+            (pathlib.Path(tmp) / "resume-metrics.yaml").write_text(json.dumps(spec))
+            with patch.object(summarize, "RESULTS", root.parent):
+                self.assertEqual(summarize.window_index(root), 0)
+            index = (root / "INDEX.md").read_text()
+            self.assertIn("drill/direct/summary.json", index)
+            self.assertNotIn("modes/unplanned/summary.json", index)
 
     def test_missing_round_and_failed_invariant_leave_a_traceable_index(self):
         with tempfile.TemporaryDirectory() as tmp:
