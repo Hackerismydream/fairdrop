@@ -21,6 +21,10 @@ public class PostDispatchService {
     private final Clock clock;
     private final ExecutorService worker =
             Executors.newSingleThreadExecutor(r -> new Thread(r, "moderation-relay-1"));
+    // 一批用一个发送线程。允许一批重投越过卡住的旧发送，满载时直接退避。
+    private final ExecutorService sender = new ThreadPoolExecutor(
+            0, 2, 30, TimeUnit.SECONDS, new SynchronousQueue<>(),
+            r -> { Thread t = new Thread(r, "moderation-publish"); t.setDaemon(true); return t; });
     private final AtomicBoolean busy = new AtomicBoolean();
 
     public PostDispatchService(
@@ -59,13 +63,25 @@ public class PostDispatchService {
                         now, throttle.state().sensitive() ? relay.sensitiveBatch() : relay.batch());
         long end = System.nanoTime() + relay.confirmTimeout().toNanos();
         var sent = new LinkedHashMap<PostRepository.Dispatch, CompletableFuture<Boolean>>();
-        for (var p : due) {
-            try {
-                sent.put(p, publisher.send(p.id(), p.dispatchCount() + 1));
-            } catch (RuntimeException e) {
-                sent.put(p, CompletableFuture.completedFuture(false));
-                break;
-            }
+        if (due.isEmpty()) return;
+        for (var p : due) sent.put(p, new CompletableFuture<>());
+        try {
+            sender.execute(() -> {
+                for (var entry : sent.entrySet()) {
+                    if (System.nanoTime() - end >= 0) break;
+                    var p = entry.getKey();
+                    var result = entry.getValue();
+                    try {
+                        publisher.send(p.id(), p.dispatchCount() + 1).whenComplete((ack, error) ->
+                                result.complete(error == null && Boolean.TRUE.equals(ack)
+                                        && System.nanoTime() - end < 0));
+                    } catch (RuntimeException e) {
+                        result.complete(false);
+                    }
+                }
+            });
+        } catch (RejectedExecutionException saturated) {
+            sent.values().forEach(result -> result.complete(false));
         }
         int failed = 0;
         for (var entry : sent.entrySet()) {
@@ -89,5 +105,6 @@ public class PostDispatchService {
     @PreDestroy
     void close() {
         worker.shutdownNow();
+        sender.shutdownNow();
     }
 }
