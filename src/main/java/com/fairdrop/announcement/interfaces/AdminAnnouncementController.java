@@ -37,11 +37,10 @@ class AdminAnnouncementController {
     }
 
     record Draft(
-            @NotBlank @Size(max = 128) @Pattern(regexp = "[^\\r\\n\\u0085\\u2028\\u2029]+")
-                    String title,
-            @NotBlank @Size(max = 10000) String body) {}
+            @NotBlank @Pattern(regexp = "[^\\r\\n\\u0085\\u2028\\u2029]{1,128}") String title,
+            @NotBlank @Pattern(regexp = "(?s).{1,10000}") String body) {}
 
-    record Reason(@NotBlank @Size(min = 10, max = 500) String reason) {}
+    record Reason(@NotBlank @Pattern(regexp = "(?s).{10,500}") String reason) {}
 
     @GetMapping("/announcements")
     List<AnnouncementView> versions(@PathVariable long dropId) {
@@ -81,7 +80,7 @@ class AdminAnnouncementController {
             @PathVariable int version,
             @PathVariable long checkId,
             @Valid @RequestBody Reason request) {
-        if (request.reason().strip().length() < 10)
+        if (request.reason().strip().codePointCount(0, request.reason().strip().length()) < 10)
             throw BizException.badRequest("INVALID_REQUEST", "请填写至少十个字的原因");
         return OverrideView.of(
                 overrides.request(

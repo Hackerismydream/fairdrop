@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.file.Files;
@@ -32,6 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 @TestPropertySource(properties = "fairdrop.announcement.required=true")
 class AnnouncementPublishIntegrationTest extends DrawApiTestBase {
     @MockitoBean ModelClient model;
+    @MockitoSpyBean AnnouncementProperties properties;
     @Autowired AnnouncementService announcements;
     @Autowired AnnouncementCheckService checks;
     @Autowired OverrideService overrides;
@@ -151,7 +153,7 @@ class AnnouncementPublishIntegrationTest extends DrawApiTestBase {
         assertThat(
                         db.sql(
                                         "SELECT COUNT(*) FROM fd_drop WHERE id=? AND config_hash IS"
-                                            + " NULL AND config_snapshot IS NULL")
+                                                + " NULL AND config_snapshot IS NULL")
                                 .param(id)
                                 .query(Integer.class)
                                 .single())
@@ -168,7 +170,7 @@ class AnnouncementPublishIntegrationTest extends DrawApiTestBase {
         assertThat(
                         db.sql(
                                         "SELECT COUNT(*) FROM fd_drop_announcement WHERE drop_id=?"
-                                            + " AND status='DRAFT' AND anchor_json IS NULL")
+                                                + " AND status='DRAFT' AND anchor_json IS NULL")
                                 .param(id)
                                 .query(Integer.class)
                                 .single())
@@ -177,14 +179,25 @@ class AnnouncementPublishIntegrationTest extends DrawApiTestBase {
         drops.publish(id);
         assertThat(gate.gate(id).code()).isEqualTo("DROP_NOT_DRAFT");
         String publicUrl = "/api/drops/" + id;
+        if (manual) {
+            db.sql("UPDATE fd_announcement_override SET reason='事后改写' WHERE check_id=?")
+                    .param(checkId)
+                    .update();
+            db.sql("UPDATE fd_announcement_check SET verdict='CONSISTENT' WHERE id=?")
+                    .param(checkId)
+                    .update();
+        }
         var view = json.readTree(download(publicUrl + "/announcement"));
+        if (manual)
+            assertThat(view.at("/verification/override/reason").asText())
+                    .isEqualTo("线下已核实实际发售数量并公示原因");
         assertThat(view.at("/verification/verdict").asText())
                 .isEqualTo(manual ? "INCONSISTENT" : "CONSISTENT");
         assertThat(view.toString()).doesNotContain("requestedBy", "approvedBy");
         String raw =
                 db.sql(
                                 "SELECT anchor_json FROM fd_drop_announcement WHERE drop_id=? AND"
-                                    + " status='PUBLISHED'")
+                                        + " status='PUBLISHED'")
                         .param(id)
                         .query(String.class)
                         .single();
@@ -245,6 +258,20 @@ class AnnouncementPublishIntegrationTest extends DrawApiTestBase {
                         .start();
         assertThat(new String(p.getInputStream().readAllBytes())).contains("公告正文和锚定的哈希不符");
         assertThat(p.waitFor()).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void optionalGateOnlyAnchorsEligibleAnnouncements(boolean matches) throws Exception {
+        doReturn(false).when(properties).required();
+        save();
+        extract(matches ? 20 : 30, matches ? "二十份" : "三十份");
+        checks.check(id, 1, 1);
+        assertThat(gate.gate(id).ready()).isTrue();
+        drops.publish(id);
+        var doc = json.readTree(download("/api/drops/" + id + "/draw"));
+        assertThat(doc.has("announcement")).isEqualTo(matches);
+        assertThat(log.after(SKIN, 0, id)).hasSize(matches ? 1 : 0);
     }
 
     @Test
@@ -322,7 +349,7 @@ class AnnouncementPublishIntegrationTest extends DrawApiTestBase {
             assertThat(
                             db.sql(
                                             "SELECT status FROM fd_announcement_check WHERE"
-                                                + " drop_id=? ORDER BY attempt")
+                                                    + " drop_id=? ORDER BY attempt")
                                     .param(id)
                                     .query(String.class)
                                     .list())
