@@ -9,7 +9,7 @@ export { forfeit, startPayment, succeed } from './infrastructure/orderApi';
 export const usePaymentScope = () => useSyncExternalStore(subscribeToken, getSessionVersion);
 export const paymentKeys = (scope: number) => ['payment', scope] as const;
 
-export function useOrders(page = 1, dropId?: number, watchWaitlist = false) {
+export function useOrders(page = 1, dropId?: number, pollEmptyMs: number | false = false) {
   const scope = usePaymentScope();
   return useQuery({
     queryKey: [...paymentKeys(scope), 'list', dropId ?? null, page],
@@ -20,7 +20,7 @@ export function useOrders(page = 1, dropId?: number, watchWaitlist = false) {
       const data = q.state.data;
       if (!data) return false;
       if (data.pending.length || data.page.items.some(o => o.status === 'PENDING_PAYMENT')) return 3000;
-      return watchWaitlist && !data.page.items.length ? 15000 : false;
+      return data.page.items.length ? false : pollEmptyMs;
     },
   });
 }

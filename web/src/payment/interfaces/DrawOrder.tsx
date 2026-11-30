@@ -7,14 +7,22 @@ import { orderPath, payable } from '../domain/order';
 import { OrderStatusTag } from './OrderStatusTag';
 import './orders.css';
 
-/** The draw card owns the original outcome. Show only an issued DRAW/BACKFILL order here. */
-export function DrawOrder({ dropId, outcome }: { dropId: number; outcome: 'WON' | 'WAITLIST' | 'LOST' | 'EXCLUDED' }) {
-  if (outcome !== 'WON' && outcome !== 'WAITLIST') return null;
-  return <IssuedOrder dropId={dropId} waitlist={outcome === 'WAITLIST'} />;
+interface DrawOrderProps {
+  dropId: number;
+  outcome: 'WON' | 'WAITLIST' | 'LOST' | 'EXCLUDED';
+  schemaVersion: number;
 }
 
-function IssuedOrder({ dropId, waitlist }: { dropId: number; waitlist: boolean }) {
-  const q = useOrders(1, dropId, waitlist);
+/** 抽签卡保留原始结果，本组件只展示已经发出的中签或递补订单。 */
+export function DrawOrder({ dropId, outcome, schemaVersion }: DrawOrderProps) {
+  if (outcome !== 'WON' && outcome !== 'WAITLIST') return null;
+  // v1 永远不会发单；v2 公布和发单之间有一次扫描的间隔。
+  const pollEmptyMs = schemaVersion === 1 ? false : outcome === 'WON' ? 3000 : 15000;
+  return <IssuedOrder dropId={dropId} pollEmptyMs={pollEmptyMs} />;
+}
+
+function IssuedOrder({ dropId, pollEmptyMs }: { dropId: number; pollEmptyMs: number | false }) {
+  const q = useOrders(1, dropId, pollEmptyMs);
   const now = useServerNow();
   const c = useSkin().skin.copy.payment;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;

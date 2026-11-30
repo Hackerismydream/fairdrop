@@ -10,9 +10,10 @@ it('领域与应用规则独立，HTTP 只经装配入口使用', () => {
     if (/\.test\.tsx?$/.test(file)) continue;
     for (const { fileName } of ts.preProcessFile(source).importedFiles) {
       const target = new URL(fileName, 'file://' + file).pathname;
-      const domain = target.startsWith('/payment/domain/') || target === '/api/types';
+      const domain = fileName.startsWith('.') && (target.startsWith('/payment/domain/') || target === '/api/types');
+      const application = fileName.startsWith('.') && target.startsWith('/payment/application/');
       if (file.startsWith('/payment/domain/') && !domain ||
-          file.startsWith('/payment/application/') && !(domain || target.startsWith('/payment/application/')) ||
+          file.startsWith('/payment/application/') && !(domain || application) ||
           target.startsWith('/payment/infrastructure/') && !(file.startsWith('/payment/infrastructure/') || file === '/payment/queries.ts')) {
         violations.push(`${file} → ${fileName}`);
       }

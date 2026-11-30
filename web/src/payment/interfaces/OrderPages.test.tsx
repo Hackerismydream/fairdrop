@@ -59,7 +59,7 @@ it('服务端已经到期，即使浏览器落后也禁止付款和放弃', asyn
 it('二次确认之前不关单，操作碰到已处理状态会重读并撤下按钮', async () => {
   const { calls } = responses({
     'GET /api/orders/OD1': [{ body: order }, { body: { ...order, status: 'PAID', paidAt: order.serverTime } }],
-    'POST /api/orders/OD1/forfeit': problem(409, 'ORDER_NOT_PAYABLE', '订单已处理'),
+    'POST /api/orders/OD1/forfeit': problem(409, 'ORDER_ALREADY_PAID', '已付款订单不能放弃'),
   });
   renderPage(<OrderPage />, detail);
   const give = await screen.findByRole('button', { name: '放弃这个名额' });
@@ -91,6 +91,16 @@ it('模拟渠道的 202 不代表已入账，到账以重新读取的订单为�
   paid = true;
   await act(() => queryClient.invalidateQueries({ queryKey: paymentKeys(getSessionVersion()) }));
   expect(await screen.findByText('已付款')).toBeVisible();
+});
+
+it('只带支付号的开发深链由渠道校验到期及所有权，拒付时可回本人订单', async () => {
+  responses({ 'POST /api/mock-channel/payments/PY1/succeed': problem(409, 'MOCK_EXPIRED', '支付已过期') });
+  renderPage(<CashierPage />, { path: '/mock-cashier/:paymentNo', url: '/mock-cashier/PY1' });
+  fireEvent.click(screen.getByRole('button', { name: '模拟支付成功' }));
+  expect(await screen.findByText('支付已过期')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '模拟支付成功' })).toBeNull();
+  expect(screen.queryByText('已付款')).toBeNull();
+  expect(screen.getByRole('link', { name: '我的订单' })).toHaveAttribute('href', '/me/orders');
 });
 
 it('同一个详情地址换账号后立即丢弃原订单和确认框，新账号只能看到自己的查询结果', async () => {
@@ -136,28 +146,48 @@ it('旧账号的迟到 401 不注销新账号', async () => {
   expect(getToken()).toBe('second-session');
 });
 
-it.each(['WON', 'WAITLIST'] as const)('%s 只有真实的中签或递补订单才有入口，忽略 v1 空页、受理项及 FCFS', async outcome => {
+it('v1 中签没有订单时卡片保持原样，没有待付款或生成中的占位', async () => {
+  responses({ 'GET /api/orders/me': { body: list([]) } });
+  const { queryClient } = renderPage(<DrawOrder dropId={7} outcome="WON" schemaVersion={1} />);
+  const key = [...paymentKeys(getSessionVersion()), 'list', 7, 1];
+  await waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe('success'));
+  expect(screen.queryByRole('link')).toBeNull();
+  expect(screen.queryByText('订单生成中')).toBeNull();
+});
+
+it('候补者的先到先得订单不会显示为递补', async () => {
+  responses({ 'GET /api/orders/me': { body: list([{ ...order, source: 'FCFS' }]) } });
+  const { queryClient } = renderPage(<DrawOrder dropId={7} outcome="WAITLIST" schemaVersion={2} />);
+  const key = [...paymentKeys(getSessionVersion()), 'list', 7, 1];
+  await waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe('success'));
+  expect(screen.queryByRole('link')).toBeNull();
+});
+
+it('候补轮到本人时，结果卡展示本场实际订单的轮次和付款入口', async () => {
   const { calls } = responses({ 'GET /api/orders/me': [
-    { body: list([], [pending]) },
-    { body: list([{ ...order, source: 'FCFS' }]) },
+    { body: list([]) },
     { body: list([{ ...order, source: 'BACKFILL', slotRound: 2 }]) },
   ] });
-  const { queryClient } = renderPage(<DrawOrder dropId={7} outcome={outcome} />);
+  const { queryClient } = renderPage(<DrawOrder dropId={7} outcome="WAITLIST" schemaVersion={2} />);
   const key = [...paymentKeys(getSessionVersion()), 'list', 7, 1];
   await waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe('success'));
   expect(calls.find(c => c.url.startsWith('/api/orders/me'))?.url).toContain('dropId=7');
-  expect(screen.queryByRole('link')).toBeNull();
-  expect(screen.queryByText('订单生成中')).toBeNull();
-  await act(() => queryClient.refetchQueries({ queryKey: key }));
   expect(screen.queryByRole('link')).toBeNull();
   await act(() => queryClient.refetchQueries({ queryKey: key }));
   expect(await screen.findByText('你从候补递补上来，第 2 轮')).toBeVisible();
   expect(screen.getByRole('link', { name: '去付款' })).toHaveAttribute('href', '/orders/OD1');
 });
 
+it('v2 刚公布时空页不显示受理占位，发单扫描完成后自动出现付款入口', async () => {
+  responses({ 'GET /api/orders/me': [{ body: list([]) }, { body: list([order]) }] });
+  renderPage(<DrawOrder dropId={7} outcome="WON" schemaVersion={2} />);
+  expect(screen.queryByText('订单生成中')).toBeNull();
+  expect(await screen.findByRole('link', { name: '去付款' }, { timeout: 6000 })).toHaveAttribute('href', '/orders/OD1');
+});
+
 it('LOST 沿用抽签卡已有结果，不查询订单、不显示支付入口', () => {
   const { calls } = responses({});
-  renderPage(<DrawOrder dropId={7} outcome="LOST" />);
+  renderPage(<DrawOrder dropId={7} outcome="LOST" schemaVersion={2} />);
   expect(screen.queryByRole('link')).toBeNull();
   expect(calls.filter(c => c.url.startsWith('/api/orders'))).toHaveLength(0);
 });

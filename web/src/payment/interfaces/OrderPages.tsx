@@ -119,21 +119,34 @@ export function CashierPage() {
   const action = useMutation({ mutationFn: () => succeed(paymentNo), onSettled: () => {
     void client.invalidateQueries({ queryKey: paymentKeys(scope) });
   } });
-  const o = query.data;
-  const terminal = o && o.status !== 'PENDING_PAYMENT';
-  const expired = o && !terminal && !payable(o, now);
+  const order = query.data;
+  let content;
+  if (no && query.isError) {
+    content = <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  } else if (no && !order) {
+    content = <LoadingCards count={1} />;
+  } else if (order && order.status !== 'PENDING_PAYMENT') {
+    content = <OrderStatusTag order={order} />;
+  } else if (order && !payable(order, now)) {
+    content = <p>{c.expiredCashier}</p>;
+  } else if (action.error instanceof ApiError && ['MOCK_EXPIRED', 'PAYMENT_NOT_FOUND'].includes(action.error.code ?? '')) {
+    content = null; // The channel has rejected this payment number permanently.
+  } else if (action.isSuccess) {
+    content = <p role="status">{no ? c.sent : c.channelAccepted}</p>;
+  } else {
+    content = (
+      <Button type="primary" loading={action.isPending} onClick={() => {
+        if (!order || payable(order, serverNow())) action.mutate();
+      }}>{c.success}</Button>
+    );
+  }
   return <div className="fd-page fd-narrow"><h1 className="fd-page-title">{c.cashier}</h1>
     <section className="fd-card fd-section fd-order-detail">
       <Alert type="info" showIcon title={c.demo} />
       <dl className="fd-order-facts"><dt>{c.paymentNo}</dt><dd>{paymentNo}</dd></dl>
-      {no && query.isError ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> :
-        no && !o ? <LoadingCards count={1} /> : <>
-          {o && <><h2>{o.dropTitle}</h2><p>{o.skuName}</p><Amount cents={o.amountCents} /></>}
-          {terminal ? <OrderStatusTag order={o} /> : expired ? <p>{c.expiredCashier}</p> : action.isSuccess ?
-            <p role="status">{no ? c.sent : c.channelAccepted}</p> : <Button type="primary" loading={action.isPending}
-              onClick={() => { if (!o || payable(o, serverNow())) action.mutate(); }}>{c.success}</Button>}
-          {action.error && <Alert type="error" title={errorMessage(action.error)} />}
-        </>}
+      {order && !query.isError && <><h2>{order.dropTitle}</h2><p>{order.skuName}</p><Amount cents={order.amountCents} /></>}
+      {content}
+      {action.error && <Alert type="error" title={errorMessage(action.error)} />}
       <Link to={no ? orderPath(no) : '/me/orders'}>{no ? c.returnOrder : c.orders}</Link>
     </section></div>;
 }

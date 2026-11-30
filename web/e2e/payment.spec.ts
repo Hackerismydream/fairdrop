@@ -49,6 +49,11 @@ test('真实中签付款、放弃后递补、空名额区间和管理端流水',
   }
   const id = await draw('星夜收藏 · 中签与递补', 2, users, 1999);
   const sparseId = await draw('晨光收藏 · 释放明细', 4, users.slice(0, 1), 0);
+  const details = await visit(browser, users[0], '/drops/' + String(id));
+  await expect(details.getByRole('radio', { name: /¥19\.99/ })).toBeVisible();
+  await details.goto('/drops/' + String(sparseId));
+  await expect(details.getByRole('radio', { name: /免费/ })).toBeVisible();
+  await details.close();
   const mine = async (token: string, drop = id): Promise<OrderView | undefined> =>
     (await json<MyOrders>(request, token, 'GET', `/api/orders/me?dropId=${drop}`)).page.items[0];
   const results = () => Promise.all(users.map(async token => ({ token, order: await mine(token) })));
