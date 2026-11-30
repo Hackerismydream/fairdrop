@@ -23,6 +23,7 @@ application-local.yml
 # 压测：token、管理员 token、应用日志（bench/out），每个请求一行的明细（大文件，汇总在 summary.json）
 bench/out/
 bench/ai/posts/human.jsonl
+bench/ai/posts/.human-import-*.tmp
 export*.ndjson
 bench/ai/posts/export*.jsonl
 bench/hostcheck.local.conf

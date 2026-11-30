@@ -26,12 +26,17 @@ def merge(export, target):
             rev = int(item["source"].split(":")[1])
             if key not in reviews or reviews[key][0] < rev:
                 reviews[key] = (rev, item)
-    with tempfile.NamedTemporaryFile(
-        dir=target.parent, mode="w", encoding="utf-8", delete=False
-    ) as out:
-        for _, item in sorted(reviews.values()):
-            out.write(json.dumps(item, ensure_ascii=False) + "\n")
-    os.replace(out.name, target)
+    staged = tempfile.NamedTemporaryFile(
+        dir=target.parent, prefix=".human-import-", suffix=".tmp",
+        mode="w", encoding="utf-8", delete=False,
+    )
+    try:
+        with staged:
+            for _, item in sorted(reviews.values()):
+                staged.write(json.dumps(item, ensure_ascii=False) + "\n")
+        os.replace(staged.name, target)
+    finally:
+        Path(staged.name).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

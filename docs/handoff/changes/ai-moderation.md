@@ -37,6 +37,8 @@
 
 规则、提示词和 Schema 在 dev 集之后单独锁定，rulesCommit 为 `9081957d114a3f5cce9892900514d259c7741bf1`。冻结集由独立作者补入。lockedBeforeFrozen 由脚本核对 git 严格祖先关系。人审导出和本机运行结果不进入仓库。
 
+posts 评测从本轮回执校验过的 JAR 加载 v1 规则。普通应用可配置规则目录。human 导入把合并后的内容暂存在目标同目录，再原子替换 `human.jsonl`。写入或替换失败时会清理暂存文件，进程强制终止留下的 `.human-import-*.tmp` 也受 Git 忽略。
+
 `bench/ai/moderation-drill.sh --smoke` 在共享 compose 锁内对账五段，结果写入本地窗口的 drill-summary.json。该运行标为“冒烟，不上简历”。正式召回、误伤、开售登记 P99 和模型成本由协调人在统一窗口填写。
 
 第 20 章的人工推翻统计按每次改判前的有效结论归因。`human.rejudgedByStage` 的 RULE、MODEL、KEYWORD 分别计首次推翻该自动终局；已有人工结论的每次改判计入 HUMAN。模型 UNSURE 后的首次人工处理计在 byReason，之后的改判才计在 HUMAN。发帖派发的整批时限覆盖同步发送和确认，迟到回调仅影响该批的临时结果。正式 posts 区间需要同一冻结数据的三个独立有效真调回执；生产超时轮另报。

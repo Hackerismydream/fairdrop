@@ -86,7 +86,8 @@ start_eval() {
   DEEPSEEK_API_KEY="$model_credential" FAIRDROP_REAL_NAME_PEPPER=dev-only-pepper-do-not-use-outside-local-machine java -Xmx600m -jar "$JAR" \
     --fairdrop.ai.provider=deepseek --spring.profiles.active=dev,bench --fairdrop.moderation.workers-enabled=false --server.address=127.0.0.1 --server.port="$port" \
     --fairdrop.bench.seed-users=1 --fairdrop.bench.token-file="$work/users.csv" --fairdrop.bench.admin-token-file="$work/admin.token" \
-    --fairdrop.moderation.rules-version=v1 --fairdrop.ai.deepseek.model="$model" --fairdrop.ai.prompts.post-moderation="${prompt#*@}" "$feature.attempt-timeout=${attempt}s" "$feature.deadline=${deadline}s" \
+    --fairdrop.moderation.rules-directory=classpath:moderation/rules/ --fairdrop.moderation.rules-version=v1 \
+    --fairdrop.ai.deepseek.model="$model" --fairdrop.ai.prompts.post-moderation="${prompt#*@}" "$feature.attempt-timeout=${attempt}s" "$feature.deadline=${deadline}s" \
     "$feature.acquire-timeout=120s" "$feature.max-concurrency=$concurrency" "$feature.daily-call-cap=2000" "$feature.daily-cost-cap-yuan=25" \
     "${extra[@]+"${extra[@]}"}" >"$work/app.log" 2>&1 &
   app_pid=$!

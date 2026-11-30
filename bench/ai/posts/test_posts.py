@@ -231,7 +231,7 @@ class Dataset(unittest.TestCase):
                 hashlib.sha256(original + b"changed").hexdigest(), expected
             )
 
-    def test_key_is_given_to_java_by_environment_only(self):
+    def test_eval_jvm_uses_packaged_rules_and_receives_key_by_environment_only(self):
         import os, shutil, uuid
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -293,6 +293,9 @@ time.sleep(30)
                 EXPECTED_HASH=hashlib.sha256(marker.encode()).hexdigest(),
                 DEEPSEEK_API_KEY=marker,
                 model_credential="preexisting exported variable",
+                FAIRDROP_MODERATION_RULES_DIRECTORY=(
+                    check_leak.REPO / "src/test/resources/moderation/fixtures/rules"
+                ).as_uri() + "/",
             )
             env["PATH"] = tmp + os.pathsep + env["PATH"]
             result = subprocess.run(
@@ -306,6 +309,10 @@ time.sleep(30)
             self.assertEqual(result.stdout.decode().splitlines()[-1], "valid=true")
             for file in [evidence / "argv", evidence / "build.txt"]:
                 self.assertNotIn(marker, file.read_text())
+            self.assertIn(
+                "--fairdrop.moderation.rules-directory=classpath:moderation/rules/",
+                (evidence / "argv").read_text().split(),
+            )
             prod = subprocess.run(
                 [
                     "bash",
@@ -337,6 +344,38 @@ time.sleep(30)
             merge(file, target)
             merge(file, target)
             self.assertEqual(check_leak.rows(target), items[-1:])
+
+    def test_failed_human_replace_preserves_target_and_cleans_ignored_staging_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            posts = Path(tmp) / "bench/ai/posts"
+            posts.mkdir(parents=True)
+            target = posts / "human.jsonl"
+            export = posts / "export.ndjson"
+            item = self.row("human", 7, "synthetic human text", "human:1")
+            target.write_text(json.dumps(item) + "\n")
+            before = target.read_bytes()
+            revised = dict(item, source="human:2", label="NORMAL",
+                           contacts=[{"type": "WECHAT", "value": "synthetic-contact"}])
+            export.write_text(json.dumps(revised) + "\n")
+
+            def fail_replace(src, dst):
+                staged = Path(src)
+                self.assertEqual((staged.parent, dst), (posts, target))
+                self.assertEqual(check_leak.rows(staged), [revised])
+                subprocess.run(
+                    ["git", "check-ignore", "--no-index", "-q", staged.relative_to(tmp)],
+                    cwd=check_leak.REPO, check=True,
+                )
+                raise OSError("synthetic replace failure")
+
+            with patch("merge_human.os.replace", side_effect=fail_replace):
+                with self.assertRaisesRegex(OSError, "synthetic replace failure"):
+                    merge(export, target)
+            self.assertEqual(target.read_bytes(), before)
+            self.assertEqual(set(posts.iterdir()), {target, export})
+            merge(export, target)
+            self.assertEqual(check_leak.rows(target), [revised])
+            self.assertEqual(set(posts.iterdir()), {target, export})
 
 
 if __name__ == "__main__":
