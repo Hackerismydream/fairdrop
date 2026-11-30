@@ -480,19 +480,19 @@
   - 加粗照 style.md「加粗」：每个小节开头的结论句加粗，别处的整句加粗改掉，新词不加粗。
 - **和第 13 章的关系**：现在每次登记按主键查 3 次库（发售、款式、用户），这一章照实写。第 13 章的缓存进 main 以后，回来改登记读发售和款式那一段。
 - **和第 07 章的关系**：发布和改发售时间之后要调 `RegistrationGate.warm`，第 07 章没讲，在这一章讲窗口预热时补上。
-- **计划的图**：按章里实际用的写，一共 4 张 image_gen、2 张 matplotlib 和 2 个交互组件（做法见 [figures.md](figures.md)）；改成网站格式时，原来的 8 张 Mermaid 都删了。
+- **计划的图**：按章里实际用的写，一共 5 张 image_gen、2 张 matplotlib 和 2 个交互组件（做法见 [figures.md](figures.md)）；改成网站格式时，原来的 8 张 Mermaid 都删了。
   1. 主从异步复制和切主丢写入（image_gen，`12-replication.png`），在 1.2 问题1，换掉原来第 1 张 sequence；
   2. 四种确认点排在一条轴上（image_gen，`12-confirm-point.png`），在 2.2，计划外加的；
   3. 一次登记里请求线程、发送线程池和确认回调怎么交接（image_gen，`12-architecture.png`），原来在 2.3，加了整体架构图以后挪到 3.3；
-  3a. 整体架构：八个部件、九根带编号的箭头加一根异步复制（image_gen，`12-overview.png`），在 2.3，五、总结指回它。prompt 已经写进 `figures/prompts/12.yaml`，图还没出；
+  3a. 整体架构：八个部件、九根带编号的箭头加一根异步复制（image_gen，`12-overview.png`），在 2.3，五、总结指回它。prompt 在 `figures/prompts/12.yaml`；
   4. 组件 `widgets/12-registration-flow.html`：一次登记走哪条路，正常、确认超时、去重位在库里没行、换款式 409、核对模式五条路，在 2.3，换掉原来第 2 张 sequence；
   5. 开抽前检查的五条和截止后的时间线（image_gen，`12-draw-ready.png`），在 3.6，换掉原来第 5 张 sequence；
-  6. 组件 `widgets/12-failover-drill.html`：三次切主演练两种模式并排回放，数据由 `course/figures/src/drill_data.py` 从 `bench/results` 生成，在 4.2；
-  7. 主压测三档并发的 QPS 和 P99（`12-bench.png`），在 4.4；并发 200 的四组对比（`12-c200-compare.png`），在 4.5；两张都由 `course/figures/src/bench_charts.py` 画；
+  6. 组件 `widgets/12-failover-drill.html`：三次切主演练两种模式并排回放，数据由 `course/figures/src/drill_data.py` 从 `bench/results` 生成，在 4.3；
+  7. 主压测三档并发的 QPS 和 P99（`12-bench.png`），在 4.2；并发 200 的四组对比（`12-c200-compare.png`），也在 4.2；两张都由 `course/figures/src/bench_charts.py` 画；
   8. `register.lua` 的分支、消费端处理一批、切主以后换款式、核对模式的进入和退出、Toxiproxy 的两个代理，原来是第 3、4、6、7、8 张 Mermaid，改成了表格或者按顺序排的列表。
 - **重写时的取舍**
   - 并发 200 的代价：style.md 第 8、9 节的例子写的是「吞吐低 21.4%、P99 多 123.4ms」，那是主压测里只跑了一次的数。演练主轮同样是 10 万人、并发 200，两种模式交替各 3 次，按序号配对是低 12.6%、15.8%、15.8%，P99 多 42.3、47.0、50.6ms。章里四组一起写，结论和简历用范围「吞吐低 12.6%–21.4%、P99 多 42.3–123.4ms」，不单挑哪个数。style.md 的那两个例子按这个口径改，归 style.md 的维护者。
-  - 核对模式压在一节（「Redis 切主以后换款式」）、一段演练结果和一道追问里，不占章的主线。
+  - 核对模式压在一节（3.7「切主以后换款式：核对模式」）、一段演练结果和一道追问里，不占章的主线。
 - **状态**：已写。基线见 [pins.md](pins.md)，数字出处见 `numbers/12-registration.md`。
 
 ### 13 发售页缓存
