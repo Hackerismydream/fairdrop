@@ -29,13 +29,14 @@ WHERE order_no=? AND user_id=? AND status='PENDING_PAYMENT' AND expire_at>NOW(3)
     }
 
     @Override
-    public boolean succeed(String no, String txn, int amount, LocalDateTime paidAt) {
+    public boolean succeed(
+            String no, String txn, int amount, LocalDateTime paidAt, Payment.NoticeSource source) {
         return db.sql(
                                 """
-UPDATE fd_payment SET status='SUCCEEDED', channel_txn_id=?,succeeded_at=?,notified_at=NOW(3),next_query_at=NULL
+UPDATE fd_payment SET status='SUCCEEDED', channel_txn_id=?,succeeded_at=?,notified_at=NOW(3),notified_via=?,next_query_at=NULL
 WHERE payment_no=? AND status='CREATED' AND amount_cents=?
 """)
-                        .params(txn, paidAt, no, amount)
+                        .params(txn, paidAt, source.name(), no, amount)
                         .update()
                 == 1;
     }

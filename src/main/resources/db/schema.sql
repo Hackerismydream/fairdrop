@@ -318,6 +318,7 @@ CREATE TABLE IF NOT EXISTS fd_payment (
     status VARCHAR(16) NOT NULL,
     succeeded_at DATETIME(3),
     notified_at DATETIME(3),
+    notified_via VARCHAR(8),
     next_query_at DATETIME(3),
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),

@@ -29,7 +29,7 @@ public class OutboxRelayService {
                 int copies = faults.extraCopies();
                 for (int i = 0; i < copies; i++) {
                     broker.publish(event);
-                    faults.onExtraCopy();
+                    faults.onExtraCopy(event.dropId());
                 }
             } catch (RuntimeException e) {
                 log.warn("递补转发失败 outbox={}", event.id(), e);
@@ -37,7 +37,7 @@ public class OutboxRelayService {
                 continue;
             }
             try {
-                faults.afterRelayConfirm();
+                faults.afterRelayConfirm(event.dropId());
                 outbox.sent(event.id());
             } catch (RuntimeException e) {
                 log.warn("确认后尚未标记已发送 outbox={}", event.id(), e);

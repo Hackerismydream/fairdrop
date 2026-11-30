@@ -34,7 +34,7 @@ public class MockPaymentChannel implements PaymentChannel {
     }
 
     private final ConcurrentMap<String, Attempt> attempts = new ConcurrentHashMap<>();
-    private final Map<String, RefundEntry> refunds = new HashMap<>();
+    private final Map<String, RefundExecution> refunds = new HashMap<>();
     private final Map<String, Integer> refundCalls = new HashMap<>();
     private final AtomicInteger failFirst = new AtomicInteger();
     private final MockCallbackSender sender;
@@ -102,9 +102,17 @@ public class MockPaymentChannel implements PaymentChannel {
     public record RefundEntry(
             String refundNo,
             String paymentNo,
+            String channelTxnId,
             int amountCents,
             int calls,
             int failedAfterExecute) {}
+
+    private record RefundExecution(long dropId, Refund refund, boolean acknowledgementLost) {
+        RefundEntry entry(int calls) {
+            return new RefundEntry(refund.refundNo(), refund.paymentNo(), refund.channelTxnId(),
+                    refund.amountCents(), calls, acknowledgementLost ? 1 : 0);
+        }
+    }
 
     public record PaidEntry(
             String paymentNo,
@@ -114,17 +122,22 @@ public class MockPaymentChannel implements PaymentChannel {
             int callbacks) {}
 
     public synchronized boolean refund(Refund r) {
-        if (failFirst.getAndUpdate(n -> Math.max(0, n - 1)) > 0) return false;
-        var fault = faults.map(BenchFaults::refundFault).orElse(BenchFaults.RefundFault.NONE);
-        int calls = refundCalls.merge(r.refundNo(), 1, Integer::sum);
+        var attempt = attempts.get(r.paymentNo());
+        if (attempt == null
+                || attempt.succeeded == null
+                || !attempt.txn.equals(r.channelTxnId())
+                || attempt.cents != r.amountCents())
+            throw new IllegalArgumentException("退款与成功支付不符 " + r.refundNo());
         var prior = refunds.get(r.refundNo());
-        if (fault == BenchFaults.RefundFault.SKIP && prior == null) return false;
-        int failed =
-                (prior == null ? 0 : prior.failedAfterExecute())
-                        + (fault == BenchFaults.RefundFault.AFTER ? 1 : 0);
-        refunds.put(
-                r.refundNo(),
-                new RefundEntry(r.refundNo(), r.paymentNo(), r.amountCents(), calls, failed));
+        if (prior != null && !prior.refund().paymentNo().equals(r.paymentNo()))
+            throw new IllegalArgumentException("退款号已绑定另一笔支付 " + r.refundNo());
+        refundCalls.merge(r.refundNo(), 1, Integer::sum);
+        if (prior != null) return true;
+        if (failFirst.getAndUpdate(n -> Math.max(0, n - 1)) > 0) return false;
+        var fault =
+                faults.map(f -> f.refundFault(attempt.drop)).orElse(BenchFaults.RefundFault.NONE);
+        if (fault == BenchFaults.RefundFault.SKIP) return false;
+        refunds.put(r.refundNo(), new RefundExecution(attempt.drop, r, fault == BenchFaults.RefundFault.AFTER));
         return fault == BenchFaults.RefundFault.NONE;
     }
 
@@ -155,14 +168,14 @@ public class MockPaymentChannel implements PaymentChannel {
                                                 a.callbacks))
                         .toList();
         return Map.of(
+                "dropId",
+                drop,
                 "payments",
                 paid,
                 "refunds",
                 refunds.values().stream()
-                        .filter(
-                                r ->
-                                        attempts.containsKey(r.paymentNo())
-                                                && attempts.get(r.paymentNo()).drop == drop)
+                        .filter(e -> e.dropId() == drop)
+                        .map(e -> e.entry(refundCalls.get(e.refund().refundNo())))
                         .toList(),
                 "callbacksPending",
                 scoped.stream().mapToInt(a -> a.pending.get()).sum(),

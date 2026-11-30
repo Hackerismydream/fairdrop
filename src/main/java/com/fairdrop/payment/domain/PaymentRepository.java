@@ -10,7 +10,8 @@ public interface PaymentRepository {
 
     int create(String no, String orderNo, long userId);
 
-    boolean succeed(String no, String txn, int amount, LocalDateTime paidAt);
+    boolean succeed(
+            String no, String txn, int amount, LocalDateTime paidAt, Payment.NoticeSource source);
 
     Optional<Payment> payment(String no);
 

@@ -47,7 +47,8 @@ public class PaymentRecoveryService {
         for (String no : payments.dueQueries(settings.queryBatch())) {
             try {
                 var success = channel.query(no);
-                if (success instanceof PaymentChannel.Receipt receipt) service.onSucceeded(receipt);
+                if (success instanceof PaymentChannel.Receipt receipt)
+                    service.onSucceeded(receipt, Payment.NoticeSource.QUERY);
                 else payments.deferQuery(no);
             } catch (RuntimeException e) {
                 log.warn("主动查询失败 payment={}", no, e);

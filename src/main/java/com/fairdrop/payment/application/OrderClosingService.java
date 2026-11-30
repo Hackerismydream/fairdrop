@@ -33,8 +33,9 @@ public class OrderClosingService implements ForfeitService {
     @Transactional
     public boolean closeOne(long id) {
         if (!orders.timeout(id)) return false;
-        faults.afterCloseUpdate();
-        closed(orders.byId(id));
+        var order = orders.byId(id);
+        faults.afterCloseUpdate(order.dropId());
+        closed(order);
         return true;
     }
 

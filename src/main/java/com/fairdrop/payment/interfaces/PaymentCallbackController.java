@@ -3,6 +3,7 @@ package com.fairdrop.payment.interfaces;
 import com.fairdrop.auth.PublicApi;
 import com.fairdrop.common.BizException;
 import com.fairdrop.payment.application.*;
+import com.fairdrop.payment.domain.Payment;
 import com.fairdrop.payment.domain.PaymentChannel;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -49,7 +50,7 @@ public class PaymentCallbackController {
         } catch (Exception e) {
             throw BizException.badRequest("INVALID_REQUEST", "回调格式无效");
         }
-        payment.onSucceeded(receipt);
+        payment.onSucceeded(receipt, Payment.NoticeSource.HTTP);
         return Map.of("result", "SUCCESS");
     }
 }

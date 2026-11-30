@@ -7,4 +7,9 @@ public record Payment(
         int amountCents,
         String channelTxnId,
         String status,
-        java.time.LocalDateTime notifiedAt) {}
+        java.time.LocalDateTime notifiedAt) {
+    public enum NoticeSource {
+        HTTP,
+        QUERY
+    }
+}

@@ -253,7 +253,22 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                                     .content(body)
                                     .header("X-Mock-Signature", signer.sign(body)))
                     .andExpect(status().isOk());
-        payments.onSucceeded(paid(b.paymentNo(), 230));
+        var token =
+                tokens.issue(
+                        new com.fairdrop.auth.LoginUser(
+                                o.userId(), "买家", com.fairdrop.user.UserRole.USER));
+        mvc.perform(
+                        bearer(
+                                post(
+                                        "/api/mock-channel/payments/"
+                                                + b.paymentNo()
+                                                + "/succeed?repeat=0"),
+                                token))
+                .andExpect(status().isAccepted());
+        org.awaitility.Awaitility.await()
+                .until(() -> channel.query(b.paymentNo()) instanceof PaymentChannel.Receipt);
+        update("UPDATE fd_payment SET next_query_at=NOW(3) WHERE payment_no=?", b.paymentNo());
+        recovery.queryOnce();
         assertThat(
                         number(
                                 "SELECT COUNT(*) FROM fd_refund WHERE order_id=? AND"
@@ -286,7 +301,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         var p = payments.create(expired.userId(), expired.orderNo());
         update("UPDATE fd_order SET expire_at=NOW(3) WHERE id=?", expired.id());
         assertCode(() -> payments.create(expired.userId(), expired.orderNo()), "ORDER_NOT_PAYABLE");
-        payments.onSucceeded(paid(p.paymentNo(), 230));
+        payments.onSucceeded(paid(p.paymentNo(), 230), Payment.NoticeSource.HTTP);
         assertThat(
                         number(
                                 "SELECT COUNT(*) FROM fd_refund WHERE order_id=? AND"
@@ -308,7 +323,10 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         issuer.issueOnce();
         var o = order(f, 1);
         update("UPDATE fd_order SET expire_at=NOW(3) WHERE id=?", o.id());
-        doThrow(new IllegalStateException("模拟关单中断")).doNothing().when(faults).afterCloseUpdate();
+        doThrow(new IllegalStateException("模拟关单中断"))
+                .doNothing()
+                .when(faults)
+                .afterCloseUpdate(f.drop());
         assertThatThrownBy(() -> closing.closeOne(o.id()))
                 .isInstanceOf(IllegalStateException.class);
         tx.executeWithoutResult(
@@ -321,7 +339,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                 .isZero();
         closing.closeOne(o.id());
         when(faults.extraCopies()).thenReturn(2);
-        doThrow(new IllegalStateException("模拟确认后中断")).when(faults).afterRelayConfirm();
+        doThrow(new IllegalStateException("模拟确认后中断")).when(faults).afterRelayConfirm(f.drop());
         relay.relayOnce();
         assertThat(
                         number(
@@ -329,7 +347,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                                         + " LIKE ?",
                                 f.drop() + ":%"))
                 .isOne();
-        doNothing().when(faults).afterRelayConfirm();
+        doNothing().when(faults).afterRelayConfirm(f.drop());
         relay.relayOnce();
         org.awaitility.Awaitility.await()
                 .atMost(Duration.ofSeconds(10))
@@ -430,7 +448,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                     together(() -> closing.closeOne(order.id()), () -> closing.forfeit(user, no));
                 else if (group == 4)
                     together(
-                            () -> payments.onSucceeded(p),
+                            () -> payments.onSucceeded(p, Payment.NoticeSource.HTTP),
                             () -> {
                                 try {
                                     closing.forfeit(user, no);
@@ -438,7 +456,10 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                                     assertThat(e.code()).isEqualTo("ORDER_ALREADY_PAID");
                                 }
                             });
-                else together(() -> closing.closeOne(order.id()), () -> payments.onSucceeded(p));
+                else
+                    together(
+                            () -> closing.closeOne(order.id()),
+                            () -> payments.onSucceeded(p, Payment.NoticeSource.HTTP));
                 var result = orders.byId(order.id());
                 // 两个语句可分别在到期前扫空、到期后收到钱，等下一次扫描收尾。
                 if (result.status() == OrderStatus.PENDING_PAYMENT) {
@@ -497,7 +518,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                         assertThat(orders.byNo(o.orderNo(), false).orElseThrow().status())
                                 .isEqualTo(OrderStatus.PENDING_PAYMENT);
                         release.countDown();
-                        payments.onSucceeded(paid(p.paymentNo(), 100));
+                        payments.onSucceeded(paid(p.paymentNo(), 100), Payment.NoticeSource.HTTP);
                     });
         } finally {
             release.countDown();
@@ -582,7 +603,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         issuer.issueOnce();
         var message = new BackfillEvent(f.drop(), f.bucket(), 1, 1);
         amqp.purgeQueue("fairdrop.backfill.dlq.test", false);
-        broker.publish(new OutboxEvent(999, DrawJson.canonical(message)));
+        broker.publish(new OutboxEvent(999, f.drop(), DrawJson.canonical(message)));
         org.awaitility.Awaitility.await()
                 .atMost(Duration.ofSeconds(10))
                 .until(() -> broker.deadLetters() > 0);
@@ -617,7 +638,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                     .andExpect(jsonPath("$.status").value("CLOSED"))
                     .andExpect(jsonPath("$.closeReason").value("FORFEIT"));
         }
-        payments.onSucceeded(paid(paymentNo, 1999));
+        payments.onSucceeded(paid(paymentNo, 1999), Payment.NoticeSource.HTTP);
         String dashboard = "/api/admin/drops/" + f.drop();
         mvc.perform(bearer(get(dashboard + "/orders"), owner)).andExpect(status().isForbidden());
         mvc.perform(bearer(get(dashboard + "/orders?status=CLOSED"), admin))
@@ -657,6 +678,25 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         update("UPDATE fd_payment SET next_query_at=NOW(3) WHERE payment_no=?", no);
         recovery.queryOnce();
         assertThat(orders.byId(o.id()).status()).isEqualTo(OrderStatus.PAID);
+        var first =
+                db.sql("SELECT notified_at FROM fd_payment WHERE payment_no=?")
+                        .param(no)
+                        .query(LocalDateTime.class)
+                        .single();
+        byte[] replay = json.writeValueAsBytes(channel.query(no));
+        mvc.perform(
+                        post("/api/payments/callbacks/mock")
+                                .contentType("application/json")
+                                .content(replay)
+                                .header("X-Mock-Signature", signer.sign(replay)))
+                .andExpect(status().isOk());
+        assertThat(
+                        number(
+                                "SELECT COUNT(*) FROM fd_payment WHERE payment_no=? AND"
+                                    + " notified_at=? AND notified_via='QUERY'",
+                                no,
+                                first))
+                .isOne();
         mvc.perform(
                         get("/api/orders/me?dropId=" + f.drop())
                                 .header("Authorization", "Bearer " + token))

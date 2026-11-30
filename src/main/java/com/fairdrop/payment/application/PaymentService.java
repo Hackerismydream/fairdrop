@@ -66,7 +66,7 @@ public class PaymentService {
     private record ChannelOrder(String no, Order order) {}
 
     @Transactional
-    public void onSucceeded(PaymentChannel.Receipt receipt) {
+    public void onSucceeded(PaymentChannel.Receipt receipt, Payment.NoticeSource source) {
         boolean changed;
         try {
             changed =
@@ -74,7 +74,8 @@ public class PaymentService {
                             receipt.paymentNo(),
                             receipt.channelTxnId(),
                             receipt.amountCents(),
-                            LocalDateTime.ofInstant(receipt.paidAt(), OrderSummary.OFFSET));
+                            LocalDateTime.ofInstant(receipt.paidAt(), OrderSummary.OFFSET),
+                            source);
         } catch (DuplicateKeyException conflict) {
             // 同一渠道流水号不可能属于两个支付单；保留原账并交人工核对。
             log.error("支付流水号已绑定其他支付单 payment={}", receipt.paymentNo());

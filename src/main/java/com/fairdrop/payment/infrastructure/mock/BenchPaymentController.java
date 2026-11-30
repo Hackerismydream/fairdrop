@@ -59,15 +59,15 @@ public class BenchPaymentController {
     }
 
     @GetMapping("/payment-faults")
-    public Map<String, Object> faults() {
-        return faults.view();
+    public Map<String, Object> faults(@RequestParam(required = false) Long dropId) {
+        return faults.view(dropId);
     }
 
     @PutMapping("/payment-faults")
     public Map<String, Object> configure(@Valid @RequestBody BenchFaults.Rates rates) {
         channel.reset();
         faults.reset(rates);
-        return faults.view();
+        return faults.view(null);
     }
 
     @GetMapping("/channel")

@@ -30,7 +30,8 @@ VALUES ('BACKFILL',?,JSON_OBJECT('dropId',?,'bucketKey',?,'slotNo',?,'nextRound'
     @Override
     public List<OutboxEvent> pending() {
         return db.sql(
-                        "SELECT id,payload FROM fd_outbox WHERE event_type='BACKFILL' AND"
+                        "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(payload,'$.dropId')) AS"
+                            + " drop_id,payload FROM fd_outbox WHERE event_type='BACKFILL' AND"
                             + " status='NEW' AND next_attempt_at<=NOW(3) ORDER BY id LIMIT 100")
                 .query(OutboxEvent.class)
                 .list();
@@ -38,7 +39,10 @@ VALUES ('BACKFILL',?,JSON_OBJECT('dropId',?,'bucketKey',?,'slotNo',?,'nextRound'
 
     @Override
     public Optional<OutboxEvent> find(long id) {
-        return db.sql("SELECT id,payload FROM fd_outbox WHERE id=? AND event_type='BACKFILL'")
+        return db.sql(
+                        "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(payload,'$.dropId')) AS"
+                            + " drop_id,payload FROM fd_outbox WHERE id=? AND"
+                            + " event_type='BACKFILL'")
                 .param(id)
                 .query(OutboxEvent.class)
                 .optional();

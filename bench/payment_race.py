@@ -122,7 +122,7 @@ def run(port, work, directory, quota):
                 and database_drained()
             ):
                 save(directory / "channel.json", api("GET", f"/api/admin/bench/channel?dropId={did}"))
-                save(directory / "faults.json", api("GET", "/api/admin/bench/payment-faults"))
+                save(directory / "faults.json", api("GET", f"/api/admin/bench/payment-faults?dropId={did}"))
                 report = audit(did, directory)
                 print(json.dumps(report, ensure_ascii=False), flush=True)
                 failed = [f"{k}={n}" for k, n in report["violations"].items() if n]

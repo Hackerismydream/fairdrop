@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS fd_payment (
     status VARCHAR(16) NOT NULL,
     succeeded_at DATETIME(3),
     notified_at DATETIME(3),
+    notified_via VARCHAR(8),
     next_query_at DATETIME(3),
     created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
@@ -138,6 +139,7 @@ CREATE TABLE IF NOT EXISTS fd_slot_release (
 -- Earlier payment schemas stored each release separately and used a signed INT cursor.
 CALL fd_mig_add_column('fd_slot_release', 'slot_count', 'INT NOT NULL DEFAULT 1');
 CALL fd_mig_add_check('fd_slot_release', 'chk_release_range', 'slot_count > 0 AND (last_round IS NULL OR slot_count = 1)');
+CALL fd_mig_add_column('fd_payment', 'notified_via', 'VARCHAR(8) AFTER notified_at');
 
 SET @fd_cursor_ddl = IF(EXISTS (
     SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE()

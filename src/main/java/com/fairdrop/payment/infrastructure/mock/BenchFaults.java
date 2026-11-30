@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.atomic.LongAdder;
+
 
 @Component
 @Profile("bench")
@@ -21,50 +21,57 @@ public class BenchFaults implements PaymentFaults {
             @DecimalMin("0") @DecimalMax("1") double refundFailRate) {}
 
     private volatile Rates rates = new Rates(0, 0, 0, 0);
-    private final Map<String, LongAdder> counts = new LinkedHashMap<>();
+    private final Map<Long, Map<String, Long>> counts = new HashMap<>();
 
-    BenchFaults() {
-        for (String k :
+    public synchronized void reset(Rates r) {
+        counts.clear();
+        rates = r;
+    }
+
+    public synchronized Map<String, Object> view(Long dropId) {
+        Map<String, Long> values = new LinkedHashMap<>();
+        for (String key :
                 List.of(
                         "closeAfterUpdate",
                         "relayAfterConfirm",
                         "extraCopies",
                         "refundFailedSkipped",
-                        "refundFailedAfterExecute")) counts.put(k, new LongAdder());
+                        "refundFailedAfterExecute")) values.put(key, 0L);
+        counts.forEach(
+                (drop, countsForDrop) -> {
+                    if (dropId == null || drop.equals(dropId))
+                        countsForDrop.forEach((k, v) -> values.merge(k, v, Long::sum));
+                });
+        return dropId == null
+                ? Map.of("rates", rates, "counts", values)
+                : Map.of("dropId", dropId, "rates", rates, "counts", values);
     }
 
-    public void reset(Rates r) {
-        counts.values().forEach(LongAdder::reset);
-        rates = r;
+    private synchronized void increment(long dropId, String key) {
+        counts.computeIfAbsent(dropId, k -> new HashMap<>()).merge(key, 1L, Long::sum);
     }
 
-    public Map<String, Object> view() {
-        Map<String, Long> values = new LinkedHashMap<>();
-        counts.forEach((k, v) -> values.put(k, v.sum()));
-        return Map.of("rates", rates, "counts", values);
-    }
-
-    private void inject(String key, double rate) {
+    private void inject(long dropId, String key, double rate) {
         if (ThreadLocalRandom.current().nextDouble() < rate) {
-            counts.get(key).increment();
+            increment(dropId, key);
             throw new IllegalStateException("演练故障 " + key);
         }
     }
 
-    public void afterCloseUpdate() {
-        inject("closeAfterUpdate", rates.closeAfterUpdate());
+    public void afterCloseUpdate(long dropId) {
+        inject(dropId, "closeAfterUpdate", rates.closeAfterUpdate());
     }
 
-    public void afterRelayConfirm() {
-        inject("relayAfterConfirm", rates.relayAfterConfirm());
+    public void afterRelayConfirm(long dropId) {
+        inject(dropId, "relayAfterConfirm", rates.relayAfterConfirm());
     }
 
     public int extraCopies() {
         return rates.extraCopies();
     }
 
-    public void onExtraCopy() {
-        counts.get("extraCopies").increment();
+    public void onExtraCopy(long dropId) {
+        increment(dropId, "extraCopies");
     }
 
     enum RefundFault {
@@ -73,11 +80,11 @@ public class BenchFaults implements PaymentFaults {
         AFTER
     }
 
-    RefundFault refundFault() {
+    RefundFault refundFault(long dropId) {
         if (ThreadLocalRandom.current().nextDouble() >= rates.refundFailRate())
             return RefundFault.NONE;
         boolean after = ThreadLocalRandom.current().nextBoolean();
-        counts.get(after ? "refundFailedAfterExecute" : "refundFailedSkipped").increment();
+        increment(dropId, after ? "refundFailedAfterExecute" : "refundFailedSkipped");
         return after ? RefundFault.AFTER : RefundFault.SKIP;
     }
 }
