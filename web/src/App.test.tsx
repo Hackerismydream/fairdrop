@@ -1,0 +1,49 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { App } from './App';
+import { createQueryClient } from './queryClient';
+import { queryKeys } from './api/endpoints';
+import { getToken, setToken } from './api/session';
+import { busy, mockFetch, problem } from './test/fetchMock';
+
+afterEach(() => window.history.replaceState(null, '', '/'));
+
+describe('应用入口', () => {
+  it.each([500, 503])('主题查询回 %i、没有 Retry-After 时只读一次，使用默认主题', async (status) => {
+    const { calls } = mockFetch({ 'GET /api/skin': problem(status, 'UNAVAILABLE', '暂不可用') });
+    const client = createQueryClient();
+    window.history.replaceState(null, '', '/login');
+    render(<App queryClient={client} />);
+    await waitFor(() => expect(client.getQueryState(queryKeys.skin)?.status).toBe('error'), { timeout: 4000 });
+    expect(calls.filter((c) => c.url === '/api/skin')).toHaveLength(1);
+    expect(screen.getByText(/外壳 trendy-toy/)).toBeInTheDocument();
+  });
+
+  it.each(['/me/real-name', '/admin'])('%s 刷新已有账号资料失败时，实名和权限判断都等待重试', async (url) => {
+    const account = { id: 2, nickname: 'u', role: 'USER', phone: '170****0001', realNameVerified: false };
+    const { calls } = mockFetch({
+      'GET /api/skin': { body: { skin: 'trendy-toy' } },
+      'GET /api/users/me': [busy('1'), busy('1'), busy('1'), { body: account }],
+    });
+    setToken('t');
+    const client = createQueryClient();
+    client.setQueryData(queryKeys.me, account, { updatedAt: Date.now() - 61_000 });
+    window.history.replaceState(null, '', url);
+    render(<App queryClient={client} />);
+    await screen.findAllByText('服务繁忙，稍后再试', {}, { timeout: 5000 });
+    expect(calls.filter((c) => c.url === '/api/users/me')).toHaveLength(3);
+    expect(getToken()).toBe('t');
+    expect(screen.queryByRole('button', { name: '提交实名' })).not.toBeInTheDocument();
+    expect(screen.queryByText('需要管理员权限')).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    if (url === '/me/real-name') {
+      const menu = screen.getByRole('button', { name: '账号菜单' });
+      expect(menu).toHaveTextContent(account.phone);
+      await user.click(menu);
+      expect(within(await screen.findByRole('menu')).queryByText('去实名')).not.toBeInTheDocument();
+    }
+    await user.click(screen.getAllByRole('button', { name: /重试/ })[0]!);
+    expect(await screen.findByText(url === '/admin' ? '需要管理员权限' : '提交实名')).toBeInTheDocument();
+  });
+});

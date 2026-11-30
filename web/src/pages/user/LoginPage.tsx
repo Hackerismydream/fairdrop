@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { Alert, App, Button, Form, Input, Space, Tag } from 'antd';
 import { LockOutlined, MobileOutlined } from '@ant-design/icons';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ApiError, fieldMessage } from '../../api/client';
+import { ApiError, fieldMessage, retryLaterSeconds } from '../../api/client';
 import { login, queryKeys, sendCode } from '../../api/endpoints';
 import { setToken } from '../../api/session';
 import type { SendCodeResponse } from '../../api/types';
@@ -69,6 +69,10 @@ export function LoginPage() {
     },
     onError: (error) => {
       const field = error instanceof ApiError && error.code?.startsWith('CODE_') ? 'code' : undefined;
+      if (retryLaterSeconds(error) !== undefined) {
+        // 503：提示写在登录按钮上面（loginBusy），这里不再弹
+        return;
+      }
       if (field || fieldMessage(error, 'code')) {
         form.setFields([{ name: 'code', errors: [fieldMessage(error, 'code') ?? error.message] }]);
       } else if (fieldMessage(error, 'phone')) {
@@ -78,6 +82,10 @@ export function LoginPage() {
       }
     },
   });
+
+  // 登录回 503 不自动重试：发 token 时超时，验证码多半已经核对过、删掉了，自动重试多半拿到「验证码已失效」，
+  // 让人以为自己输错了。提示用户自己再点，按钮保持可点
+  const loginBusy = loginMutation.isError && retryLaterSeconds(loginMutation.error) !== undefined;
 
   const requestCode = async () => {
     try {
@@ -170,6 +178,14 @@ export function LoginPage() {
                   </Button>
                 </div>
               }
+            />
+          ) : null}
+          {loginBusy ? (
+            <Alert
+              className="fd-gap"
+              type="warning"
+              showIcon
+              title="服务繁忙，请稍后再点登录；提示验证码失效的话，再重新获取验证码"
             />
           ) : null}
           <Button type="primary" htmlType="submit" size="large" block loading={loginMutation.isPending}>

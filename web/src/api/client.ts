@@ -168,6 +168,28 @@ function defaultMessage(status: number): string {
   return `请求失败（HTTP ${status}）`;
 }
 
+/** Retry-After 再长，前端也最多等这么久再试。 */
+export const MAX_RETRY_AFTER_SECONDS = 10;
+
+/**
+ * 「过一会儿可以再试」：503 带 Retry-After（docs/api.md）。依赖暂时不可用是 SERVICE_BUSY，
+ * 异步请求超时是 ASYNC_TIMEOUT，前端都一样对待，只看状态码和响应头，不按 code 一个个列。
+ * 不带 Retry-After 的 503（比如短信通道没配）当一般错误，不重试。
+ *
+ * 是这种错误就返回要等的秒数（不超过 10 秒），不是返回 undefined。
+ */
+export function retryLaterSeconds(error: unknown): number | undefined {
+  if (!(error instanceof ApiError) || error.status !== 503 || error.retryAfterSeconds === undefined) {
+    return undefined;
+  }
+  return Math.min(error.retryAfterSeconds, MAX_RETRY_AFTER_SECONDS);
+}
+
+/** 没收到响应（连不上、断网）。 */
+export function isNetworkError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 0;
+}
+
 /** 把 400 的 errors 里某个字段的提示找出来。 */
 export function fieldMessage(error: unknown, field: string): string | undefined {
   if (!(error instanceof ApiError)) {

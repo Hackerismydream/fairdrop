@@ -1,4 +1,4 @@
-import { ApiError, type ApiResult } from '../api/client';
+import { ApiError, retryLaterSeconds, type ApiResult } from '../api/client';
 import type { MyRegistration, RegisterResponse } from '../api/types';
 
 /**
@@ -18,6 +18,7 @@ export type RegisterOutcomeKind =
   | 'DROP_NOT_FOUND'
   | 'SKU_INVALID'
   | 'UNAUTHENTICATED'
+  | 'BUSY'
   | 'UNKNOWN';
 
 export type Tone = 'success' | 'info' | 'warning' | 'error';
@@ -40,10 +41,22 @@ export interface RegisterOutcome {
   /** 要不要再查一次「我的登记」，把款式显示出来（换款式被拒时） */
   lookupMine: boolean;
   action?: 'REAL_NAME' | 'LOGIN';
+  /** 503 之后自动重试的那一次拿到的结果（第 4.3 节）：处理中的要更早提示按原来的款式再交一次 */
+  afterBusyRetry?: boolean;
+  /** BUSY：服务端给的 Retry-After 秒数（已经按上限截过） */
+  retryAfterSeconds?: number;
+}
+
+/** 这次结果是不是「503 之后自动重试」拿到的。 */
+export interface OutcomeContext {
+  afterBusyRetry?: boolean;
 }
 
 /** 200 / 202。 */
-export function outcomeFromResponse(result: ApiResult<RegisterResponse>): RegisterOutcome {
+export function outcomeFromResponse(
+  result: ApiResult<RegisterResponse>,
+  { afterBusyRetry = false }: OutcomeContext = {},
+): RegisterOutcome {
   const body = result.data;
   // code 用响应里的 status 原样显示（REGISTERED / ALREADY_REGISTERED / PROCESSING），不用前端自己起的名字
   const base = {
@@ -52,6 +65,7 @@ export function outcomeFromResponse(result: ApiResult<RegisterResponse>): Regist
     serverMessage: body.message,
     skuId: body.skuId,
     acceptedAt: body.acceptedAt,
+    afterBusyRetry,
   };
   if (result.status === 202 || body.status === 'PROCESSING') {
     if (body.skuId === undefined) {
@@ -101,11 +115,14 @@ export function outcomeFromResponse(result: ApiResult<RegisterResponse>): Regist
 }
 
 /** 4xx / 5xx / 连不上。 */
-export function outcomeFromError(error: unknown): RegisterOutcome {
+export function outcomeFromError(error: unknown, { afterBusyRetry = false }: OutcomeContext = {}): RegisterOutcome {
   if (!(error instanceof ApiError)) {
     return unknown(0, undefined, error instanceof Error ? error.message : undefined);
   }
-  const base = { httpStatus: error.status, code: error.code, serverMessage: error.message };
+  if (retryLaterSeconds(error) !== undefined) {
+    return busyOutcome(error, { retrying: false });
+  }
+  const base = { httpStatus: error.status, code: error.code, serverMessage: error.message, afterBusyRetry };
   switch (error.code) {
     case 'REGISTRATION_SKU_LOCKED':
       // 409 带着他登记的款式（skuId、skuName），直接显示；核对模式下库里还没有行时不带，再查「我的登记」
@@ -142,6 +159,18 @@ export function outcomeFromError(error: unknown): RegisterOutcome {
         lookupMine: false,
       };
     case 'REGISTRATION_CLOSED':
+      if (afterBusyRetry) {
+        // 503 那次的脚本可能已经执行了（有去重位、有首次受理），但消息没发出去，重试时已经过了截止（第 4.3 节）
+        return {
+          ...base,
+          kind: 'CLOSED',
+          tone: 'warning',
+          title: '刚才那次没有确认成功，登记已截止',
+          description: '',
+          poll: false,
+          lookupMine: false,
+        };
+      }
       return {
         ...base,
         kind: 'CLOSED',
@@ -199,6 +228,25 @@ export function outcomeFromError(error: unknown): RegisterOutcome {
       }
       return unknown(error.status, error.code, error.message);
   }
+}
+
+/**
+ * 503 带 Retry-After：服务繁忙，这次可能没生效，也可能生效了一部分；登记重试是安全的（去重位 + 首次受理记录）。
+ * retrying：正在按 Retry-After 倒计时，到点自动再交一次；false 是自动重试以后还是 503，让用户自己再点。
+ */
+export function busyOutcome(error: ApiError, { retrying }: { retrying: boolean }): RegisterOutcome {
+  return {
+    kind: 'BUSY',
+    tone: 'warning',
+    title: retrying ? '人太多，正在重试' : '服务繁忙，稍后再试',
+    description: '',
+    serverMessage: error.message,
+    httpStatus: error.status,
+    code: error.code,
+    retryAfterSeconds: retryLaterSeconds(error),
+    poll: false,
+    lookupMine: false,
+  };
 }
 
 function unknown(status: number, code: string | undefined, message: string | undefined): RegisterOutcome {
@@ -268,7 +316,7 @@ export function tagColorOf(tone: MineView['tone']): 'success' | 'processing' | '
   return tone === 'info' ? 'processing' : tone;
 }
 
-/** 拿到 202 之后自动查「我的登记」：先每秒一次，10 秒后每 2 秒，30 秒后每 5 秒，一直查到不是处理中为止。 */
+/** 202 后等待名单确认时的查询间隔，先每秒一次，10 秒后每 2 秒，30 秒后每 5 秒。 */
 export function pollDelay(elapsedMs: number): number {
   if (elapsedMs < 10_000) return 1000;
   if (elapsedMs < 30_000) return 2000;

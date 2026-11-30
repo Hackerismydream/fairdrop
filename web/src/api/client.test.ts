@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, apiRequest, setUnauthorizedHandler } from './client';
+import {
+  ApiError,
+  apiRequest,
+  isNetworkError,
+  MAX_RETRY_AFTER_SECONDS,
+  retryLaterSeconds,
+  setUnauthorizedHandler,
+} from './client';
 import { getToken, setToken } from './session';
-import { mockFetch, problem } from '../test/fetchMock';
+import { busy, mockFetch, problem } from '../test/fetchMock';
 
 afterEach(() => setUnauthorizedHandler(null));
 
@@ -68,6 +75,36 @@ describe('接口客户端', () => {
     await expect(apiRequest('/api/admin/drops')).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
     expect(getToken()).toBe('user-token');
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('503 带 Retry-After：不清 token、不跳登录页，ApiError 带等待秒数', async () => {
+    setToken('user-token');
+    const handler = vi.fn();
+    setUnauthorizedHandler(handler);
+    mockFetch({
+      'GET /api/users/me': busy('1'),
+    });
+    const e = await apiRequest('/api/users/me').catch((err: unknown) => err);
+    expect(e).toMatchObject({ status: 503, code: 'SERVICE_BUSY', retryAfterSeconds: 1, message: '服务繁忙，请稍后重试' });
+    expect(retryLaterSeconds(e)).toBe(1);
+    expect(getToken()).toBe('user-token');
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('「过一会儿可以再试」只认 503 加 Retry-After，不看 code，等待最多 10 秒', () => {
+    const e = (status: number, retryAfterSeconds?: number, code?: string) =>
+      new ApiError({ status, code, message: 'x', retryAfterSeconds });
+    expect(retryLaterSeconds(e(503, 1, 'SERVICE_BUSY'))).toBe(1);
+    expect(retryLaterSeconds(e(503, 1, 'ASYNC_TIMEOUT'))).toBe(1);
+    expect(retryLaterSeconds(e(503, 1))).toBe(1);
+    expect(retryLaterSeconds(e(503, 30, 'SERVICE_BUSY'))).toBe(MAX_RETRY_AFTER_SECONDS);
+    // 不带 Retry-After 的 503（比如短信没配）、429、500 都不算
+    expect(retryLaterSeconds(e(503, undefined, 'SMS_NOT_CONFIGURED'))).toBeUndefined();
+    expect(retryLaterSeconds(e(429, 37, 'CODE_SEND_TOO_FREQUENT'))).toBeUndefined();
+    expect(retryLaterSeconds(e(500, undefined, 'INTERNAL_ERROR'))).toBeUndefined();
+    expect(retryLaterSeconds(new Error('x'))).toBeUndefined();
+    expect(isNetworkError(e(0, undefined, 'NETWORK_ERROR'))).toBe(true);
+    expect(isNetworkError(e(503, 1))).toBe(false);
   });
 
   it('连不上：status 0，提示后端没启动', async () => {
