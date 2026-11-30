@@ -33,7 +33,7 @@ class DrawBenchFixtures {
         this.transactions = transactions;
     }
 
-    record Fixture(long dropId, int registrations) {}
+    record Fixture(long dropId, int registrations, long freezeMarginMillis) {}
 
     Fixture create(int users) {
         if (users < 2 || users > 100_000) {
@@ -50,7 +50,7 @@ class DrawBenchFixtures {
 
     private Fixture prepare(int users) {
         LocalDateTime now = LocalDateTime.now(clock);
-        LocalDateTime close = now.plusSeconds(30);
+        LocalDateTime close = now.plusSeconds(30 + 5L * ((users + 9_999) / 10_000));
         LocalDateTime drawAt = close.plus(registration.settleAfterClose())
                 .plus(draw.commitLead()).plus(draw.freezeMargin()).plusSeconds(15);
         var drop = drops.createDraft(new DropForm("可复算抽签压测", now.minusMinutes(1), close, drawAt,
@@ -67,6 +67,6 @@ class DrawBenchFixtures {
         if (inserted != users) {
             throw BizException.conflict("BENCH_USERS_NOT_READY", "已准备的实名压测用户不足");
         }
-        return new Fixture(drop.id(), inserted);
+        return new Fixture(drop.id(), inserted, draw.freezeMargin().toMillis());
     }
 }

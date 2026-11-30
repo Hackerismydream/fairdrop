@@ -183,6 +183,8 @@ public class DrawRoster {
                                         1));
                     }
                 });
+        long cursorFinished = System.nanoTime();
+        timing.debug("roster-read drop={} nanos={}", id, cursorFinished - started);
         entries.sort(Comparator.comparing(DrawAlgorithm.Entry::entryRef));
         excluded.sort(Comparator.comparing(Excluded::ref));
         var listCsv = new StringBuilder();
@@ -207,6 +209,8 @@ public class DrawRoster {
                     s.setLong(2, id);
                     s.setLong(3, e.userId);
                 });
+
+        timing.debug("roster-written drop={} nanos={}", id, System.nanoTime() - cursorFinished);
 
         Instant frozen = clock.instant();
         var head = log.lock(drop.getSkin());

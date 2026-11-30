@@ -730,7 +730,7 @@ fairdrop:
 |---|---|---|
 | dev（`make run`） | drand | `application-dev.yml` 写 `beacon: ${FAIRDROP_DRAW_BEACON:drand}` |
 | test | fixed | `application-test.yml` 显式写 `beacon: fixed`；要测 drand 的用例自己改成 drand 并把 `base-urls` 指向本地桩；`cancel-guard: 1s` |
-| bench | fixed | `application-bench.yml` 显式写 `beacon: fixed`、`cancel-guard: 1s` |
+| bench | fixed，承诺提前量 5 秒，冻结余量 120 秒 | `application-bench.yml` 显式写 `beacon: fixed`、`cancel-guard: 1s` |
 | e2e | fixed，承诺提前量 5 秒，冻结余量 2 秒，取消余量 1 秒 | Makefile 加 `run-e2e`：`FAIRDROP_DRAW_BEACON=fixed FAIRDROP_DRAW_COMMIT_LEAD=5s FAIRDROP_DRAW_FREEZE_MARGIN=2s FAIRDROP_DRAW_CANCEL_GUARD=1s` 再 `make run`。`docs/frontend.md` 的走查说明改成先 `make run-e2e` |
 
 - e2e 不改 `period`：period 是 fixed 链身份的一部分，改了以后，走查时发布的发售回到 `make run` 就取不到随机数（第 12 节）。用 dev 的 30 秒周期，一场走查多等不到 30 秒。

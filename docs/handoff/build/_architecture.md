@@ -107,7 +107,7 @@ common、config、auth 是全局基础设施。新模块可以直接用 `auth.Us
 
 - 别的模块要数据，调这个模块 application 里的接口。
 - 别的模块给这张表加了列，在说明里写明这些列由谁写；写这些列的 SQL 放在加列的那个模块的 infrastructure 里。
-- 例外：bench 脚本、对账和审计脚本可以直接查任何表。迁移文件和 `schema.sql` 不算访问。
+- 例外：bench 脚本、对账和审计脚本可以直接查任何表。bench 专用接口可以在 `fairdrop_bench` 直接写测试数据。迁移文件和 `schema.sql` 不算访问。
 - 例外：`fd_drop_sku.price_cents` 由 payment 的迁移加，读写却在 drop 的代码里（主人 11-30 定）。草稿的款式由 drop 的表单整组替换，价格是款式的一部分；放到 payment 写，建草稿就要分两步。见 `build/payment.md` 第 15 节。
 
 **领域事件**：

@@ -37,10 +37,18 @@ trap 'exit 143' TERM
 [[ -f "$JAR" ]] || { log "请先运行 make package 构建当前 jar"; exit 1; }
 bench_begin draw "${BENCH_RUN_NAME:-seed-$seed}" ${smoke_args[@]+"${smoke_args[@]}"}
 if ((bench_skipped)); then
-  python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if (s["seed"],s["users"]) == (sys.argv[2],int(sys.argv[3])) else "同名结果的种子或人数不同，请换窗口")' "$result/summary.json" "$seed" "$users"
+  python3 -I - "$result/summary.json" "$seed" "$users" <<'PYTHON'
+import json, sys
+with open(sys.argv[1]) as report:
+    summary = json.load(report)
+if (summary["seed"], summary["users"]) != (sys.argv[2], int(sys.argv[3])):
+    sys.exit("同名结果的种子或人数不同，请换窗口")
+if not (summary.get("hitOriginalRound") is True and summary.get("originalRoundSlackMillis", 0) > 0):
+    sys.exit("同名结果缺少命中原轮次和正余裕的证据，请换窗口")
+PYTHON
   exit 0
 fi
-printf '%s\n' 'draw JVM: -Xms768m -Xmx768m -XX:ActiveProcessorCount=4' >>"$dir/build.txt"
+printf '%s\n' "draw JVM: ${BENCH_JVM_ARGS[*]}" >>"$dir/build.txt"
 assert_replica_linked
 # 保留既有压测数据。旧库只跑幂等迁移，新库由 bench profile 的 schema.sql 建表。
 if [[ -z "$(mysql_root -e "SHOW DATABASES LIKE 'fairdrop_bench'")" ]]; then
@@ -54,7 +62,7 @@ app_log="$OUT_DIR/draw-app-$(date +%Y%m%d-%H%M%S)-$$.log"
 port=${DRAW_BENCH_PORT:-18092}
 export FAIRDROP_REAL_NAME_PEPPER="${FAIRDROP_REAL_NAME_PEPPER:-$(sed -n 's/^FAIRDROP_REAL_NAME_PEPPER=//p' "$REPO_DIR/.env.example")}"
 cd "$REPO_DIR"
-java -Xms768m -Xmx768m -XX:ActiveProcessorCount=4 -jar "$JAR" --spring.profiles.active=dev,bench \
+java "${BENCH_JVM_ARGS[@]}" -jar "$JAR" --spring.profiles.active=dev,bench \
   --server.address=127.0.0.1 --server.port="$port" --fairdrop.draw.fixed-seed="$seed" \
   --fairdrop.bench.seed-users="$users" --fairdrop.bench.token-file="$work/users.csv" \
   --fairdrop.bench.admin-token-file="$work/admin.token" --logging.level.com.fairdrop.draw.timing=DEBUG \
@@ -66,8 +74,9 @@ for _ in $(seq 1 360); do
   sleep .5
 done
 [[ -s "$work/admin.token" ]] || { log "压测用户初始化超时，见 $app_log"; exit 1; }
-python3 -BI "$BENCH_DIR/draw_bench.py" "$port" "$work/admin.token" "$dir" "$seed" "$users" "$app_log"
+python3 -BI "$BENCH_DIR/draw_bench.py" collect "$dir" "$port" "$work/admin.token" "$seed" "$users"
 kill "$pid"
-wait "$pid" || true
+wait "$pid" || [[ $? == 143 ]]
 pid=""
+python3 -BI "$BENCH_DIR/draw_bench.py" finish "$dir" "$app_log"
 bench_end

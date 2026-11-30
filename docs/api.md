@@ -145,7 +145,7 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 |---|---|---|
 | POST | `/api/admin/bench/drops` | 建一场压测用的发售：开放时间按 Redis 时钟往前推 1 分钟，2 小时后截止，两个款式。参数 `title`（可选） |
 | POST | `/api/admin/bench/drops/{id}/close` | 提前截止：截止时间改成 Redis 时钟加 `delayMs`（默认 1000，200–60000），同时更新 Redis 里的登记窗口。`delayMs` 不在范围内 400 `BENCH_DELAY_INVALID`；截止时间已经比这次要改的早 409 `BENCH_ALREADY_CLOSING` |
-| POST | `/api/admin/bench/draw-fixtures?users=N` | ADMIN、dev 与 bench 同时启用。无请求体。为 N 个已准备的实名压测用户建两个款式、插入登记并发布一场发售，返回 200 `{"dropId":123,"registrations":10000}`。N 为 2–100000 的整数，越界 400 `BENCH_USERS_INVALID`，缺失或非整数 400。库名不符 409 `BENCH_DB_REQUIRED`，已准备的用户不足 409 `BENCH_USERS_NOT_READY`。若批量准备完成时已经截止，发布返回 409 `DROP_ALREADY_CLOSED`，完整草稿留在压测库中。未登录 401 `UNAUTHENTICATED`，普通用户 403 `FORBIDDEN`。 |
+| POST | `/api/admin/bench/draw-fixtures?users=N` | ADMIN、dev 与 bench 同时启用。无请求体。为 N 个已准备的实名压测用户建两个款式、插入登记并发布一场发售，返回 200 `{"dropId":123,"registrations":10000,"freezeMarginMillis":120000}`。N 为 2–100000 的整数，越界 400 `BENCH_USERS_INVALID`，缺失或非整数 400。库名不符 409 `BENCH_DB_REQUIRED`，已准备的用户不足 409 `BENCH_USERS_NOT_READY`。若批量准备完成时已经截止，发布返回 409 `DROP_ALREADY_CLOSED`，完整草稿留在压测库中。未登录 401 `UNAUTHENTICATED`，普通用户 403 `FORBIDDEN`。 |
 
 `SYNC_DB` 模式下，建压测发售和提前截止使用应用时钟，与登记接口采用相同的阶段判定时钟。
 

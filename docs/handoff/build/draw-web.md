@@ -69,7 +69,7 @@ DrandBeacon；用户查自己的结果；「我的登记」加抽签字段；ver
 ### draw-replay
 
 - 草稿：可复算抽签：针对抽签结果由平台说了算、用户没法自证公平，发布时按抽签时间定死要用的 drand 公开随机数轮次并写进配置哈希，截止后在这一轮产生之前冻结名单、公布名单哈希，再用该轮随机数以 HMAC-SHA256 给每条登记打分、按款式取前 K 名，其余排成候补；公示文件加一个只依赖 Python 标准库的脚本，任何人都能复算出同一份名单。{10} 万条登记从取到随机数到公布用时 {x} 秒。
-- 指标：抽签用时 = fd_draw.seeded_at 到 published_at（FixedBeacon，不含等随机数的时间），另记冻结、打分排序、写结果三段各自的用时；3 个种子取最小到最大。逐条一致、篡改检出、承诺先于轮次这三项是每次都必须成立的前提（draw-bench 里不成立就不写用时），只进话术和测试，不当简历数字。
+- 指标：抽签用时 = fd_draw.seeded_at 到 published_at（FixedBeacon，不含等随机数的时间），另记冻结、打分排序、写结果三段各自的用时；3 个种子取最小到最大。逐条一致、篡改检出、承诺先于实际轮次、命中发布时定的轮次这四项是每次都必须成立的前提（draw-bench 里不成立就不写用时），只进话术和测试，不当简历数字。
 - 怎么测：w1 的 draw 块：bench/draw-bench.sh 用 bench 接口往 fairdrop_bench 批量插 10 万条登记（两个款式），发售按「截止后静置期 + 承诺提前量」之后的 draw_at 建好，不改已发布发售的时间；应用分别用种子 s1、s2、s3 启动各跑一次（FixedBeacon，bench 下承诺提前量 5 秒、轮次周期 3 秒）；每次导出四个公示文件跑 tools/draw-verify/verify_draw.py（含 --log 校验公示日志），跑预设篡改用例，10 个并发开抽请求只产生一场抽签。结果在 bench/results/w1/draw/seed-<n>/。
 - 脚本：bench/draw-bench.sh、tools/draw-verify/verify_draw.py（draw-core 模块）
 - 面试官会追问：

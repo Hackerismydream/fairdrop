@@ -35,6 +35,23 @@ class ScaffoldTest(unittest.TestCase):
         smoke, = list(block.plan(options))
         self.assertEqual([r.mode for r in smoke], ["s1"])
 
+    def test_draw_index_withholds_range_when_old_or_late_run_has_a_duration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            root = base / "results/local-draw"
+            run = root / "draw/seed-1"
+            run.mkdir(parents=True)
+            (run / "DONE").write_text("{}")
+            registry = json.loads((schedule.HERE / "resume-metrics.yaml").read_text())
+            (base / "resume-metrics.yaml").write_text(json.dumps({"draw-replay": registry["draw-replay"]}))
+            summary = dict(seededToPublishedSeconds=5.383, replayVerified=True, commitBeforeRound=True, tamperDetected=True)
+            with patch.object(summarize, "RESULTS", root.parent), contextlib.redirect_stderr(io.StringIO()):
+                for flags, rc in [({}, 1), ({"hitOriginalRound": False}, 1), ({"hitOriginalRound": True}, 0)]:
+                    (run / "summary.json").write_text(json.dumps(dict(summary, **flags)))
+                    self.assertEqual(summarize.window_index(root), rc)
+                    row = next(l for l in (root / "INDEX.md").read_text().splitlines() if "| range |" in l)
+                    self.assertIn("失败" if rc else "5.383–5.383", row)
+
     def test_gateway_rounds_audit_each_receipt_and_keep_archived_overruns(self):
         options = SimpleNamespace(rounds=3)
         groups = list(schedule.BLOCKS["ai"].plan(options))
