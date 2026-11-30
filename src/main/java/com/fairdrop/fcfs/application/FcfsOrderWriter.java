@@ -69,7 +69,7 @@ public class FcfsOrderWriter {
     }
 
     private String persist(Reservation r, boolean claimed) {
-        boolean active = sales.lockActive(r.saleId(), false);
+        boolean active = sales.lockActive(r.saleId(), SaleRepository.LockMode.SHARED);
         if (ledger.purchased(r.orderNo())) return null;
         if (ledger.compensationStatus(r.orderNo()) != null) return "COMPENSATION_PENDING";
         String reason = ledger.rejection(r.orderNo());
@@ -89,20 +89,20 @@ public class FcfsOrderWriter {
         String resolved =
                 tx.execute(
                         status -> {
-                            sales.lockActive(r.saleId(), true);
+                            sales.lockActive(r.saleId(), SaleRepository.LockMode.EXCLUSIVE);
                             if (ledger.purchased(r.orderNo())) return null;
                             if (ledger.compensationStatus(r.orderNo()) != null)
                                 return "COMPENSATION_PENDING";
+                            String previous = ledger.rejection(r.orderNo());
+                            if (previous != null) return previous;
                             ledger.reject(r, reason);
                             ledger.redisLoss(r, cause);
                             return reason;
                         });
-        if (reason.equals(resolved)) {
-            if (!reason.equals("RESERVATION_LOST")) stock.transition(r, reason, 0);
-            metrics.counter("fcfs.order.rejected", "reason", reason).increment();
-            return null;
-        }
-        return resolved;
+        if (resolved == null || resolved.equals("COMPENSATION_PENDING")) return resolved;
+        if (!resolved.equals("RESERVATION_LOST")) stock.transition(r, resolved, 0);
+        metrics.counter("fcfs.order.rejected", "reason", resolved).increment();
+        return null;
     }
 
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
@@ -113,46 +113,42 @@ public class FcfsOrderWriter {
 
     public void returnOnce() {
         for (var row : ledger.returns()) {
-            var r = row.order();
-            if (row.status().equals("NEW")) {
-                boolean counted =
-                        Boolean.TRUE.equals(
-                                tx.execute(
-                                        s -> {
-                                            if (!sales.lockActive(r.saleId(), false)) {
-                                                ledger.advanceReturn(
-                                                        row.orderId(), "NEW", "SKIPPED");
-                                                return false;
-                                            }
-                                            if (!ledger.advanceReturn(
-                                                    row.orderId(), "NEW", "COUNTED")) return false;
-                                            if (ledger.decrement(r) != 1)
-                                                throw new IllegalStateException("关单退库的 sold 为零");
-                                            return true;
-                                        }));
-                if (!counted) continue;
-            }
-            tx.executeWithoutResult(
-                    status -> {
-                        if (!sales.lockActive(r.saleId(), false)) {
-                            ledger.advanceReturn(row.orderId(), "COUNTED", "SKIPPED");
-                            return;
-                        }
-                        if (!ledger.returnCounted(row.orderId())) return;
-                        String result = stock.transition(r, "return", 0);
-                        if ("DONE".equals(result) || "REPLAY".equals(result)) {
-                            ledger.advanceReturn(row.orderId(), "COUNTED", "DONE");
-                        } else {
-                            ledger.audit(
-                                    r.saleId(),
-                                    r.skuId(),
-                                    "MANUAL",
-                                    "RETURN_UNKNOWN",
-                                    r.orderNo(),
-                                    1,
-                                    0);
-                        }
-                    });
+            if (row.status().equals("NEW")
+                    && !Boolean.TRUE.equals(tx.execute(status -> countReturn(row)))) continue;
+            tx.executeWithoutResult(status -> creditReturn(row));
+        }
+    }
+
+    private boolean countReturn(Ledger.Return row) {
+        var order = row.order();
+        if (!sales.lockActive(order.saleId(), SaleRepository.LockMode.SHARED)) {
+            ledger.advanceReturn(row.orderId(), "NEW", "SKIPPED");
+            return false;
+        }
+        if (!ledger.advanceReturn(row.orderId(), "NEW", "COUNTED")) return false;
+        if (ledger.decrement(order) != 1) throw new IllegalStateException("关单退库的 sold 为零");
+        return true;
+    }
+
+    private void creditReturn(Ledger.Return row) {
+        var order = row.order();
+        if (!sales.lockActive(order.saleId(), SaleRepository.LockMode.SHARED)) {
+            ledger.advanceReturn(row.orderId(), "COUNTED", "SKIPPED");
+            return;
+        }
+        if (!ledger.lockCountedReturn(row.orderId())) return;
+        String result = stock.transition(order, "return", 0);
+        if ("DONE".equals(result) || "REPLAY".equals(result)) {
+            ledger.advanceReturn(row.orderId(), "COUNTED", "DONE");
+        } else {
+            ledger.audit(
+                    order.saleId(),
+                    order.skuId(),
+                    "MANUAL",
+                    "RETURN_UNKNOWN",
+                    order.orderNo(),
+                    1,
+                    0);
         }
     }
 }

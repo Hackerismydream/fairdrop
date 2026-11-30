@@ -20,7 +20,12 @@ public interface SaleRepository {
 
     Optional<Sale> sale(long id);
 
-    boolean lockActive(long id, boolean exclusive);
+    enum LockMode {
+        SHARED,
+        EXCLUSIVE
+    }
+
+    boolean lockActive(long id, LockMode mode);
 
     List<Sale> active();
 

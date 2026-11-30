@@ -82,7 +82,7 @@ class JdbcLedger implements Ledger {
                 .orElse(null);
     }
 
-    public void compensate(Reservation r) {
+    public void prepareCompensation(Reservation r) {
         insert("fd_fcfs_compensation", ",status", r, "PENDING").update();
     }
 
@@ -119,7 +119,7 @@ class JdbcLedger implements Ledger {
     public void completeCompensation(String no) {
         db.sql(
                         "UPDATE fd_fcfs_compensation SET status='DONE' WHERE order_no=? AND"
-                            + " status='PENDING'")
+                                + " status='PENDING'")
                 .param(no)
                 .update();
     }
@@ -173,7 +173,7 @@ class JdbcLedger implements Ledger {
                         .single();
     }
 
-    public boolean returnCounted(long orderId) {
+    public boolean lockCountedReturn(long orderId) {
         return db.sql("SELECT status FROM fd_fcfs_return WHERE order_id=? FOR UPDATE")
                 .param(orderId)
                 .query(String.class)

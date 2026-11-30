@@ -1054,6 +1054,7 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
             writer.handle(next);
             resume.countDown();
             pending.get(15, TimeUnit.SECONDS);
+            writer.handle(old);
             assertThat(payment.liveOrderNumbers(old.dropId())).containsExactly(next.orderNo());
             assertThat(repo.skus(old.saleId()).get(0).sold()).isZero();
             assertThat(repo.skus(next.saleId()).get(0).sold()).isOne();
@@ -1095,7 +1096,7 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
                             return call.callRealMethod();
                         })
                 .when(repo)
-                .lockActive(r.saleId(), true);
+                .lockActive(r.saleId(), SaleRepository.LockMode.EXCLUSIVE);
         var pool = Executors.newFixedThreadPool(2);
         try {
             var buying = pool.submit(() -> writer.handle(r));
@@ -1147,7 +1148,7 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
                             return call.callRealMethod();
                         })
                 .when(repo)
-                .lockActive(r.saleId(), false);
+                .lockActive(r.saleId(), SaleRepository.LockMode.SHARED);
         var pool = Executors.newFixedThreadPool(2);
         try {
             var settling = pool.submit(() -> reconcile.settle(ended));
@@ -1230,7 +1231,7 @@ WHERE audit.scope_key=? AND audit.action='NONE'
         var f = open(1);
         var r = reserve(f, 2 * users.incrementAndGet());
         restore(r, "R");
-        ledger.compensate(r);
+        ledger.prepareCompensation(r);
         assertThat(ledger.compensationStatus(r.orderNo())).isEqualTo("PENDING");
         writer.handle(r);
         assertThat(ledger.compensated(r.orderNo())).isTrue();
@@ -1284,7 +1285,7 @@ WHERE audit.scope_key=? AND audit.action='NONE'
                             return call.callRealMethod();
                         })
                 .when(ledger)
-                .returnCounted(id);
+                .lockCountedReturn(id);
         var pool = Executors.newFixedThreadPool(2);
         try {
             var first = pool.submit(writer::returnOnce);
@@ -1357,7 +1358,9 @@ WHERE audit.scope_key=? AND audit.action='NONE'
                                                                 Instant.now().plusSeconds(400))))
                         .andExpect(status().isCreated())
                         .andExpect(jsonPath("$.status").value("ACTIVE"))
-                        .andExpect(jsonPath("$.deadLetters").doesNotExist())
+                        .andExpect(jsonPath("$.deadLetters").hasJsonPath())
+                        .andExpect(
+                                jsonPath("$.deadLetters").value(org.hamcrest.Matchers.nullValue()))
                         .andReturn()
                         .getResponse()
                         .getContentAsString();
@@ -1368,7 +1371,8 @@ WHERE audit.scope_key=? AND audit.action='NONE'
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.saleId").value(id))
                 .andExpect(jsonPath("$.phase").value("CANCELLED"))
-                .andExpect(jsonPath("$.deadLetters").doesNotExist());
+                .andExpect(jsonPath("$.deadLetters").hasJsonPath())
+                .andExpect(jsonPath("$.deadLetters").value(org.hamcrest.Matchers.nullValue()));
         assertThat(sales.require(id).cancelledAt()).isNotNull();
         mvc.perform(bearer(get(detail), token))
                 .andExpect(status().isOk())

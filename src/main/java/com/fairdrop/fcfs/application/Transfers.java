@@ -66,7 +66,7 @@ class Transfers {
             if (Boolean.TRUE.equals(
                     tx.execute(
                             status -> {
-                                if (!sales.lockActive(sale.id(), false))
+                                if (!sales.lockActive(sale.id(), SaleRepository.LockMode.SHARED))
                                     throw BizException.conflict("SALE_CLOSED", "场次已停售");
                                 return sales.start(t);
                             }))) return t;
@@ -79,7 +79,7 @@ class Transfers {
     long finish(StockStore.Transfer t) {
         return tx.execute(
                 status -> {
-                    if (!sales.lockActive(t.saleId(), false)) return 0L;
+                    if (!sales.lockActive(t.saleId(), SaleRepository.LockMode.SHARED)) return 0L;
                     long n = stock.take(t);
                     if (n > 0) stock.give(t, n);
                     sales.done(t.transferNo(), n);

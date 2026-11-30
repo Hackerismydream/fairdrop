@@ -54,8 +54,8 @@ class JdbcSales implements SaleRepository {
                 .optional();
     }
 
-    public boolean lockActive(long id, boolean exclusive) {
-        String lock = exclusive ? " FOR UPDATE" : " FOR SHARE";
+    public boolean lockActive(long id, LockMode mode) {
+        String lock = mode == LockMode.EXCLUSIVE ? " FOR UPDATE" : " FOR SHARE";
         return db.sql("SELECT status FROM fd_fcfs_sale WHERE id=?" + lock)
                 .param(id)
                 .query(String.class)

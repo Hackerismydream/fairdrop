@@ -165,7 +165,8 @@ public class Reconciliation {
         run(s);
         tx.executeWithoutResult(
                 status -> {
-                    if (sales.lockActive(s.id(), true)) settleLocked(s, now, end);
+                    if (sales.lockActive(s.id(), SaleRepository.LockMode.EXCLUSIVE))
+                        settleLocked(s, now, end);
                 });
     }
 

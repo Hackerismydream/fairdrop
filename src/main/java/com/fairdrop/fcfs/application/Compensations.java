@@ -3,6 +3,7 @@ package com.fairdrop.fcfs.application;
 import com.fairdrop.fcfs.domain.*;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -26,19 +27,19 @@ public class Compensations {
         this.grace = props.reserveGrace().toMillis();
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean prepare(Reservation r) {
-        if (!sales.lockActive(r.saleId(), true)
+        if (!sales.lockActive(r.saleId(), SaleRepository.LockMode.EXCLUSIVE)
                 || ledger.purchased(r.orderNo())
                 || ledger.rejection(r.orderNo()) != null) return false;
-        ledger.compensate(r);
+        ledger.prepareCompensation(r);
         return true;
     }
 
     // 冷路径取排他锁，和消费者从裁决到建单提交持有的场次共享锁互斥。
     @Transactional
     public Decision resolve(Reservation r) {
-        sales.lockActive(r.saleId(), true);
+        sales.lockActive(r.saleId(), SaleRepository.LockMode.EXCLUSIVE);
         String status = ledger.compensationStatus(r.orderNo());
         if (status == null) return Decision.PROCEED;
         if (ledger.purchased(r.orderNo())) {

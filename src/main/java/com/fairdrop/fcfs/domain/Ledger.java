@@ -14,7 +14,7 @@ public interface Ledger {
 
     String rejection(String no);
 
-    void compensate(Reservation order);
+    void prepareCompensation(Reservation order);
 
     String compensationStatus(String no);
 
@@ -38,7 +38,7 @@ public interface Ledger {
 
     List<Return> returns();
 
-    boolean returnCounted(long orderId);
+    boolean lockCountedReturn(long orderId);
 
     boolean advanceReturn(long orderId, String from, String to);
 
