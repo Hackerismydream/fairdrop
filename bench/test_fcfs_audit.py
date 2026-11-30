@@ -1,5 +1,5 @@
 import unittest
-from fcfs_audit import check_requests
+from fcfs_audit import check_reads, check_requests
 
 
 class AuditEvidenceTest(unittest.TestCase):
@@ -43,3 +43,51 @@ class AuditEvidenceTest(unittest.TestCase):
     def test_order_belongs_to_different_buyer(self):
         self.owners["b"] = 1
         self.assertFalse(self.checks()["allPurchasedExist"])
+
+
+class ReadEvidenceTest(unittest.TestCase):
+    def setUp(self):
+        self.purchase = dict(user=8, orderNo="FD8", end=2, status=200, visible=True,
+                             queryAttempts=2, queryStatus=200, queryStart=3, observed=4)
+        self.trace = [dict(user="8", requestedOrderNo="FD8", attempt="1", phase="REQUIRED",
+                           startMs="2000", endMs="2010", status="503", pendingOrderNos="", pageOrderNos=""),
+                      dict(user="8", requestedOrderNo="FD8", attempt="2", phase="REQUIRED",
+                           startMs="3000", endMs="4000", status="200", pendingOrderNos="FD8", pageOrderNos="")]
+
+    def evidence(self):
+        return check_reads([self.purchase], self.trace)
+
+    def test_actual_same_user_pending_after_transport_retry(self):
+        report = self.evidence()
+        self.assertTrue(report["valid"])
+        self.assertEqual((report["visibleAfterTransportRetry"], report["visibleOnFirstRead"]), (1, 0))
+
+    def test_owner_content_and_complete_sequence_are_required(self):
+        for field, value in (("pendingOrderNos", "FD9"), ("user", "9"), ("attempt", "4"),
+                             ("phase", "FOLLOWUP"), ("startMs", "1999")):
+            with self.subTest(field=field):
+                previous = self.trace[1][field]
+                self.trace[1][field] = value
+                self.assertFalse(self.evidence()["valid"])
+                self.trace[1][field] = previous
+        self.trace.pop(0)
+        self.assertFalse(self.evidence()["valid"])
+        del self.trace[0]["pageOrderNos"]
+        self.assertEqual(self.evidence()["malformedRows"], 1)
+
+    def test_late_response_is_unseen_even_if_order_matches(self):
+        self.purchase.update(visible=False, observed=32.001)
+        self.trace[1]["endMs"] = "32001"
+        report = self.evidence()
+        self.assertEqual(report["unseenWithin30s"], ["FD8"])
+        self.assertFalse(report["valid"])
+
+    def test_later_observation_does_not_erase_first_empty_response(self):
+        self.trace[0]["status"] = "200"
+        self.trace[1].update(phase="FOLLOWUP", pendingOrderNos="", pageOrderNos="FD8")
+        self.purchase["visible"] = False
+        report = self.evidence()
+        self.assertFalse(report["valid"])
+        self.assertEqual(report["visibleWithin30s"], 1)
+        self.assertEqual(report["firstReadableResponseMissing"], ["FD8"])
+        self.assertFalse(report["inconsistentOrderNos"])

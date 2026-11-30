@@ -1,6 +1,7 @@
 """把每次 HTTP 响应和最终订单逐单核对。只从 bench 库和 Redis DB 2 取数。"""
 
-from collections import Counter
+from collections import Counter, defaultdict
+import csv
 import subprocess
 
 from audit_payment import rows, scalar, save
@@ -67,6 +68,68 @@ def check_requests(attempts, owners, kill_at, restart_at, expected_users):
     return checks, missing, invisible
 
 
+def check_reads(attempts, reads):
+    """从本人请求的逐次响应重建可见性。首次正常响应缺单后的诊断查询不改变原判。"""
+    purchased = {(a["user"], a["orderNo"]): a for a in attempts if a["status"] == 200}
+    traces = defaultdict(list)
+    bad_rows = 0
+    statuses = Counter()
+    for row in reads:
+        try:
+            key = (int(row["user"]), row["requestedOrderNo"])
+            status = int(row["status"])
+            numbers = set(row["pendingOrderNos"].split("|") + row["pageOrderNos"].split("|"))
+            traces[key].append((int(row["attempt"]), row["phase"], int(row["startMs"]),
+                                int(row["endMs"]), status, numbers))
+            statuses[status] += 1
+        except (KeyError, TypeError, ValueError, AttributeError):
+            bad_rows += 1
+
+    invalid, missing_first, unseen = set(), set(), set()
+    first_read = after_retry = 0
+    for key, purchase in purchased.items():
+        no = key[1]
+        samples = traces.get(key, [])
+        purchase_end = round(purchase["end"] * 1000)
+        previous_end = purchase_end
+        followup = visible = finished = False
+        for index, (attempt, phase, start, end, status, numbers) in enumerate(samples, 1):
+            if (finished or attempt != index or phase != ("FOLLOWUP" if followup else "REQUIRED")
+                    or not previous_end <= start <= end or (index > 1 and start >= purchase_end + 30_000)):
+                invalid.add(no)
+            previous_end = end
+            if status == 200 and no in numbers:
+                visible = end <= purchase_end + 30_000
+                finished = True
+                if visible and not followup:
+                    if index == 1:
+                        first_read += 1
+                    else:
+                        after_retry += 1
+            elif status == 200:
+                missing_first.add(no)
+                followup = True
+            elif status not in (0, 503):
+                finished = True
+        if not visible:
+            unseen.add(no)
+        if not samples:
+            invalid.add(no)
+            continue
+        _, _, start, end, status, _ = samples[-1]
+        if (purchase.get("queryAttempts") != len(samples) or purchase.get("queryStatus") != status
+                or purchase.get("queryStart") != start / 1000 or purchase.get("observed") != end / 1000
+                or purchase.get("visible") is not (visible and not followup)):
+            invalid.add(no)
+
+    return dict(attempts=sum(statuses.values()), statusCounts=statuses, visibleOnFirstRead=first_read,
+                visibleAfterTransportRetry=after_retry, firstReadableResponseMissing=sorted(missing_first),
+                visibleWithin30s=len(purchased) - len(unseen), unseenWithin30s=sorted(unseen),
+                inconsistentOrderNos=sorted(invalid), malformedRows=bad_rows,
+                unexpectedTraces=len(traces.keys() - purchased.keys()),
+                valid=not (bad_rows or invalid or missing_first or unseen or traces.keys() - purchased.keys()))
+
+
 def audit(directory, sale, sku, quantity, attempts, kill_at, restart_at, skipped,
           dropped, reclaimed, peak, dead, expected_users):
     owners = {
@@ -82,6 +145,9 @@ def audit(directory, sale, sku, quantity, attempts, kill_at, restart_at, skipped
           AND o.status IN ('PENDING_PAYMENT','PAID')
     """)
     checks, missing, invisible = check_requests(attempts, owners, kill_at, restart_at, expected_users)
+    with (directory / "reads.csv").open() as file:
+        visibility = check_reads(attempts, csv.DictReader(file))
+    checks["readEvidence"] = visibility["valid"]
     refunded = {r[0] for r in rows(f"SELECT order_no FROM fd_fcfs_compensation WHERE sale_id={sale} AND status='DONE'")}
     receipt_ids = {no for no, kind in bucket_entries(sale, "receipts") if kind == "COMPENSATED"}
     reclaim_counts = Counter()
@@ -123,6 +189,7 @@ def audit(directory, sale, sku, quantity, attempts, kill_at, restart_at, skipped
             f"SELECT TIMESTAMPDIFF(MICROSECOND,s.closes_at,MAX(p.created_at))/1000000 FROM fd_fcfs_sale s JOIN fd_fcfs_purchase p ON p.sale_id=s.id WHERE s.id={sale} GROUP BY s.closes_at"
         ),
         invisible=invisible,
+        readEvidence=visibility,
     )
     checks.update(
         transferred=result["transfers"] > 0,
