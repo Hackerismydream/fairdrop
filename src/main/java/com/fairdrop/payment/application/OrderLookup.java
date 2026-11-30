@@ -41,7 +41,7 @@ public class OrderLookup {
     }
 
     public List<OrderSummary> myOrders(long userId) {
-        return summaries(orders.page(null, userId, null, 0, Integer.MAX_VALUE));
+        return summaries(orders.page(drops.listedIdsInActiveSkin(), userId, null, 0, Integer.MAX_VALUE));
     }
 
     record Display(String title, Map<Long, String> skuNames, LocalDateTime deadline) {}

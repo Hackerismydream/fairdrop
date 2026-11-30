@@ -65,10 +65,12 @@ public class OrderQueryService {
     @Transactional(readOnly = true)
     public MyPage myPage(long userId, Long dropId, int page, int size) {
         checkPage(page, size);
-        var list = orders.page(dropId, userId, null, PageResult.offsetOf(page, size), size);
+        var scope = dropId == null ? drops.listedIdsInActiveSkin()
+                : drops.statusesInActiveSkin(List.of(dropId)).keySet();
+        var list = orders.page(scope, userId, null, PageResult.offsetOf(page, size), size);
         var pending =
                 pendingSource.map(s -> s.pending(userId)).orElseGet(List::of).stream()
-                        .filter(p -> dropId == null || p.dropId() == dropId)
+                        .filter(p -> scope.contains(p.dropId()))
                         .map(
                                 p -> {
                                     var display = lookup.display(p.dropId());
@@ -79,7 +81,7 @@ public class OrderQueryService {
         return new MyPage(
                 pending,
                 new PageResult<>(
-                        lookup.summaries(list), orders.count(dropId, userId, null), page, size));
+                        lookup.summaries(list), orders.count(scope, userId, null), page, size));
     }
 
     @Transactional(readOnly = true)
@@ -88,10 +90,10 @@ public class OrderQueryService {
         checkPage(page, size);
         var counts = new LinkedHashMap<String, Long>();
         for (var st : OrderStatus.values())
-            counts.put(st.name(), orders.count(dropId, null, st.name()));
+            counts.put(st.name(), orders.count(List.of(dropId), null, st.name()));
         if (status != null && !counts.containsKey(status))
             throw BizException.badRequest("INVALID_REQUEST", "订单状态无效");
-        var rows = orders.page(dropId, null, status, PageResult.offsetOf(page, size), size);
+        var rows = orders.page(List.of(dropId), null, status, PageResult.offsetOf(page, size), size);
         var summaries = lookup.summaries(rows);
         var ids = rows.stream().map(Order::id).toList();
         var attempts = payments.payments(ids);

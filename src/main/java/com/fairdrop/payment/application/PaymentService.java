@@ -1,6 +1,7 @@
 package com.fairdrop.payment.application;
 
 import com.fairdrop.common.BizException;
+import com.fairdrop.drop.DropQueryService;
 import com.fairdrop.payment.domain.*;
 
 import org.slf4j.*;
@@ -17,16 +18,19 @@ public class PaymentService {
     private final PaymentRepository payments;
     private final OrderRepository orders;
     private final PaymentChannel channel;
+    private final DropQueryService drops;
     private final TransactionTemplate tx;
 
     public PaymentService(
             PaymentRepository payments,
             OrderRepository orders,
             PaymentChannel channel,
+            DropQueryService drops,
             TransactionTemplate tx) {
         this.payments = payments;
         this.orders = orders;
         this.channel = channel;
+        this.drops = drops;
         this.tx = tx;
     }
 
@@ -46,6 +50,7 @@ public class PaymentService {
                                 throw BizException.conflict("ORDER_NOT_PAYABLE", "订单已到期或不能付款");
                             }
                             var order = orders.byNo(orderNo, true).orElseThrow();
+                            drops.requireInActiveSkin(order.dropId());
                             return new ChannelOrder(no, order);
                         });
         var order = made.order();

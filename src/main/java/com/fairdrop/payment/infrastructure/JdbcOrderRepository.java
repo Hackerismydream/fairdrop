@@ -14,8 +14,7 @@ import java.util.*;
 class JdbcOrderRepository implements OrderRepository {
     private final JdbcClient db;
     private static final String FILTER =
-            "WHERE (? IS NULL OR drop_id=?) AND (? IS NULL OR user_id=?) AND (? IS NULL OR"
-                    + " status=?)";
+            "WHERE drop_id IN (:drops) AND (:user IS NULL OR user_id=:user) AND (:status IS NULL OR status=:status)";
 
     private record SkuCount(long skuId, int count) {}
 
@@ -149,20 +148,20 @@ VALUES (:no,:drop,:user,:sku,:source,:bucket,:slot,:round,:rank,:amount,:status,
     }
 
     @Override
-    public List<Order> page(Long dropId, Long userId, String status, long offset, int limit) {
-        return db.sql(
-                        "SELECT * FROM fd_order "
-                                + FILTER
-                                + " ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?")
-                .params(dropId, dropId, userId, userId, status, status, limit, offset)
+    public List<Order> page(Collection<Long> dropIds, Long userId, String status, long offset, int limit) {
+        if (dropIds.isEmpty()) return List.of();
+        return db.sql("SELECT * FROM fd_order " + FILTER + " ORDER BY created_at DESC,id DESC LIMIT :limit OFFSET :offset")
+                .param("drops", dropIds).param("user", userId).param("status", status)
+                .param("limit", limit).param("offset", offset)
                 .query(Order.class)
                 .list();
     }
 
     @Override
-    public long count(Long dropId, Long userId, String status) {
+    public long count(Collection<Long> dropIds, Long userId, String status) {
+        if (dropIds.isEmpty()) return 0;
         return db.sql("SELECT COUNT(*) FROM fd_order " + FILTER)
-                .params(dropId, dropId, userId, userId, status, status)
+                .param("drops", dropIds).param("user", userId).param("status", status)
                 .query(Long.class)
                 .single();
     }

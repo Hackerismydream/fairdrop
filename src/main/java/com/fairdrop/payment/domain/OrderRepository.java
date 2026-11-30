@@ -20,9 +20,9 @@ public interface OrderRepository {
 
     List<Long> expired(int limit);
 
-    List<Order> page(Long dropId, Long userId, String status, long offset, int limit);
+    List<Order> page(Collection<Long> dropIds, Long userId, String status, long offset, int limit);
 
-    long count(Long dropId, Long userId, String status);
+    long count(Collection<Long> dropIds, Long userId, String status);
 
     List<Long> users(long dropId);
 
