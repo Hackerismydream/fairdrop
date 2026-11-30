@@ -37,7 +37,7 @@
 
 ## 验证与截图
 
-`make web-test` 包含订单、到期、退款、释放区间以及换账号后旧请求迟到的回归。`bench/payment-web-smoke.sh` 用 dev、bench 后端、固定信标和本地模拟支付跑 Chromium。截图路径为 `docs/screenshots/payment-*.png`。运行方式见 `docs/frontend.md`。
+`make web-test` 包含订单、到期、退款、释放区间以及换账号后旧请求迟到的回归。`bench/payment-web-smoke.sh` 用 dev、bench 后端、固定信标和本地模拟支付跑 Chromium。走查库为 `fairdrop_payment_web`，配套 Redis db 13 和专用队列，定时器只处理本走查的数据。截图路径为 `docs/screenshots/payment-*.png`。运行方式见 `docs/frontend.md`。
 
 ## 提交
 

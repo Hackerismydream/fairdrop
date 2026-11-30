@@ -197,10 +197,10 @@ npm run dev                            # http://127.0.0.1:5173
 
 ### 支付浏览器走查
 
-准备好仓库的 bench 库、共享中间件、前端依赖和 Playwright Chromium 后，在仓库根目录执行：
+准备好仓库的共享中间件、前端依赖和 Playwright Chromium 后，在仓库根目录执行：
 
 ```sh
 bench/with-compose-lock.sh bash bench/payment-web-smoke.sh
 ```
 
-脚本使用本机 dev、bench 后端和模拟渠道。三人登记两个名额，一人从收银台付款，一人二次确认放弃，候补收到第 1 轮订单。另一场免费发售检查已付款及连续名额释放。草稿在浏览器填写 2.30、19.99 元，保存后从 API 读取 230、1999 分，并重新打开表单核对。截图在 `docs/screenshots/payment-*.png`。重复走查时可用 `FAIRDROP_PAYMENT_SCREENSHOTS` 指定本地回执目录，保留已提交的截图。
+脚本使用本机 dev、bench 后端和模拟渠道。发单、到期扫描和递补使用专用库 `fairdrop_payment_web`、Redis db 13 以及名称含 `payment-web` 的 Rabbit 队列。三人登记两个名额，一人从收银台付款，一人二次确认放弃，候补收到第 1 轮订单。另一场免费发售检查已付款及连续名额释放。草稿在浏览器填写 2.30、19.99 元，保存后从 API 读取 230、1999 分，并重新打开表单核对。截图在 `docs/screenshots/payment-*.png`。重复走查时可用 `FAIRDROP_PAYMENT_SCREENSHOTS` 指定本地回执目录，保留已提交的截图。
