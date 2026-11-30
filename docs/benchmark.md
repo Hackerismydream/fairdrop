@@ -138,7 +138,7 @@ bench/window.sh --window w1 --only drill
 python3 -I bench/summarize.py --window w1
 ```
 
-`--from drill` 从演练继续到所选段末尾。第 1 段含 modes、drill，第 2、3 段留给后续模块。计划逐项列人数、并发、冷却，并按最近一次同模式、并发和负载类型的 DONE 用时乘人数比估算；暂时没有样本的显示「未测」。预热、起停和恢复耗时也包括在一次矩阵运行的 DONE 里，小规模线性外推只用于留时间。
+`--from drill` 从演练继续到所选段末尾。第 1 段含 modes、drill，第 2 段待后续模块接入，第 3 段含 ai。计划逐项列人数、并发、冷却，并按最近一次同模式、并发和负载类型的 DONE 用时乘人数比估算；暂时没有样本的显示「未测」。预热、起停和恢复耗时也包括在一次矩阵运行的 DONE 里，小规模线性外推只用于留时间。
 
 ### 宿主机、虚拟机与空闲基线
 
@@ -249,4 +249,12 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 
 ### 网关演练
 
-先打包当前 jar，在本机运行 `bench/ai/gateway-drill.sh`。脚本持 compose 锁，在 fairdrop_bench 上依次跑正常、部分 500、全部超时、半开恢复、每日预算、并发限制。结果目录的 drill-summary.json 给出每段桩请求数、状态分布和四项对账。模块阶段只记录一次冒烟，不上简历。
+先打包当前 jar。网关块使用本机模型桩，在 `fairdrop_bench` 依次跑正常、部分 500、全部超时、半开恢复、每日预算和并发限制。每轮固定 225 次业务探针，最高并发 20。恢复前按需发出的额外探针使用独立的 runId。估时取最近一轮已发布的网关演练用时。
+
+```bash
+bench/window.sh --window local-ai --only ai --dry-run
+bench/window.sh --window local-ai --only ai --rounds 1 --smoke --cooldown 0
+python3 -I bench/summarize.py --window local-ai
+```
+
+结果在 `bench/results/local-ai/ai/gateway-drill-1/`。每轮的 `drill-summary.json` 保存六段状态、桩请求数和原始对账值。窗口的 INDEX 按 all-zero 核对请求与入账尝试之差、超出并发上限数、预算段请求与额度之差、熔断打开后新增请求数。并发登记值 `excessInFlight` 取 `max(0, maxInFlightOverLimit)`，原始差值可以为负。只跑 ai 时，INDEX 会列出其他块缺少的指标并返回非零。直接运行 `bench/ai/gateway-drill.sh --smoke` 会创建独立的本地冒烟窗口。统一测量时运行三轮，模块冒烟不上简历。
