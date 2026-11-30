@@ -22,8 +22,14 @@ application-local.yml
 
 # 压测：token、管理员 token、应用日志（bench/out），每个请求一行的明细（大文件，汇总在 summary.json）
 bench/out/
+bench/ai/posts/human.jsonl
+bench/ai/posts/.human-import-*.tmp
+export*.ndjson
+bench/ai/posts/export*.jsonl
 bench/hostcheck.local.conf
 bench/results/**/requests.csv
+# 含联系方式的帖子评测明细也可能移入 .partial、.failed 或 .rejected。
+bench/results/**/posts-*/results.jsonl
 # make bench 默认的结果目录（local-<模式>-*），本机自己跑的，不进 git
 bench/results/local-*/
 bench/results/.failed/*/local-*/

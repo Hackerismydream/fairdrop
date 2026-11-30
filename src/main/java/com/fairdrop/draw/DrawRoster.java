@@ -33,6 +33,7 @@ import javax.crypto.Mac;
 public class DrawRoster {
     private static final Logger timing = LoggerFactory.getLogger("com.fairdrop.draw.timing");
     private final JdbcClient db;
+    private final DrawExclusionQuery exclusionQuery;
     private final JdbcTemplate batches;
     private final DrawBatchMapper inserts;
     private final DropStateService drops;
@@ -46,6 +47,7 @@ public class DrawRoster {
 
     DrawRoster(
             JdbcClient db,
+            DrawExclusionQuery exclusionQuery,
             JdbcTemplate batches,
             DrawBatchMapper inserts,
             DropStateService drops,
@@ -57,6 +59,7 @@ public class DrawRoster {
             Clock clock,
             CommitLog log) {
         this.db = db;
+        this.exclusionQuery = exclusionQuery;
         this.batches = batches;
         this.inserts = inserts;
         this.drops = drops;
@@ -87,10 +90,7 @@ public class DrawRoster {
     }
 
     boolean frozen(long id) {
-        return db.sql("SELECT EXISTS(SELECT 1 FROM fd_draw WHERE drop_id=? AND round_no=1)")
-                .param(id)
-                .query(Boolean.class)
-                .single();
+        return exclusionQuery.isFrozen(id);
     }
 
     private void requireEditable(long id) {
@@ -103,7 +103,8 @@ public class DrawRoster {
     public enum Reason {
         MULTI_ACCOUNT,
         RATE_ABUSE,
-        MANUAL;
+        MANUAL,
+        SCALPER_LEAD;
 
         @com.fasterxml.jackson.annotation.JsonCreator
         public static Reason parse(String code) {
@@ -144,8 +145,20 @@ public class DrawRoster {
     }
 
     @Transactional
+    public void removeManual(long id, long userId) {
+        requireEditable(id);
+        if ("SCALPER_LEAD".equals(exclusionQuery.exclusionReasons(id, List.of(userId)).get(userId)))
+            throw BizException.conflict("EXCLUSION_FROM_LEAD", "这条剔除来自黄牛线索复核，请到线索页撤销");
+        deleteExclusion(id, userId);
+    }
+
+    @Transactional
     public void remove(long id, long userId) {
         requireEditable(id);
+        deleteExclusion(id, userId);
+    }
+
+    private void deleteExclusion(long id, long userId) {
         db.sql("DELETE FROM fd_draw_exclusion WHERE drop_id=? AND user_id=?")
                 .params(id, userId)
                 .update();
