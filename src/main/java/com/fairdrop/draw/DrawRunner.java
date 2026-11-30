@@ -17,7 +17,10 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.HashSet;
 import java.util.UUID;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class DrawRunner {
@@ -30,16 +33,18 @@ public class DrawRunner {
     private final DrawBatchMapper batches;
     private final TransactionTemplate tx;
     private final DrawRoster roster;
-    private final BeaconSource beacon;
+    private final Beacons beacons;
     private final SkinRegistry skins;
     private final DropChangeNotifier notifier;
+
+    private final Set<Long> unknownChains = ConcurrentHashMap.newKeySet();
 
     DrawRunner(
             JdbcClient db,
             DrawBatchMapper batches,
             TransactionTemplate tx,
             DrawRoster roster,
-            BeaconSource beacon,
+            Beacons beacons,
             SkinRegistry skins,
             DropChangeNotifier notifier,
             DropQueryService drops,
@@ -52,7 +57,7 @@ public class DrawRunner {
         this.batches = batches;
         this.tx = tx;
         this.roster = roster;
-        this.beacon = beacon;
+        this.beacons = beacons;
         this.skins = skins;
         this.notifier = notifier;
         this.drops = drops;
@@ -105,9 +110,10 @@ public class DrawRunner {
                 log.warn("冻结失败，稍后重试 dropId={}", id, e);
             }
         }
+        Set<BeaconSource.Chain> unavailable = new HashSet<>();
         for (Work row : pending()) {
             try {
-                advance(row);
+                advance(row, unavailable);
             } catch (RuntimeException e) {
                 log.warn("推进抽签失败，稍后重试 drawId={} status={}", row.id, row.status, e);
             }
@@ -125,9 +131,17 @@ public class DrawRunner {
     }
 
     void advance(Work row) {
+        advance(row, new HashSet<>());
+    }
+
+    private void advance(Work row, Set<BeaconSource.Chain> unavailable) {
         String owner = UUID.randomUUID().toString();
         if (!claim(row, owner)) return;
         try {
+            if (row.status.equals("COMMITTED")) {
+                seed(row, owner, unavailable);
+                return;
+            }
             boolean published =
                     row.status.equals("PUBLISHED")
                             || Boolean.TRUE.equals(tx.execute(s -> step(row, owner)));
@@ -147,6 +161,40 @@ public class DrawRunner {
         }
     }
 
+    private void seed(Work row, String owner, Set<BeaconSource.Chain> unavailable) {
+        var input = db.sql("""
+                SELECT d.config_snapshot,x.beacon_round,x.seed FROM fd_draw x JOIN fd_drop d ON d.id=x.drop_id
+                WHERE x.id=? AND x.status='COMMITTED' AND x.runner_id=? AND x.lease_until>=NOW(3)
+                """).params(row.id, owner).query(Input.class).optional();
+        if (input.isEmpty()) return;
+        var chain = DropConfigSnapshot.parse(input.get().configSnapshot()).beacon().chain();
+        long round = input.get().beaconRound();
+        if (unavailable.contains(chain)) return;
+        var source = beacons.forChain(chain);
+        if (source.isEmpty()) {
+            if (unknownChains.add(row.dropId)) log.error("找不到已承诺的信标 dropId={} chain={}", row.dropId, chain);
+            return;
+        }
+        if (clock.instant().isBefore(chain.time(round))) return;
+        var value = source.get().read(chain, round);
+        if (value.isEmpty()) {
+            // 扫描很多场时，一轮 tick 本身可能超过退避时间。本轮仍只等待一次不可用的链。
+            unavailable.add(chain);
+            return;
+        }
+        var seed = value.get();
+        if (!seed.randomness().matches("[0-9a-f]{64}")) throw new IllegalStateException("随机数格式不符");
+        tx.executeWithoutResult(s -> {
+            if (roster.lock(row.dropId).getStatus() != DropStatus.PUBLISHED) return;
+            // 条件 UPDATE 同时锁抽签行并重新核对认领者与租约。
+            db.sql("""
+                    UPDATE fd_draw SET status='SEEDED',beacon_value=?,seed=?,beacon_signature=?,seeded_at=?
+                    WHERE id=? AND status='COMMITTED' AND runner_id=? AND lease_until>=NOW(3)
+                    """).param(seed.randomness()).param(seed.randomness()).param(seed.signature())
+                    .param(drawTime()).param(row.id).param(owner).update();
+        });
+    }
+
     private boolean step(Work w, String owner) {
         // 先锁发售，再锁抽签，与取消和冻结的顺序相同。认领者暂停后回来也必须重新核对租约。
         var drop = roster.lock(w.dropId);
@@ -162,23 +210,6 @@ public class DrawRunner {
         if (input.isEmpty()) return false;
         var snapshot = DropConfigSnapshot.parse(input.get().configSnapshot);
         switch (w.status) {
-            case "COMMITTED" ->
-                    beacon.read(snapshot.beacon().chain(), input.get().beaconRound)
-                            .ifPresent(
-                                    value -> {
-                                        if (!value.randomness().matches("[0-9a-f]{64}"))
-                                            throw new IllegalStateException("随机数格式不符");
-                                        db.sql("""
-                                                UPDATE fd_draw SET status='SEEDED',beacon_value=?,seed=?,beacon_signature=?,seeded_at=?
-                                                WHERE id=? AND status='COMMITTED'
-                                                """)
-                                                .param(value.randomness())
-                                                .param(value.randomness())
-                                                .param(value.signature())
-                                                .param(drawTime())
-                                                .param(w.id)
-                                                .update();
-                                    });
             case "SEEDED" -> {
                 var entries =
                         db.sql(

@@ -1,14 +1,10 @@
 package com.fairdrop.draw;
 
 import com.fairdrop.drop.PublishingDrop;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.MapperFeature;
-import com.fasterxml.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.List;
 
@@ -28,11 +24,6 @@ public record DropConfigSnapshot(
     public record Beacon(BeaconSource.Chain chain, long round) {}
 
     static final ZoneOffset OFFSET = ZoneOffset.ofHours(8);
-    private static final DateTimeFormatter TIME =
-            DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSxxx");
-    private static final JsonMapper JSON =
-            JsonMapper.builder().enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY).build();
-
     public static DropConfigSnapshot of(
             PublishingDrop drop, BeaconSource.Chain chain, long leadMillis) {
         List<Sku> sorted =
@@ -58,11 +49,11 @@ public record DropConfigSnapshot(
     }
 
     static String time(LocalDateTime local) {
-        return TIME.format(local.atOffset(OFFSET));
+        return DrawJson.time(local.toInstant(OFFSET));
     }
 
     static String time(Instant instant) {
-        return TIME.format(instant.atOffset(OFFSET));
+        return DrawJson.time(instant);
     }
 
     public String canonicalJson() {
@@ -70,18 +61,10 @@ public record DropConfigSnapshot(
     }
 
     static String json(Object value) {
-        try {
-            return JSON.writeValueAsString(value);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException(e);
-        }
+        return DrawJson.canonical(value);
     }
 
     public static DropConfigSnapshot parse(String json) {
-        try {
-            return JSON.readValue(json, DropConfigSnapshot.class);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("发售的配置快照损坏", e);
-        }
+        return DrawJson.parse(json, DropConfigSnapshot.class);
     }
 }
