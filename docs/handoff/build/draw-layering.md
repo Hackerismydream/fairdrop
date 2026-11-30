@@ -245,7 +245,7 @@ registration **不能** import `draw.EntrySource`：draw 已经 import 了 `regi
       throw BizException.conflict("BENCH_ALREADY_CLOSING", "截止时间已变更或名单已经冻结");
   ```
   错误码和文案不变；`gate.warm(drop)` 照旧在后面。`BenchController` 不再注入 `DropMapper` 做这件事，也不用自己开事务。
-- **隔离级别用 READ_COMMITTED，和 `freeze` 一样。** 冻结先锁发售行，这里也先锁发售行，两边排队；锁住以后第 2 步要看到刚提交的冻结。`BenchController` 原来的 `TransactionTemplate` 用数据库默认的 REPEATABLE READ，只有锁是事务里第一条语句时才看得到；以后有人在锁之前加一条普通 SELECT，第 2 步就会用加锁前的快照，给已冻结的发售置空哈希，重建出来的配置哈希和承诺对不上。READ_COMMITTED 下每条语句都读最新提交的数据，不依赖语句顺序。
+- **隔离级别用 READ_COMMITTED，和 `freeze` 一样。** 冻结先锁发售行，这里也先锁发售行，两边排队；锁住以后第 2 步要看到刚提交的冻结。拆分前，`BenchController.close` 直接调用 `DropMapper.benchClose`，一条 UPDATE 完成检查和写入。`BenchController` 的 `TransactionTemplate` 用在 `create` 里。拆成多条语句后，如果用 REPEATABLE READ，锁之前的普通 SELECT 可能已经建立快照，第 2 步就看不到等锁期间提交的冻结，可能把已冻结发售的哈希置空。READ_COMMITTED 下每条语句都读最新提交的数据，不依赖语句顺序。
 - 已知的边角（#9、#13 复核第五节第 7 条，不改）：ai-rule 合进来以后，dev 加 bench 下对一场已有公告的发售用 bench 的提前截止，快照会按新截止时间重新固定。公告里记的配置哈希还是旧的，`verify_draw.py` 会报配置哈希不一致。这只是 bench 工具的边角，写进 `docs/benchmark.md` 里 bench 提前截止那一段。
 
 ### 4.8 bench 和 dev 的种子数据（第 7 处）
@@ -278,7 +278,7 @@ public interface QuotaBucketing {
   - `TrendyToyQuotaBucketing` 的类注释写成「潮玩只按款式分桶，名额取发布快照」；
   - `QuotaBucketing` 的接口注释里潮玩的例子写成「按款式」，删掉「之后加上提货门店，变成『款式 × 门店』」。
 
-  main 上这两处还是旧注释（提到门店），`257b94a` 已经改掉了。不管合并后留下的是哪一版，都照上面写，第 9 节有一条 grep 兜底。
+  #11 合入时，接口注释说明同桶登记共享名额，实现类注释已写明按款式分桶、名额取发布快照。第 9 节的 grep 检查这两处是否又提到了门店。
 
 ### 4.10 `AdminDrawController`（第 1 处）
 
