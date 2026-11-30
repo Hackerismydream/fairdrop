@@ -175,6 +175,8 @@ def main():
             files = [fetch(f"{url}/{name}") for name in names]
             log = online_log(base) if args.log else None
         count = verify(doc, files, log, args.drop)
+        if not args.log:
+            print("没有核对公示日志，名单是否在取种子前承诺尚未核验。")
         print(f"{count} 行一致" + ("，承诺迟到，已核对顺延轮次" if doc["commitment"]["lateCommit"] else ""))
     except (ValueError, TypeError, KeyError, OSError, URLError) as e:
         print(f"复算失败：{e}", file=sys.stderr)
