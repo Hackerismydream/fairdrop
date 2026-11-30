@@ -15,9 +15,11 @@ import java.util.List;
 @Repository
 public class CommitLog {
     private final JdbcClient db;
+    private final DrawConfiguration configurations;
 
-    CommitLog(JdbcClient db) {
+    CommitLog(JdbcClient db, DrawConfiguration configurations) {
         this.db = db;
+        this.configurations = configurations;
     }
 
     record Head(long lastSeq, String lastHash) {}
@@ -59,11 +61,14 @@ public class CommitLog {
                     && List.of("INCONSISTENT", "UNDETERMINED").contains(verdict))) {
             throw new IllegalArgumentException("公告结论和放行记录不符");
         }
-        var pinned = db.sql("SELECT config_hash FROM fd_drop WHERE id=? AND skin=? AND config_hash IS NOT NULL")
-                .params(dropId, skin).query(String.class).optional();
-        if (pinned.isEmpty() || !pinned.get().equals(a.path("configHash").textValue()))
+        var pinned = configurations.stored(dropId)
+                .orElseThrow(() -> new IllegalArgumentException("发售还未固定配置"));
+        if (!pinned.configHash().equals(a.path("configHash").textValue()))
             throw new IllegalArgumentException("公告的配置哈希不符");
-        append(skin, lock(skin), dropId, 0, anchorJson, local(at));
+        String pinnedSkin = pinned.snapshot().skin();
+        // 外壳原文参与日志哈希，不能按数据库的大小写不敏感排序规则判断相等。
+        if (!pinnedSkin.equals(skin)) throw new IllegalArgumentException("公告与发售的外壳不符");
+        append(pinnedSkin, lock(pinnedSkin), dropId, 0, anchorJson, local(at));
     }
 
     record CommitmentLine(String drawJsonSha256, LocalDateTime createdAt) {}

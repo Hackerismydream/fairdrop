@@ -50,8 +50,11 @@ class DrawAnchorIntegrationTest extends DrawApiTestBase {
         assertThatThrownBy(() -> log.appendAnchor(SKIN, id, raw, at))
                 .isInstanceOf(IllegalTransactionStateException.class);
         var before = log.after(SKIN, 0);
-        assertThatThrownBy(() -> tx.executeWithoutResult(s -> log.appendAnchor("other", id, raw, at)))
-                .isInstanceOf(IllegalArgumentException.class);
+        for (String foreignSkin : List.of("other", "Trendy-Toy")) {
+            assertThatThrownBy(() -> tx.executeWithoutResult(s -> log.appendAnchor(foreignSkin, id, raw, at)))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("外壳");
+        }
+        assertThat(log.after(SKIN, 0)).isEqualTo(before);
         assertThat(log.after("other", 0)).isEmpty();
         for (var bad :
                 List.of(
