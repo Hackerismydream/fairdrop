@@ -148,11 +148,9 @@ public class ModerationQueryService {
     }
 
     public void redispatch(long id) {
-        while (true) {
-            var p = posts.get(id).orElseThrow(PostService::missing);
-            if (!p.status().queued()) throw BizException.conflict("POST_NOT_QUEUED", "帖子已结束排队");
-            if (posts.defer(id, p.modelAttempt(), LocalDateTime.now(clock))) return;
-        }
+        if (posts.redispatch(id, LocalDateTime.now(clock))) return;
+        if (posts.get(id).isEmpty()) throw PostService.missing();
+        throw BizException.conflict("POST_NOT_QUEUED", "帖子已结束排队");
     }
 
     public record Range(LocalDateTime from, LocalDateTime to) {}

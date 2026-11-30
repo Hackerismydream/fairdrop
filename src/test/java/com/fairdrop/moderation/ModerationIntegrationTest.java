@@ -275,6 +275,21 @@ class ModerationIntegrationTest extends ModerationTestBase {
     }
 
     @Test
+    void manualRedispatchMakesDeferredPostDueImmediately() {
+        long id = post("代抽 私我");
+        assertThat(posts.defer(id, 0, now.plusHours(1))).isTrue();
+        queries.redispatch(id);
+        assertThat(get(id).nextDispatchAt()).isBeforeOrEqualTo(LocalDateTime.now(clock));
+        moderate.moderate(id);
+        assertThatThrownBy(() -> queries.redispatch(id))
+                .extracting("code")
+                .isEqualTo("POST_NOT_QUEUED");
+        assertThatThrownBy(() -> queries.redispatch(-1))
+                .extracting("code")
+                .isEqualTo("POST_NOT_FOUND");
+    }
+
+    @Test
     void brokerConfirmCanArriveAfterConsumerFinishesOrDefers() {
         long id = post("代抽 私我");
         var observed =
@@ -331,7 +346,7 @@ class ModerationIntegrationTest extends ModerationTestBase {
             assertThat(
                             count(
                                     "SELECT COUNT(*) FROM fd_ai_call WHERE ref_type='POST' AND"
-                                        + " ref_key=?",
+                                            + " ref_key=?",
                                     String.valueOf(id)))
                     .isOne();
         } finally {

@@ -152,6 +152,13 @@ WHERE id=? AND dispatch_count=? AND (next_dispatch_at=? OR ?)
                 == 1;
     }
 
+    public boolean redispatch(long id, LocalDateTime now) {
+        return db.sql("UPDATE fd_post SET next_dispatch_at=? WHERE id=? AND " + QUEUED)
+                        .params(now, id)
+                        .update()
+                == 1;
+    }
+
     public boolean claim(long id, int seen, int max, LocalDateTime now, LocalDateTime expired) {
         return db.sql(
                                 "UPDATE fd_post SET"

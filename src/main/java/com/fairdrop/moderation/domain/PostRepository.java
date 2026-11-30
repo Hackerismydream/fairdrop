@@ -49,6 +49,8 @@ public interface PostRepository {
 
     boolean defer(long id, int attempt, LocalDateTime when);
 
+    boolean redispatch(long id, LocalDateTime now);
+
     boolean claim(long id, int seen, int max, LocalDateTime now, LocalDateTime expired);
 
     boolean conclude(long id, ModerationChain.Outcome outcome, LocalDateTime now);
