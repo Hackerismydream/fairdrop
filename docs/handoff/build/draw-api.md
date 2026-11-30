@@ -560,7 +560,7 @@ interface ExclusionForm {
 | `GET /api/admin/drops/{id}/draw` | 404 `DROP_NOT_FOUND` | 404 `DROP_NOT_FOUND` |
 | `POST /api/admin/drops/{id}/draw`（立即冻结） | 409 `DRAW_NOT_OPEN` | 409 `DRAW_NOT_OPEN` |
 | `GET …/draw/exclusions` | 200（只查存在和外壳） | 200 |
-| `POST`、`DELETE …/draw/exclusions` | 能改，回 204（只拦已取消和已抽签） | 409 `DRAW_NOT_OPEN` |
+| `POST`、`DELETE …/draw/exclusions` | 能改，回 204（只拦已取消和已抽签） | 409 `DRAW_NOT_OPEN`；冻结以后才取消的回 409 `DRAW_FROZEN`（先判断冻结） |
 
 草稿也能增删剔除名单是现状，这里如实写，要不要改另说。管理端控制台（7.5）先调 `GET …/draw` 加载，草稿和已取消回 404，控制台打不开，所以前端碰不到对草稿增删剔除的情况。
 
@@ -851,7 +851,7 @@ interface DrawAnnouncementSection {
 
 公示文件有 `announcement` 时：
 
-1. `anchor` 解析出来：`type` 是 `announcement`，`anchorVersion` 是 1，`dropId` 等于承诺的 `dropId`；
+1. `anchor` 解析出来：`type` 是 `announcement`，`anchorVersion` 是 1，`dropId` 等于这场的发售 id：结果公布以后是承诺的 `dropId`，只核对公告时是 `configSnapshot` 里的 `dropId`；命令行给了 `--drop` 的，也要相等；
 2. SHA-256（UTF-8（`title + "\n" + body`））等于 `anchor.bodySha256`，否则报「公告正文和锚定的哈希不符」；
 3. `anchor.configHash` 等于 `commitment.configHash`。这一条取代 `ai-rule.md` 第 15 节原来的那条；
 4. 放行：
@@ -886,21 +886,12 @@ README 写一段：怎么存日志（`curl` 翻页存成 `log.ndjson`），以�
   - `String time(Instant instant)`：`+08:00`、到毫秒的时间字符串。
   - `DropConfigSnapshot.json`、`time` 改成调它。快照和承诺都是 record，没有 `Map` 字段，多开的那个开关不影响它们；draw-layering 守着的金样 JSON 和哈希照样不变。
 - `CommitLog.appendAnchor(String skin, long dropId, String anchorJson, Instant at)`：
-  - ### 16.6 能查出什么、查不出什么
-
-- **能查出：**
-  - 发布以后改了公告正文，不管有没有同时改库里的 `body_sha256`；
-  - 改了校验结论；
-  - 改了或删了放行记录，包括把人工放行改成「一致」。
-
-  这些都在发布时进了哈希链，改了以后对不上。登记期间用「只核对公告」的模式（16.4）就能查，不用等结果公布。
-- **查不出的：**
-  - 某段时间里改了、之后又改回来的。只有在改动期间跑过脚本、或者那时存过公示文件和日志的人能发现。
-  - 平台重写整条链。前提和现有的日志一样：有人在事后改动之前存过日志（从 `after=0` 翻页存档），再用 `--log-archive` 比；没人留档时查不出。`docs/design.md` 抽签一节已经这么写。
-- **锚的是发布时的那一版。** 规矩上发布以后不能再发新一版公告（`ai-rule.md` 第 3 节；新建一版要求发售还是草稿，否则 409 `DROP_NOT_DRAFT`）。这条规矩挡不住直接改库；直接改库的，靠上面的核对查出来。
-- **bench 提前截止的边角：** dev 加 bench 下对有公告的发售用 bench 的提前截止，配置会重新固定，第 3 条核对会失败。这只是 bench 工具的边角（`build/draw-layering.md` 4.7）。
-
- 是 null 时 `verdict` 是 `CONSISTENT`，不是 null 时不是 `CONSISTENT`（16.4 第 4 条）；
+  - public，`@Transactional(propagation = MANDATORY)`，必须在调用方的事务里；
+  - `at` 截到毫秒；解析 `anchorJson`，`dropId` 必须等于参数，`publishedAt` 必须等于 `DrawJson.time(at)`，否则抛 `IllegalArgumentException`。行的 `createdAt` 和锚定对象里的 `publishedAt` 由这一步保证是同一个字符串；
+  - 写之前把复算脚本会查的几项先查一遍，不对就抛 `IllegalArgumentException`，整次发布回滚。日志只能追加，`(drop_id, 0)` 又有唯一键，一行写错的锚定行永远改不掉，这场的公告就永远核对不过，所以要在写之前挡住：
+    - `type` 是 `announcement`，`anchorVersion` 是 1；
+    - `overrideSha256` 是 null 或者 64 位小写十六进制；
+    - `overrideSha256` 是 null 时 `verdict` 是 `CONSISTENT`，不是 null 时不是 `CONSISTENT`（16.4 第 4 条）；
     - `configHash` 等于这场 `fd_drop.config_hash` 现在的值。同一个发布事务里 `DrawPinHook`（100）已经写好了这一列，它是 draw 自己的列，draw 自己查不算越界。
   - 照冻结的做法：先 `lock(skin)` 锁日志头，再写 `round_no = 0` 这一行（`draw_json_sha256` = SHA-256（`anchorJson` 原文）），更新日志头；
   - 同一场发售写第二次会撞唯一键，异常照常抛出，那是程序错误。
@@ -928,9 +919,11 @@ README 写一段：怎么存日志（`curl` 翻页存成 `log.ndjson`），以�
   - 改了校验结论；
   - 改了或删了放行记录，包括把人工放行改成「一致」。
 
-  这些都在发布时进了哈希链，改了以后日志对不上。
-- **前提和现有的日志一样：** 有人在事后改动之前存过日志（从 `after=0` 翻页存档）。控制整个库的平台能重写整条链，没人留档时查不出。`docs/design.md` 抽签一节已经这么写。
-- **锚的是发布时的那一版。** 发布以后不能再发新一版公告（`ai-rule.md` 第 3 节；新建一版要求发售还是草稿，否则 409 `DROP_NOT_DRAFT`），所以登记期间粉丝看到的就是这一版。
+  这些都在发布时进了哈希链，改了以后对不上。登记期间用「只核对公告」的模式（16.4）就能查，不用等结果公布。
+- **查不出的：**
+  - 某段时间里改了、之后又改回来的。只有在改动期间跑过脚本、或者那时存过公示文件和日志的人能发现。
+  - 平台重写整条链。前提和现有的日志一样：有人在事后改动之前存过日志（从 `after=0` 翻页存档），再用 `--log-archive` 比；没人留档时查不出。`docs/design.md` 抽签一节已经这么写。
+- **锚的是发布时的那一版。** 规矩上发布以后不能再发新一版公告（`ai-rule.md` 第 3 节；新建一版要求发售还是草稿，否则 409 `DROP_NOT_DRAFT`）。这条规矩挡不住直接改库；直接改库的，靠上面的核对查出来。
 - **bench 提前截止的边角：** dev 加 bench 下对有公告的发售用 bench 的提前截止，配置会重新固定，第 3 条核对会失败。这只是 bench 工具的边角（`build/draw-layering.md` 4.7）。
 
 ## 17. 测试
