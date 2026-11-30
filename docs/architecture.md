@@ -176,7 +176,7 @@ flowchart LR
 | MySQL | 8.4.13 | 登记名单、抽签承诺和结果、订单、支付、退款、消息表、候补游标、模型调用记录和每日预算；开发库 `fairdrop`、测试库 `fairdrop_test`、压测库 `fairdrop_bench` | 提货、帖子、公告（[database.md](database.md) 第 4 节） | 单实例；业务时区 `+08:00` |
 | Redis 主 | 7.4.12 | 验证码、发码冷却、登录 token；登记窗口、去重 BitMap、首次受理记录、重发冷却；对照组的 Stream | 发售页的二级缓存；先到先得的库存桶；附近门店（GEO）；限流和资格 token；提货时段计数（看实现方式） | 开了 AOF；`maxmemory 256mb`、`noeviction`：内存满了写入报错，不会悄悄淘汰去重位 |
 | Redis 从 | 7.4.12 | **只给切主演练用**，应用不读它。经 Toxiproxy 的 `redis-replication` 复制主节点，演练时在这条链路上加延迟 | 生产形态里换成 Sentinel 或 Cluster（6.2 节） | **没有 Sentinel**。切主由 `bench/LoadGen.java` 手动做：从节点 `REPLICAOF NO ONE`，再把 Toxiproxy 的 `redis-app` 指到从节点 |
-| RabbitMQ | 4.3.6 | 登记消息：交换机 `fairdrop.registration`、队列 `fairdrop.registration`，死信交换机和死信队列；带 `mandatory` 的 publisher confirm；发消息单独一条连接，挂了 `BlockedListener`；开抽前检查经管理 API 查队列深度。递补队列接收关单事件 | 帖子审核队列；先到先得的下单（如果走异步） | **单节点、classic 持久化队列**。broker 确认只说明这一个节点写了盘；它挂了期间登记全回 202 |
+| RabbitMQ | 4.3.6 | 登记消息：交换机 `fairdrop.registration`、队列 `fairdrop.registration`，死信交换机和死信队列；带 `mandatory` 的 publisher confirm；发消息单独一条连接，挂了 `BlockedListener`；开抽前检查经管理 API 查队列深度。递补队列接收关单事件，`fairdrop.fcfs-order` 接收已预留的抢购单号 | 帖子审核队列 | **单节点、classic 持久化队列**。broker 确认只说明这一个节点写了盘；它挂了期间登记全回 202 |
 | Toxiproxy | 2.13.0 | **只在开发和测试环境**：应用到 Redis（`redis-app`）、从节点到主节点（`redis-replication`）、应用到 RabbitMQ（`rabbitmq-app`）三个代理；集成测试和演练用它断连、加延迟、扣住数据 | | RabbitMQ 管理 API 不经代理；生产环境没有它 |
 
 还没有引入、计划中会用到的外部依赖：
@@ -196,7 +196,7 @@ flowchart LR
 | 扩展点 | 回答什么 | 潮玩的实现 | 现在谁在调 | 计划中谁会调 |
 |---|---|---|---|---|
 | `EligibilityPolicy.check(Registrant, Drop)` | 这个人能不能登记这场发售。不管时间窗口、名额、重复 | 必须实名 | `DropController`（资格检查接口）、`RegistrationService`（在 Lua 之前判，不合格的人不占去重位） | |
-| `QuotaBucketing.bucketOf(BucketingInput)` | 一条登记落在哪个桶；同一个桶一起抽签、共享名额 | `sku:<款式 id>` | draw-core 冻结/排名 | 抽签按桶排序（DRAW-4）；先到先得按桶扣库存（FCFS-5） |
+| `QuotaBucketing.bucketOf(BucketingInput)` | 一条登记落在哪个桶；同一个桶一起抽签、共享名额 | `sku:<款式 id>` | draw-core 冻结/排名 | 抽签按款式桶排序（DRAW-4）。FCFS 另按用户 id 在场次的库存桶数上取模（FCFS-5） |
 | `FulfillmentMethod.type()` | 中签付款之后怎么履约 | `STORE_PICKUP` | **没有调用方** | 发核销码、核销、爽约回收（PICK-4～6） |
 
 和外壳有关的其他约定（**已实现**）：
@@ -499,7 +499,7 @@ sequenceDiagram
 
 | 对账 | 事实来源 | 被核对的一方 | 差了怎么办 |
 |---|---|---|---|
-| 先到先得库存 | 订单 | Redis 里各桶的剩余库存 | 补偿 Redis，记 `fd_reconcile_run` |
+| 先到先得库存 | 支付有效订单、场次购买和退回凭据 | Redis 各桶剩余和预留 | 回收超龄 R，按单号修复丢失的认领，结算差额记入 `fd_reconcile_run` 待人工核对 |
 | 到期没关的订单 | `fd_order` 的 `status` 和 `expire_at` | 延迟消息 | 补发关单 |
 | 支付 | 支付渠道的流水 | `fd_payment` | 补记或退款 |
 | 提货时段 | `fd_pickup_booking` | `fd_pickup_slot.booked`（或 Redis 计数） | 按预约数改回 |

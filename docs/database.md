@@ -294,6 +294,8 @@
 
 订单的 `bucket_key,slot_no,slot_round,bucket_rank` 表示名额。DRAW 的轮次为 0，BACKFILL 大于 0，FCFS 的四列均为空。表按状态约束付款与关单时间，入账时间必须早于付款截止。金额为零的订单直接已付款，其余已付款订单记录 `paid_payment_id` 指向实际入账的支付。主键自增，对外单号使用随机数。
 
+FCFS 的单号从 Redis 受理起固定。消费者在一个事务写 `fd_order` 和 `fd_fcfs_purchase` 并条件更新 `sold`。跨来源的一人一场唯一键仍在 `fd_order`。落库前，「我的订单」通过 PendingOrderSource 查询本人预留，然后从全部待生成单号中批量排除已落库单号，分页只作用于订单列表。
+
 ### 4.4 递补（已实现）
 
 | 表 | 事实 | 如何更新 |
@@ -794,7 +796,7 @@ erDiagram
     fd_fcfs_sale ||--o{ fd_fcfs_compensation : "补偿凭据"
     fd_fcfs_sale ||--o{ fd_fcfs_rejection : "异常订单"
     fd_fcfs_sale ||--o{ fd_stock_bucket : "库存桶"
-    fd_drop ||--o{ fd_stock_transfer : "调拨"
+    fd_order ||--o| fd_fcfs_purchase : "FCFS 来源"
     fd_drop ||--o{ fd_order : "先到先得订单"
     fd_user ||--o{ fd_post : "发帖"
     fd_post ||--o{ fd_post : "评论"
@@ -823,13 +825,22 @@ erDiagram
         bigint sale_id "和 sku_id、stock_bucket 组成唯一键"
         bigint sku_id
         varchar stock_bucket
-        int initial_stock
+        bigint initial_stock
+    }
+    fd_fcfs_sale_sku {
+        bigint sale_id PK
+        bigint sku_id PK
+        bigint quantity
+        bigint sold
     }
     fd_stock_transfer {
         varchar transfer_no UK
+        bigint sale_id
+        bigint sku_id
         varchar from_bucket
         varchar to_bucket
-        int quantity
+        int requested
+        int taken
         varchar status
     }
     fd_post {
@@ -899,9 +910,9 @@ erDiagram
 | PAY-4 | `fd_refund` | `uk_refund_payment` | **已实现** |
 | BACK-1、BACK-2 | `fd_order`、`fd_backfill_cursor`、`fd_outbox` | `uk_order_slot_round`、`uk_order_rank` | **已实现** |
 | BACK-3 | `fd_backfill_cursor.exhausted_at`、`fd_order_issue.backfill_deadline` | | **已实现** |
-| FCFS-2、FCFS-5 | `fd_stock_bucket`、`fd_stock_transfer`（加 Redis） | `uk_stock_transfer_no` | 已实现 |
-| FCFS-3、FCFS-4 | `fd_order` | `uk_order_drop_user` | 已实现 |
-| FCFS-6 | `fd_reconcile_run` | | 已实现 |
+| FCFS-1、FCFS-2、FCFS-5 | `fd_fcfs_sale`、`fd_fcfs_sale_sku`、`fd_stock_bucket`、`fd_stock_transfer`（加 Redis） | `uk_stock_transfer_no` | 已实现 |
+| FCFS-3、FCFS-4 | `fd_order`、`fd_fcfs_purchase`、Redis 预留 | `uk_order_drop_user` | 已实现 |
+| FCFS-6 | `fd_reconcile_run`、`fd_fcfs_return`、`fd_fcfs_compensation`、`fd_fcfs_rejection` | `uk_reconcile_reason` | 已实现 |
 | PICK-1 | `fd_store`、`fd_drop_store`（加 Redis GEO） | | **计划中** |
 | PICK-2、PICK-3、PICK-6 | `fd_pickup_slot`、`fd_pickup_booking` | `booked BETWEEN 0 AND capacity`；`uk_pickup_booking_order` | **计划中** |
 | PICK-4 | `fd_pickup_booking.code_hash` | `uk_pickup_booking_code` | **计划中** |
