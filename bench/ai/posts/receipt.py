@@ -44,10 +44,17 @@ def identity(dataset, jar, split, prompt, profile, model, stub, timeout_rate, ca
 
 def prepare(folder, request, explicit_id):
     """Called under the compose lock. Never replace a successful or unverifiable receipt."""
-    for record in folder.parent.glob("**/metadata.json"):
+    # .partial 有时只写出了 metadata，旧版归档有时只留下 score。
+    records = (p for pattern in ("**/metadata.json", "**/score.json")
+               for p in folder.parent.glob(pattern))
+    for record in records:
         if record.parent == folder or not record.parent.name.startswith("posts-"):
             continue
-        if json.loads(record.read_text()).get("runId") == request["runId"]:
+        try:
+            previous = json.loads(record.read_text()).get("runId")
+        except (OSError, ValueError, AttributeError):
+            continue  # 另一份回执可能仍完整。账本也会逐次检查调用复用。
+        if previous == request["runId"]:
             raise ValueError("runId 已用于其他轮次或归档，请指定新 runId")
     if not (folder / "DONE").is_file():
         return
@@ -60,9 +67,15 @@ def prepare(folder, request, explicit_id):
         dest = Path(tempfile.mkdtemp(dir=archive))
         folder.rename(dest / folder.name)
         return
-    meta = json.loads((folder / "metadata.json").read_text())
-    if (type(old.get("valid")) is not bool or not meta.get("runId")
-            or old.get("runId") != meta["runId"]):
+    try:
+        done = json.loads((folder / "DONE").read_text())
+        meta = json.loads((folder / "metadata.json").read_text())
+    except (OSError, ValueError) as exc:
+        raise ValueError("既有回执缺少完整的 DONE 或元数据，请换窗口") from exc
+    if (not isinstance(done, dict) or done.get("block") != "ai"
+            or not isinstance(meta, dict) or type(old.get("valid")) is not bool or not meta.get("runId")
+            or old.get("runId") != meta["runId"]
+            or (old["valid"] and (old.get("skipped") != [] or old.get("reusedCalls") != 0))):
         raise ValueError("既有回执不完整，请换窗口")
     mismatched = [k for k, v in request.items() if (k != "runId" or explicit_id)
                   and (meta.get(k) != v or k not in meta or old.get(k) != v or k not in old)]

@@ -77,6 +77,9 @@ def compare(old, new):
         for field in sorted((a[key].keys() | b[key].keys()) - CALL_FIELDS):
             left, right = a[key].get(field), b[key].get(field)
             if left != right:
+                if field == "contacts":
+                    lines.append(f"- {key} 提取到的联系方式发生变化")
+                    continue
                 lines.append(
                     f"- {key} {field}　{json.dumps(left, ensure_ascii=False)} → {json.dumps(right, ensure_ascii=False)}"
                 )

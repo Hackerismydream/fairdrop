@@ -233,6 +233,8 @@ bench profile 另提供管理员探针 `POST /api/admin/bench/ai/probe`，请求
 
 公开列表仅含 QUEUED_VISIBLE、VISIBLE 的帖子。原因码 SCALPER_LEAD 表示「关联到黄牛帖，经人工复核」。撤销从线索页操作，手工删除该原因回 409 EXCLUSION_FROM_LEAD。
 
+`GET /api/admin/moderation/stats` 的 `human.rejudgedByStage` 按该次被修改的上一条有效结论计数。管理员首次改动自动终局时计入 RULE、MODEL 或 KEYWORD。管理员改动另一条人工结论时计入 HUMAN，包括模型 UNSURE 经人审后再次改判。
+
 ## 中签订单与模拟支付
 
 用户接口要求登录。订单归属校验失败返回 404 `ORDER_NOT_FOUND`。回调使用原始字节的 HMAC-SHA256 验签。时间精确到毫秒，含 +08:00 偏移量。
@@ -248,5 +250,3 @@ bench profile 另提供管理员探针 `POST /api/admin/bench/ai/probe`，请求
 | GET `/api/admin/drops/{id}/orders` | ADMIN，订单按状态计数，退款 pending/succeeded/stuck 计数，附支付及退款记录的分页列表。支持 status、page、size |
 | GET `/api/admin/drops/{id}/backfill` | ADMIN，发单与递补截止时间、死信数、各桶游标与名额轮次。slots 每项从 slotNo 起连续 slotCount 个名额，共用该项的轮次和状态。初始连续空位合为一项，released 是名额总数。尚未发单返回 404 ORDERS_NOT_ISSUED |
 | POST `/api/admin/outbox/{id}/replay` | ADMIN，重新发送递补消息并等待确认，成功返回 204 |
-
-`GET /api/admin/moderation/stats` 的 `human.rejudgedByStage` 按该次被修改的上一条有效结论计数。管理员首次改动自动终局时计入 RULE、MODEL 或 KEYWORD。管理员改动另一条人工结论时计入 HUMAN，包括模型 UNSURE 经人审后再次改判。

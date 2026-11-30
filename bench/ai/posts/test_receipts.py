@@ -9,7 +9,8 @@ import unittest
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parents[1])]
+sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parents[1])]
+from compare import compare
 import receipt
 import run_eval
 import summarize
@@ -99,6 +100,26 @@ class Receipts(unittest.TestCase):
                 self.publish(self.folder, dict(self.meta, **{k:v for k,v in changes.items() if k in self.meta}),
                              **{k:v for k,v in changes.items() if k not in self.meta})
                 index(False)
+
+    def test_compare_checks_data_identity_and_withholds_contact_values(self):
+        newer = self.folder.with_name("posts-frozen-3")
+        meta = dict(self.meta, runId="fresh")
+        self.publish(newer, meta)
+        row = dict(itemId="F-example", label="NORMAL", contacts=[])
+        write(self.folder / "results.jsonl", row)
+        marker = "synthetic-contact"
+        write(newer / "results.jsonl", dict(row, contacts=[dict(type="WECHAT", value=marker)]))
+        compare(self.folder, newer)
+        report = (newer / "compare.md").read_text()
+        self.assertIn("F-example", report)
+        self.assertNotIn(marker, report)
+        self.publish(newer, dict(meta, datasetSha256="d"*64))
+        with self.assertRaises(ValueError):
+            compare(self.folder, newer)
+        self.publish(newer, meta)
+        write(newer / "results.jsonl", dict(row, label="SCALPER"))
+        with self.assertRaises(ValueError):
+            compare(self.folder, newer)
 
     def test_human_contacts_never_written_to_published_partial_or_archived_detail(self):
         work = self.root.parent.parent

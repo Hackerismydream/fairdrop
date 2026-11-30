@@ -97,8 +97,11 @@ def locked_before_frozen(repo, files):
     frozen = added[-1]
     for file in files:
         last = git("log", "-1", "--format=%H", "--", file)
+        if not last:
+            return False
+        committed = subprocess.check_output(["git", "-C", repo, "show", "HEAD:" + file])
         if (
-            not last
+            (repo / file).read_bytes() != committed
             or last[0] == frozen
             or subprocess.run(
                 ["git", "-C", repo, "merge-base", "--is-ancestor", last[0], frozen]
