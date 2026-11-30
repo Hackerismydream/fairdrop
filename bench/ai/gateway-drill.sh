@@ -36,7 +36,7 @@ export FAIRDROP_REAL_NAME_PEPPER=dev-only-pepper-do-not-use-outside-local-machin
 export DEEPSEEK_API_KEY=local-stub-only
 java -Xmx600m -jar "$JAR" --spring.profiles.active=dev,bench --server.address=127.0.0.1 --server.port="$app_port" \
     --fairdrop.bench.seed-users=1 --fairdrop.bench.token-file="$work/users.csv" --fairdrop.bench.admin-token-file="$work/admin.token" \
-    --fairdrop.ai.deepseek.base-url="http://127.0.0.1:$stub_port" --fairdrop.ai.deepseek.prompt-header=true \
+    --fairdrop.ai.deepseek.base-url="http://127.0.0.1:$stub_port" --fairdrop.ai.deepseek.prompt-header=true --fairdrop.ai.deepseek.connect-timeout=250ms \
     --fairdrop.ai.features.announcement-check.daily-call-cap=10000 --fairdrop.ai.features.announcement-check.attempt-timeout=1s \
     --fairdrop.ai.features.announcement-check.deadline=3s --fairdrop.ai.features.announcement-check.acquire-timeout=200ms \
     --fairdrop.ai.features.announcement-check.breaker.open-for=10s --fairdrop.ai.features.post-moderation.enabled=true \
