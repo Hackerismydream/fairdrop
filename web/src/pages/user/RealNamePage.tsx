@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiError, fieldMessage } from '../../api/client';
 import { bindRealName, queryKeys } from '../../api/endpoints';
 import { useSession } from '../../auth/useSession';
+import { ErrorState } from '../../components/PageStates';
 import { useSkin } from '../../theme/SkinContext';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { safeRedirect } from '../../lib/redirect';
@@ -62,6 +63,17 @@ export function RealNamePage() {
     return (
       <div className="fd-center">
         <Spin />
+      </div>
+    );
+  }
+
+  if (session.meError) {
+    // 取用户信息失败（比如 503）：不知道实没实名，不显示绑定表单
+    return (
+      <div className="fd-page fd-auth">
+        <div className="fd-card fd-auth-card">
+          <ErrorState title="服务繁忙，稍后再试" error={session.meError} onRetry={session.retryMe} />
+        </div>
       </div>
     );
   }

@@ -3,8 +3,9 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MinePage } from './MinePage';
 import { renderPage } from '../../test/render';
-import { mockFetch } from '../../test/fetchMock';
-import { setToken } from '../../api/session';
+import { busy, mockFetch, problem } from '../../test/fetchMock';
+import { queryKeys } from '../../api/endpoints';
+import { getToken, setToken } from '../../api/session';
 import type { Drop, MyRegistrationItem } from '../../api/types';
 
 const base = {
@@ -120,5 +121,53 @@ describe('我的登记', () => {
     expect(screen.getByText('还没有写进名单的登记。')).toBeInTheDocument();
     await waitFor(() => expect(calls.some((c) => c.url === '/api/drops/3/registrations/me')).toBe(true));
     expect(calls.some((c) => c.url === '/api/drops/4/registrations/me')).toBe(false);
+  });
+
+  it('逐场登记查询失败时处理中数量未知，已登记的主列表仍可读', async () => {
+    mockFetch({
+      ...base,
+      'GET /api/drops': { body: { serverTime: '2026-11-29T09:00:00', drops: [drop(1, '进行中', true)] } },
+      'GET /api/drops/1/registrations/me': problem(500, 'INTERNAL_ERROR', '读取登记失败'),
+      'GET /api/users/me/registrations': { body: { items: [item(3, '星夜')], page: 1, size: 20, hasMore: false } },
+    });
+    const { queryClient } = renderMine();
+    await waitFor(() => expect(queryClient.getQueryState(queryKeys.myRegistration(1))?.status).toBe('error'));
+    expect(screen.getByText('星夜')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: '账号' })).getByText('—')).toBeVisible();
+  });
+
+  it('/me 回 503：账号卡片不当成没实名，不显示「去实名」', async () => {
+    const { calls } = mockFetch({
+      ...base,
+      'GET /api/users/me': busy('1'),
+      'GET /api/drops': { body: { serverTime: '2026-11-29T09:00:00', drops: [] } },
+      'GET /api/users/me/registrations': { body: { items: [], page: 1, size: 20, hasMore: false } },
+    });
+    renderMine();
+    expect(await screen.findByText('还没有写进名单的登记。')).toBeInTheDocument();
+    // 一次查询加两次自动重试都失败
+    await waitFor(() => expect(calls.filter((c) => c.url === '/api/users/me')).toHaveLength(3), { timeout: 5000 });
+    expect(screen.queryByRole('link', { name: /去实名/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('已实名')).not.toBeInTheDocument();
+  });
+
+  it('列表回 503：自动重试两次还是 503，显示服务端的原话和重试，不清 token；点重试再查', async () => {
+    const page = { body: { items: [item(3, '星夜')], page: 1, size: 20, hasMore: false } };
+    const { calls } = mockFetch({
+      ...base,
+      'GET /api/drops': { body: { serverTime: '2026-11-29T09:00:00', drops: [] } },
+      'GET /api/users/me/registrations': [busy('1'), busy('1'), busy('1'), page],
+    });
+    const user = userEvent.setup();
+    renderMine();
+
+    expect(await screen.findByText('服务繁忙，请稍后重试', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByText('没加载出来')).toBeInTheDocument();
+    expect(calls.filter((c) => c.url.startsWith('/api/users/me/registrations'))).toHaveLength(3);
+    expect(getToken()).toBe('t');
+
+    await user.click(screen.getByRole('button', { name: /重试/ }));
+    const list = await screen.findByRole('list', { name: '已写进名单的登记' });
+    expect(within(list).getByText('星夜')).toBeInTheDocument();
   });
 });
