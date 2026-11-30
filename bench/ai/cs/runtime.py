@@ -108,7 +108,11 @@ class App:
             except (ValueError, TypeError):
                 code = ""
             raise urllib.error.HTTPError(
-                req.full_url, error.code, str(code) + " " + path, None, None
+                req.full_url,
+                error.code,
+                str(code) + " " + path,
+                {"Retry-After": error.headers.get("Retry-After", "")},
+                None,
             ) from None
         with response:
             if stream:

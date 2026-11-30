@@ -157,7 +157,27 @@ def faults(app, server, owner):
         ),
     )
     server.cs.strict_history = (first, answer)
-    restored = send(session, "核对已提交的对话")
+    client = secrets.token_hex(12)
+    previous = len(server.cs.calls)
+    for retries in range(4):
+        try:
+            restored = runner.send_turn(app, session, owner, "核对已提交的对话", client)
+            break
+        except HTTPError as error:
+            if error.code != 503 or retries == 3:
+                raise
+            check(error.headers["Retry-After"] == "2", "恢复等待缺少 Retry-After")
+            detail = app.request("/api/cs/sessions/" + session, token=owner)
+            check(
+                detail["turns"] == 2 and len(server.cs.calls) == previous,
+                "恢复等待认领或计费了一轮",
+            )
+            print(
+                "tool crash recovery waiting for UP writer, 503",
+                retries + 1,
+                flush=True,
+            )
+            time.sleep(2)
     print(
         "tool crash",
         result.get("errorCode"),
