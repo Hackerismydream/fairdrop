@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "title": "潮汐邮局",
+  "timezone": "Asia/Shanghai",
+  "opensAt": "2026-05-01T10:00:00",
+  "closesAt": "2026-05-02T10:00:00",
+  "drawAt": "2026-05-02T12:00:00",
+  "beacon": {
+    "genesis": 0,
+    "period": 30,
+    "fixedSeed": "cs-tide-v1",
+    "commitLeadSeconds": 120
+  },
+  "paymentWindowMinutes": 1440,
+  "backfillWindow": "24h",
+  "skus": [
+    {
+      "name": "苍蓝鲸",
+      "quota": 1,
+      "priceCents": 6800,
+      "registrants": 6
+    },
+    {
+      "name": "赤尾狐",
+      "quota": 1,
+      "priceCents": 7900,
+      "registrants": 6
+    }
+  ],
+  "aliases": {
+    "winner": [
+      0,
+      1
+    ],
+    "waitlist_3": [
+      0,
+      4
+    ],
+    "backfill_3": [
+      1,
+      4
+    ],
+    "released": [
+      1,
+      1
+    ],
+    "visitor": null
+  },
+  "releaseRanks": [
+    1,
+    2,
+    3
+  ]
+}
