@@ -131,8 +131,11 @@ def main():
     for flag in ["clock", "env", "sample", "monitor"]:
         g.add_argument("--" + flag, action="store_true")
     g.add_argument("--baseline", type=int, metavar="MINUTES")
+    p.add_argument("--smoke", action="store_true", help="仅 local- 窗口可记录偏差后继续")
     p.add_argument("--wait", type=float, default=10, metavar="MINUTES")
     a = p.parse_args()
+    if a.smoke and not re.fullmatch(r"local-[A-Za-z0-9._-]+", os.getenv("BENCH_WINDOW", "")):
+        p.error("--smoke 需要 local- 窗口")
     if a.monitor:
         print("epochSeconds,otherCpuPercent", flush=True)
         while True:
@@ -150,7 +153,9 @@ def main():
         return 0
     with Mysql() as db:
         if not clock(db):
-            return 3
+            print("时钟超限，不作数", flush=True)
+            if not a.smoke:
+                return 3
         if a.env:
             env(db)
             return 0

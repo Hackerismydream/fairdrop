@@ -146,6 +146,28 @@ python3 -I bench/summarize.py --window w1
 
 在空闲的机器取 idle 的 P10 作下限，其他 CPU 的 P90 作上限，写入 `bench/hostcheck.conf`。若十分钟始终有其他运行容器，用观测到的最高 idle 和最低其他 CPU 给出候选门槛，正式测量前须在空闲机器复核。正式开跑要求其他运行容器为零。判忙每 30 秒复查，`--wait N` 最多等 N 分钟，默认 10，超时返回 2。时钟探针在同一 MySQL 会话查询五次 `UNIX_TIMESTAMP(NOW(3))`，取往返最短样本与宿主机发送、接收时刻的中点比较。每块开始前检查，绝对偏差超过 50 ms 返回 3。
 
+### 正式窗口前校时
+
+先运行 `bench/hostcheck.sh --clock`（也可以 `make bench-clock`）。它只读 MySQL 时钟，输出有符号的 VM 减宿主机毫秒数和采样往返时间。直接调用脚本可取得原始退出码 3。先与其他工作区约好维护窗口，持有 `make lock-shell` 的锁后，再手动校准 Colima VM 的时钟并复测。
+
+当前 VM 使用 systemd-timesyncd。以下命令查询同步服务、要求它重新连接时间源，并查看最近一轮同步。小偏差可能需要渐进校正。等到收到新样本，再用宿主机探针验证。[systemd-timesyncd 手册](https://www.freedesktop.org/software/systemd/man/latest/systemd-timesyncd.service.html)
+
+```bash
+colima ssh -- timedatectl timesync-status
+colima ssh -- sudo systemctl restart systemd-timesyncd
+colima ssh -- timedatectl timesync-status
+bench/hostcheck.sh --clock
+```
+
+如果该 VM 已选用 chronyd 作为时间服务，可按下面的命令触发快速采样，并允许在下一次更新时校正超过 50 ms 的偏差。待新样本生效，再测一次宿主机与 MySQL 的偏差。整段压测期间保持选用的 NTP 服务运行。窗口脚本只测量偏差，调时命令均须手动执行。[chronyc 手册](https://chrony-project.org/doc/4.5/chronyc.html)
+
+```bash
+colima ssh -- sudo chronyc makestep 0.05 1
+colima ssh -- sudo chronyc burst 1/2
+colima ssh -- chronyc tracking
+bench/hostcheck.sh --clock
+```
+
 ### 模式、成本和演练口径
 
 ```bash
@@ -160,7 +182,7 @@ BENCH_WINDOW=w1 bench/run-mode-matrix.sh --mysql-cpus 0.5 --modes SYNC_DB,BROKER
 
 普通演练和换款式演练分别按 BROKER_CONFIRM、REDIS_STREAM 交替三轮，另有 SYNC_DB 的三轮普通演练。默认延迟 1000 ms、第 20 秒切主、并发 200、10 万人。每场的 `drill-summary.json` 给出主轮 200、202、提示成功却没有库行的人数、补登后库行数、最后一个人首次得到 200 距主轮结束的秒数，另记隔离时刻和主轮时长。最后一项在主轮内全部成功时记 0，还有人没拿到 200 时为空。主轮与补登按用户去重，换款式响应另外核对 sku。每个请求的延迟保存在本机 `requests.csv`。
 
-共享机器只验证流程时，显式选 `--smoke` 和 `local-` 窗口名，可缩短人数、预热、冷却、切主等待。宿主机忙或有其他容器时继续记录现场。冒烟，不上简历。
+共享机器只验证流程时，显式选 `--smoke` 和 `local-` 窗口名，可缩短人数、预热、冷却、切主等待。宿主机忙或有其他容器时继续记录现场。只有显式 `--smoke` 配合 `local-` 窗口，才允许时钟超限后继续；探针保存实测偏差并标「时钟超限，不作数」，该次 DONE 的 clockExceeded 为 true。正式运行（含半核组）超限返回 3。冒烟，不上简历。
 
 ```bash
 BENCH_WINDOW=local-modes bench/run-mode-matrix.sh --smoke --users 10000 --rounds 1 --concurrency 50 --cooldown 0

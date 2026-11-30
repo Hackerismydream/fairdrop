@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import hostcheck
 import schedule
 import summarize
 
@@ -41,6 +42,20 @@ class ScaffoldTest(unittest.TestCase):
                 schedule.execute(group, root, options, {})
             self.assertEqual(calls, ["SYNC_DB", "BROKER_CONFIRM", "SYNC_DB", "BROKER_CONFIRM"])
             self.assertEqual(len(list((root / "modes/.rejected").glob("*/*/DONE"))), 1)
+
+    def test_clock_exception_requires_both_local_window_and_explicit_smoke(self):
+        cases = [("w1", [], 3), ("local-check", [], 3), ("local-check", ["--smoke"], 0)]
+        with patch.object(hostcheck, "Mysql"), patch.object(hostcheck, "clock", return_value=False):
+            for window, flags, expected in cases:
+                with self.subTest(window=window, flags=flags), patch.dict(os.environ, BENCH_WINDOW=window), \
+                        patch.object(sys, "argv", ["hostcheck", "--clock", *flags]), \
+                        contextlib.redirect_stdout(io.StringIO()) as log:
+                    self.assertEqual(hostcheck.main(), expected)
+                    self.assertIn("时钟超限，不作数", log.getvalue())
+            with patch.dict(os.environ, BENCH_WINDOW="w1"), patch.object(sys, "argv", ["hostcheck", "--clock", "--smoke"]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                hostcheck.main()
+            self.assertEqual(error.exception.code, 2)
 
     def test_missing_round_and_failed_invariant_leave_a_traceable_index(self):
         with tempfile.TemporaryDirectory() as tmp:

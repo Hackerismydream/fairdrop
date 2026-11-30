@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 一次登记、截止、等待 ready 并按用户对账。父套件可把输出写入尚未发布的目录。
 source "$(dirname "$0")/lib.sh"
+if bench_smoke_option "${1:-}"; then shift; fi
 label="${1:?结果名}"; concurrency="${2:?并发}"; users="${3:-100000}"
 shift 3 || shift $#
 # 单独 app.sh start 时这把锁由当前工作区的 JVM 持有。
@@ -18,7 +19,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 if [[ -z "${BENCH_LOAD_DIR:-}" ]]; then
-  bench_begin modes "$label"
+  bench_begin modes "$label" ${smoke_args[@]+"${smoke_args[@]}"}
   (( ! bench_skipped )) || exit 0
 else
   dir="$BENCH_LOAD_DIR"

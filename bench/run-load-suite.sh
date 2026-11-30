@@ -7,6 +7,7 @@
 #   bench/run-load-suite.sh BROKER_CONFIRM|REDIS_STREAM|SYNC_DB [并发列表，默认 "200 500"] [结果目录名前缀，默认按模式]
 # 结果目录：<前缀>-smoke、<前缀>-warmup、<前缀>-c<并发>。已有 DONE 的轮次会跳过。
 source "$(dirname "$0")/lib.sh"
+if bench_smoke_option "${1:-}"; then shift; fi
 compose_lock_hold "bench/run-load-suite.sh $*"
 
 mode="${1:?BROKER_CONFIRM、REDIS_STREAM 或 SYNC_DB}"
@@ -38,15 +39,15 @@ trap 'exit 143' TERM
 "$BENCH_DIR/prepare.sh"
 "$BENCH_DIR/app.sh" start "$mode" "$seed"
 
-BENCH_EXPECT_ALL_200=1 "$BENCH_DIR/load.sh" "$tag-smoke" 50 1000
+BENCH_EXPECT_ALL_200=1 "$BENCH_DIR/load.sh" ${smoke_args[@]+"${smoke_args[@]}"} "$tag-smoke" 50 1000
 
 if [[ -f "$(bench_path modes "$tag-warmup")/DONE" ]]; then
   # 续跑时 JVM 是新起的，仍须预热。已发布的预热结果保留。
   scratch="$(mktemp -d "$OUT_DIR/warmup.XXXXXX")"
-  BENCH_LOAD_DIR="$scratch" "$BENCH_DIR/load.sh" "$tag-warmup" 200 "$warmup"
+  BENCH_LOAD_DIR="$scratch" "$BENCH_DIR/load.sh" ${smoke_args[@]+"${smoke_args[@]}"} "$tag-warmup" 200 "$warmup"
 else
-  "$BENCH_DIR/load.sh" "$tag-warmup" 200 "$warmup"
+  "$BENCH_DIR/load.sh" ${smoke_args[@]+"${smoke_args[@]}"} "$tag-warmup" 200 "$warmup"
 fi
 for c in $levels; do
-  "$BENCH_DIR/load.sh" "$tag-c$c" "$c" "$users"
+  "$BENCH_DIR/load.sh" ${smoke_args[@]+"${smoke_args[@]}"} "$tag-c$c" "$c" "$users"
 done

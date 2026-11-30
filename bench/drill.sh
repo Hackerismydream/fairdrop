@@ -23,6 +23,7 @@
 #      verify-mode.log 里有进入核对模式的一行，带 --sku-switch 时 sku-mismatch.csv 也没有数据行。
 # 整个演练拿着 compose 锁（见 lib.sh），里面调的 prepare.sh、app.sh、restore-redis.sh 不再重复拿。
 source "$(dirname "$0")/lib.sh"
+if bench_smoke_option "${1:-}"; then shift; fi
 compose_lock_hold "bench/drill.sh $*"
 
 mode="${1:?BROKER_CONFIRM 或 REDIS_STREAM}"
@@ -41,7 +42,7 @@ if [[ -n "${BENCH_RUN_NAME:-}" ]]; then label="$BENCH_RUN_NAME"; fi
 warmup="${BENCH_WARMUP_USERS:-20000}"
 seed_users=$(( users > warmup ? users : warmup ))
 trap 'bench_stop_monitor; compose_lock_release' EXIT
-bench_begin drill "$label"
+bench_begin drill "$label" ${smoke_args[@]+"${smoke_args[@]}"}
 (( ! bench_skipped )) || exit 0
 
 restore() {

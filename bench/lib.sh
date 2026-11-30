@@ -233,6 +233,14 @@ assert_replica_linked() {
   fi
 }
 
+# 调用者只在读到显式 --smoke 时移除该参数，再将它传给各个探针。
+smoke_args=()
+bench_smoke_option() {
+  [[ "$1" == --smoke ]] || return 1
+  [[ "${BENCH_WINDOW:-}" == local-?* ]] || { log "--smoke 需要 local- 窗口"; exit 2; }
+  smoke_args=(--smoke)
+}
+
 # 每个窗口、块和名字都只能占一层目录，清理残留时也遵守这个边界。
 bench_name() {
   [[ "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && "$1" != *.partial ]] || {
@@ -266,6 +274,7 @@ bench_snapshot() {
 
 bench_begin() {
   result="$(bench_path "$1" "$2")"
+  shift 2
   dir="$result.partial"
   bench_skipped=0
   if [[ -f "$result/DONE" ]]; then bench_skipped=1; log "已完成 $result"; return; fi
@@ -278,11 +287,11 @@ bench_begin() {
     cp "$BENCH_HOST_BEFORE" "$dir/host-before.txt"
   else
     local rc=0
-    "$BENCH_DIR/hostcheck.sh" --sample >"$dir/host-before.txt" || rc=$?
+    "$BENCH_DIR/hostcheck.sh" --sample "$@" >"$dir/host-before.txt" || rc=$?
     [[ "$rc" == 0 || "$rc" == 2 ]] || return "$rc"
   fi
   bench_snapshot >>"$dir/host-before.txt"
-  "$BENCH_DIR/hostcheck.sh" --env >"$dir/env.txt"
+  "$BENCH_DIR/hostcheck.sh" --env "$@" >"$dir/env.txt"
   {
     echo "commit $(git -C "$REPO_DIR" rev-parse HEAD)"
     echo "src 未提交的改动：$(git -C "$REPO_DIR" status --porcelain -- src | wc -l | tr -d ' ') 个文件"
@@ -315,7 +324,9 @@ with (d / "host-cpu.csv").open() as f:
 if not cpu:
     sys.exit("缺少运行中 CPU 样本")
 (d / "DONE").write_text(json.dumps(dict(start=start, end=end, seconds=end-start,
-                                        otherCpuMean=sum(cpu)/len(cpu))) + "\n")
+                                        otherCpuMean=sum(cpu)/len(cpu),
+                                        clockExceeded=any("时钟超限，不作数" in (d / f).read_text()
+                                                          for f in ["host-before.txt", "env.txt"]))) + "\n")
 PY
   # DONE 随目录一起发布。即使进程恰好在 rename 前退出，也只有 .partial 可见。
   mv "$dir" "$result"

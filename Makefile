@@ -35,7 +35,7 @@ FAIRDROP_REAL_NAME_PEPPER ?= dev-only-pepper-do-not-use-outside-local-machine
 
 .DEFAULT_GOAL := help
 .PHONY: help up down full-up test unit-test integration-test test-slow run package web-install web-dev web-build web-test \
-	e2e bench db-migrate lock-shell _test _integration-test _test-slow _e2e
+	e2e bench bench-clock db-migrate lock-shell _test _integration-test _test-slow _e2e
 
 help: ## 列出所有 target
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z][a-zA-Z_-]*:.*## / {printf "  make %-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -69,6 +69,9 @@ test-slow: ## 只跑 @Tag("slow") 的测试（真的重启 Redis 主节点、真
 
 _test-slow:
 	$(MVN) $(MVN_ARGS) test -Dgroups=slow -DexcludedGroups=
+
+bench-clock: ## 只读检查宿主机与 Colima MySQL 的时钟差；超过 50 ms 退出 3
+	bench/hostcheck.sh --clock
 
 lock-shell: ## 打开一个拿着 compose 锁的子 shell，exit 后放锁。起 compose、起 dev 应用、手动演练之前用
 	$(LOCKED) $${SHELL:-/bin/sh}

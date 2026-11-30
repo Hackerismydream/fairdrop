@@ -100,7 +100,7 @@ def estimate(run):
     return f"约 {max(candidates)[1]:.0f} 秒" if candidates else "未测"
 
 
-def execute(group, root, a, identity):
+def execute(group, root, a, identity, block_clock=""):
     paths = [run_path(root, run) for run in group]
     base = paths[0].parent
     base.mkdir(parents=True, exist_ok=True)
@@ -132,7 +132,10 @@ def execute(group, root, a, identity):
         restart()
         for run, path in zip(group, paths):
             with tempfile.NamedTemporaryFile(mode="w+", dir=base) as snapshot:
-                gate = subprocess.run([HERE / "hostcheck.sh", "--sample"], stdout=snapshot)
+                snapshot.write(block_clock)
+                snapshot.flush()
+                flags = ["--smoke"] if a.smoke else []
+                gate = subprocess.run([HERE / "hostcheck.sh", "--sample", *flags], stdout=snapshot)
                 snapshot.flush()
                 if gate.returncode == 2 and not a.smoke:
                     restart()
@@ -147,7 +150,7 @@ def execute(group, root, a, identity):
                             str(run.users), run.name] + (["--sku-switch"] if run.switch else [])
                 else:
                     args = ["mode-run.sh", run.mode, run.name, str(run.concurrency), str(run.users), run.cpus]
-                subprocess.run([HERE / args[0], *args[1:]], env=env, check=True)
+                subprocess.run([HERE / args[0], *flags, *args[1:]], env=env, check=True)
             busy = read(path / "DONE")["otherCpuMean"] > float(CONF["OTHER_CPU_MAX"])
             if busy and not a.smoke:
                 restart()
@@ -241,9 +244,13 @@ def main():
     previous = None
     for g in groups:
         if g[0].block != previous:
-            subprocess.run([HERE / "hostcheck.sh", "--clock"], check=True)
+            flags = ["--smoke"] if a.smoke else []
+            probe = subprocess.run([HERE / "hostcheck.sh", "--clock", *flags], text=True, stdout=subprocess.PIPE)
+            print(probe.stdout, end="", flush=True)
+            probe.check_returncode()
+            block_clock = "blockClock " + probe.stdout
             previous = g[0].block
-        execute(g, root, a, identity)
+        execute(g, root, a, identity, block_clock)
     if entry == "window":
         complete = all((root / name / "DONE").is_file() for name in data["planned"])
         if complete and all(read(p)["complete"] for p in root.glob("*/.group-*.json")):

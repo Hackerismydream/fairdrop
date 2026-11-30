@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 矩阵的一次独立运行。每个模式从相同的空库开始，先预热再测量。
 source "$(dirname "$0")/lib.sh"
+if bench_smoke_option "${1:-}"; then shift; fi
 mode=${1:?}; label=${2:?}; concurrency=${3:?}; users=${4:?}; cpus=${5:-}
 warmup="${BENCH_WARMUP_USERS:-20000}"
 compose_lock_hold "mode-run $label"
@@ -25,7 +26,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-bench_begin modes "$label"
+bench_begin modes "$label" ${smoke_args[@]+"${smoke_args[@]}"}
 (( ! bench_skipped )) || exit 0
 "$BENCH_DIR/prepare.sh"
 if [[ -n "$cpus" ]]; then

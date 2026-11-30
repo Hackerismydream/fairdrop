@@ -2,7 +2,7 @@
 
 ## 表、接口与运行行为
 
-业务表、索引和 HTTP 接口沿用 walkfix。bench profile 启动时多记一行 `Bench config`，列出实际读取的确认模式、缓存、登记限流和 Redis 重启豁免配置。当前缓存和登记限流开关只传值，功能分别由 cache 和 antiscalper 模块实现。
+业务表、索引和 HTTP 接口沿用 walkfix。bench profile 启动时多记一行 `Bench config`，列出实际读取的确认模式、缓存、登记限流和 Redis 重启豁免配置。当前缓存和登记限流开关只传值，实际功能以第四版后续模块为准。
 
 `bench/prepare.sh` 只重建 `fairdrop_bench`。开发库升级仍用 `make db-migrate`。已有 DONE 的配对跳过，中断的配对整组重跑；历史无 DONE 的目录会保留并提示换名。脚手架不改业务处理路径。
 
@@ -27,4 +27,4 @@
 
 ## 交付与验证
 
-分支 `feat/bench-scaffold`，提交可用 `git log main..feat/bench-scaffold` 查看。模块验证命令及本地结果见 PR 描述。正式的 w1 需要最终构建和空闲窗口；w0 预跑的前置条件是模块已经合入 main。
+分支 `feat/bench-scaffold`，提交可用 `git log main..feat/bench-scaffold` 查看。模块验证命令及本地结果见 PR 描述。正式的 w1 需要最终构建和空闲窗口；w0 在 PR 开好后用分支构建预跑，结论随 PR 交付。
