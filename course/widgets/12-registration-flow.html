@@ -700,8 +700,11 @@
     if (!t) chk = ["", "—", ""];
     else if (t.kind === "REGISTERED" || t.kind === "ALREADY") {
       chk = !f.row ? ["warn", "等落库", "消息已在磁盘上"] : f.row.sku === t.sku ? ["ok", "对得上", "款式 " + t.sku + " = 款式 " + f.row.sku] : ["bad", "对不上", "款式 " + t.sku + " ≠ 款式 " + f.row.sku];
-    } else if (t.kind === "PROCESSING" || t.kind === "VERIFYING") chk = ["warn", "还没定", "没说成功"];
-    else chk = ["", "没说成功", "409"];
+    } else if (t.kind === "LOCKED") {
+      // 409 点了款式名，等于告诉他登记的是这个款式：和名单比
+      chk = !f.row ? ["warn", "还没定", "提示里是款式 " + t.sku + "，名单里还没有"] : f.row.sku === t.sku ? ["ok", "对得上", "款式 " + t.sku + " = 款式 " + f.row.sku] : ["bad", "对不上", "款式 " + t.sku + " ≠ 款式 " + f.row.sku];
+    } else if (t.kind === "LOCKED_UNNAMED") chk = ["warn", "还没定", "没点名款式"];
+    else chk = ["warn", "还没定", "没说成功"];
     c["m-check"] = meter(chk[0], "对账", chk[1], chk[2]);
     c.cap = esc(f.cap);
     return c;
