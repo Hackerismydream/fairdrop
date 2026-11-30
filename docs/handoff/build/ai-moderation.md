@@ -69,7 +69,7 @@
 | `fd_moderation_record` 每个阶段一行 | 自动审核每帖只跑一次，各阶段的结果记在帖子行上；人审单独一张表 | 少一张表；一帖一次自动结论，结论和状态在一条 UPDATE 里推进 |
 | 发帖后在请求线程里发消息 | 帖子行本身当消息表：请求只插一行，转发任务扫行发消息（第 10 节） | 请求线程不碰 broker；进程死在插入和发消息之间，帖子也不会丢 |
 | 开售时段消费者暂停（并发 0） | 降速：并发降到 1、每秒最多 2 条；敏感时段的新帖一律先审后发 | POST-4 写的是降速；暂停的话，时段里发的帖子要等时段结束才有结论 |
-| `call_key = POST_MODERATION:postId:attempt` | `POST:<postId>:<n>`，n 在一个已提交的短事务里领（第 11.2 节） | 照网关第 8 节；n 不能用消息重投次数 |
+| `call_key = POST_MODERATION:postId:attempt` | `POST:<postId>:<n>`，n 在一个已提交的短事务里领，带 30 秒租约（第 11.2 节） | 照网关第 8 节；n 不能用消息重投次数 |
 | 评测集约 500 条，dev 150、test 350 | dev 120、frozen 350，照网关第 15 节的共同约定 | 第 5、6、7 条三套评测集一个约定 |
 | 没有线索关联 | 加线索关联、复核、开抽前检查的扩展点、剔除原因 `SCALPER_LEAD` | 简历第 6 条后半句；D7 |
 | 依赖 antiscalper 的限流 | 发帖自己按账号限频（数库里的行） | antiscalper 砍了（D6） |
@@ -113,7 +113,7 @@
 | registration | 新加只读方法 `Set<Long> registeredAmong(long dropId, Collection<Long> userIds)`：这些用户里在这场有登记的。走 `uk_registration_drop_user`，`IN` 列表按 1000 个一批 | 本模块在 registration 里加 |
 | user | `UserService.require`（查实名） | 已有 |
 | user | 新加只读方法 `Map<String, Long> idsByPhones(Collection<String> phones)`、`Map<Long, UserBrief> briefs(Collection<Long> ids)`；`UserBrief(long id, String nickname, String phoneMasked)` | 本模块在 user 里加 |
-| draw | 剔除原因枚举加 `SCALPER_LEAD`；新加只读方法 `boolean isFrozen(long dropId)`、`Optional<Exclusion> exclusionOf(long dropId, long userId)`；复用 `exclude`、`remove` | 本模块在 draw 里加（第 16 节） |
+| draw | 剔除原因枚举加 `SCALPER_LEAD`；新加只读方法 `boolean isFrozen(long dropId)`、`Map<Long, String> exclusionReasons(long dropId, Collection<Long> userIds)`；复用 `exclude`、`remove` | 本模块在 draw 里加（第 16 节） |
 
 依赖方向：moderation → ai、drop、draw、registration、user、auth、common、config。这些模块都不 import moderation：registration 通过自己定义的扩展点调到本模块，draw 只认自己的枚举值。没有新的环。
 
@@ -205,6 +205,7 @@ com.fairdrop.moderation/
 | `rule_verdict` | `VARCHAR(8)` | NOT NULL，CHECK `IN ('PASS','SUSPECT','BLOCK')` | |
 | `rule_hits` | `VARCHAR(255)` | NOT NULL，默认 `''` | 命中代码，逗号分隔：`INTENT`、`CONTACT_PHONE`、`CONTACT_QQ`、`CONTACT_WECHAT`、`LINK`、`DIVERSION`、`GREY`、`MANY_CONTACTS`。只存代码，不存命中的原文 |
 | `model_attempt` | `INT` | NOT NULL，默认 0 | 已经领过的 attempt 号（第 11.2 节） |
+| `model_claimed_at` | `DATETIME(3)` | NULL | 最近一次领到 attempt 的时间。之后 `model-claim-lease`（默认 30 秒）以内，别的消息不能再领（第 11.2 节） |
 | `model_status` | `VARCHAR(24)` | NULL | 网关的 `LlmStatus`，或 `ATTEMPTS_EXHAUSTED`；没走到模型那一环是 NULL |
 | `model_verdict` | `VARCHAR(8)` | NULL，CHECK `IN ('SCALPER','NORMAL','UNSURE')` | 网关 `OK` 时才有 |
 | `model_labels` | `VARCHAR(255)` | NULL | 模型输出的 `categories` 和 `evasion`，逗号分隔的代码 |
@@ -382,10 +383,11 @@ DISMISSED、WITHDRAWN ──有比上次更新的证据──> PENDING
 | `PENDING`、`DISMISSED` | `EXCLUDED` | 管理员复核 | 锁着发售行，没冻结；同一个事务写剔除名单 |
 | `PENDING`、`EXCLUDED` | `DISMISSED` | 管理员复核 | 锁着发售行，没冻结；从 `EXCLUDED` 来的，同一个事务删掉 `SCALPER_LEAD` 那条剔除 |
 | `PENDING` | `WITHDRAWN` | 线索同步 | 这个账号不再是候选（证据所在的帖子都改判了，或出了回看期） |
+| `EXCLUDED` | `PENDING` | 线索同步 | 没冻结；剔除名单里已经没有这个人。只会是复核前就有的、原因不是 `SCALPER_LEAD` 的那条，被管理员在剔除名单页删了（第 15.5 节第 5 步、第 16.3 节） |
 | `DISMISSED` | `PENDING` | 线索同步 | 这个账号的最新证据 id 大于 `reviewed_link_id` |
 | `WITHDRAWN` | `PENDING` | 线索同步 | 又成了候选 |
 
-- `EXCLUDED` 不会自动变回 `PENDING`：已经剔除了，新证据不改变结论。证据都撤了的 `EXCLUDED`，页面标「证据已撤销」，由管理员决定要不要改成 `DISMISSED`。
+- `EXCLUDED` 不会因为新证据变回 `PENDING`：已经剔除了，新证据不改变结论。只有剔除名单里这个人没了，才变回 `PENDING`（上表）。证据都撤了的 `EXCLUDED`，页面标「证据已撤销」，由管理员决定要不要改成 `DISMISSED`。
 - 冻结以后，本模块对这场发售的线索只读：复核回 409 `DRAW_FROZEN`，同步只补 `LATE`。
 
 ## 9. 发帖和规则粗筛
@@ -441,6 +443,7 @@ markers:
 intent: ["代抽", "包中", "收号"]
 grey: ["渠道", "名额"]
 keywords: []        # 降级用（第 11.4 节），比 intent 宽
+report-markers: ["举报", "提醒大家", "别信", "骗子"]   # 转述、举报黄牛的标记
 link-allow-hosts: ["fairdrop.example"]
 max-phones-per-post: 3
 ```
@@ -464,9 +467,11 @@ max-phones-per-post: 3
 
 **判定**（`RuleEngine`，输出 `RuleResult(verdict, hits, phones)`）：
 
-- `BLOCK`：命中 `intent`，并且还原出了联系方式（手机号、QQ、微信号）、链接或 `diversion` 标记之一；
+- `BLOCK`：命中 `intent`，并且还原出了联系方式（手机号、QQ、微信号）、链接或 `diversion` 标记之一，并且没有命中 `report-markers`；
 - `SUSPECT`：上面不成立，但命中任何一项：联系方式、链接、`intent`、`diversion`、`grey` 两个以上；
 - `PASS`：其余。
+
+为什么要 `report-markers`：规则 `BLOCK` 直接下结论、不过模型（第 11.3 节）。转述黄牛帖提醒大家的正常帖，同样有意图词和联系方式；被规则 `BLOCK` 了，模型救不回来，作者还会被关联成线索。命中这些标记的降成 `SUSPECT`，照样先审后发，交给模型判。黄牛把这些词写进帖子，也只是从规则 `BLOCK` 降成过模型，不会被放行（要定的事 M-10）。
 
 `hits` 只存代码（第 7.1 节），不存命中的原文。`phones` 只在内存里用（关联账号），不落库。
 
@@ -506,7 +511,9 @@ fd_post.next_dispatch_at ──转发任务──> fairdrop.moderation（direct�
 4. 没确认、超时、broker 连不上的：`next_dispatch_at = :now + relay.retry-backoff`（默认 2 秒），记一条 WARN（每批一条，不逐条记）。
 5. 发了、确认了、没来得及改第 3 步进程就死了：下次再发一遍，消费者幂等（第 10.4 节）。
 
-不按时间自动重发：敏感时段积压时，按时间重发会把同一个帖子成倍塞进队列。要重新派发的只有三种，都是显式把 `next_dispatch_at` 设成某个时间：
+不按时间自动重发：敏感时段积压时，按时间重发会把同一个帖子成倍塞进队列。要重新派发的只有四种，都是显式把 `next_dispatch_at` 设成某个时间：
+
+- 消费者遇到别的消息刚领过 attempt、租约没到（第 11.2 节）：设成租约到期的时间；
 
 - 消费者遇到 `IN_FLIGHT`（第 11.2 节）：设成 `now + in-flight-redispatch-after`（默认 4 分钟，比网关的 `pending-stale-after` 3 分钟长）；
 - 管理员点「重新派发」（第 18 节）：设成 `now`。消息进了死信的帖子，用这个重放；
@@ -514,7 +521,7 @@ fd_post.next_dispatch_at ──转发任务──> fairdrop.moderation（direct�
 
 ### 10.3 消费
 
-监听容器（`SimpleMessageListenerContainer`）：手动确认，`prefetch = 1`（降速时马上生效，没有预取在手里的消息），并发按第 13 节由 `ThrottleService` 调，`defaultRequeueRejected = false`。容器的 `autoStartup = false`，`ThrottleService` 在应用就绪时先算一次当前模式、设好并发再启动（不然启动后的头几秒按平时的并发跑）。
+监听容器（`SimpleMessageListenerContainer`）：手动确认，`prefetch = 1`（降速时马上生效，没有预取在手里的消息），并发按第 13 节由 `ThrottleService` 调，`defaultRequeueRejected = false`。容器的 `autoStartup = false`：应用就绪（`ApplicationReadyEvent`）时由 `ThrottleService` 先算一次当前模式、设好并发，再启动容器（不然启动后的头几秒按平时的并发跑）。`throttle.enabled: false`（test 配置）时模式一直是 `NORMAL`，容器照样由它在就绪时启动。
 
 `PostModerationListener.onMessage`：
 
@@ -531,7 +538,7 @@ fd_post.next_dispatch_at ──转发任务──> fairdrop.moderation（direct�
 | 地方 | 怎么保证 |
 |---|---|
 | 审核结论 | 第 8.1 节的条件更新：只有 `QUEUED_*` 能被推进，第二条消息影响 0 行，整个结论事务回滚，返回 `ALREADY_DONE` |
-| 模型调用 | callKey `POST:<postId>:<n>`，n 用条件更新领取（第 11.2 节）；两条消息同时到，只有一条领到，另一条直接 `ack` |
+| 模型调用 | callKey `POST:<postId>:<n>`，n 用带租约的条件更新领取（第 11.2 节）。租约内不论同时到还是晚到的消息都领不到，推迟到租约到期再派发 |
 | 人审任务 | `uk_review_open`：一个帖子同时一个 `OPEN` |
 | 关联 | `uk_link (post_id, user_id, signal)`，插入用 `INSERT IGNORE` |
 | 线索 | `uk_lead (drop_id, user_id)`；同步用条件更新 |
@@ -559,17 +566,26 @@ fd_post.next_dispatch_at ──转发任务──> fairdrop.moderation（direct�
 
 callKey 照网关第 8 节：`POST:<postId>:<n>`，`refType = POST`，`refKey` 是帖子 id。
 
-n 不能用消息的重投次数：同一条消息被重投，n 不变，网关会原样返回上一次的结果，上一次是 `PENDING` 就一直 `IN_FLIGHT`。所以 n 在调网关之前用一条条件更新领：
+n 不能用消息的重投次数：同一条消息被重投，n 不变，网关会原样返回上一次的结果，上一次是 `PENDING` 就一直 `IN_FLIGHT`。所以 n 在调网关之前领，领的时候带一个租约 `model-claim-lease`（默认 30 秒）。
+
+只用 `model_attempt` 做条件挡不住晚到的消息：第一条消息领到 n=1、正在等模型，第二条消息晚到一会儿，读到的 `model_attempt` 已经是 1，照样能把它改成 2，同一个帖子就同时调了两次模型。租约就是让「n 正在跑」和「n 的消费者死了」分得开。
+
+第 11.1 节第 1 步读到帖子以后，按顺序看：
+
+1. `model_claimed_at` 不为空，且 `now < model_claimed_at + lease`：别的消息正在处理它，或者处理它的进程刚死。不领，条件更新 `next_dispatch_at = model_claimed_at + lease WHERE id = ? AND status IN ('QUEUED_HIDDEN','QUEUED_VISIBLE')`，返回 `DEFERRED`，`ack`。处理它的消费者写完结论会清掉 `next_dispatch_at`（第 8.1 节）；它死了，租约到期以后转发任务重新派发，那时能领 n+1。
+2. `model_attempt` 已经到 `max-model-attempts`（默认 3）：不再调模型，`model_status = ATTEMPTS_EXHAUSTED`，按降级走关键词。三次都死在调用中途，多半是这条帖子本身让进程出问题，不要一直花钱。
+3. 否则领：
 
 ```sql
-UPDATE fd_post SET model_attempt = model_attempt + 1
+UPDATE fd_post SET model_attempt = model_attempt + 1, model_claimed_at = :now
  WHERE id = :id AND status IN ('QUEUED_HIDDEN','QUEUED_VISIBLE')
    AND model_attempt = :seen AND model_attempt < :max
+   AND (model_claimed_at IS NULL OR model_claimed_at <= :now - INTERVAL :lease)
 ```
 
 - 影响 1 行：n = `:seen + 1`，提交后调网关。
-- 影响 0 行：重新读帖子。已经不是 `QUEUED_*`：`ALREADY_DONE`。还在排队、`model_attempt` 变了：别的消费者正在处理它，它那条消息还没确认，它死了 broker 会重投那条；这条返回 `DEFERRED`、直接 `ack`，不改 `next_dispatch_at`。
-- `model_attempt` 已经到 `max-model-attempts`（默认 3）：不再调模型，`model_status = ATTEMPTS_EXHAUSTED`，按降级走关键词。三次都死在调用中途，多半是这条帖子本身让进程出问题，不要一直花钱。
+- 影响 0 行：重新读帖子。已经不是 `QUEUED_*`：`ALREADY_DONE`。还在排队：别的消息刚领到，照第 1 条推迟到它的租约到期。
+- 租约要大于网关 `post-moderation` 的 `deadline`（5 秒），加一条配置测试（第 22 节）。30 秒给写结论和偶尔的慢 SQL 留了余量。
 
 网关返回以后怎么走：
 
@@ -580,7 +596,8 @@ UPDATE fd_post SET model_attempt = model_attempt + 1
 | `ABANDONED`、`reused = true` 的失败终态 | 正常不会出现（每次都是新领的 n）。出现了按降级走，记 WARN |
 | `IN_FLIGHT` | 正常不会出现。出现了不降级、不 requeue：`next_dispatch_at = now + in-flight-redispatch-after`，返回 `DEFERRED`。到时候网关那一行要么有了结果，要么被清理成 `ABANDONED`，下一次领新的 n |
 
-- 进程死在网关调用和写结论之间：消息没确认，broker 重投，下一次领 n+1 再调一次，多花一次的钱；n 那一行由网关的清理任务改成 `ABANDONED`。不为省这一次去复用 n：复用就得处理 `IN_FLIGHT` 和 `ABANDONED` 的各种组合。
+- 进程死在领到 n 以后、写结论之前：消息没确认，broker 马上重投；重投的这条落在租约里，推迟到租约到期，再领 n+1。死在调网关之前不花钱；死在调网关之后多花一次，n 那一行由网关的清理任务改成 `ABANDONED`。这个帖子的结论最多晚一个租约。不为省这一次去复用 n：复用就得处理 `IN_FLIGHT` 和 `ABANDONED` 的各种组合。
+- 租约到期时领到 n 的消费者还活着（比如写结论时 MySQL 写不进去，在线程上退避重试）：别的消息能领到 n+1，多花一次；结论的条件更新只有一次成功。写进 `docs/design.md`。
 - 帖子内容不可变（第 3 节），所以不同的 n 问的是同一段内容。
 
 ### 11.3 四环
@@ -644,6 +661,7 @@ UPDATE fd_post SET model_attempt = model_attempt + 1
 | 项 | 值 | 为什么 |
 |---|---|---|
 | `max-concurrency` | 4 | 消费者平时并发 4，见下 |
+| 连接超时 | 1s | 全局的 `fairdrop.ai.deepseek.connect-timeout`，所有功能共用，本模块不改。连不上的 1 秒内失败、降级 |
 | `acquire-timeout` | 0s | 不排队。消费者并发不超过 `max-concurrency`，正常不会拿不到；拿不到说明配置错了或者多开了评测，降级 |
 | `attempt-timeout` | 3s | 帖子不急，但模型慢的时候不能让消费者线程一直挂着；超时就降级 |
 | `deadline` | 5s | 一次请求 3 秒，再问一次的余量 |
@@ -751,7 +769,9 @@ UPDATE fd_post SET model_attempt = model_attempt + 1
 
 u 在 X 的最新证据 id = 满足 2、3 的关联里最大的 id。
 
-u 在 X「复核过」，当且仅当线索行是 `EXCLUDED`，或者是 `DISMISSED` 且 `reviewed_link_id >= 最新证据 id`。没有行、`PENDING`、`WITHDRAWN`、证据比复核时新的 `DISMISSED`，都算没复核。
+u 在 X「复核过」，当且仅当线索行是 `EXCLUDED` 且剔除名单里现在有 u（draw 的 `exclusionReasons`），或者是 `DISMISSED` 且 `reviewed_link_id >= 最新证据 id`。没有行、`PENDING`、`WITHDRAWN`、证据比复核时新的 `DISMISSED`、剔除名单里已经没有 u 的 `EXCLUDED`，都算没复核。
+
+`EXCLUDED` 要再查一次剔除名单：复核前 u 已经因为别的原因（比如 `MANUAL`）被剔除，复核时不再插一条（第 15.5 节第 5 步）；之后管理员在剔除名单页删了那条，线索还是 `EXCLUDED`，u 却回到了名单里。不查的话，开抽前检查会放行。
 
 规则的理由：
 
@@ -771,7 +791,8 @@ u 在 X「复核过」，当且仅当线索行是 `EXCLUDED`，或者是 `DISMIS
    - `PENDING`：最新证据 id 变了就更新 `evidence_link_id`；
    - `DISMISSED` 且最新证据 id 大于 `reviewed_link_id`：改回 `PENDING`；
    - `WITHDRAWN`：改回 `PENDING`；
-   - 不再是候选的 `PENDING`：改成 `WITHDRAWN`。
+   - 不再是候选的 `PENDING`：改成 `WITHDRAWN`；
+   - `EXCLUDED`：剔除名单里已经没有这个人 → 改回 `PENDING`，`exclusion_reason` 置空；还在、原因变了 → 更新 `exclusion_reason`。
 4. 已冻结：候选里没有行的插 `LATE`，别的不动。
 
 都是带原状态的条件更新，影响 0 行跳过（别人刚改过，下一轮再看）。
@@ -795,7 +816,7 @@ u 在 X「复核过」，当且仅当线索行是 `EXCLUDED`，或者是 `DISMIS
 3. 线索不属于这场：404 `LEAD_NOT_FOUND`。是 `WITHDRAWN`、`LATE`：409 `LEAD_NOT_DECIDABLE`。
 4. `evidenceLinkId` 是管理员在页面上看到的最新证据 id。比这个账号在这场现在的最新证据 id 还大：400 `INVALID_REQUEST`。
 5. `EXCLUDE`：
-   - 先用 draw 的 `exclusionOf(dropId, userId)` 查这个人在不在剔除名单里；
+   - 先用 draw 的 `exclusionReasons(dropId, [userId])` 查这个人在不在剔除名单里；
    - 已经在、原因不是 `SCALPER_LEAD`（比如之前手工剔了 `MANUAL`）：不插，`exclusion_reason` 记那个原因；
    - 已经在、原因是 `SCALPER_LEAD`：不插（重复提交）；
    - 不在：调 draw 的 `exclude`，原因 `SCALPER_LEAD`，`note` 写 `黄牛线索 #<leadId>`，`decidedBy` 是当前管理员。
@@ -860,7 +881,7 @@ public interface DrawReadinessContributor {
 
 1. 剔除原因的枚举（draw-core 里是 `DrawRoster.Reason`，以合并后的代码为准）加 `SCALPER_LEAD`；
 2. `fd_draw_exclusion` 的 CHECK（第 7.5 节）和 `schema.sql`；
-3. 新加只读方法 `boolean isFrozen(long dropId)`（现在包内可见的 `frozen` 改成公开，或包一层）、`Optional<Exclusion> exclusionOf(long dropId, long userId)`；
+3. 新加只读方法 `boolean isFrozen(long dropId)`（现在包内可见的 `frozen` 改成公开，或包一层）、`Map<Long, String> exclusionReasons(long dropId, Collection<Long> userIds)`（这些用户里在剔除名单上的，值是原因代码；`IN` 列表按 1000 个一批）；
 4. 管理端的剔除名单接口（`AdminDrawController`）：
    - `POST …/draw/exclusions` 的 `reasonCode` 是 `SCALPER_LEAD`：400 `INVALID_REQUEST`，文案「这个原因只能由黄牛线索复核写入」；
    - `DELETE …/draw/exclusions?userId=` 删的那一行原因是 `SCALPER_LEAD`：409 `EXCLUSION_FROM_LEAD`，文案「这条剔除来自黄牛线索复核，请到线索页撤销」。
@@ -873,7 +894,7 @@ public interface DrawReadinessContributor {
 
 对每场已冻结的发售，下面两条都成立（测试和演练都查）：
 
-- 每条 `EXCLUDED` 的线索，剔除名单里都有这个人（原因是 `exclusion_reason`）；
+- 每条 `EXCLUDED` 的线索，剔除名单里都有这个人（开抽前检查按第 15.3 节查，所以冻结时一定成立）；
 - 剔除名单里每条 `SCALPER_LEAD`，都有一条 `EXCLUDED`、`exclusion_reason = SCALPER_LEAD` 的线索。
 
 ### 16.5 用户看到什么
@@ -889,9 +910,9 @@ draw-api 定了：被剔除的用户在 `/draw/me` 和「我的登记」里能�
 |---|---|
 | 模型超时、出错、熔断、预算用完、没 key、功能关闭、输出不合格 | 降级到关键词（第 11.4 节），帖子照样有结论，降级记在帖子上 |
 | 模型慢 | 3 秒超时降级，消费者线程不被挂住 |
-| 同一个帖子的消息到了两条以上 | 只有一条领到 attempt；结论条件更新只有一次成功（第 10.4 节） |
-| 进程死在领 attempt 和调网关之间 | 消息没确认，重投，领下一个 n；上一个 n 没有网关记录，不花钱 |
-| 进程死在调网关和写结论之间 | 重投，领下一个 n，多花一次；上一行由网关清理成 `ABANDONED` |
+| 同一个帖子的消息到了两条以上（同时或先后） | 租约内只有一条领到 attempt，其余推迟到租约到期；结论的条件更新只有一次成功（第 10.4、11.2 节） |
+| 进程死在领 attempt 和调网关之间 | 重投的消息推迟到租约到期，再领下一个 n；上一个 n 没有网关记录，不花钱 |
+| 进程死在调网关和写结论之间 | 租约到期后领下一个 n，多花一次；上一行由网关清理成 `ABANDONED` |
 | 进程死在插帖子之后、派发之前 | 帖子的 `next_dispatch_at` 还在，重启后转发任务接着发 |
 | broker 连不上、不确认 | 转发退避重试，帖子留在 `QUEUED_*`；发帖接口不受影响（请求不碰 broker） |
 | 消费者写库时 MySQL 写不进去 | 在消费者线程上退避重试，不进死信；通道断了就不确认，等重投 |
@@ -902,6 +923,7 @@ draw-api 定了：被剔除的用户在 `/draw/me` 和「我的登记」里能�
 | 复核时剔除名单已经有这个人 | 不重复插，记实际原因（第 15.5 节） |
 | 复核和冻结同时 | 都先锁发售行，排队；冻结后的复核 409 `DRAW_FROZEN` |
 | 冻结以后才判定的黄牛帖 | 不再进这场；同步记 `LATE` |
+| 管理员删了复核前就有的非 `SCALPER_LEAD` 剔除 | 开抽前检查马上算这个账号没复核；同步把线索改回 `PENDING`（第 15.3、15.4 节） |
 | 有人在帖子里写别人的号码 | 截止前发的：判成黄牛帖后进复核，管理员放过；截止后发的：不关联到这场（第 15.3 节）。一个帖子超过 3 个号码不关联 |
 | 卡住的帖子（死信、bug）挡住开抽前检查 | 管理员在审核页直接判（第 14 节） |
 
@@ -1029,6 +1051,7 @@ fairdrop:
     content-max-chars: 500
     rate-limit: { per-minute: 5, per-day: 50 }
     max-model-attempts: 3
+    model-claim-lease: 30s             # 大于 fairdrop.ai.features.post-moderation.deadline（5s）
     in-flight-redispatch-after: 4m     # 大于 fairdrop.ai.pending-stale-after（3m）
     relay: { interval: 500ms, batch: 200, sensitive-batch: 20, confirm-timeout: 2s, retry-backoff: 2s }
     consumer:
@@ -1185,7 +1208,7 @@ fairdrop:
 - 评测时网关 `post-moderation` 的超时放宽：`attempt-timeout` 10 秒、`deadline` 20 秒（启动参数覆盖），其余照共同约定（`acquire-timeout` 120 秒、`max-concurrency` 等于 `--concurrency`、预算放大）。理由：生产的 3 秒是为了不挂住消费者，评测要量的是模型判得对不对；照 3 秒的话，真模型稍慢就会有条目超时、重发两次还不行记 `skipped`，整次 `valid = false`（要定的事 M-3）。生产超时下的降级率由管理端统计和演练看。
 - `--stub` 时起 `stub_llm.py --posts-oracle bench/ai/posts/dev.jsonl bench/ai/posts/frozen.jsonl`。
 
-**`stub_llm.py --posts-oracle <jsonl>…`**：请求头 `X-Fairdrop-Prompt` 是 `post-moderation@*` 时，取出分隔块里的正文，算 SHA-256，按 `promptKey` 找到条目，`label` 是 `SCALPER` 回 `{"verdict":"SCALPER","categories":["OTHER"],"evasion":[]}`，否则回 `NORMAL`。找不到回 400。用来检查流水线和打分：`--stub` 跑 frozen 时 b 应该是 100%、c 是 0%（规则 `BLOCK` 的正常帖除外，见下）。这不是指标，不写进任何文档。
+**`stub_llm.py --posts-oracle <jsonl>…`**：请求头 `X-Fairdrop-Prompt` 是 `post-moderation@*` 时，取出分隔块里的正文，算 SHA-256，按 `promptKey` 找到条目，`label` 是 `SCALPER` 回 `{"verdict":"SCALPER","categories":["OTHER"],"evasion":[]}`，否则回 `NORMAL`。找不到回 400。用来检查流水线和打分：`--stub` 跑 frozen 时 b 应该是 100%；c 应该等于被规则 `BLOCK` 的正常帖的比例（`falseBlockRuleOnly`），因为规则 `BLOCK` 的不过模型，桩改不了它们。这不是指标，不写进任何文档。
 
 **`bench/ai/posts/score.py`**（只用标准库，`python3 -I` 能跑）输出 `score.json`，共同字段之外：
 
@@ -1218,7 +1241,7 @@ fairdrop:
   - 强数字少于 3 个的串不算；12 位的串不是手机号；
   - QQ、微信号、链接；白名单里的链接不算；
   - 4 个不同号码 → `MANY_CONTACTS`。
-- 规则判定：`BLOCK`、`SUSPECT`、`PASS` 各几条。
+- 规则判定：`BLOCK`、`SUSPECT`、`PASS` 各几条；意图词加联系方式再加「提醒大家」是 `SUSPECT`。
 - 审核链：规则 `BLOCK`；模型 `SCALPER`、`NORMAL`、`UNSURE`；网关七种非 OK 状态各一条，都走关键词，关键词命中和不命中各一条；`ATTEMPTS_EXHAUSTED`；「只用规则」模式和模型不可用的结果完全相同。
 - 帖子、人审、线索三个状态机的迁移表：允许的每一条、不允许的每一类。
 - `LeadRules`：候选（有登记、无登记）、截点（`PHONE` 截止前后、`AUTHOR` 截止后）、回看期边界、复核过（`EXCLUDED`；`DISMISSED` 证据没变和变新）。
@@ -1233,10 +1256,10 @@ fairdrop:
 - 消费：
   - 每种结论落库正确（`PASS`、`BLOCK`、`REVIEW`），各列和第 7.1 节一致；
   - 调网关时没有活动事务；
-  - 同一条帖子的消息投三次：网关只收到一次请求，`fd_ai_call` 一行，`OPEN` 审核最多一行；
+  - 同一条帖子的消息投三次，同时到、隔 200 毫秒、隔 1 秒各测一次（桩把模型的响应拖到 2 秒）：网关只收到一次请求，`fd_ai_call` 一行，`OPEN` 审核最多一行；
   - 两条消息同时到（屏障）：只有一个领到 attempt，结论一次；
-  - 模拟进程死在调网关之后、写结论之前（测试里让写结论的那一步抛异常一次，消息不确认）：重投以后领 n+1，结论写成，`model_attempt` 是 2；
-  - `model_attempt` 已经是 3：不调网关，`ATTEMPTS_EXHAUSTED`，走关键词；
+  - 模拟进程死在调网关之后、写结论之前（测试里让写结论的那一步抛异常一次，消息不确认）：重投的消息在租约内，返回 `DEFERRED`、`next_dispatch_at` 是租约到期的时间；固定 Clock 拨过租约，转发任务再派发，领 n+1，结论写成，`model_attempt` 是 2；
+  - `model_attempt` 已经是 3、租约已过：不调网关，`ATTEMPTS_EXHAUSTED`，走关键词；`model_attempt` 是 3、租约内：`DEFERRED`，不下结论；
   - 网关返回 `IN_FLIGHT`（桩编排）：不降级，`next_dispatch_at` 设到 4 分钟以后；
   - 坏消息进死信；写库时 MySQL 不可用（Toxiproxy）不进死信，恢复后写成。
 - 不存原文：帖子里放一个标记号码（比如 `13900009999`）和一个标记词，审完以后 `fd_ai_call` 每一列都不含它们；日志里也不含（`OutputCaptureExtension`）。
@@ -1248,7 +1271,7 @@ fairdrop:
   - `DISMISSED` 以后又一条黄牛帖 → 重新 `PENDING`；
   - 证据所在帖子改判正常 → `PENDING` 变 `WITHDRAWN`，开抽前检查不再算它；
   - 复核剔除 → 剔除名单有 `SCALPER_LEAD`；撤销 → 剔除名单没了；
-  - 复核前已经手工剔除（`MANUAL`）→ 线索 `EXCLUDED`、`exclusion_reason = MANUAL`，剔除名单不变，事务正常提交；
+  - 复核前已经手工剔除（`MANUAL`）→ 线索 `EXCLUDED`、`exclusion_reason = MANUAL`，剔除名单不变，事务正常提交；之后管理员在剔除名单页删了那条 `MANUAL` → 开抽前检查马上算它没复核，同步以后线索回到 `PENDING`；
   - 冻结以后复核 409 `DRAW_FROZEN`；冻结以后的新证据只产生 `LATE`；
   - 复核和冻结同时（屏障，各 20 次）：每次要么复核成功、冻结时这个人在剔除名单里，要么复核 409；没有「线索是 `EXCLUDED`、剔除名单里没这个人」的情况（第 16.4 节两条都成立）；
   - draw 的管理接口手工加 `SCALPER_LEAD` 400、删 `SCALPER_LEAD` 409。
@@ -1259,7 +1282,7 @@ fairdrop:
   - 本模块的实现抛异常 → 一条原因、`ready = false`；
   - 定时冻结（照 draw-core 的 `ScheduledDrawIntegrationTest`，固定 Clock、`FixedBeacon`）：到了冻结时刻有没复核的线索，不冻结；复核完以后冻结，赶不上原轮次的 `lateCommit = true`，`exclusions.csv` 里有 `SCALPER_LEAD`，`verify_draw.py` 通过。
 - 降速（打开 `throttle.enabled`、固定 Clock）：进入窗口以后监听容器的消费者数变成 1、`max-per-second` 变成 2；离开窗口恢复；设成 0 时容器停了、消息留在队列里；读发售时间失败时是 `SENSITIVE`。
-- 配置一致：`consumer.concurrency` 不大于 `ai.features.post-moderation.max-concurrency`；`in-flight-redispatch-after` 大于 `ai.pending-stale-after`。
+- 配置一致：`consumer.concurrency` 不大于 `ai.features.post-moderation.max-concurrency`；`in-flight-redispatch-after` 大于 `ai.pending-stale-after`；`model-claim-lease` 大于 `ai.features.post-moderation.deadline`。
 - 锁文件：改 `rules/v1.yaml`、`post-moderation/v1.md`、Schema 任何一个，测试失败。
 - 导出：非管理员 403；`Cache-Control: no-store`；格式能被 `merge_human.py` 读。
 - 架构测试（第 5 节）。
@@ -1275,7 +1298,7 @@ fairdrop:
 |---|---|---|
 | 1 正常 | 桩正常，发 200 条（dev 集的正文） | 全部有结论；桩收到的请求数 = 这些帖子 `fd_ai_call.attempts` 之和 |
 | 2 模型故障 | 桩 `--timeout-rate 0.3`（`--hang-ms` 5000，比 3 秒长）、`--error-rate 0.2`、`--schema-bad-rate 0.1`，发 200 条 | 全部有结论；`auto_stage = KEYWORD` 的大于 0（证明故障真的注入了）；没有卡在 `QUEUED_*` 的 |
-| 3 重投 | `extra-copies = 2`，发 100 条 | 每个帖子 `fd_ai_call` 不超过 `model_attempt` 行；`OPEN` 审核每帖最多 1 行；桩请求数 = `attempts` 之和 |
+| 3 重投 | `extra-copies = 2`，发 100 条 | 规则 `BLOCK` 以外的每个帖子 `fd_ai_call` 正好 1 行、`model_attempt` 是 1；`OPEN` 审核每帖最多 1 行；桩请求数 = `attempts` 之和 |
 | 4 降速 | bench 建一场 `opens_at` 是 1 分钟以后的发售；先积压 300 条帖子；进入窗口后用 `LoadGen` 对这场跑 2000 人登记 | 窗口里：消费者数是 1，按 `fd_ai_call.started_at` 每秒的调用数不超过 2（允许 1 的误差）；窗口结束后恢复 4、积压清空。登记：错误数、5xx 数都是 0；记下登记的 P99 和窗口里的 Hikari 等待，只记录 |
 | 5 线索 | bench 建一场发售，20 人登记；发 8 条黄牛帖：5 条用变体写法写 5 个登记人的号码，1 条由一个登记人自己发；截止后再发 1 条写第 6 个登记人的号码；等审完 | `PENDING` 线索正好 6 条（5 条 `PHONE`、1 条 `AUTHOR`），截止后那条没有；开抽前检查不 ready、有线索的原因；剔除 3 个、放过 3 个以后线索那条原因消失；冻结后 `exclusions.csv` 有 3 条 `SCALPER_LEAD`，`verify_draw.py` 通过；冻结后再发一条写第 7 个登记人号码的黄牛帖（截止前就有的作者账号发），同步后是 `LATE`，剔除名单不变 |
 
@@ -1283,6 +1306,7 @@ fairdrop:
 - 输出 `drill-summary.json`，这些都要是 0：
   - `stuckPosts`：各段结束后还在 `QUEUED_*` 的帖子；
   - `unrecordedRequests`：桩收到的请求数 − 这次演练的帖子的 `fd_ai_call.attempts` 之和；
+  - `duplicateModelCalls`：第 1 到 3 段里，规则 `BLOCK` 以外 `fd_ai_call` 不是正好 1 行的帖子数；
   - `duplicateOpenReviews`；
   - `throttleExcess`：第 4 段窗口里每秒调用数超过 3 的秒数；
   - `registration5xx`；
@@ -1297,8 +1321,8 @@ fairdrop:
 
 - 发帖不调模型、不碰 broker；帖子行当消息表，进程死在任何两步之间都不会留下永远没人审的帖子（死信除外，管理端可见、可处理）。
 - 审核链按「规则 → 模型 → 关键词降级 → 人审」走，每一环要么下结论、要么往后传；网关不是 `OK` 就降级。
-- 一个帖子只有一个自动结论；同一条消息重投、同时到多条，网关的请求数等于 `fd_ai_call.attempts` 之和，不重复花钱（死在调用和写结论之间的那一次除外）。
-- callKey 的 attempt 在一个已提交的短事务里领；`IN_FLIGHT` 不降级、不空转。
+- 一个帖子只有一个自动结论；同一个帖子的消息不论同时到还是先后到，租约内只调一次模型（进程死在调用和写结论之间，或者租约到期时还没写完结论，会多调一次）；网关的请求数等于 `fd_ai_call.attempts` 之和。
+- callKey 的 attempt 在一个已提交的短事务里领，带租约；`IN_FLIGHT` 不降级、不空转。
 - `fd_ai_call` 不含帖子的任何文字和还原出的联系方式；输出 Schema 只有枚举。
 - 敏感时段消费者降到 1 个、每秒 2 条，新帖先审后发；离开窗口恢复。
 - 人工能判定、直接判、改判；回流的统计和导出可用，导出文件不进 git。
@@ -1349,6 +1373,7 @@ fairdrop:
 - **a 包括关键词降级。** 「只用规则」就是生产里模型挂了时真会出现的那条路径：规则加关键词，`SUSPECT` 或关键词命中的送人审。a 和 b 的差就是「模型在线」比「模型不在」多挡住的黄牛帖。
 - 同时报严格口径（只算 `BLOCK`）和送人审比例，进话术；面试时主动说口径。ai-rule 第 22 节也是这么报的。
 - 同时报只用规则那一组的误伤 `falsePositiveRuleOnly`，进话术：模型不只是多抓，关键词宽、误伤高，模型在线时有些正常帖不用送人审。
+- 规则 `BLOCK` 的帖子不过模型，两组结论相同。被规则 `BLOCK` 的正常帖（`falseBlockRuleOnly`）在 c 里是提示词改不了的部分，只能靠规则的 `report-markers` 降下来（第 9.2 节，M-10）。
 
 **有效性**：
 
@@ -1423,3 +1448,9 @@ fairdrop:
 
 - 建议：回看 90 天；管理员放过以后有了新证据，重新待复核。
 - 回看期可以改；不想重新复核的话，`DISMISSED` 就是这场的定论，管理员要自己留意新证据。
+
+**M-10 规则 `BLOCK` 直接下结论、不过模型**（第 9.2、11.3 节）。
+
+- 建议：保留。规则 `BLOCK` 要同时有意图词和联系方式（或链接、引流标记），几乎都是黄牛帖，过模型只多花钱。转述、举报黄牛的正常帖用 `report-markers` 降成 `SUSPECT`，交给模型判。
+- 代价：规则 `BLOCK` 误判的正常帖，模型救不回来，算进 c，作者会被关联成线索（复核时放过）。评测里看 `falseBlockRuleOnly` 和 `quoted_report` 这个 tag 的误伤。
+- 另一种：规则 `BLOCK` 也过模型，模型判 `NORMAL` 或 `UNSURE` 的送人审，模型不可用的照规则 `BLOCK`。每条规则 `BLOCK` 的帖子多一次调用；按 M-1 的口径送人审也算误伤，c 不会因此变小，但不会自动把举报人关联成线索。
