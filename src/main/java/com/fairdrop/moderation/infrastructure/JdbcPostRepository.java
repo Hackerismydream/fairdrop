@@ -112,28 +112,32 @@ VALUES (?,?,?,?,?,SHA2(?,256),?,?,?,?,?,?,?,?,?,?)
     public List<Dispatch> due(LocalDateTime now, int limit) {
         return db.sql(
                         "SELECT id,dispatch_count,next_dispatch_at FROM fd_post WHERE"
-                            + " next_dispatch_at<=? ORDER BY next_dispatch_at,id LIMIT ?")
+                                + " next_dispatch_at<=? ORDER BY next_dispatch_at,id LIMIT ?")
                 .params(now, limit)
                 .query(Dispatch.class)
                 .list();
     }
 
     public void dispatched(Dispatch observed, LocalDateTime now, LocalDateTime retry) {
+        boolean confirmed = retry == null;
+        // A consumer can finish or defer a lease before the broker confirm reaches the relay.
         db.sql(
                         """
-                        UPDATE fd_post SET next_dispatch_at=?, dispatch_count=dispatch_count+?,
-                            last_dispatched_at=IF(?, ?, last_dispatched_at),updated_at=?
-                        WHERE id=? AND dispatch_count=? AND next_dispatch_at=?
-                        """)
+UPDATE fd_post SET next_dispatch_at=IF(next_dispatch_at=?, ?, next_dispatch_at), dispatch_count=dispatch_count+?,
+    last_dispatched_at=IF(?, ?, last_dispatched_at),updated_at=?
+WHERE id=? AND dispatch_count=? AND (next_dispatch_at=? OR ?)
+""")
                 .params(
+                        observed.nextDispatchAt(),
                         retry,
-                        retry == null ? 1 : 0,
-                        retry == null,
+                        confirmed ? 1 : 0,
+                        confirmed,
                         now,
                         now,
                         observed.id(),
                         observed.dispatchCount(),
-                        observed.nextDispatchAt())
+                        observed.nextDispatchAt(),
+                        confirmed)
                 .update();
     }
 

@@ -368,6 +368,57 @@ class ModerationLeadIntegrationTest extends ModerationTestBase {
     }
 
     @Test
+    void exclusionAndFreezeSeeTheSameRoster() throws Exception {
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 20; i++) {
+                if (i > 0) drop = drop();
+                author = user();
+                register(author.getId());
+                moderate.moderate(post("代抽 私我", false));
+                sync.refresh(drop);
+                decide(author.getId(), false);
+                var reviewed = lead(author.getId());
+                var together = new CyclicBarrier(2);
+                var exclude =
+                        pool.submit(
+                                () -> {
+                                    together.await();
+                                    try {
+                                        review.decide(
+                                                drop,
+                                                reviewed.id(),
+                                                LeadStatus.DISMISSED,
+                                                true,
+                                                reviewed.latestLinkId(),
+                                                null,
+                                                1);
+                                        return true;
+                                    } catch (BizException changed) {
+                                        assertThat(changed.code()).isEqualTo("DRAW_FROZEN");
+                                        return false;
+                                    }
+                                });
+                var freeze =
+                        pool.submit(
+                                () -> {
+                                    together.await();
+                                    roster.freeze(drop, false);
+                                    return true;
+                                });
+                boolean excluded = exclude.get(6, TimeUnit.SECONDS);
+                assertThat(freeze.get(6, TimeUnit.SECONDS)).isTrue();
+                assertThat(lead(author.getId()).status())
+                        .isEqualTo(excluded ? LeadStatus.EXCLUDED : LeadStatus.DISMISSED);
+                assertThat(publication.exclusions(drop).contains("SCALPER_LEAD"))
+                        .isEqualTo(excluded);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void manualRemovalAndFreezeRace() throws Exception {
         var pool = Executors.newFixedThreadPool(2);
         try {

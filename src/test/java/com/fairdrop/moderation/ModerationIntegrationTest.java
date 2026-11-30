@@ -275,6 +275,71 @@ class ModerationIntegrationTest extends ModerationTestBase {
     }
 
     @Test
+    void brokerConfirmCanArriveAfterConsumerFinishesOrDefers() {
+        long id = post("代抽 私我");
+        var observed =
+                posts.due(now.plusDays(1), 10000).stream()
+                        .filter(row -> row.id() == id)
+                        .findFirst()
+                        .orElseThrow();
+        assertThat(moderate.moderate(id)).isEqualTo(ModerationService.Result.CONCLUDED);
+        posts.dispatched(observed, now, null);
+        posts.dispatched(observed, now, null);
+        assertThat(get(id).dispatchCount()).isOne();
+        assertThat(get(id).nextDispatchAt()).isNull();
+
+        long deferred = post("晚点重试");
+        var beforeLease =
+                posts.due(now.plusDays(1), 10000).stream()
+                        .filter(row -> row.id() == deferred)
+                        .findFirst()
+                        .orElseThrow();
+        var leaseEnd = beforeLease.nextDispatchAt().plusMinutes(4);
+        assertThat(posts.defer(deferred, 0, leaseEnd)).isTrue();
+        posts.dispatched(beforeLease, now, null);
+        assertThat(get(deferred).dispatchCount()).isOne();
+        assertThat(get(deferred).nextDispatchAt()).isEqualTo(leaseEnd);
+    }
+
+    @Test
+    void simultaneousClaimsStoreOneConclusion() throws Exception {
+        long id = post("盒子配件");
+        var gate = new CyclicBarrier(2);
+        var store = mock(PostRepository.class, org.mockito.AdditionalAnswers.delegatesTo(posts));
+        doAnswer(
+                        call -> {
+                            gate.await(4, TimeUnit.SECONDS);
+                            return posts.claim(
+                                    id,
+                                    call.getArgument(1),
+                                    call.getArgument(2),
+                                    call.getArgument(3),
+                                    call.getArgument(4));
+                        })
+                .when(store)
+                .claim(eq(id), anyInt(), anyInt(), any(), any());
+        var worker = with(store, judge, clock);
+        reply("NORMAL");
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var left = pool.submit(() -> worker.moderate(id));
+            var right = pool.submit(() -> worker.moderate(id));
+            assertThat(List.of(left.get(5, TimeUnit.SECONDS), right.get(5, TimeUnit.SECONDS)))
+                    .filteredOn(result -> result == ModerationService.Result.CONCLUDED)
+                    .hasSize(1);
+            assertThat(get(id).modelAttempt()).isOne();
+            assertThat(
+                            count(
+                                    "SELECT COUNT(*) FROM fd_ai_call WHERE ref_type='POST' AND"
+                                        + " ref_key=?",
+                                    String.valueOf(id)))
+                    .isOne();
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void processDeathAndExhaustion() {
         long id = post("普通帖子");
         var fail = mock(PostRepository.class, org.mockito.AdditionalAnswers.delegatesTo(posts));
