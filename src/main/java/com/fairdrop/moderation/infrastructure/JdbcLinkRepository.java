@@ -31,7 +31,7 @@ public class JdbcLinkRepository implements LinkRepository {
     private void insert(Post p, long user, String signal, String masked, LocalDateTime now) {
         db.sql(
                         "INSERT IGNORE INTO"
-                            + " fd_scalper_link(post_id,user_id,signal,phone_masked,post_created_at,created_at)"
+                            + " fd_scalper_link(post_id,user_id,`signal`,phone_masked,post_created_at,created_at)"
                             + " VALUES (?,?,?,?,?,?)")
                 .params(p.id(), user, signal, masked, p.createdAt(), now)
                 .update();

@@ -579,7 +579,7 @@ class ModerationIntegrationTest extends AdminApiTestBase {
         assertThat(
                         count(
                                 "SELECT COUNT(*) FROM fd_scalper_link WHERE post_id=? AND user_id=?"
-                                    + " AND signal='PHONE'",
+                                    + " AND `signal`='PHONE'",
                                 id,
                                 target.getId()))
                 .isOne();

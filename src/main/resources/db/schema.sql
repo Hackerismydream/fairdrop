@@ -331,14 +331,14 @@ CREATE TABLE IF NOT EXISTS fd_scalper_link (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     post_id BIGINT NOT NULL,
     user_id BIGINT NOT NULL,
-    signal VARCHAR(8) NOT NULL CHECK (signal IN ('AUTHOR','PHONE')),
+    `signal` VARCHAR(8) NOT NULL CHECK (`signal` IN ('AUTHOR','PHONE')),
     phone_masked CHAR(11) NULL,
     post_created_at DATETIME(3) NOT NULL,
     created_at DATETIME(3) NOT NULL,
-    UNIQUE KEY uk_link (post_id, user_id, signal),
+    UNIQUE KEY uk_link (post_id, user_id, `signal`),
     KEY idx_link_user (user_id, post_created_at),
     KEY idx_link_post_time (post_created_at),
-    CONSTRAINT chk_link_phone CHECK ((signal = 'PHONE') = (phone_masked IS NOT NULL))
+    CONSTRAINT chk_link_phone CHECK ((`signal` = 'PHONE') = (phone_masked IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS fd_scalper_lead (
