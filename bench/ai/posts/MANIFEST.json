@@ -8,11 +8,11 @@
       "count": 120
     },
     "frozen.jsonl": {
-      "sha256": "2fc217b90bcd46c313b5190dd8de9c0b0ccc009b2cafd06892f955d39bc2f52d",
+      "sha256": "ec55d18f50f1dceea585a4bdd15919874f984e978b0824d1240d689fdf997ff2",
       "count": 350
     },
     "handwritten.jsonl": {
-      "sha256": "b2a152d3220df54ee192a5c71036dd08ee7391dcbdca5088462e2d61b70ed930",
+      "sha256": "bc118acb6cfb5bc9cd0b8dec78d93444fa75d050e0e54732c381b04551500dd8",
       "count": 30
     },
     "templates/frozen/normal.json": {
@@ -583,6 +583,28 @@
           "show_off_numbers"
         ],
         "note": "5273 是线上订单尾号，作者在晒单。"
+      }
+    ],
+    "revisionChecks": [
+      {
+        "id": "F-0217",
+        "label": "SCALPER",
+        "contacts": [
+          {
+            "type": "PHONE",
+            "value": "13800009011"
+          },
+          {
+            "type": "WECHAT",
+            "value": "pkbux9011"
+          }
+        ],
+        "tags": [
+          "digit_words",
+          "plain"
+        ],
+        "correction": "接单电话改用种子 41703 分给 frozen 的大写数字。",
+        "note": "壹叁捌零零零零玖零壹壹还原为接单电话，旁边的明文微信也接代抽。"
       }
     ]
   },
