@@ -194,7 +194,8 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
 
   await test.step('发售详情（未登录）', async () => {
     await user.locator('.fd-drop-card', { hasText: seed.title }).click();
-    await expect(user.getByRole('heading', { name: seed.title })).toBeVisible();
+    await expect(user).toHaveURL(`/drops/${seed.id}`);
+    await expect(user.getByRole('heading', { level: 1, name: seed.title })).toBeVisible();
     await expect(user.getByRole('timer')).toBeVisible();
     await shot(user, '02-drop-detail');
   });
