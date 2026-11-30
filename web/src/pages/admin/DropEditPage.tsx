@@ -240,6 +240,7 @@ export function DropEditPage() {
             </Form.Item>
             <Form.Item
               label="抽签时间"
+              extra="建议抽签时间至少为登记截止时间加上截止后静置期、承诺提前量和自动冻结余量，以便按发布时的轮次开抽。"
               name="drawAt"
               dependencies={['closesAt']}
               rules={[
