@@ -1177,7 +1177,7 @@ fairdrop:
 
 ## 21. 评测脚本
 
-评测脚本的共同部分（`eval.sh` 的共同参数和行为、`compare.py`、`score.json` 的共同字段）照网关第 15 节，ai-rule 第一个实现。本模块加 `posts` 子命令和打分，不改共同部分。ai-rule 还没合进 main 时谁写共同部分，见要定的事 M-5。
+评测脚本的共同部分（`eval.sh` 的共同参数和行为、`compare.py`、`score.json` 的共同字段）照网关第 15 节，ai-rule 第一个实现。本模块加 `posts` 子命令和打分，不改共同部分。派单时 ai-rule 的共同部分已经在 main 上，本模块直接用；不在的话，由本模块照网关第 15 节先写共同部分，协调人转告 ai-rule 改成复用（第 28 节 M-5）。
 
 **bench 接口**（只在 bench profile）：`POST /api/admin/bench/ai/post-eval`
 
@@ -1205,7 +1205,12 @@ fairdrop:
 - `--split dev|frozen|human`。`human` 读 `human.jsonl`，不查 `MANIFEST.json`，结果不能用于对比和简历。
 - frozen 默认 `--max-calls 800`：350 条，每条最多 `(1 + max-retries) × (1 + schema-reask)` = 2 次请求，加重发的余量。
 - 开跑前跑 `check_leak.py`，失败拒绝运行。
-- 评测时网关 `post-moderation` 的超时放宽：`attempt-timeout` 10 秒、`deadline` 20 秒（启动参数覆盖），其余照共同约定（`acquire-timeout` 120 秒、`max-concurrency` 等于 `--concurrency`、预算放大）。理由：生产的 3 秒是为了不挂住消费者，评测要量的是模型判得对不对；照 3 秒的话，真模型稍慢就会有条目超时、重发两次还不行记 `skipped`，整次 `valid = false`（要定的事 M-3）。生产超时下的降级率由管理端统计和演练看。
+- 评测时网关 `post-moderation` 的超时放宽：`attempt-timeout` 10 秒、`deadline` 20 秒（启动参数覆盖），其余照共同约定（`acquire-timeout` 120 秒、`max-concurrency` 等于 `--concurrency`、预算放大）。理由：生产的 3 秒是为了不挂住消费者，评测要量的是模型判得对不对；照 3 秒的话，真模型稍慢就会有条目超时、重发两次还不行记 `skipped`，整次 `valid = false`（第 28 节 M-3，主人 11-30 定）。
+- `--timeouts eval|prod`，默认 `eval`（上一条的 10 秒、20 秒）。`prod` 照生产的 `attempt-timeout` 3 秒、`deadline` 5 秒跑，只用来报「照生产超时会有多少条 `skipped`」（M-3 的补充），不用于简历和对比：
+  - 结果目录叫 `ai/posts-prodtimeout-<split>-<n>`，不落进简历登记的 glob `ai/posts-frozen-*`（第 27 节）；
+  - 超时的条目照共同约定重发，请求数会比 `eval` 多，frozen 默认 `--max-calls 1500`；
+  - `valid` 多半是 false，这是预期的，不补跑；
+  - 在 frozen 上跑也是真调，照样在 `RUNS.md` 记一行，备注「照生产超时，只看 skipped」。
 - `--stub` 时起 `stub_llm.py --posts-oracle bench/ai/posts/dev.jsonl bench/ai/posts/frozen.jsonl`。
 
 **`stub_llm.py --posts-oracle <jsonl>…`**：请求头 `X-Fairdrop-Prompt` 是 `post-moderation@*` 时，取出分隔块里的正文，算 SHA-256，按 `promptKey` 找到条目，`label` 是 `SCALPER` 回 `{"verdict":"SCALPER","categories":["OTHER"],"evasion":[]}`，否则回 `NORMAL`。找不到回 400。用来检查流水线和打分：`--stub` 跑 frozen 时 b 应该是 100%；c 应该等于被规则 `BLOCK` 的正常帖的比例（`falseBlockRuleOnly`），因为规则 `BLOCK` 的不过模型，桩改不了它们。这不是指标，不写进任何文档。
@@ -1226,9 +1231,24 @@ fairdrop:
 | `byTag` | 每个 tag 两组的召回（黄牛帖 tag）或误伤（正常帖 tag） |
 | `phoneRestore` | 标准答案里有手机号的条目数、程序全部还原出来的条目数、还原出了标准答案以外的号码的条目数 |
 | `costPer1000Yuan` | 这次运行的 `costMicroYuan` 之和 ÷ 条目数 × 1000，换成元 |
+| `timeouts` | `{"profile": "eval", "attemptTimeoutMs": 10000, "deadlineMs": 20000}`，`prod` 时是 3000、5000；`build.txt` 里也写 |
+| `skippedRate` | `skipped` 的条数 ÷ 全部条目数。`prod` 那次要报的就是它 |
+| `firstSendTimeoutRate` | 第一次发送时网关就回 `TIMEOUT` 的条数 ÷ 全部条目数。生产不重发，这个比例更接近线上因超时降级的比例，和 `skippedRate` 一起报 |
 
 - 网关状态是环境问题的条目（`TIMEOUT`、`ERROR` 等），照共同约定在同一次运行里重发，最多 2 次，还不行记 `skipped`，`valid = false`。
 - `ruleOnly` 不调模型，所以不会 `skipped`；但一条 `full` 被 `skipped` 的条目，`ruleOnly` 也不算进分母，两组的分母相同。
+
+**评测报告要写明口径**（M-1、M-3 的补充，主人 11-30 定）：
+
+- `score.py` 同时在结果目录写一份 `report.md`。口径的句子是写死在 `score.py` 里的固定文字，不是手填的。内容：
+  - a、b、c 三个数，每个数下面一句口径：「转人审在召回和误伤里都算：黄牛帖结论是拦下或转人审算识别出来，正常帖结论是拦下或转人审算误伤；a 是同一条审核链不调模型、走关键词降级」；
+  - 紧挨着报严格口径（`recallStrictRuleOnly`、`recallStrictFull`、`falseBlockFull`）和送人审比例（`reviewRateRuleOnly`、`reviewRateFull`）；
+  - 超时一行：`eval` 时写「评测超时 10 秒、总期限 20 秒，生产是 3 秒、5 秒」；`prod` 时写「照生产超时」，并给出 `skippedRate`、`firstSendTimeoutRate`。
+- 统一压测以后，协调人写简历数字的评测报告（照 `bench/REPORT.md` 的写法）。这份报告要做到四件事：
+  - a、b、c 旁边原样带上这句口径；
+  - 同一张表里列严格口径和送人审比例；
+  - 写明评测超时和生产不同；
+  - 引用 `prod` 那次的 `skippedRate` 和 `firstSendTimeoutRate`。
 
 ## 22. 测试（全部用桩，不调真模型）
 
@@ -1363,15 +1383,15 @@ fairdrop:
 | 数 | 口径 | 怎么测 |
 |---|---|---|
 | 【350】 | `frozen.jsonl` 的条数，以 `MANIFEST.json` 为准（黄牛帖 150、正常帖 200） | — |
-| 【a】 | `recallRuleOnly`：黄牛帖里，「只用规则」那一组（同一条审核链、模型那一环不调，走关键词降级）结论是 `BLOCK` 或 `REVIEW` 的比例 | 统一压测的 ai 块：`bench/ai/eval.sh posts --split frozen --runs 3 --concurrency 4 --max-calls 800`，真调 DeepSeek，每次 runId 不同，由协调人带 key 跑。a 和 b、c 在同一次运行里算。简历写 3 次的最小到最大（a 不调模型，三次应该相同） |
+| 【a】 | `recallRuleOnly`：黄牛帖里，「只用规则」那一组（同一条审核链、模型那一环不调，走关键词降级）结论是 `BLOCK` 或 `REVIEW` 的比例 | 统一压测的 ai 块：`bench/ai/eval.sh posts --split frozen --runs 3 --concurrency 4 --max-calls 800`（超时是默认的 `--timeouts eval`），然后 `bench/ai/eval.sh posts --split frozen --timeouts prod --runs 1 --concurrency 4 --max-calls 1500`。真调 DeepSeek，每次 runId 不同，由协调人带 key 跑。a 和 b、c 在同一次运行里算。简历写 3 次的最小到最大（a 不调模型，三次应该相同） |
 | 【b】 | `recallFull`：黄牛帖里，规则加模型那一组结论是 `BLOCK` 或 `REVIEW` 的比例 | 同上 |
 | 【c】 | `falsePositiveFull`：正常帖里，规则加模型那一组结论是 `BLOCK` 或 `REVIEW` 的比例 | 同上 |
 
-**口径的理由**（要定的事 M-1）：
+**口径**（主人 11-30 定，M-1）：简历上的召回 a、b 和误伤 c 用下面这个口径；评测报告里 a、b、c 旁边写明口径，同时报严格口径和送人审比例（第 21 节「评测报告要写明口径」）。理由：
 
 - **转人审算「识别出来」，也算「误伤」，两边用同一条线。** 线画在「自动放行」和「没被自动放行」之间：送去人审的帖子在人判之前别人看不到（第 8.1 节），对粉丝来说黄牛帖被挡住了，对正常发帖的人来说帖子被收起来了。只在召回里算转人审、误伤里不算，把更多帖子送人审就能让两个数同时变好看；两边都算，送人审多了召回涨、误伤也涨，数字不会偏向一边。
 - **a 包括关键词降级。** 「只用规则」就是生产里模型挂了时真会出现的那条路径：规则加关键词，`SUSPECT` 或关键词命中的送人审。a 和 b 的差就是「模型在线」比「模型不在」多挡住的黄牛帖。
-- 同时报严格口径（只算 `BLOCK`）和送人审比例，进话术；面试时主动说口径。ai-rule 第 22 节也是这么报的。
+- 严格口径（只算 `BLOCK`）和送人审比例不上简历，但和 a、b、c 一起写进评测报告；面试时主动说口径。ai-rule 第 22 节也是这么报的。
 - 同时报只用规则那一组的误伤 `falsePositiveRuleOnly`，进话术：模型不只是多抓，关键词宽、误伤高，模型在线时有些正常帖不用送人审。
 - 规则 `BLOCK` 的帖子不过模型，两组结论相同。被规则 `BLOCK` 的正常帖（`falseBlockRuleOnly`）在 c 里是提示词改不了的部分，只能靠规则的 `report-markers` 降下来（第 9.2 节，M-10）。
 
@@ -1380,9 +1400,10 @@ fairdrop:
 - 三次都要 `valid = true`（`reusedCalls = 0`、没有 `skipped`）；`valid` 是 false 的那次，在同一段里补跑。
 - 模型名、提示词版本和哈希、规则版本、单价核对日期写进结果目录的 `build.txt`；`check_leak.py` 的结果写进去。
 - 每次在 frozen 上真调，在 `RUNS.md` 记一行。
-- 评测的超时比生产宽（第 21 节，M-3），在 `build.txt` 里写明，面试被问到照实说。
+- 评测的超时比生产宽（M-3，主人 11-30 定）：10 秒、总期限 20 秒，生产是 3 秒、5 秒。`build.txt`、`report.md` 和评测报告都写明这点。
+- 另外照生产超时在 frozen 上跑一次（`--timeouts prod --runs 1`，第 21 节），报 `skippedRate` 和 `firstSendTimeoutRate`，写进评测报告。这一次不进简历。面试被问到「生产 3 秒，模型来得及吗」，照这两个数说。
 
-**进话术、不进简历的**：严格口径、送人审比例、只用规则的误伤、按手法的召回（谐音、拆字、emoji 各自的 a 和 b）、手机号还原率、每千条成本、P50/P95 耗时；线上的降级率和人工推翻率（管理端统计）。
+**进话术、不进简历的**：严格口径、送人审比例（这两项也进评测报告）、照生产超时的 `skippedRate` 和 `firstSendTimeoutRate`（也进评测报告）、只用规则的误伤、按手法的召回（谐音、拆字、emoji 各自的 a 和 b）、手机号还原率、每千条成本、P50/P95 耗时；线上的降级率和人工推翻率（管理端统计）。
 
 **在 `bench/resume-metrics.yaml` 登记**：`ai-moderation` 一组，glob 指向 `ai/posts-frozen-*/score.json`；`recallRuleOnly`、`recallFull`、`falsePositiveFull` 取 range；`valid` 取 all-true；`reusedCalls` 取 all-zero。
 
@@ -1400,57 +1421,67 @@ fairdrop:
 - 冻结以后才发现的黄牛呢？——不再进这场，记成 `LATE` 留档。
 - 帖子判成黄牛帖以后又改判了，已经剔除的怎么办？——线索标「证据已撤销」，冻结前管理员可以撤销剔除；冻结后不能改，和其他剔除原因一样。
 
-## 28. 要主人定的事
+## 28. 主人定的事（11-30 已定）
 
-每条都按建议写进了上面各节，主人改了哪条，Claude 再改说明。
+主人 11-30 定了：十条都照建议，上面各节就是照建议写的。M-1、M-3 各有一条补充，已写进第 21、27 节。下面每条留着当时的建议和另一种做法，备查。
 
 **M-1 a、b、c 的口径**（第 27 节）。
 
+- **结论**（11-30）：照建议。补充：简历上的召回、误伤用这个口径；同时报严格口径和送人审比例；评测报告里写明口径（第 21、27 节）。
 - 建议：转人审在召回和误伤里都算；a 是同一条审核链不调模型（含关键词降级）。同时报严格口径和送人审比例。
 - 另一种：只算自动 `BLOCK`（严格口径）上简历。数字会低一些，不用解释口径；但送人审这一步在简历里就没有体现。
 
 **M-2 开抽前检查挡什么**（第 16.2 节）。
 
+- **结论**（11-30）：照建议。
 - 建议：挡三项：截止前发的帖子还在排队；截止前发的待人审帖子牵连到本场登记；线索没复核完。`PHONE` 关联以截止时间为截点，`AUTHOR` 不卡。
 - 理由：只挡没复核的线索的话，截止前发的帖子还没审完、线索还没生成就放行了；不设截点的话，截止以后有人连发写着别人号码的帖子，抽签就一直不 ready。
 - 代价：截止前积压了很多帖子时，冻结要等它们审完。默认的窗口里，降速在截止后 5 分钟结束，离冻结一般还有好几个小时。
 
 **M-3 评测时的超时**（第 21 节）。
 
+- **结论**（11-30）：照建议，评测用 10 秒、20 秒。补充：报告写明和生产的 3 秒不同；另外照 3 秒跑一次 frozen，报 `skipped` 的比例（`--timeouts prod`，第 21、27 节）。
 - 建议：评测把 `post-moderation` 的超时放宽到 10 秒、总期限 20 秒，量模型判得对不对；生产仍是 3 秒。
 - 另一种：评测照生产的 3 秒。量的是线上的真实效果，但真模型稍慢就会有 `skipped`，整次 `valid = false` 要补跑。真模型的 P95 只有协调人跑过才知道，跑完 dev 以后可以再定。
 
 **M-4 先发后审的范围**（第 9.3 节，计划待定 7）。
 
+- **结论**（11-30）：照建议。
 - 建议：规则 `PASS` 的先发后审，`SUSPECT`、`BLOCK` 的先审后发，敏感时段一律先审后发；先发后审的帖子被模型判「拿不准」时先收起来等人审。
 - 另一种：全部先审后发。最安全，代价是正常帖要等一两秒到几分钟（敏感时段）才能被看到。
 
 **M-5 评测脚本的共同部分谁写**（第 21 节）。
 
+- **结论**（11-30）：照建议。
 - ai-gateway 第 15 节定的是 ai-rule 第一个实现 `eval.sh`、`compare.py`。ai-rule 还依赖 draw-api，可能比本模块晚开工。
 - 建议：派单时 ai-rule 的共同部分已经在 main 上，本模块直接用；不在的话，由本模块照网关第 15 节先写共同部分，协调人转告 ai-rule 改成复用。两个模块不要同时写共同部分。
 
 **M-6 用户能不能看到剔除原因是黄牛线索**（第 16.5 节）。
 
+- **结论**（11-30）：照建议。
 - 建议：照 draw-api 的已有做法显示原因代码，文案「关联到黄牛帖，经人工复核」。`exclusions.csv` 本来就公开了原因代码，用户拿自己的编号查得到，藏不住。
 - 另一种：要藏，得照 draw-api 第 22 节同时去掉原因和编号，影响所有原因。
 
 **M-7 降级放行的帖子要不要补审**（第 11.4 节）。
 
+- **结论**（11-30）：照建议。
 - 建议：第一版不做。管理端能筛出降级放行的帖子人工抽看。
 - 做的话：模型恢复后（熔断关、功能可用），把 `auto_stage = KEYWORD`、`VISIBLE` 的帖子重新派发，领新的 attempt 过一遍模型，判成黄牛帖的收起来并建关联。要多一条帖子状态迁移和一个任务，大约半天。
 
 **M-8 先到先得的开售时间算不算敏感时段**（第 13 节）。
 
+- **结论**（11-30）：照建议。
 - 建议：第一版不算。fcfs 不是本模块的依赖，场次表不归 drop。本模块和 fcfs 都合进 main 以后，加一个小 PR，由 fcfs 给出场次的开售、停售时间，本模块加一种窗口。
 
 **M-9 回看期和新证据**（第 15.3 节）。
 
+- **结论**（11-30）：照建议。
 - 建议：回看 90 天；管理员放过以后有了新证据，重新待复核。
 - 回看期可以改；不想重新复核的话，`DISMISSED` 就是这场的定论，管理员要自己留意新证据。
 
 **M-10 规则 `BLOCK` 直接下结论、不过模型**（第 9.2、11.3 节）。
 
+- **结论**（11-30）：照建议。
 - 建议：保留。规则 `BLOCK` 要同时有意图词和联系方式（或链接、引流标记），几乎都是黄牛帖，过模型只多花钱。转述、举报黄牛的正常帖用 `report-markers` 降成 `SUSPECT`，交给模型判。
 - 代价：规则 `BLOCK` 误判的正常帖，模型救不回来，算进 c，作者会被关联成线索（复核时放过）。评测里看 `falseBlockRuleOnly` 和 `quoted_report` 这个 tag 的误伤。
 - 另一种：规则 `BLOCK` 也过模型，模型判 `NORMAL` 或 `UNSURE` 的送人审，模型不可用的照规则 `BLOCK`。每条规则 `BLOCK` 的帖子多一次调用；按 M-1 的口径送人审也算误伤，c 不会因此变小，但不会自动把举报人关联成线索。
