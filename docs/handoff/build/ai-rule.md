@@ -28,7 +28,7 @@
 - draw-core 合并后的 `draw` 包：
   - `DropConfigSnapshot`：配置快照和它的规范 JSON；
   - 发布时算快照、写 `fd_drop.config_hash`、`config_snapshot` 的地方（现在是 `DrawConfiguration.pin`）；
-  - 公示文件怎么生成、哪一版的哈希进公示日志（现在是 `DrawPublication`）；
+  - 公示文件怎么生成（`DrawPublication`），公示日志对什么做哈希（只对 `DrawCommitment`）；
   - `tools/draw-verify/verify_draw.py`。
 
   这里提到的类名以 draw-core 合并后的代码为准。如果 draw 的分层调整（计划待定 D14）先合了，以调整后的位置为准。
@@ -99,8 +99,9 @@ com.fairdrop.announcement/
 ├── interfaces/      AdminAnnouncementController、PublicAnnouncementController、
 │                    BenchAnnouncementEvalController（只在 bench profile）、第 14 节的 View
 ├── application/     AnnouncementService（新建一版）、AnnouncementCheckService（一次校验，第 9 节的两个短事务在这里）、
-│                    OverrideService、PublishGateService（publish-gate 查询；实现 drop 的发布前检查）、
-│                    AnnouncementPublicationSection（实现 draw 的公示文件扩展点）、AnnouncementEvalService（bench 评测）
+│                    OverrideService、PublishGateService（publish-gate 查询；实现 drop 的 `PublishHook`）、
+│                    AnnouncementPublicationSection（实现 draw 的公示文件扩展点）、AnnouncementEvalService（bench 评测）、
+│                    AnnouncementProperties（`fairdrop.announcement.*`，配置类放 application，`_architecture.md` 第二节）
 ├── domain/          Announcement、AnnouncementCheck、AnnouncementOverride（实体，状态规则在实体或枚举里）、
 │                    Extraction（模型输出的值对象）、RuleConfig、FieldRule 和各个实现、VerdictPolicy、
 │                    TextNormalizer、YearResolver、仓储接口
@@ -117,7 +118,7 @@ com.fairdrop.announcement/
 |---|---|---|
 | ai-gateway | `ai.application.LlmGateway.call` | ai-gateway 提供 |
 | drop | 读草稿和款式：`DropQueryService`（或 `AdminDropService`）的方法，缺的加一个只读方法 | drop 还没分层，它的 Service 当 application 接口用 |
-| drop | 发布事务里的扩展点 `PublishHook`（见第 6 节） | draw-layering（计划 D14）先做了就直接用；没做的话本模块在 drop 里加接口和调用点 |
+| drop | 发布事务里的扩展点 `PublishHook`，签名、调用位置和顺序见 `_architecture.md` 第七节 | draw-layering 建（计划 D14，排在本模块之前），本模块只实现，`@Order(200)` |
 | draw | 只算不写的快照方法（第 4 节）；公示文件的扩展点 `PublicationSection`（第 15 节） | 本模块在 draw 里加 |
 
 **对外提供**：没有别的模块调本模块的 Java 接口。对外只有 HTTP 接口（第 14 节）和两个扩展点的实现。
@@ -128,7 +129,7 @@ com.fairdrop.announcement/
 |---|---|---|---|
 | 策略（每类字段一个比对规则） | domain：`FieldRule` 接口，`TimeFieldRule`（三个时间）、`IntFieldRule`（付款时限、每人限登记）、`SkuRule`（款式名、数量、价格）；`VerdictPolicy` 单独按第 10 节的顺序出结论 | 正式校验和评测接口用同一组规则；每条规则能单独测；以后加一项（比如提货时间）就是加一个类 | 一个几百行的比对方法，款式匹配和时间补年交织在一起，评测接口要么复制一份，要么带着发售和数据库一起测 |
 | 防腐层（适配器） | infrastructure：`RuleConfigTranslator` 把 draw 的 `DropConfigSnapshot` 转成本模块的 `RuleConfig`；评测接口从评测条目建同一个 `RuleConfig` | 比对规则不依赖 draw 的快照类。payment 往快照里加价格时只改这一个转换；评测条目没有发售，也能走同一套规则 | domain 直接读快照的字段，draw 改一次快照，比对规则跟着改；评测接口要伪造一场发售 |
-| 扩展点（依赖倒置） | drop 定义 `PublishHook`，`AdminDropService.publish` 在同一个事务里依次调所有实现；本模块的 `PublishGateService` 实现它（第 12 节）。draw 固定快照也是它的一个实现（`_architecture.md` 第七节）。draw 定义 `PublicationSection`，本模块提供 `announcement` 一节（第 15 节） | 依赖方向是本模块依赖 drop 和 draw，反过来不行。门槛要在发布事务里否决发布，领域事件做不到（事件不返回结果、监听顺序不可控）。以后 ai-moderation 要加发布或冻结前的检查，也是实现一个接口 | drop 的发布方法里直接 import 本模块的类，drop 依赖了后做的模块；或者用事件，否决只能靠在监听里抛异常，顺序和事务都说不清 |
+| 扩展点（依赖倒置） | drop 定义 `PublishHook`，`AdminDropService.publish` 在同一个事务里依次调所有实现；本模块的 `PublishGateService` 实现它（第 12 节）。draw 固定快照也是它的一个实现（`_architecture.md` 第七节）。draw 定义 `PublicationSection`，本模块提供 `announcement` 一节（第 15 节） | 依赖方向是本模块依赖 drop 和 draw，反过来不行。门槛要在发布事务里否决发布。Spring 的同步监听其实也能抛异常回滚，不用它是因为语义：事件说的是「已经发生了」，监听方否决发布方，读 `publish` 的人看不出会被谁拒绝；扩展点是 drop 在接口上写明「这里可以拒绝」。以后 ai-moderation 要加发布或冻结前的检查，也是实现一个接口 | drop 的发布方法里直接 import 本模块的类，drop 依赖了后做的模块；或者用事件，否决藏在某个监听里，读发布代码看不出来 |
 | 状态迁移规则封装 | domain：`AnnouncementStatus`、`CheckStatus`、`OverrideStatus` 各自写明允许的迁移；仓储按迁移规则做条件更新 | 第 8 节的三个状态机都很小，规则写在枚举里一眼能看全 | 迁移散在各个 Service 的 SQL 里，加一个状态要找遍所有 UPDATE |
 
 不用的：
@@ -209,7 +210,7 @@ com.fairdrop.announcement/
 公告（一版）: DRAFT ──发售发布成功（同一事务）──> PUBLISHED
 
 校验: RUNNING ──比对完成──> DONE（verdict 三选一）
-      RUNNING ──超过 deadline + 30 秒还没结束（进程死了）──> ABORTED
+      RUNNING ──超过 check-stale-after 还没结束（进程死了）──> ABORTED
 
 放行: REQUESTED ──另一位管理员确认──> APPROVED
 ```
@@ -229,7 +230,7 @@ com.fairdrop.announcement/
 1. 发售必须是 DRAFT，否则 409 `DROP_NOT_DRAFT`。`{version}` 必须是这场发售最新的一版，否则 409 `ANNOUNCEMENT_NOT_LATEST`。
 2. 用 draw 的只算不写方法（第 4 节）按当前草稿和款式算配置快照、`config_hash`。
 3. 一个短事务，提交后才往下走：
-   - 把这一版公告 `RUNNING` 且 `started_at` 早于 `now − (deadline + 30s)` 的校验条件更新成 `ABORTED`；
+   - 把这一版公告 `RUNNING` 且 `started_at` 早于 `now − check-stale-after` 的校验条件更新成 `ABORTED`。`fairdrop.announcement.check-stale-after` 默认 90 秒，要大于网关 `announcement-check.deadline`（60 秒）加 30 秒。本模块读不到网关的配置（模块边界），所以自己配一份，改网关的 `deadline` 时一起改；
    - 插入一行 `RUNNING`：`attempt` 是这一版已有的最大值 + 1，`config_hash`、`config_snapshot` 是第 2 步算的。
 
    撞 `uk_ann_check_running` 回 409 `CHECK_IN_PROGRESS`；撞 `uk_ann_check_attempt`（两个请求算出同一个 attempt）也回 `CHECK_IN_PROGRESS`。
@@ -237,6 +238,7 @@ com.fairdrop.announcement/
 5. 调网关 `LlmGateway.call`：
    - feature 是 `ANNOUNCEMENT_CHECK`，callKey 是 `ANN:<checkId>`，`refType` 是 `ANNOUNCEMENT`，`refKey` 是公告 id，`promptId` 是 `announcement-extract`；
    - 变量：`title`、`body`、`today`（应用 Clock 的日期，`YYYY-MM-DD`）。
+   - user 消息的分隔块里放 `title + "\n" + body`，渲染前把两者里的分隔符替换成 `<<<已移除>>>`（`ai-gateway.md` 第 7 节）。评测的桩按这段处理后的文本找条目（第 17 节）。
    - **不把配置给模型。** 模型只读公告，否则它会照着配置填。
 6. 网关不是 `OK`：verdict 是 `UNDETERMINED`，`reason_code` 按第 11 节的表取，跳到第 9 步。
 7. 核对原文片段：每个抽取出来的值都带 `quote`。`quote` 归一化以后（见第 10 节）必须是归一化后正文的子串，不是的这一项标 `UNVERIFIED`。
@@ -344,9 +346,9 @@ com.fairdrop.announcement/
 - 开关 `fairdrop.announcement.required`：
   - `application.yml` 默认 true；
   - `application-dev.yml`、`application-bench.yml`、test 配置、e2e 用的配置都设成 false。dev 下没有 key 的读者照样能走通第 07 章的「建草稿 → 发布」。
-- drop 的扩展点 `PublishHook`（第 6 节）：`AdminDropService.publish` 在同一个事务里、发售条件更新成 PUBLISHED 以后，依次调所有实现；任何一个抛 `BizException` 就回滚、回对应的错误码。
-  - draw-layering（计划 D14）做了的话，这个扩展点已经有了，draw 固定快照就是它的一个实现；没做的话，本模块在 drop 里加接口和调用点，放在现有的 `DrawConfiguration.pin` 调用之后。
-  - 下面说的「当前哈希」，本模块自己用 draw 的只算不写方法（第 4 节）在这个事务里算，不读 draw 写进 `fd_drop` 的值。同一个事务里发售已经不是草稿、款式不会再变，算出来的和 draw 写进 `fd_drop.config_hash` 的一样，所以本模块和 draw 固定快照那一步谁先谁后都行。测试里断言两者相等。
+- 本模块的 `PublishGateService` 实现 drop 的扩展点 `PublishHook`。签名 `onPublishing(PublishingDrop)`、调用位置、顺序都在 `_architecture.md` 第七节定，这里不重复：`AdminDropService.publish` 在发布事务里、`checkPublishable` 通过以后依次调所有实现，任何一个抛 `BizException` 就回滚、回对应的错误码。本模块 `@Order(200)`，排在 draw 固定快照（100）之后。
+  - 扩展点由 draw-layering 建（计划 D14，排在本模块之前），本模块不在 drop 里加接口和调用点。
+  - 下面说的「当前哈希」，本模块自己用 draw 的只算不写方法（第 4 节）从 `PublishingDrop` 在这个事务里算，不读 draw 写进 `fd_drop` 的值。同一个事务里发售已经不是草稿、款式不会再变，算出来的和 draw 写进 `fd_drop.config_hash` 的一样，所以本模块和 draw 固定快照那一步谁先谁后都行。测试里断言两者相等。
 - 本模块的实现在开关为 true 时按顺序判断：
   1. 这场发售没有公告 → 409 `ANNOUNCEMENT_REQUIRED`；
   2. 取最新一版公告，它没有 `DONE` 的校验 → 409 `ANNOUNCEMENT_NOT_CHECKED`；
@@ -376,7 +378,7 @@ com.fairdrop.announcement/
      - 这次校验还没有放行记录，否则 409 `OVERRIDE_EXISTS`。
    - 写一行 `REQUESTED`，回 201。
 2. 第二位：`POST …/checks/{checkId}/override/approve`。
-   - 条件同上，另外：
+   - 条件同第 1 步的前四条（不含 `OVERRIDE_EXISTS`），另外：
      - 放行记录是 `REQUESTED`，否则 409 `OVERRIDE_NOT_REQUESTED`；
      - 确认人不能是申请人，否则 409 `OVERRIDE_SAME_ADMIN`。
    - 条件更新成 `APPROVED`，回 200。
@@ -397,7 +399,7 @@ com.fairdrop.announcement/
 | `POST /api/admin/drops/{dropId}/announcements/{version}/checks` | — | 200 `AnnouncementCheckView` | 404 同上；409 `DROP_NOT_DRAFT`、`ANNOUNCEMENT_NOT_LATEST`、`CHECK_IN_PROGRESS`、`CHECK_ABORTED` |
 | `GET /api/admin/drops/{dropId}/announcements/{version}/checks` | — | 200 `AnnouncementCheckView[]`，按 attempt 倒序 | 404 同上 |
 | `POST …/checks/{checkId}/override` | `{"reason":"…"}` | 201 `OverrideView` | 400 `INVALID_REQUEST`；404 `CHECK_NOT_FOUND`；409 `DROP_NOT_DRAFT`、`CHECK_NOT_LATEST`、`CHECK_CONSISTENT`、`ANNOUNCEMENT_STALE`、`OVERRIDE_EXISTS` |
-| `POST …/checks/{checkId}/override/approve` | — | 200 `OverrideView` | 404 `CHECK_NOT_FOUND`、`OVERRIDE_NOT_FOUND`；409 同上，加 `OVERRIDE_NOT_REQUESTED`、`OVERRIDE_SAME_ADMIN` |
+| `POST …/checks/{checkId}/override/approve` | — | 200 `OverrideView` | 404 `CHECK_NOT_FOUND`、`OVERRIDE_NOT_FOUND`；409 `DROP_NOT_DRAFT`、`CHECK_NOT_LATEST`、`CHECK_CONSISTENT`、`ANNOUNCEMENT_STALE`、`OVERRIDE_NOT_REQUESTED`、`OVERRIDE_SAME_ADMIN` |
 | `GET /api/admin/drops/{dropId}/publish-gate` | — | 200 `PublishGateView` | 404 `DROP_NOT_FOUND` |
 | `POST /api/admin/drops/{dropId}/publish`（已有） | — | 不变 | 原有的错误码，加上 `ANNOUNCEMENT_REQUIRED`、`ANNOUNCEMENT_NOT_CHECKED`、`ANNOUNCEMENT_STALE`、`ANNOUNCEMENT_BLOCKED`（都是 409） |
 | `GET /api/drops/{dropId}/announcement`（`@PublicApi`） | — | 200 `PublicAnnouncementView` | 404 `DROP_NOT_FOUND`（发售对用户不可见）、`ANNOUNCEMENT_NOT_FOUND`（没有已发布的公告） |
@@ -481,9 +483,13 @@ com.fairdrop.announcement/
   `fields` 列出不是 `MATCH` 的项。
 - 不公开管理员 id。
 
-## 15. 进抽签承诺
+## 15. 写进公示文件
 
-- draw 里加扩展点 `PublicationSection`（第 6 节）：生成公示文件的地方收集所有实现，每个实现给一个顶层字段名和内容。本模块提供 `announcement`。它必须进公示日志哈希的那一版公示文件（以 draw-core 合并后的代码为准）：
+- draw 里加扩展点 `PublicationSection`（第 6 节）：生成公示文件（`DrawPublication.document`）的地方收集所有实现，每个实现给一个顶层字段名和内容。本模块提供 `announcement`。
+- `announcement` 放在公示文件的外层，和种子、名次一样不进公示日志的哈希：draw-core 的公示日志在冻结时只对 `DrawCommitment` 做哈希，公示文件是每次读的时候现拼的。
+- 能核对的是配置哈希：`DrawCommitment.configHash` 已经在承诺里，发布门槛保证它等于通过（或放行）的那次校验的 `config_hash`。简历第 5 条说的「通过校验的配置哈希写进抽签承诺」就是这一条。
+- 不动 `DrawCommitment`。要把公告正文本身也绑进承诺，得给承诺加字段、升格式版本、复算脚本认新旧两种格式，这次不做。
+- 格式：
 
   ```json
   "announcement": {
@@ -497,8 +503,7 @@ com.fairdrop.announcement/
 
   - 没有已发布公告时为 null；
   - `override` 的格式同 `PublicAnnouncementView`。
-- 发布时已经保证 `announcement.configHash` 等于 `fd_drop.config_hash`。冻结时再断言一次，不等就让 draw 的这一步失败、写日志，不往下走：这种情况只可能是 bug。
-- `tools/draw-verify/verify_draw.py` 加一项检查：`announcement` 不为 null 时，`announcement.configHash` 必须等于公示文件里的配置哈希，有 `override` 就打印「本场公告未通过模型校验，由人工确认」和原因。给它的 `test_verify.py` 加对应用例。
+- `tools/draw-verify/verify_draw.py` 加一项检查：`announcement` 不为 null 时，`announcement.configHash` 必须等于 `commitment.configHash`；有 `override` 就打印「本场公告未通过模型校验，由人工确认」和原因。给它的 `test_verify.py` 加对应用例。
 
 ## 16. 评测集
 
@@ -626,7 +631,8 @@ com.fairdrop.announcement/
   - `falseBlockRate`：一致公告里被判 `INCONSISTENT` 或 `UNDETERMINED` 的比例，即简历的 e；
   - `undeterminedRate`；
   - 按注入种类的拦截率；按字段的抽取准确率（和 `truth` 比，时间补年以后比）。
-- **`stub_llm.py --oracle <jsonl>…`**：请求头 `X-Fairdrop-Prompt` 是 `announcement-extract@*` 时，从分隔块里取出标题和正文，按哈希找到条目，回它的 `truth`。
+- **`stub_llm.py --oracle <jsonl>…`**：请求头 `X-Fairdrop-Prompt` 是 `announcement-extract@*` 时，取出分隔块里的内容（`title + "\n" + body`，分隔符已经替换过），算 SHA-256，按条目的 `promptKey` 找到条目，回它的 `truth`。
+  - `gen_announcements.py` 对同样处理后的文本算哈希，写进每个条目的 `promptKey` 字段。手写的注入难例里有分隔符时，Java 渲染出来的文本和原文不同，按原文算就找不到；
   - 用来检查流水线和打分代码：`--stub` 跑 frozen 时 d 应该是 100%、e 是 0%；
   - 这不是指标，不写进任何文档。
 
@@ -662,12 +668,12 @@ com.fairdrop.announcement/
   - 对 `CONSISTENT` 的校验申请 → 409。
 - 承诺：
   - 一场 `required=true` 的发售从写公告、校验、发布走到抽签公布，公示文件有 `announcement`；
-  - 公示日志里的哈希覆盖它；
+  - `announcement.configHash` 等于 `commitment.configHash`；
   - `verify_draw.py` 通过；改 `announcement.configHash` 一位，脚本报错。
 - 公开接口：
   - 草稿、已取消、别的外壳的发售 → 404 `DROP_NOT_FOUND`；
   - 没有已发布公告 → 404 `ANNOUNCEMENT_NOT_FOUND`。
-- 架构测试：照 `_architecture.md` 的规则，`announcement.domain` 不依赖框架和 infrastructure；本模块只经第 5 节列的接口用别的模块。
+- 架构测试：照 `_architecture.md` 第二节，只查两条：`announcement.domain` 不依赖框架和本模块其他层；别的包不 import `announcement.infrastructure`。「本模块只经第 5 节列的接口用别的模块」审查时人工看：drop、draw 都没分层，没法写成「只用对方的 application」。
 - 评测脚本：
   - `gen_announcements.py` 同一种子两次输出哈希相同；
   - frozen 的配额满足第 16 节；
@@ -680,7 +686,7 @@ com.fairdrop.announcement/
 - 公告每一版不可变；校验同步返回逐项比对结果；一版公告同时只有一次校验在跑，进程死了不会卡住。
 - 抽取值必须带能在正文里找到的原文片段，找不到就是无法判定。
 - 不一致和无法判定都不能直接发布；人工放行要两位不同的管理员，公开接口和公示文件里写明。
-- 发布后 `fd_drop.config_hash` 等于放行或通过的那次校验的 `config_hash`；公示文件的 `announcement` 进了公示日志的哈希，`verify_draw.py` 能核对。
+- 发布后 `fd_drop.config_hash` 等于放行或通过的那次校验的 `config_hash`；公示文件的 `announcement.configHash` 等于承诺里的配置哈希，`verify_draw.py` 能核对。
 - 价格照第 4 节：快照里有就比，没有就 `NOT_CONFIGURED`。
 - 包结构和第 5 节一致；drop、draw 不 import 本模块（只通过两个扩展点）；用到的模式和第 6 节一致，`changes/ai-rule.md` 写了。
 - `required=false` 时已有的测试、走查、压测不受影响；dev 下没有 key 也能建草稿和发布。
@@ -726,7 +732,7 @@ com.fairdrop.announcement/
 ## 21. 要改的文档
 
 - `docs/database.md` 4.9；
-- `docs/requirements.md`：4.9 的流程和状态图照这份改，ANN-1、ANN-2 的状态，第 8 节待定 8 改成已决定（两人放行，不一致也可以放行并公开）；
+- `docs/requirements.md`：4.9 的流程和状态图照这份改；ANN-1、ANN-2 的状态；ANN-1 的措辞改成「不一致或无法判定不能直接发布，两位管理员可以放行，放行公开写明」（原来写的是「不一致就禁止发布」，和两人放行对不上）；第 8 节待定 8 改成已决定（两人放行，不一致也可以放行并公开）；
 - `docs/design.md`：校验流程、片段核对、发布门槛、放行、两个扩展点；
 - `docs/api.md`、`docs/testing.md`、`docs/benchmark.md`（评测集和评测脚本）、`CHANGELOG.md`；
 - `README.md`「功能」：规则一致性检查挪到「已实现」；
@@ -765,4 +771,4 @@ com.fairdrop.announcement/
 - 「无法判定」也算拦住，数字是不是虚高？——给出严格口径和无法判定的比例。
 - 评测集是自己生成的，提示词是不是在上面调出来的？——dev 和 frozen 用两套模板，提示词只在 dev 上改，frozen 只用于上线前对比，每次使用记在 `RUNS.md`。
 - 模型挂了发售发不出去？——两位管理员放行，公开写明。
-- 发布门槛为什么不用事件？——门槛要在发布事务里否决发布，事件不返回结果；用 drop 定义、本模块实现的扩展点 `PublishHook`，drop 也不用依赖本模块。
+- 发布门槛为什么不用事件？——Spring 的同步监听也能抛异常让发布回滚，技术上做得到；不用是因为语义：事件说的是「已经发生了」，让监听方否决发布方，读发布代码的人看不出会被谁拒绝。扩展点是 drop 在接口上写明「这里可以拒绝」，drop 也不用依赖本模块。

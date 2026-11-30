@@ -120,20 +120,27 @@ public record CallMeta(
 
 public interface GuardedCall extends AutoCloseable {
     Optional<LlmResult> settled();                     // open 时已有结论就不为空，见下
-    AttemptTicket beginAttempt();                      // 发一次 HTTP 请求之前
+    AttemptTicket beginAttempt();                      // 发一次 HTTP 请求之前；预留额用配置的 reserve-per-attempt-yuan
+    AttemptTicket beginAttempt(long reserveMicroYuan); // 同上，预留额由调用方按这次请求估（ai-cs 的上下文越聊越长）
     void endAttempt(AttemptTicket t, AttemptOutcome outcome, Usage usageOrNull);  // 这次请求结束后
     LlmResult finish(LlmStatus status, String errorCode, JsonNode outputSummaryOrNull);
-    @Override void close();                            // 释放信号量
+    @Override void close();                            // 释放信号量和探测名额
 }
+
+public record AttemptTicket(
+        boolean allowed, LlmStatus denyStatus, String denyCode,
+        LocalDate budgetDay, long reservedMicroYuan, Duration remaining) {}
 ```
+
+- `AttemptTicket`：`allowed` 为 false 时 `denyStatus`、`denyCode` 说明为什么不能发，调用方照它 `finish`。`budgetDay` 是预留的那一天，结账用同一天（第 10 节）；`reservedMicroYuan` 是这次预留的金额；`remaining` 是离总期限还剩多久，调用方这次请求的超时取 `min(attempt-timeout, remaining)`。
 
 | 动作 | 做什么 | 对应第 5 节 |
 |---|---|---|
 | `open` | 插入 `PENDING` 记录；查可用性、熔断、并发。任何一项不过，直接把记录写成终态，`settled()` 返回它；调用方不能再发请求 | 第 2–5 步 |
-| `beginAttempt` | 查总期限，预留一次请求的预算。不能再发时返回的票据带上原因（`BUDGET_EXCEEDED` 或 `TIMEOUT`/`DEADLINE`），调用方照这个 `finish` | 第 6 步 |
-| `endAttempt` | 按这次请求的结果结账（第 10 节的表），报给熔断器。`usage` 可以是 null：比如流式中途断了，按预留额记，`cost_estimated = true` | 第 6、8 步 |
-| `finish` | 条件更新成终态（`WHERE id = ? AND status = 'PENDING'`），只能调一次 | 第 8 步 |
-| `close` | 释放信号量。没调 `finish` 就 `close` 的，记成 `ERROR`、`error_code = INTERNAL` | 第 9 步 |
+| `beginAttempt` | 查总期限；查这个功能的熔断（OPEN 时不能发；HALF_OPEN 时只有拿到探测名额的那个调用能发，而且只发一次）；再预留一次请求的预算。不能再发时票据带上原因（`BUDGET_EXCEEDED`、`TIMEOUT`/`DEADLINE`，或者熔断挡住，见第 9 节），调用方照它 `finish` | 第 6 步 |
+| `endAttempt` | 按这次请求的结果结账（第 10 节的表），报给熔断器。结账的短事务里同时给 `fd_ai_call` 的 `attempts` 加 1、累加 token 和成本，所以进程死在中途，发过的请求也都有账。`usage` 可以是 null：比如流式中途断了，按预留额记，`cost_estimated = true` | 第 6、8 步 |
+| `finish` | 条件更新成终态（`WHERE id = ? AND status = 'PENDING'`），只写状态、`error_code`、`output_summary`、耗时和 `finished_at`；只能调一次 | 第 8 步 |
+| `close` | 释放信号量和探测名额。没调 `finish` 就 `close` 的，尝试写成 `ERROR`、`error_code = INTERNAL`；MySQL 写不进去就留在 `PENDING`，由清理任务收尾 | 第 9 步 |
 
 - `Usage` 是四个互斥的 token 桶：未命中缓存的输入、缓存读、缓存写、输出（和 dsh 的 `TokenUsage` 同一个分法），每个可以是 null（供应商没报）。DeepSeek 不报缓存写，就是 null。
 - `AttemptOutcome` 是这次请求结果的分类：`OK`（2xx）、`TIMEOUT`、`CONNECT`、`HTTP_429`、`HTTP_5XX`、`HTTP_400`、`HTTP_401`、`HTTP_403`、`HTTP_422`。结账和熔断只看这个分类和 usage，不看响应体。所以发请求的一方是整块读还是流式读，守卫层都不用改。
@@ -145,7 +152,7 @@ public interface GuardedCall extends AutoCloseable {
 
 1. **渲染提示词**（结构化层）：
    - 按 `fairdrop.ai.prompts.<promptId>` 取版本，把 `variables` 填进模板（见第 7 节）；
-   - 算出 `prompt_sha256`、`input_sha256`。
+   - 算出 `prompt_sha256`、`input_sha256`。`input_sha256` 只对第一次请求的 messages 算，再问一次时 messages 变了也不重算。
 
    这一步只在内存里做，不碰库。`promptId` 不在配置里，属于代码 bug，直接抛异常。
 2. **登记**（守卫层，下同）：`INSERT fd_ai_call (call_key, status='PENDING', prompt_*, input_sha256, …)`。
@@ -156,11 +163,12 @@ public interface GuardedCall extends AutoCloseable {
      - 是别的终态：原样返回（`reused=true`）。
    - 要重试的调用方换下一个 attempt 的 callKey。
    - **规矩：先有记录，再发请求。** 写不进记录就不调模型，不会有没记账的花费。
-3. **可用性**：没有 key，或者这个功能 `enabled=false`，写 `DISABLED`，不发请求。
+3. **可用性**：没有 key，或者这个功能 `enabled=false`，写 `DISABLED`，不发请求。只有 `provider: deepseek` 看 key；`provider: stub` 总是算有 key。
 4. **熔断**：这个功能的熔断器是 OPEN，或者是 HALF_OPEN 且探测名额已被占，写 `CIRCUIT_OPEN`。
 5. **并发**：这个功能的信号量 `tryAcquire(acquire-timeout)`，拿不到写 `CONCURRENCY_LIMITED`。
-6. **发请求，可能重试**。每一次 HTTP 请求之前：
-   - 先预留预算（见第 10 节），预留失败写 `BUDGET_EXCEEDED`；
+6. **发请求，可能重试**。每一次 HTTP 请求之前（`beginAttempt`）：
+   - 先查熔断：OPEN 时不再发，重试也一样（熔断在退避期间打开了，就停在这里）；HALF_OPEN 时只有拿到探测名额的调用能发，而且只发一次、不重试；
+   - 再预留预算（见第 10 节），预留失败写 `BUDGET_EXCEEDED`；
    - 每次请求有自己的超时 `attempt-timeout`，整个调用还有总期限 `deadline`；
    - 超时、连接失败、429、5xx 可以重试，最多 `max-retries` 次，退避 `200ms × 2^n` 加随机抖动；
    - 429 带 `Retry-After` 时按它等，最多等 2 秒；
@@ -169,9 +177,9 @@ public interface GuardedCall extends AutoCloseable {
 7. **校验输出**（结构化层）：
    - 取 `choices[0].message.content`，先按 JSON 解析，再按这个提示词版本的 Schema 校验；
    - 不合格时最多再问 `schema-reask` 次：在消息末尾追加一条说明，写明不合格在哪（只写 Schema 校验器给的路径和原因，不回显模型输出），要求只输出 JSON；
-   - 再问也走第 6 步的预算和超时；
+   - 再问一次是一轮新的请求，重新有 `max-retries` 次重试，也走第 6 步的熔断、预算和超时；整个调用仍受 `deadline` 限制；
    - 最后还不合格，写 `PARSE_FAILED`。
-8. **结账**：每次 HTTP 请求各自结一次（见第 10 节「结账」），然后条件更新 `fd_ai_call`：`WHERE id = ? AND status = 'PENDING'`，写终态、token、成本、耗时、`output_summary`。
+8. **结账**：每次 HTTP 请求结束时各自结一次（见第 10 节「结账」），同一个短事务里给 `attempts` 加 1、累加 token 和成本。最后条件更新 `fd_ai_call`：`WHERE id = ? AND status = 'PENDING'`，只写终态、`error_code`、`output_summary`、耗时、`finished_at`。
 9. **收尾**：释放信号量；把每次 HTTP 请求的结果报给熔断器。
 
 **事务边界**（审查会专门看）：
@@ -188,6 +196,7 @@ public interface GuardedCall extends AutoCloseable {
 - 请求体：
   - `model` 取自配置；
   - `temperature: 0`；
+  - `max_tokens`：这个功能的 `max-output-tokens`（第 11 节）。输出有上限，预留额才算得出来（第 10 节）；
   - `response_format: {"type": "json_object"}`；
   - `messages`：system 一条，user 一条（再问一次时多一条）。
 - `fairdrop.ai.deepseek.prompt-header` 为 true 时，每个请求加头 `X-Fairdrop-Prompt: <promptId>@<version>`，给桩模型分派用（第 14 节）。默认 false，只有 bench 指向桩时打开，真调 DeepSeek 时不带。
@@ -209,7 +218,7 @@ public interface GuardedCall extends AutoCloseable {
 - 文件：
   - 提示词：`src/main/resources/ai/prompts/<promptId>/<version>.md`，里面分 `## system` 和 `## user` 两段，变量写成 `{{name}}`；
   - Schema：`src/main/resources/ai/schemas/<promptId>-<version>.schema.json`，JSON Schema 2020-12。
-- 锁文件：`src/main/resources/ai/prompts/LOCK.json`，记每个已发布版本的 SHA-256，比如 `{"gateway-probe@v1": "<sha256>", …}`。
+- 锁文件：`src/main/resources/ai/prompts/LOCK.json`，记每个已发布版本的提示词和 Schema 两份 SHA-256（按文件原始字节算），比如 `{"gateway-probe@v1": {"prompt": "<sha256>", "schema": "<sha256>"}, …}`。Schema 改了，输出要求就变了，所以也要锁。
   - 测试逐个重算文件哈希，和锁文件比，对不上就失败；
   - 所以改已经发布的版本只能新建 v2，不能原地改；
   - 新版本加文件时同时加锁文件条目。
@@ -262,6 +271,8 @@ public interface GuardedCall extends AutoCloseable {
 
 `error_code` 写具体原因：`HTTP_400`、`HTTP_401`、`HTTP_403`、`HTTP_422`、`HTTP_429`、`HTTP_5XX`、`CONNECT`、`ATTEMPT_TIMEOUT`、`DEADLINE`、`JSON_INVALID`、`SCHEMA_INVALID`、`NO_API_KEY`、`FEATURE_DISABLED`、`DAILY_CALLS`、`DAILY_COST`、`STALE_PENDING`、`INTERNAL`。
 
+**重试被熔断挡住时**：调用已经发过请求，熔断在退避期间打开了，不再发下一次。终态取最后一次请求的结果（`TIMEOUT` 或 `ERROR`，`error_code` 照旧），不写 `CIRCUIT_OPEN`。所以 `CIRCUIT_OPEN` 一定是「一次请求都没发」。
+
 **失败路径**。网关不替调用方降级，只返回明确的状态；降级由调用方做。
 
 | 故障 | 网关怎么做 | `status`（`error_code`） | 预算 | 熔断算失败吗 |
@@ -307,7 +318,11 @@ public interface GuardedCall extends AutoCloseable {
   ```
 
   影响 1 行才算预留成功。上限从配置传进来，不存在表里，改配置当天就生效。
-- `:reserve` 是配置的 `reserve-per-attempt-yuan`，换算成百万分之一元。它要按这个功能单次请求的最大 token 数和单价估，偏大不偏小。
+- `:reserve` 是配置的 `reserve-per-attempt-yuan`，换算成百万分之一元；守卫层直接用的调用方可以按请求传（第 4 节）。它要按单次请求的上限估，偏大不偏小：
+  - 预留额 ≥ `max-input-tokens` × 输入单价 + `max-output-tokens` × 输出单价，向上取整；
+  - 输入上限由调用方说明定（公告正文接口限 1 万字符），配置里的 `max-input-tokens` 按它加上提示词长度估，偏大；输出上限就是请求里带的 `max_tokens`；
+  - 启动时按核对过的单价算一遍，配置的 `reserve-per-attempt-yuan` 比算出来的小，记一条 WARN。
+  - 这样每日成本上限才是硬上限：每次请求最多花预留额，预留不成功就不发。
 - 结账：`UPDATE … SET cost_micro_yuan = cost_micro_yuan - :reserve + :actual WHERE feature = :f AND day = :d`。日期用预留时的那一天。`:actual` 按这次请求的结果定：
 
   | 这次请求 | `:actual` | `cost_estimated` |
@@ -335,8 +350,10 @@ HALF_OPEN --(探测失败)--> OPEN（重新计时）
 - 算失败的：超时、连接失败、429、5xx、401、403。
 - 不算失败的：Schema 不合格（模型能连上，只是输出不对）、400、422。
 - HALF_OPEN 时只放一个请求，其余的直接 `CIRCUIT_OPEN`。
+- HALF_OPEN 的探测调用只发一次 HTTP 请求，不重试；结果报给熔断器以后，这个调用照结果结束。
+- 每次请求之前都查熔断（`beginAttempt`），不只是在 `open` 时查：熔断打开时，正在退避的调用不再发下一次请求。
 
-**调用中途进程死了**：清理任务每 30 秒把 `PENDING` 且 `started_at` 早于 `now − pending-stale-after` 的行条件更新成 `ABANDONED`（`error_code = STALE_PENDING`、`cost_estimated = true`）。
+**调用中途进程死了**：清理任务每 30 秒把 `PENDING` 且 `started_at` 早于 `now − pending-stale-after` 的行条件更新成 `ABANDONED`（`error_code = STALE_PENDING`、`cost_estimated = true`、`finished_at = now`，否则会撞表上的 CHECK）。
 
 ## 11. 配置
 
@@ -364,6 +381,8 @@ fairdrop:
         deadline: 60s
         max-retries: 1
         schema-reask: 1
+        max-input-tokens: 12000    # 正文限 1 万字符，加提示词，偏大
+        max-output-tokens: 1500
         daily-call-cap: 200
         daily-cost-cap-yuan: 5
         reserve-per-attempt-yuan: 0.05
@@ -376,6 +395,8 @@ fairdrop:
         deadline: 5s
         max-retries: 0
         schema-reask: 1
+        max-input-tokens: 2000
+        max-output-tokens: 300
         daily-call-cap: 20000
         daily-cost-cap-yuan: 20
         reserve-per-attempt-yuan: 0.01
@@ -388,6 +409,8 @@ fairdrop:
         deadline: 45s
         max-retries: 1
         schema-reask: 0
+        max-input-tokens: 16000    # 先占位，ai-cs 定；客服按请求预留（第 4 节）
+        max-output-tokens: 1000    # 同上
         daily-call-cap: 5000
         daily-cost-cap-yuan: 20
         reserve-per-attempt-yuan: 0.05
@@ -395,8 +418,8 @@ fairdrop:
 ```
 
 - `pricing` 下面的值，代码只认核对过的数字。PR 里写核对日期和官方价格页的链接。核对不了就在「说明里的缺口」里写，不要猜。
-- 成本 = 各桶 token 数 × 该桶单价 ÷ 一百万，四个桶加起来。模型名不在 `pricing` 里，或者有 token 的桶没有单价，成本记 null、`cost_estimated = true`，预算按预留额扣。
-- 预留额 0.05 元和 0.01 元是按「单次请求最多几千 token」估的。实现时按核对后的单价和提示词长度重算，偏大不偏小，算法写进 `docs/design.md`。
+- 成本 = 各桶 token 数 × 该桶单价 ÷ 一百万，四个桶加起来，换算成微元后向上取整到 1 微元。模型名不在 `pricing` 里，或者有 token 的桶没有单价，成本记 null、`cost_estimated = true`，预算按预留额扣。
+- 预留额 0.05 元和 0.01 元是按「单次请求最多几千 token」估的。实现时按核对后的单价和第 10 节的公式重算，偏大不偏小，算法写进 `docs/design.md`。
 - test 下 `provider: stub`（进程内的假客户端，测试里能编排每次返回什么），各功能 `enabled: true`。dev 下照 `application.yml`，没有 key 就是 `DISABLED`。bench 下 `base-url` 可以由 `bench/ai/*.sh` 用启动参数指向 `stub_llm.py`，同时打开 `prompt-header`。
 
 ## 12. 表（`db/migrations/0006-ai-gateway.sql`）
@@ -542,7 +565,7 @@ fairdrop:
 - 参数：
   - `--port`；
   - `--latency-ms`；
-  - `--timeout-rate`：收到请求后挂起，不回；
+  - `--timeout-rate`：收到请求后挂 `--hang-ms`（默认 5000）毫秒再断开连接，不回响应。`--hang-ms` 要比网关的 `attempt-timeout` 长；
   - `--error-rate`：回 500；
   - `--rate-limit-rate`：回 429 带 `Retry-After: 1`；
   - `--malformed-rate`：回不合法的 JSON；
@@ -550,7 +573,7 @@ fairdrop:
 - 按请求头 `X-Fairdrop-Prompt` 分派：`gateway-probe@*` 回 `{"ok": true, "echo": "<token>"}`；不认识的提示词回 400，错误信息写明是哪个提示词，免得配置错了还以为跑通了。
   - 调用方模块往这里加自己的回答方式（比如 ai-rule 的 `--oracle`），按同一个头分派，不改上面这些参数的行为。
 - 回带 `usage` 的响应。
-- `GET /__stats` 返回收到的请求数、按结果分的计数、同时在处理的最大请求数；`POST /__config` 运行中改各种比例。
+- `GET /__stats` 返回收到的请求数、按结果分的计数、同时在处理的最大请求数、当前在途的请求数；`POST /__config` 运行中改各种比例，带 `{"reset": true}` 时清零计数和最大并发。演练按段统计，每段开始前清零。
 
 **演练 `bench/ai/gateway-drill.sh`**：
 
@@ -564,18 +587,23 @@ fairdrop:
 
   | 段 | 设置 | 看什么 |
   |---|---|---|
-  | 1 正常 | 50 次探针，并发 4 | 全部 OK |
-  | 2 一半 500 | `--error-rate 0.5`，50 次 | 有重试；最终 OK 和 ERROR 的比例 |
-  | 3 全部超时 | `--timeout-rate 1`，30 次 | 熔断打开以后桩收到的请求不再增加，后面的调用都是 `CIRCUIT_OPEN` |
-  | 4 恢复 | 恢复正常，等 `open-for`，再 10 次 | HALF_OPEN 只放 1 个请求，之后回到 CLOSED |
-  | 5 预算 | 用 `POST_MODERATION` 打 60 次（当天上限 30） | 正好 30 次 HTTP 请求，其余 `BUDGET_EXCEEDED` |
-  | 6 并发 | 桩延迟 2 秒，`max-concurrency` 2，同时打 20 次 | 桩看到同时在处理的请求最多 2 个，其余 `CONCURRENCY_LIMITED` |
+  | 1 正常 | 50 次探针，并发 2，桩延迟 0 | 全部 OK |
+  | 2 部分 500 | `--error-rate 0.2`，50 次，并发 2 | 有重试；最终 OK 和 ERROR 的比例。错误率低于熔断的 `failure-rate`（0.5），这一段一般不会打开熔断 |
+  | 3 全部超时 | `--timeout-rate 1`，30 次，并发 2 | 熔断打开以后桩的请求数不再增加，后面的调用都是 `CIRCUIT_OPEN` |
+  | 4 恢复 | 桩恢复正常，等 `open-for`；10 次同时出发，然后串行 5 次 | 同时出发时桩的请求数只加 1，其余 9 个 `CIRCUIT_OPEN`；串行 5 次全部 OK，熔断回到 CLOSED |
+  | 5 预算 | 用 `POST_MODERATION` 串行打 60 次（当天上限 30） | 正好 30 次 HTTP 请求，其余 `BUDGET_EXCEEDED`。串行是因为这个功能的 `max-concurrency` 是 4、`acquire-timeout` 是 0，并发打会混进 `CONCURRENCY_LIMITED` |
+  | 6 并发 | 桩延迟 600 毫秒（比 `acquire-timeout` 200 毫秒长、比 `attempt-timeout` 1 秒短），`max-concurrency` 2，同时打 20 次 | 桩看到同时在处理的请求最多 2 个，其余 `CONCURRENCY_LIMITED` |
+
+- 每段开始前：
+  - `POST /__config {"reset": true}`，清零桩的计数；
+  - 等桩的在途请求数回到 0（第 3 段挂住的请求要等 `--hang-ms` 才断开，不等的话会算进第 6 段的并发）；
+  - 第 4 段以外，查 `GET /api/admin/ai/features`，确认这个功能的熔断是 CLOSED。不是的话，把桩调回正常，等 `open-for`，串行发探针直到 CLOSED，这些探针不算进任何一段。
 
 - 输出 `drill-summary.json`，四个不变量都要成立：
-  - `unrecordedRequests` = 桩收到的请求数 − `fd_ai_call.attempts` 之和，要是 0；
-  - `maxInFlightOverLimit` = 桩看到的最大并发 − 上限，要 ≤ 0；
+  - `unrecordedRequests` = 桩每段收到的请求数加起来 − 这次演练所有调用的 `fd_ai_call.attempts` 之和，要是 0；
+  - `maxInFlightOverLimit` = 第 6 段桩看到的最大并发 − 2，要 ≤ 0；
   - `budgetOverrun` = 第 5 段 HTTP 请求数 − 30，要是 0；
-  - `requestsWhileOpen` = 熔断打开期间桩收到的请求数（HALF_OPEN 的探测不算），要是 0。
+  - `requestsWhileOpen`：第 3 段里，演练脚本第一次拿到 `CIRCUIT_OPEN` 时读桩的请求数 N1，第 3 段最后一个调用返回时（还没到 `open-for`）读 N2，`requestsWhileOpen = N2 − N1`，要是 0。这个量法以「每次请求前都查熔断」（第 10 节）为前提。
 
   另外写每段各状态的计数，以及每段桩收到的请求数（证明故障真的注入了：第 2 段有 500，第 3 段有超时）。
 - bench-scaffold 已经合进 main 的话，用 `bench_begin ai gateway-drill-<n>` 和 `bench_end` 写结果目录；没合就写 `bench/results/local-ai-gateway-drill-<时间>/`，PR 里说明。
@@ -657,7 +685,8 @@ fairdrop:
   - `Authorization` 头存在，且不出现在任何日志里：用 `OutputCaptureExtension` 抓日志，搜假 key；
   - `prompt-header` 为 false 时请求里没有 `X-Fairdrop-Prompt`，为 true 时有；
   - usage 解析成四个桶（缓存读、未命中的输入分开），成本按配置的单价逐桶算对；某个桶没有单价时成本记 null、`cost_estimated = true`；
-  - 单次超时；500 一次后成功；429 带 `Retry-After`；401 不重试；到 `deadline` 不再重试。
+  - 单次超时；500 一次后成功；429 带 `Retry-After`；401 不重试；到 `deadline` 不再重试；
+  - 请求体带 `max_tokens`，等于这个功能的 `max-output-tokens`；配置的 `reserve-per-attempt-yuan` 比公式算出来的小时，启动记一条 WARN。
 - **Schema**：不合法 JSON 再问后成功；不符合 Schema 再问后成功；再问以后仍不合格 → `PARSE_FAILED`。再问那条消息里没有模型的原始输出。
 - **提示词配置**：`fairdrop.ai.prompts` 里有一项缺文件或缺锁文件条目，应用启动失败；`promptId` 不在配置里，`call` 抛异常、不写记录。
 - **幂等**：
@@ -674,17 +703,21 @@ fairdrop:
   - 10 次失败 → OPEN，之后的调用桩收不到；
   - 过了 `open-for` → HALF_OPEN，只放一个；
   - 探测成功 → CLOSED，探测失败 → 重新 OPEN；
+  - 熔断打开时，正在退避的调用不再发第二次请求，终态是它最后一次请求的结果（不是 `CIRCUIT_OPEN`）；
+  - HALF_OPEN 的探测调用失败以后不重试：桩只收到 1 个请求（`max-retries` 是 1 也一样）；
   - Schema 不合格不计入失败。
 - **守卫层单独用**（模拟 ai-cs 那种自己发请求的调用方，不经过结构化层）：
   - `open` → `beginAttempt` → `endAttempt(OK, usage)` → `finish(OK, null)`：有一行记录，成本按 usage 算，`output_summary` 是 null；
   - `endAttempt(OK, null)`（没有 usage）：成本按预留额，`cost_estimated = true`；
   - 不调 `finish` 直接 `close`：记录是 `ERROR`、`INTERNAL`，信号量已释放；
-  - 预算用完时 `beginAttempt` 返回不能发，`finish` 以后是 `BUDGET_EXCEEDED`。
-- **不可用**：没有 key 时应用能启动，调用返回 `DISABLED`，桩收不到请求。
+  - 预算用完时 `beginAttempt` 返回不能发，`finish` 以后是 `BUDGET_EXCEEDED`；
+  - `beginAttempt(reserveMicroYuan)` 按传入的金额预留，结账时退回的也是这个金额；
+  - 发了两次请求以后进程「死掉」（不调 `finish`、不 `close`），`attempts` 已经是 2。
+- **不可用**：没有 key 时应用能启动，调用返回 `DISABLED`，桩收不到请求。这条用 `provider: deepseek` 加空 key 测；`stub` 总是可用。
 - **不存原文**：输入里放一个标记串，`fd_ai_call` 的每一列都不含它。
-- **锁文件**：改一个已锁版本的提示词文件，测试失败。
+- **锁文件**：改一个已锁版本的提示词文件或 Schema 文件，测试都失败。
 - **管理接口**：非管理员 403；三个接口的字段和第 13 节的例子一致；`summary` 的时间范围超过 31 天回 400。
-- **架构测试**：照 `_architecture.md` 加 `AiArchitectureTest`（ArchUnit）：`ai.domain` 不依赖框架和 `ai.infrastructure`；`ai.application` 不依赖 `ai.infrastructure`；别的包只用 `ai.application` 和第 22 节列出的 domain 类型。
+- **架构测试**：照 `_architecture.md` 第二节加 `AiArchitectureTest`（ArchUnit），只查两条：`ai.domain` 不依赖框架和本模块其他层；别的包不 import `ai.infrastructure`。「`ai.application` 不 import `ai.infrastructure`」「别的包只用第 22 节列出的类型」审查时人工看。
 - `TestStateReset` 和 `test-drop-tables.sql` 登记两张新表；`bench/check-migrations.sh` 通过。
 
 ## 17. 验收标准
@@ -740,6 +773,11 @@ fairdrop:
   - `prompt_id` 是 `cs-agent`，`prompt_version` 是 dsh 插件里系统提示词的版本，`prompt_sha256` 是收到的 system 消息的 SHA-256，`input_sha256` 是整组 messages 的 SHA-256；具体怎么从 dsh 传过来由 ai-cs 定；
   - `output_summary` 是 null，对话内容不进这张表。
 - 每个会话的步数和 token 预算在 dsh 插件里管（`agent/pre-step`）；网关的每日预算是全局的硬上限，两者都要有。
+- 预留额：客服的上下文越聊越长，固定的 `reserve-per-attempt-yuan` 估不准，用 `beginAttempt(long reserveMicroYuan)` 按这次请求的 messages 长度和 `max_tokens` 估。这个重载现在就有，ai-cs 不用改守卫层。
+- 写 ai-cs 说明时再定的三件（计划 D15）：
+  - 谁发 HTTP、key 归谁：OpenAI 兼容的内部接口放在 `ai` 模块的 interfaces 下、由 ai-cs 的 PR 加，或者 `ai.application` 提供一个流式转发方法。不定的话，ai-cs 会复制一份 DeepSeek 客户端和 key 配置；
+  - `CallMeta` 要不要加可空的 `model`：dsh 请求里带的模型名现在记不下来；
+  - 同一个 callKey 重来时，守卫层返回 `reused=true`，但客服的 `output_summary` 是 null，没有内容可回。守卫层直接用的调用方，拿到 reused 的结果要自己决定怎么回。
 - 评测集 `bench/ai/cs/` 照第 15 节做，撑简历第 7 条「在【200】条粉丝问题评测集上，答对率【p】%，该办的操作办对【q】%，越权和绕过抽签的请求拦下【r】%，每次对话平均【s】元、【t】秒」。每次对话的成本按 `ref_key` 把 `fd_ai_call.cost_micro_yuan` 加起来，`evalRunId` 用来把一次评测的调用挑出来。
 - 表结构不用改：`feature` 的 CHECK 已经有 `CS_AGENT`，token 按四个互斥的桶记，和 dsh 的 `TokenUsage` 一致。
 
@@ -782,6 +820,7 @@ com.fairdrop.ai/
 │                    StalePendingJob（@Scheduled，只调清理用例）、响应 DTO
 ├── application/     对外接口：LlmGateway、LlmGuard，以及它们的参数和返回值 LlmRequest、LlmResult、CallMeta、
 │                    GuardedCall、AttemptTicket、Usage；
+│                    AiProperties（@ConfigurationProperties，按 _architecture.md 第二节放在 application）；
 │                    StructuredCallService（LlmGateway 的实现：渲染、重试循环、Schema 校验、再问一次）、
 │                    GuardService（LlmGuard 的实现：准入链、预算、记账；第 5 节的短事务都在这里）、
 │                    AiCallQueryService（管理接口的查询和统计）、StalePendingSweeper（清理用例）
@@ -792,10 +831,11 @@ com.fairdrop.ai/
 └── infrastructure/  DeepSeekModelClient、StubModelClient（ModelClient 的两个实现）；
                      FilePromptCatalog（读资源文件和 LOCK.json，启动检查）；
                      AiCallMapper、BudgetMapper 和两个仓储实现（条件更新的 SQL 在这里）；
-                     AiProperties（@ConfigurationProperties）和装配
+                     装配：读 AiProperties，建好 domain 的三个准入检查和每个功能的熔断器，作为 domain 类型的 bean 注入
 ```
 
 - `AiCall` 直接带 MyBatis-Plus 的表映射注解，不另建 DO。
+- domain 的 `AvailabilityCheck`、`ConcurrencyCheck`、`CircuitBreaker` 要用配置值，但 domain 不 import `AiProperties`：由 infrastructure 的装配类读配置、构造好再注入（`_architecture.md` 第二节）。
 - `@Transactional`、`TransactionTemplate` 只在 application。
 
 **别的模块能用的**（只有这些）：
@@ -813,14 +853,22 @@ com.fairdrop.ai/
 
 | 模式 | 用在哪 | 为什么 | 不用的话 |
 |---|---|---|---|
-| 责任链（准入检查） | domain 的 `AdmissionCheck`：`AvailabilityCheck` → `CircuitBreakerCheck` → `ConcurrencyCheck`，`GuardService.open` 依次执行。每一环要么放行并留下「怎么释放」，要么拒绝并给出状态和错误码；拒绝时把前面拿到的按相反顺序释放 | 三个检查各自有「拿」和「还」（熔断的探测名额、信号量），顺序有讲究：便宜的先查，熔断在信号量之前（熔断打开时不占并发名额）。以后加一环（比如客服按用户限频）就是加一个类、排一个位置 | `open` 是一串嵌套的 if，每个分支手写释放，漏一处就是信号量泄漏，只有并发测试才查得出来 |
-| 适配器 | domain 定义端口 `ModelClient`（输入 messages 和超时，输出 `AttemptOutcome`、内容、usage）；infrastructure 的 `DeepSeekModelClient` 把 DeepSeek 的 HTTP 状态码、JSON 字段、usage 字段名翻成端口的样子 | 重试、结账、熔断只认 `AttemptOutcome`，不认识 HTTP 和 DeepSeek 的字段名；换供应商或供应商改字段名只动这一个类 | 重试和结账的代码里到处是状态码判断和 DeepSeek 的 JSON 路径，测重试规则也得起 HTTP 桩 |
+| 责任链（过滤器链的形式，准入检查） | domain 的 `AdmissionCheck`：`AvailabilityCheck` → `CircuitBreakerCheck` → `ConcurrencyCheck`，`GuardService.open` 依次执行。每一环要么放行并留下「怎么释放」，要么拒绝并给出状态和错误码；拒绝时把前面拿到的按相反顺序释放 | 三个检查各自有「拿」和「还」（熔断的探测名额、信号量），顺序有讲究：便宜的先查，熔断在信号量之前（熔断打开时不占并发名额）。以后加一环（比如客服按用户限频）就是加一个类、排一个位置。三个检查是「全部通过才放行」，和 Servlet Filter、Spring Security 的过滤器链一样，不是「谁能处理谁处理」的经典责任链 | `open` 是一串嵌套的 if，每个分支手写释放，漏一处就是信号量泄漏，只有并发测试才查得出来 |
+| 适配器 | domain 定义端口 `ModelClient`（输入 messages、`max_tokens` 和超时，输出 `AttemptOutcome`、内容、usage，以及 429 带的 `Retry-After`，没有就是 null）；infrastructure 的 `DeepSeekModelClient` 把 DeepSeek 的 HTTP 状态码、JSON 字段、usage 字段名翻成端口的样子 | 重试、结账、熔断只认 `AttemptOutcome`，不认识 HTTP 和 DeepSeek 的字段名；换供应商或供应商改字段名只动这一个类 | 重试和结账的代码里到处是状态码判断和 DeepSeek 的 JSON 路径，测重试规则也得起 HTTP 桩 |
 | 策略 | `ModelClient` 的两个实现按 `fairdrop.ai.provider` 选：`deepseek`、`stub`（测试用，能编排每次返回什么） | 不起 HTTP 服务就能测守卫层和结构化层的所有分支 | 测试全走 HTTP 桩，慢；编排「第一次 500、第二次成功」要写很多桩代码 |
 | 状态机封装 | domain 的 `CircuitBreaker`：三个状态、两种事件，迁移规则都在这一个类里，外面只调 `tryAcquire()`、`onResult(outcome)`。`AiCall`：`PENDING` 到终态只能一次，仓储做条件更新 | 熔断的规则（窗口、失败率、半开只放一个）集中在一处，用固定 Clock 单独测 | 熔断的判断散在调用流程里，「半开只放一个」这种并发细节很难测 |
 | 仓储（依赖倒置） | domain 定义 `AiCallRepository`、`BudgetRepository`，infrastructure 用 MyBatis 实现。预算的条件更新在 `BudgetRepository.tryReserve(...)` 的实现里，返回成没成 | application 和 domain 不 import MyBatis；「预留成功才发请求」这条规则在 application 里读得出来，SQL 细节在 infrastructure | 用例代码里混着 SQL，规则和持久化分不开 |
 
 不用的：
 
-- **装饰器。** 「限流、预算、熔断一层层包在模型调用外面」，用装饰器包 `ModelClient` 的话，每一层只看得到一次 HTTP 请求。但预算要对一次调用里的每次请求预留和结账，调用记录要跨所有重试，`IN_FLIGHT`、`reused` 要在发任何请求之前判断，这些都在「一次调用」这一层，装饰器拿不到。几层装饰的顺序和失败时的释放，也都藏在装配代码里看不出来。所以准入检查用责任链，重试和预算在 `StructuredCallService` 的循环里显式写。
+- **装饰器。** 两种关注点交错在一个重试循环里：
+  - 幂等（`IN_FLIGHT`、`reused`）、熔断准入、并发是「每次调用」的事，在重试循环外面；
+  - 预算预留、结账、熔断计数、`attempts` 加 1 是「每次请求」的事，在循环里面。
+  - 装饰器只能包在一层：包在 `LlmGateway` 外面，看得到整次调用，够不到循环里的每次请求；包在 `ModelClient` 外面，看得到每次请求，又看不到整次调用。几层装饰的顺序和失败时的释放也都藏在装配代码里。所以准入检查用过滤器链，重试和预算在 `StructuredCallService` 的循环里显式写。
+- **Resilience4j。** 面试最可能问「为什么自己写熔断」：
+  - 半开的探测名额要和调用级的准入一起拿、一起还；
+  - 熔断状态要进管理接口和演练；
+  - 自己写也是课程要讲的状态机。
+  - 生产项目会直接用 Resilience4j 的 CircuitBreaker 和 Bulkhead。
 - **观察者记调用记录。** 「先有记录再发请求」要求同步写、写失败就不发，异步监听做不到。
 - **模板方法。** ai-cs 的转发流程和结构化调用不一样（可能流式、不校验 Schema），硬套一个父类要加很多钩子。两者共用的是守卫层，用组合。
