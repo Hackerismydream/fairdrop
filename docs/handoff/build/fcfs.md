@@ -2,7 +2,7 @@
 
 | 模块 id | 依赖（合并前必须在 main 上） | 迁移文件 | 分支 |
 |---|---|---|---|
-| fcfs | payment（以及它依赖的 draw-core、draw-layering、draw-api） | `db/migrations/0005-fcfs.sql` | `feat/fcfs` |
+| fcfs | payment（以及它依赖的 draw-core、draw-layering、draw-api）；dep-timeouts（#32，用它的 `SERVICE_BUSY` 和 `DependencyFailures`） | `db/migrations/0005-fcfs.sql` | `feat/fcfs` |
 
 - 撑简历第四版第 4 条（先到先得的失败路径），课程第 16 章「先到先得与写热点」。旧的 `fcfs.md` 是按「发售分玩法」写的，作废，这份整篇重写。
 - 计划里定了的、这份照着写的：
@@ -295,12 +295,12 @@ CHECK：`restock_qty >= 0`；`quantity >= restock_qty`；`sold BETWEEN 0 AND qua
 | 列 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `order_no` | `VARCHAR(32)` | PK | |
-| `sale_id`、`user_id`、`sku_id` | `BIGINT` | NOT NULL | |
+| `sale_id`、`drop_id`、`user_id`、`sku_id` | `BIGINT` | NOT NULL | |
 | `stock_bucket` | `VARCHAR(8)` | NOT NULL | |
 | `accepted_at` | `DATETIME(3)` | NOT NULL | 预留里记的受理时间（Redis 时钟），`/fcfs/me` 显示用 |
 | `created_at` | `DATETIME(3)` | NOT NULL | |
 
-索引 `idx_fcfs_compensation_sale (sale_id)`、`idx_fcfs_compensation_user (user_id)`。
+索引 `idx_fcfs_compensation_sale (sale_id)`、`idx_fcfs_compensation_user (user_id, drop_id)`。
 
 ### `fd_fcfs_rejection` 确认了却落不了库的
 
@@ -461,7 +461,7 @@ Redis 里这个式子一直成立（每个款式）：
 
 1. `fcfs_claim.lua`。Redis 出错：按下面的「暂时的错误」处理。失败（预留没了，或者单号对不上）时，按单号查库分辨：
    - `fd_fcfs_purchase` 里有：订单早就建了（比如订单关了、库存退了，消息又投递了一次）。确认消息，结束；
-   - `fd_fcfs_compensation` 里有：被补偿了，用户没被告诉成功。确认消息，计数 `fcfs.order.dropped`，结束；
+   - `fd_fcfs_compensation` 里有：被补偿了。多数是用户没被告诉成功的（202、连接断开）；Redis 切主只丢了确认的那种，用户收到过 200，这里分不出来（第 18 节），靠 `/fcfs/me` 的 `compensated` 让他看到。确认消息，计数 `fcfs.order.dropped`，结束；
    - `fd_fcfs_rejection` 里有：已经处理过（第 4 步）。确认消息，结束；
    - 都没有：**Redis 把这条预留丢了**。正常情况下，消息能发出去，预留就一定在；它不在、又没补偿过，只能是 Redis 丢了数据（切主，第 18 节）。插 `fd_fcfs_rejection`（`RESERVATION_LOST`），对账记 `MANUAL`（`REDIS_LOSS`），计数 `fcfs.order.rejected{reason}`，确认消息。不建订单：Redis 连这次扣减也丢了，这一件在 Redis 里还能卖，这时建订单要绕过 Redis 的一人一单和库存，再加一条要对的账。这个人可能已经被告诉抢到了，靠第 19 节的 `/fcfs/me` 告诉他没有成交，人工处理。
 2. 一个事务（`FcfsOrderWriter.write`）：
@@ -485,7 +485,7 @@ Redis 里这个式子一直成立（每个款式）：
 - 正常运行时第 1 步的「Redis 丢了」和第 4 步都走不到，`fd_fcfs_rejection` 是空的，演练断言它是 0（第 22 节）。
 
 - 暂时的错误（MySQL 死锁、锁等待超时、Redis 出错）：在 listener 里重试最多 3 次，间隔 200、400、800 毫秒，每次新事务。还失败的分两种：
-  - **Redis 出错**：命令超时、连不上，还有切主时写到旧主上的 `READONLY`。dep-timeouts 合进来以后，用它的 `DependencyFailures.classify` 认 Redis 的那几种，再加 `READONLY`。这种**不进死信**：在 listener 线程里等 `listener.redis-requeue-delay`（默认 1 秒），再放回队列（照登记用手动确认，`basicNack` 带 `requeue=true`），等 Redis 回来。计数 `fcfs.order.redis_requeued`；同一条消息只在第一次放回时记 warn（带单号和异常类名），之后只计数，免得切主时刷屏。队列是普通的持久化队列，不设 `x-delivery-limit`，放回多少次都不会被送进死信。
+  - **Redis 出错**：用 dep-timeouts 的 `DependencyFailures.classify` 认，认出是 Redis 的就算：命令超时、连不上，还有切主时的 `READONLY`（写到了降成从节点的旧主上，Lettuce 抛 `RedisReadOnlyException`）和 `LOADING`（新主还在加载数据，`RedisLoadingException`）。后两种由 dep-timeouts 第 3 节的表一起认（#32 补上），本模块不自己 catch Redis 的异常类。这种**不进死信**：在 listener 线程里等 `listener.redis-requeue-delay`（默认 1 秒），再放回队列（照登记用手动确认，`basicNack` 带 `requeue=true`），等 Redis 回来。计数 `fcfs.order.redis_requeued`；同一条消息只在第一次放回时记 warn（带单号和异常类名），之后只计数，免得切主时刷屏。队列是普通的持久化队列，不设 `x-delivery-limit`，放回多少次都不会被送进死信。
     - 为什么：切主那段时间 Redis 连不上，消费者这时取到的正好是切主前刚确认的消息，也就是最可能「只丢了确认」的那几条（第 18 节）。进了死信，宽限期一过预留就被补偿，有人重放时消息被当成补偿过的丢掉，回了 200 的人就没有订单。放回队列，Redis 一回来就被认领，赶在宽限期内建订单；只丢了抢购的，也在这时记 `RESERVATION_LOST`，不用等人重放。
     - Lua 脚本自己报错（`ERR` 开头，说明有 bug）不算 Redis 出错，照下一条进死信，不然会一直放回。
   - **MySQL 的错误，或者别的异常**：拒绝且不重新入队（`defaultRequeueRejected=false`），进死信，记 error。死信不自动重放，管理端场次页显示死信条数。
@@ -808,13 +808,13 @@ interface ReconcileResult {
    - 补偿以后这个人又抢到（新单号），旧消息这时才到：认领失败（单号对不上），只有新单号的一张订单，式子成立。
 9. Redis 超时（故障注入）：回 503 带 `Retry-After`，不是 500；超时那次脚本其实执行了的，重试拿到同一个单号。
 10. 落库：同一条消息投递 3 次只有一张订单，`sold` 只加一次；`UserHasOtherOrder` 记 `HAS_ORDER`、那一件退回 Redis、消息确认，不进死信；暂时的数据库错误重试以后成功。
-    - Redis 出错：故障注入让认领脚本连续 5 秒抛命令超时和连接异常，消息放回队列、不进死信；Redis 恢复以后建出订单，死信条数是 0。故障注入让脚本回 `ERR` 开头的错误：进死信。
+    - Redis 出错：故障注入让认领脚本连续 5 秒轮流抛命令超时、连接异常和 `RedisReadOnlyException`，消息放回队列、不进死信；Redis 恢复以后建出订单，死信条数是 0。故障注入让脚本回 `ERR` 开头的错误：进死信。
     - 第 13 节第 4 步做到一半：`fd_fcfs_rejection` 有行、`fcfs_reject.lua` 没执行、消息进了死信。对账第 4 步重做脚本，预留删掉，不记 `PERSIST_MISSING`，场次能结算。
 11. 订单生成中：消费者停着的时候，`GET /api/orders/me` 的 `pending` 里有这一条；消费者跑完以后它在订单列表里，`pending` 里没有；Redis 出错时 `pending` 是空的，接口照样 200。
 12. 关单退库存：先到先得的订单超时关单、放弃，库存回到原来的桶，只回一次（`OrderClosed` 来两次也一样）；关单的事务回滚时 `fd_fcfs_return` 也没有；场次结算以后关单的标 `SKIPPED`。
 13. 结算：条件都满足时结算，每个款式一行记录；有 `R` 预留、有 `STARTED` 调拨、有 `NEW` 或 `COUNTED` 的退库存时不结算；下单队列里有别的场次的积压、死信队列不空时照样结算；结算以后能建下一个场次。
     - 式子的核对：在卖的时候一边调拨一边对账 100 次，不记 `MANUAL`；停售以后测试里改掉一个桶的剩余，结算前那一次记 `STOCK_DIFF`，再跑一轮不多记一行，场次照样结算，下个场次的可卖数量按库算、不受影响。
-    - 和库比：停售以后有一张订单刚关单（`NEW`）、一张退了一半（`COUNTED`）时比，不记 `ORDER_DIFF`；测试里多写一条 `P`：第一次对不上，这次不结算；第二次记 `ORDER_DIFF`，并结算。
+    - 和库比：结算的条件挡着 `NEW`、`COUNTED`，所以这一条直接调比对那一步，不经过条件检查。停售以后有一张订单刚关单（`NEW`）、一张退了一半（`COUNTED`）时比：两条式子成立，不记 `ORDER_DIFF`。另一个用例走完整的结算，测试里多写一条 `P`：第一次对不上，这次不结算；第二次记 `ORDER_DIFF`，并结算。
 14. 取消：取消以后抢购 409 `SALE_CANCELLED`；已经预留的照常落库；取消时写 Redis 出错（故障注入），接口照样 200，下一轮对账写上标记，之后抢购 409 `SALE_CANCELLED`。
 15. 定时任务（第 20 节）：
     - 测试 profile 里定时任务都不跑；`fcfs:` 前缀和 `.test` 队列由 `TestStateReset` 清；
@@ -887,10 +887,10 @@ interface ReconcileResult {
 1. **发售详情**：有场次时加「先到先得」一块：开售倒计时（用 `serverTime` 校准）、每个款式的价格和「立即购买」、售罄标记。按钮在没开售、已停售、已取消、售罄时不可用。
 2. **抢购结果**：
    - 200：「抢到了」，链到这张订单去付款；
-   - 202：「正在确认」，每 2 秒查一次「我的订单」，最多 90 秒（比补偿的 60 秒长）；看到订单就改成「抢到了」，`pending` 里有就写「订单生成中」，两边都没有就写「没有抢到」；90 秒到了还在 `pending` 里，写「还在确认，稍后在我的订单查看」；
+   - 202：「正在确认」，每 2 秒查一次「我的订单」，最多 90 秒（比补偿的 60 秒长）；看到订单就改成「抢到了」，`pending` 里有就写「订单生成中」，两边都没有就照本节最后一条查 `/fcfs/me`，那里也没有才写「没有抢到」；90 秒到了还在 `pending` 里，写「还在确认，稍后在我的订单查看」；
    - 409 `SOLD_OUT`：「卖完了」；`ALREADY_HAS_ORDER`：「你在这场已经有订单」，链到那张订单；
    - 503：读 `Retry-After`，按钮倒计时以后自动再试一次，写「人太多，正在重试」；只自动重试一次，之后让用户自己点。
-   - 200 或 202 以后，订单列表和 `pending` 里都找不到这个单号时，再查 `GET /api/drops/{dropId}/fcfs/me`：`rejected` 里有它，写「很抱歉，这一单没有成交」，按 `reason` 补一句：`OVERSOLD`「库存核对时发现已经卖完」；`HAS_ORDER`「你在这场已经有订单」，链到那张订单；`RESERVATION_LOST`「系统故障，请联系客服」。`compensated` 里有它：写「这一单没有成交，名额已经退回」，场次还在卖就加「可以再抢一次」。发售详情页的先到先得一块也显示这两种。
+   - 200 或 202 以后，订单列表和 `pending` 里都找不到这个单号时，再查 `GET /api/drops/{dropId}/fcfs/me`：`rejected` 里有它，写「很抱歉，这一单没有成交」，按 `reason` 补一句：`OVERSOLD`「库存核对时发现已经卖完」；`HAS_ORDER`「你在这场已经有订单」，链到那张订单；`RESERVATION_LOST`「系统故障，请联系客服」。`compensated` 里有它：写「这一单没有成交，名额已经退回」，场次还在卖就加「可以再抢一次」。发售详情页的先到先得一块也显示这两种；但这场发售在「我的订单」里有订单、或者 `pending` 里有这场的预留时，不显示 `compensated`：他又抢到了，新单号还在生成中，旧单号的「没有成交」会让人以为新的也没成。
 3. **我的订单**：`pending` 排在最前面，标「订单生成中」（payment 第 23 节已经写了）。
 4. **管理端发售详情**加「先到先得」页：递补是否结束、每个款式现在能卖多少、场次列表；建场次的表单（开售停售时间、每个款式的补货数量、桶数和总池比例收在「高级」里）；场次详情：各桶的初始和剩余、预留各状态的条数、调拨、死信、对账记录、「立即对账」「取消场次」两个按钮。
 5. 文案放 `skins/`。Playwright 走查：建场次 → 开售 → 抢到 → 去付款；卖完以后显示售罄。
