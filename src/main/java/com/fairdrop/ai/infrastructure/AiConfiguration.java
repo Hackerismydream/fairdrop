@@ -19,6 +19,7 @@ class AiConfiguration {
     @Bean
     FeatureGuards featureGuards(AiProperties config, Clock clock) {
         var guards = new EnumMap<LlmFeature, FeatureGuards.Checks>(LlmFeature.class);
+        var connectTimeout = config.deepseek().connectTimeout();
         for (LlmFeature feature : LlmFeature.values()) {
             var f = config.features().get(feature);
             var b = f.breaker();
@@ -32,6 +33,13 @@ class AiConfiguration {
                     || f.schemaReask() < 0
                     || f.maxOutputTokens() < 1)
                 throw new IllegalArgumentException("无效的网关配置 " + feature);
+            if (connectTimeout.compareTo(f.attemptTimeout()) >= 0) {
+                log.warn(
+                        "{} 的 connect-timeout={} 不小于 attempt-timeout={}，建连失败可能按请求超时计费",
+                        feature,
+                        connectTimeout,
+                        f.attemptTimeout());
+            }
             var breaker =
                     new CircuitBreaker(
                             clock, b.window(), b.minCalls(), b.failureRate(), b.openFor());
