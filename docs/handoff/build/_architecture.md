@@ -275,7 +275,7 @@ public record PublishingDrop(long id, String skin, LocalDateTime opensAt, LocalD
 - draw 的 `DropConfigSnapshot` 从 `PublishingDrop` 算，不收 `Drop` 实体。
 - 谁建：draw-layering 排在 ai-rule 前面（D14），由 draw-layering 建，ai-rule 只实现。
 
-**`CancelHook` 的约定**（11-30 协调人加，PR #11 审查 S1；draw-layering 建，draw-api 实现）：
+**`CancelHook` 的约定**（11-30 协调人加，PR #11 审查 S1；draw-api 建并实现，draw-layering 已经派出，不往它里面加）：
 
 ```java
 // com.fairdrop.drop（drop 分层以后放 drop.application）
@@ -293,7 +293,7 @@ public record CancellingDrop(long id, String skin, DropStatus status, String rea
 ```
 
 - draw 的实现排 100：名单承诺以后，只有这一轮随机数产生以前才能取消，取消记录进公示日志（`build/draw-api.md` 第 23 节）。
-- 请求体（可选的 `reason`）和事务由 draw-layering 加（`build/draw-layering.md` 4.11）。
+- 请求体（可选的 `reason`）和事务也由 draw-api 加（`build/draw-api.md` 23.2）。
 
 ## 八、说明和审查怎么体现
 

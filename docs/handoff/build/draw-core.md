@@ -29,7 +29,7 @@
 - 轮次在发布时就定死：R = 链参数下第一个产生时间 ≥ draw_at 的轮次。轮次时间按 genesis_time + (round − 1) × period 算。链参数（链 hash、genesis、period）和 R 都进配置快照，所以进 config_hash，用户登记前就能看到。
 - 冻结和承诺必须在第 R 轮产生前至少 lead 完成（fairdrop.draw.commit-lead，默认 10 分钟；test、bench 5 秒）。冻结时刻 freeze_at = R 的时间 − lead。DrawRunner 从 freeze_at 前一个余量起（fairdrop.draw.freeze-margin，小于 commit-lead，启动时校验；PR #11 审查 M2），只要开抽前检查 ready 就自动冻结并承诺，所以准时 ready 的发售在 freeze_at 以前承诺、用的是第 R 轮。余量不进快照，draw.json、复算脚本和哈希都不变。管理员也可以在 ready 之后提前点「立即冻结」。
 - 到了 freeze_at 还没 ready（队列没排空等），等到 ready 再冻结，这时已经来不及赶第 R 轮：按公开规则顺延到「承诺时刻 + lead 之后的第一个轮次」，draw.json 里记 lateCommit=true 和原轮次 R，公示页显示「承诺迟到」。
-- 承诺以后能不能取消（PR #11 审查 S1）不在本模块改：由 draw-layering 加扩展点 CancelHook、draw-api 实现（build/draw-api.md 第 23 节）。本模块保持现状。
+- 承诺以后能不能取消（PR #11 审查 S1）不在本模块改：由 draw-api 加扩展点 CancelHook 并实现（build/draw-api.md 第 23 节）。本模块保持现状。
 - 不加新的发布规则（第 07 章的发布行为不变）。管理端编辑页在 draw_at 早于「截止 + 静置期 + lead + 余量」时给提示（余量见上，M2）。
 - 不提供修改已发布发售 draw_at 的 bench 操作。BenchController.close 改截止时间时把 fd_drop.config_hash 置空（开抽时按库重算），轮次只看 draw_at，不受影响；design.md 写明这是 bench 专用的例外。
 - 测试和压测建发售时直接把 draw_at 设成「截止 + 静置期 + lead + 余量 + 几秒」，FixedBeacon 的周期在 test、bench 下设 1–3 秒，用真实等待，不改时钟。

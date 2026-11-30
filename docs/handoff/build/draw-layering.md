@@ -7,8 +7,7 @@
 计划 D14（11-30 定）。范围以 `_architecture.md` 第七节为准，这份说明把那一节落到类和方法。
 
 - **只调跨模块的部分，不改行为。** 改完以后，draw-core 的测试除了第 8 节点名的两处调用，断言一条都不改，全部通过。
-- **另外加一个扩展点 `CancelHook`**（4.11，协调人 11-30 加，PR #11 审查 S1）：只加接口和调用，没有实现，行为不变；承诺以后的取消规则由 draw-api 实现。
-- **draw-core 合并时会带上 M2**（PR #11 审查：自动冻结从 `freeze_at` 前一个余量开始）。4.4 搬到期扫描时照 main 上的条件原样搬，余量不能丢。
+- **draw-core 合并时带上了 M2 和时钟的改动**（#11 已合，`dbc549f`）：自动冻结从 `freeze_at` 前一个余量开始，到期扫描改用应用时钟。4.4 搬到期扫描时照 main 上的条件和时钟原样搬，下文按 `257b94a` 写的 `NOW(3)` 以 main 为准。
 - **draw 内部不分四层。** draw 照 `_architecture.md` 第三节「还没分层的现有模块」对待，和 D13 一起搬。draw-api、payment、ai-rule 照旧 import `com.fairdrop.draw.X`。
 - **对照的代码是 PR #11 的 `257b94a`。** 动手前在 main 上重新 grep 第 3 节列的每一处；对不上的写进 PR 描述「说明里的缺口」。
 
@@ -112,7 +111,7 @@ public boolean shortenCloseForBench(long dropId, LocalDateTime closesAt)   // Dr
 | `Drop requireInActiveSkin(long dropId)` | 存在且属于当前外壳，任何状态都行；否则 404 `DROP_NOT_FOUND` | `AdminDrawController.exclusions`（4.10） |
 | `PublishingDrop publishingView(long dropId)` | 读发售行和款式，`PublishingDrop.of` 建好返回。任何状态都行，草稿也行；没有这场发售时 404 `DROP_NOT_FOUND`。不加锁；不查外壳，和管理端的 `detail` 一样，要查外壳的调用方自己查 | `DrawConfiguration.preview(long)`、`pinPublished`（4.3） |
 | `PublishingDrop publishingView(Drop drop)` | 用调用方手里的发售行（比如刚 `lockForUpdate` 出来的）加上款式建视图，不再读发售行 | `DrawConfiguration.load`（4.3） |
-| `List<Long> publishedClosedIds()` | 当前外壳、`PUBLISHED`、`closes_at <= NOW(3)` 的发售 id | `DrawRunner.tick` 的到期扫描（4.4） |
+| `List<Long> publishedClosedIds(LocalDateTime now)` | 当前外壳、`PUBLISHED`、`closes_at <= now` 的发售 id。`now` 由调用方给（main 上 draw 用应用时钟，见 4.4 最后一段） | `DrawRunner.tick` 的到期扫描（4.4） |
 | `Map<Long, DropStatus> statusesInActiveSkin(Collection<Long> ids)` | 这些 id 里属于当前外壳的，各自的状态；不在当前外壳或不存在的不出现在结果里；`ids` 为空返回空表、不查库 | `DrawRunner.tick` 的待办扫描（4.4） |
 
 draw 里对应的改动：
@@ -155,7 +154,7 @@ public static DropConfigSnapshot of(PublishingDrop drop, BeaconSource.Chain chai
 
 **到期扫描**（`tick` 第一条）。原来一条 SQL 同时看 drop 的列、draw 的列和 `fd_draw`。拆成两步：
 
-1. `ids = drops.publishedClosedIds()`。外壳、状态、截止时间归 drop 判断，比较用数据库的 `NOW(3)`。
+1. `ids = drops.publishedClosedIds(now)`。外壳、状态、截止时间归 drop 判断；`now` 是 `DrawRunner` 的应用时钟（见本节最后一段）。
 2. `ids` 为空就跳过；不空时 draw 只用自己的列再筛：
    ```sql
    SELECT d.id FROM fd_drop d
@@ -166,7 +165,11 @@ public static DropConfigSnapshot of(PublishingDrop drop, BeaconSource.Chain chai
 
 结果和原来一样，后面逐个 `roster.freeze(id, true)` 不变。
 
-**M2 以后的到期条件。** draw-core 合并前会把自动冻结改成从 `freeze_at` 前一个余量开始（`fairdrop.draw.freeze-margin`，PR #11 审查 M2），上面的 `d.draw_freeze_at <= NOW(3)` 会跟着变，`freeze()` 里自动冻结的判断也一样。上面的 SQL 是 `257b94a` 的样子，拆的时候照 main 上合并后的条件原样搬：余量丢了，自动冻结就又回到每场都迟到。这两步提成 `DrawRunner` 的包内方法 `List<Long> dueIds()`，测试直接断言它返回的列表（第 8 节）。
+**main 上合并后的到期条件（#11 审查 M2、S2）。** 上面的 SQL 是 `257b94a` 的样子。main 上 `DrawRunner.tick` 的到期扫描已经改成 `d.closes_at <= :now AND (d.draw_freeze_at IS NULL OR d.draw_freeze_at <= :now + freezeMargin)`，`:now` 是 `drawTime()` 给的应用时钟（和信标同一个钟），不再是 `NOW(3)`；`DrawRoster.freeze` 里自动冻结也是到 `freezeAt − freezeMargin` 才开始。拆的时候照 main 原样搬：
+  - `publishedClosedIds` 收调用方给的时间（`publishedClosedIds(LocalDateTime now)`），用它比 `closes_at`，不自己用 `NOW(3)`；
+  - 第 2 步的 SQL 用 `:now + freezeMargin` 比 `draw_freeze_at`。
+
+  余量丢了，自动冻结又回到每场都迟到；换回 `NOW(3)`，就改了 #11 审查 S2 刚统一的时钟。两样都算改行为。这两步提成 `DrawRunner` 的包内方法 `List<Long> dueIds()`，测试直接断言它返回的列表（第 8 节）。
 
 **待办扫描**（`tick` 第二条）。原来 JOIN `fd_drop` 看外壳和发售状态。改成先从 `fd_draw` 取候选，再问 drop：
 
@@ -283,44 +286,6 @@ public interface QuotaBucketing {
 
 `exclusions` 原来 `drops.selectById(id)` 再查外壳，改成 `queries.requireInActiveSkin(id)`；构造参数里的 `DropMapper`、`SkinRegistry` 换成 `DropQueryService`。别的接口不动。
 
-### 4.11 `CancelHook`（协调人 11-30 加，PR #11 审查 S1）
-
-协调人定了名单承诺以后的取消规则（`build/draw-api.md` 第 23 节）：规则在 drop 的取消流程里，经扩展点改，draw 实现。本模块只加扩展点和调用，**没有实现**，取消的结果和现在一样；规则由 draw-api 的 `DrawCancelHook` 实现。
-
-签名照 `_architecture.md` 第七节，放在 `com.fairdrop.drop`：
-
-```java
-public interface CancelHook {
-    void onCancelling(CancellingDrop drop);
-}
-
-/** reason 是管理员填的原因，没填是 null。 */
-public record CancellingDrop(long id, String skin, DropStatus status, String reason) {}
-```
-
-`AdminDropService.cancel` 现在是一条条件 UPDATE，不开事务。改成一个事务：
-
-```java
-public DropView cancel(long dropId, String reason) {
-    tx.executeWithoutResult(s -> {
-        Drop drop = dropMapper.lockById(dropId);              // 和 4.2 的 lockForUpdate 同一条 SQL
-        if (drop == null) → 现在 requireExists 回的 404 DROP_NOT_FOUND;
-        if (drop.getStatus() 不是 DRAFT、PUBLISHED) → 现在的 409 DROP_NOT_CANCELLABLE，文案不变;
-        CancellingDrop view = new CancellingDrop(drop.getId(), drop.getSkin(), drop.getStatus(), reason);
-        for (CancelHook hook : cancelHooks) hook.onCancelling(view);
-        if (dropMapper.cancel(dropId) != 1) throw new IllegalStateException("取消时发售状态已变");
-    });
-    return detail(dropId);
-}
-```
-
-- `AdminDropService` 的构造参数加 `List<CancelHook> cancelHooks`，和 `PublishHook` 一样按 `@Order` 排序；没有实现时是空列表。
-- 顺序是锁行、查状态、调钩子、再条件更新。钩子要知道取消前的状态（草稿还是已发布），所以不像发布那样先条件更新。行已经锁住，条件更新必定改到 1 行。
-- 钩子的约定同 `PublishHook`（`_architecture.md` 第七节）：加入取消事务，不能 `REQUIRES_NEW`；要锁自己的表时发售行在前；不调模型、不发外部 HTTP。抛 `BizException` 就回滚整个取消，错误码原样回前端。
-- 请求体：`AdminDropController.cancel` 收可选的 `CancelForm(String reason)`（`@RequestBody(required = false)`）。`reason` 去掉首尾空白后为空就当 null；最多 200 字，不能有 `\r`、`\n`，否则 400 `INVALID_REQUEST`（`@Size`、`@Pattern`，走现有的校验处理）。不带请求体和现在一样。
-- 没有钩子时行为不变：同样的状态能取消，同样的错误码和文案，差别只是一个事务里多一次加锁读。现有的取消测试不改。
-- 锁发售行以后再锁抽签行，和冻结、取种子的顺序一样（4.2 最后一条）。
-
 ## 5. 包结构和对外接口
 
 draw 不分层，类都还在 `com.fairdrop.draw`。改完以后各模块之间的依赖：
@@ -338,7 +303,6 @@ bench、dev    ──►  drop、draw、registration、skin   （全局包）
 | 模块 | 类型 | 给谁用 |
 |---|---|---|
 | drop | `PublishHook`、`PublishingDrop` | draw（100）、ai-rule（200）、以后要在发布时检查或固定东西的模块 |
-| drop | `CancelHook`、`CancellingDrop`（4.11） | draw（draw-api 的 `DrawCancelHook`，100） |
 | drop | `DropStateService.lockForUpdate`、`markDrawn`、`shortenCloseForBench` | draw |
 | drop | `DropQueryService.requireInActiveSkin`、`publishingView`（两个重载）、`publishedClosedIds`、`statusesInActiveSkin` | draw |
 | registration | `RegistrationScanService.scan`、`ScannedRegistration` | draw |
@@ -354,12 +318,11 @@ bench、dev    ──►  drop、draw、registration、skin   （全局包）
 | 模式 | 用在哪 | 为什么 | 不用会怎样 |
 |---|---|---|---|
 | 扩展点（依赖倒置） | drop 定义 `PublishHook`，draw 的 `DrawPinHook` 实现，`AdminDropService.publish` 在发布事务里按 `@Order` 依次调 | 发布要在同一个事务里固定快照，以后还要让 ai-rule 在这里否决发布。接口归 drop，依赖方向就成了 draw → drop。drop 在接口上写明「这里可以拒绝」，读 `publish` 的人看得出会被谁拦 | drop 继续 import draw，以后每加一个发布时的检查，drop 都要 import 一个后做的模块 |
-| 扩展点（依赖倒置） | drop 定义 `CancelHook`，`AdminDropService.cancel` 在取消事务里依次调；本模块没有实现，draw-api 加 `DrawCancelHook`（4.11） | 取消归 drop（协调人定），但「名单承诺以后、随机数产生以前才能取消」要看 draw 的表。接口归 drop，依赖方向还是 draw → drop | drop import draw 成环，或者 drop 直接查 `fd_draw`，违反表归属 |
 | 端口和适配器 | draw 的 `EntrySource` 是端口，`RegistrationEntrySource` 把 registration 的 `RegistrationScanService` 接上来 | 冻结的逻辑只认「按发售流式给我登记」，不关心 SQL 在哪；测试里可以换成内存实现。SQL 归 registration，表也只归它 | draw 直接写 `fd_registration` 的 SQL，registration 改表结构时要去 draw 里找 |
 
 考虑过但不用的：
 
-- **用领域事件代替 `PublishHook`、`CancelHook`。** 理由同 `_architecture.md` 第三节：事件说的是「已经发生了」，不该被监听方否决。
+- **用领域事件代替 `PublishHook`。** 理由同 `_architecture.md` 第三节：事件说的是「已经发生了」，不该被监听方否决。
 - **给 draw 单开一个 `DropFacade`。** draw 要的几个方法分别是查询和状态迁移，放进 drop 现有的 `DropQueryService` 和新的 `DropStateService`，别的模块以后也能用；专给 draw 开一个门面，等于把「draw 需要什么」写进了 drop。
 - **把 `benchClose` 整条搬到 bench。** bench 是全局包，规矩上可以查任何表，但写别的模块的列不行。拆成两半，各写各的列。
 - **两半由 `BenchController` 在自己的事务里先后调。** 那样原子性在控制器的 lambda 里，而 `BenchController` 只在 `dev`、`bench` 下才有，`make test` 测不到它。放进 draw 的 `closeForBench`，测试直接调生产代码。
@@ -369,7 +332,6 @@ bench、dev    ──►  drop、draw、registration、skin   （全局包）
 和 draw-core 一样，这次不加新的失败路径。要确认的只有两点：
 
 - 钩子抛异常时发布整体回滚：`fd_drop.status` 还是 `DRAFT`，三列还是 null。
-- 取消钩子抛异常时取消整体回滚，发售还是原来的状态（4.11）。
 - `lockForUpdate`、`markDrawn`、`shortenCloseForBench`、`scan` 在事务外调用直接抛 `IllegalTransactionStateException`，不会悄悄另开事务。
 
 ## 8. 测试
@@ -386,15 +348,10 @@ draw-core 的测试原样跑过，只改两处调用：
   - 钩子有一个模式字段，每个测试方法自己设，`@AfterEach` 复位。
   - 「记录」：发布一场草稿，钩子被调时 `fd_drop.config_hash` 已经写好，说明 draw 的 100 在前。
   - 「抛异常」：钩子抛 `BizException.conflict("TEST_HOOK", …)`，接口回 409 `TEST_HOOK`，发售还是 `DRAFT`，`config_snapshot` 是 null。
-- **取消钩子**（集成测试，放 `drop` 的测试包，新类 `CancelHookIntegrationTest`，写法同 `PublishHookIntegrationTest`：`@DirtiesContext`，`@Import` 一个 `@Order(150)` 的测试钩子，带模式字段）：
-  - 「记录」：取消一场已发布的发售，带原因：钩子收到的 `status` 是 `PUBLISHED`，`reason` 是去掉首尾空白的原因；取消一场草稿、不带请求体：`status` 是 `DRAFT`，`reason` 是 null；
-  - 「抛异常」：钩子抛 `BizException.conflict("TEST_HOOK", …)`，接口回 409 `TEST_HOOK`，发售还是原来的状态；
-  - 原因 201 字、带换行：400 `INVALID_REQUEST`，钩子没被调；
-  - 已取消、已抽签的发售：409 `DROP_NOT_CANCELLABLE`，钩子没被调；不存在：404 `DROP_NOT_FOUND`。
 - **`MANDATORY`**：`DropStateService.lockForUpdate`、`markDrawn`、`shortenCloseForBench`、`RegistrationScanService.scan` 在事务外调用都抛 `IllegalTransactionStateException`。
 - **`preview` 和发布一致**：建一场草稿，`preview` 算一次哈希；发布；`fd_drop.config_hash` 等于前面算的哈希。草稿改一次款式再 `preview`，哈希变了。
 - **两条扫描的候选列表**：直接断言 `dueIds()`、`pending()` 返回什么，不看「推进没推进」。`step` 和 `freeze` 在锁里还会再核对一次，过滤写错了结果照样是「不推进」，只看结果测不出来。
-  - `dueIds()`：截止已过的 `PUBLISHED` 发售在里面；别的外壳的、不是 `PUBLISHED` 的、还没到自动冻结时间的（M2 以后是 `draw_freeze_at` 前一个余量，照 main 上 draw-core 的测试）、已经冻结的都不在。
+  - `dueIds()`：截止已过的 `PUBLISHED` 发售在里面；别的外壳的、不是 `PUBLISHED` 的、还没到自动冻结时间的（`draw_freeze_at` 前一个余量，照 main 上 draw-core 的测试，时钟用测试的 Clock）、已经冻结的都不在。
   - `pending()`：已取消的发售留下的 `COMMITTED` 抽签不在；别的外壳的不在；发售已是 `DRAWN`、抽签 `PUBLISHED` 但 `notified_at` 为 null 的在。
 - **bench 截止**（`DrawIntegrationTest`，直接调 `closeForBench`）：
   - 已冻结：返回 false，`closes_at`、`config_hash` 都不变；
@@ -434,7 +391,6 @@ draw-core 的测试原样跑过，只改两处调用：
   ```
 - `rg -n 'fd_drop' src/main/java/com/fairdrop/draw` 的每一处，只碰 `id`、`config_snapshot`、`config_hash`、`draw_freeze_at`。PR 描述里逐条列出。
 - 金样哈希不变（4.3）。
-- `CancelHookIntegrationTest` 通过；现有的取消测试不改、全过（4.11）。
 - 种子发售的 `config_hash` 不为 null 由 `DevProfileIntegrationTest` 断言（第 8 节）。
 
 ## 10. 要改的文档
@@ -445,7 +401,6 @@ draw-core 的测试原样跑过，只改两处调用：
 - `docs/design.md` 第 522 行附近：「bench 专用 close」那句改成「draw 的 `closeForBench` 在一个事务里锁发售行、查冻结、调 drop 改截止时间、置空配置哈希」。
 - `docs/handoff/changes/draw-layering.md`：九处各怎么改、用到的模式（第 6 节），给写课程的人用：讲模块化单体时，这个 PR 是「把一个直接调用改成扩展点」的现成例子。
 - `docs/testing.md`：测试数量和新加的测试类。
-- `docs/api.md`：管理端取消接口加可选请求体 `reason`（4.11）。
 
 ## 11. 估时和合并顺序
 
