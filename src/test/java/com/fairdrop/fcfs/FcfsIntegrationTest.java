@@ -718,4 +718,128 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
                 .extracting(OrderSummary::orderNo)
                 .containsExactly(r.orderNo());
     }
+
+    @Test
+    void preconfirmedReservationSurvivesGraceAndConsumerRestart() throws Exception {
+        var f = open(4);
+        long u = users.incrementAndGet();
+        var result = purchases.buy(f.sale.dropId(), u, f.sku).get(5, TimeUnit.SECONDS);
+        var order = stock.pending(List.of(f.sale), u).get(0);
+        assertThat(result.result()).isEqualTo("PURCHASED");
+        restore(order, "C");
+        reconcile.run(f.sale);
+        assertThat(ledger.compensated(result.orderNo())).isFalse();
+        var container = registry.getListenerContainer("fcfs-orders");
+        container.start();
+        try {
+            org.awaitility.Awaitility.await()
+                    .atMost(Duration.ofSeconds(10))
+                    .until(() -> ledger.purchased(result.orderNo()));
+        } finally {
+            container.stop();
+        }
+        assertThat(left(f)).isEqualTo(3);
+    }
+
+    @Test
+    void compensationReceiptCommitsBeforeRedisAndLateDelivery() {
+        var f = open(4);
+        var r = reserve(f, users.incrementAndGet());
+        restore(r, "R");
+        org.mockito.Mockito.doAnswer(
+                        call -> {
+                            assertThat(ledger.compensated(r.orderNo())).isTrue();
+                            var result = call.callRealMethod();
+                            writer.handle(r);
+                            throw new io.lettuce.core.RedisCommandTimeoutException("reply lost");
+                        })
+                .when(stock)
+                .transition(
+                        org.mockito.ArgumentMatchers.argThat(x -> x.orderNo().equals(r.orderNo())),
+                        org.mockito.ArgumentMatchers.eq("compensate"),
+                        org.mockito.ArgumentMatchers.anyLong());
+        assertThatThrownBy(() -> reconcile.run(f.sale))
+                .isInstanceOf(io.lettuce.core.RedisCommandTimeoutException.class);
+        assertThat(ledger.compensated(r.orderNo())).isTrue();
+        assertThat(ledger.rejection(r.orderNo())).isNull();
+        assertThat(left(f)).isEqualTo(4);
+        assertThat((List<?>) views.me(r.dropId(), r.userId()).get("compensated")).hasSize(1);
+    }
+
+    @Test
+    void soldOutMarkerPreventsEmptyTransfersAndExpiresAfterOtherBucketReturns() {
+        var f = open(2);
+        long u = 2 * users.incrementAndGet();
+        var first = reserve(f, u);
+        writer.handle(first);
+        var second = reserve(f, u + 1);
+        writer.handle(second);
+        assertThatThrownBy(() -> purchases.buy(f.sale.dropId(), u + 2, f.sku))
+                .isInstanceOfSatisfying(
+                        BizException.class, e -> assertThat(e.code()).isEqualTo("SOLD_OUT"));
+        assertThat(repo.transfers(f.sale.id(), "DONE")).isZero();
+        org.mockito.Mockito.clearInvocations(stock);
+        assertThatThrownBy(() -> purchases.buy(f.sale.dropId(), u + 4, f.sku))
+                .isInstanceOfSatisfying(
+                        BizException.class, e -> assertThat(e.code()).isEqualTo("SOLD_OUT"));
+        org.mockito.Mockito.verify(stock, org.mockito.Mockito.never())
+                .lock(
+                        org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.anyString());
+        forfeit.forfeit(second.userId(), second.orderNo());
+        writer.returnOnce();
+        org.awaitility.Awaitility.await()
+                .atMost(Duration.ofSeconds(4))
+                .until(() -> !stock.soldOut(f.sale.id(), f.sku));
+        var next = purchases.buy(f.sale.dropId(), u + 4, f.sku).join();
+        assertThat(next.result()).isEqualTo("PURCHASED");
+        assertThat(left(f)).isZero();
+        assertThat(repo.transfers(f.sale.id(), "DONE")).isOne();
+    }
+
+    @Test
+    void recentReservationAndUnfinishedTransferBlockSettlementButUnrelatedQueueDoesNot() {
+        var f = open(8);
+        var pending = reserve(f, users.incrementAndGet());
+        settle(f);
+        assertThat(sales.require(f.sale.id()).status()).isEqualTo("ACTIVE");
+        writer.handle(pending);
+        var transfer =
+                new StockStore.Transfer(
+                        "recent-" + f.sale.id(), f.sale.id(), f.sku, "pool", "0", 1);
+        repo.start(transfer);
+        settle(f);
+        assertThat(sales.require(f.sale.id()).status()).isEqualTo("ACTIVE");
+        long taken = stock.take(transfer);
+        stock.give(transfer, taken);
+        repo.done(transfer.transferNo(), taken);
+        var other = open(4);
+        messages.publish(reserve(other, users.incrementAndGet())).join();
+        settle(f);
+        assertThat(sales.require(f.sale.id()).status()).isEqualTo("SETTLED");
+    }
+
+    @Test
+    void closedReservationBlocksSettlementUntilReturnCompletes() {
+        var f = open(6);
+        var r = reserve(f, users.incrementAndGet());
+        writer.handle(r);
+        forfeit.forfeit(r.userId(), r.orderNo());
+        settle(f);
+        assertThat(sales.require(f.sale.id()).status()).isEqualTo("ACTIVE");
+        assertThat(repo.skus(f.sale.id()).get(0).sold()).isOne();
+        org.mockito.Mockito.doThrow(new io.lettuce.core.RedisCommandTimeoutException("test"))
+                .doCallRealMethod()
+                .when(stock)
+                .transition(r, "return", 0);
+        assertThatThrownBy(writer::returnOnce)
+                .isInstanceOf(io.lettuce.core.RedisCommandTimeoutException.class);
+        settle(f);
+        assertThat(sales.require(f.sale.id()).status()).isEqualTo("ACTIVE");
+        writer.returnOnce();
+        settle(f);
+        assertThat(sales.require(f.sale.id()).status()).isEqualTo("SETTLED");
+    }
 }

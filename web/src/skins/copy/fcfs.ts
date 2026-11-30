@@ -1,6 +1,7 @@
 export const fcfsCopy = {
   title: '先到先得',
   buy: '立即购买',
+  login: '登录后购买',
   soldOut: '已售罄',
   pending: '订单生成中',
   purchased: '抢到了',

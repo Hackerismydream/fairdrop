@@ -32,7 +32,7 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
     })
     .toBe(true);
   async function visit(token: string, url: string) {
-    const page = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
+    const page = await browser.newPage({ baseURL: process.env.FAIRDROP_WEB, timezoneId: 'Asia/Shanghai' });
     await page.addInitScript((t) => sessionStorage.setItem('fairdrop.token', t), token);
     await page.goto(url);
     return page;

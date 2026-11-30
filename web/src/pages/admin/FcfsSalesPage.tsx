@@ -5,7 +5,11 @@ import { Link, useParams } from 'react-router';
 import { api } from '../../api/client';
 import type { Dashboard, AdminSale } from '../../api/fcfs';
 import { fcfsCopy } from '../../skins/copy/fcfs';
+import { parseBusinessTime } from '../../lib/time';
 import { ErrorState } from '../../components/PageStates';
+
+const time = (value: string) =>
+  new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
 
 export function FcfsSalesPage() {
   const id = Number(useParams().dropId);
@@ -29,7 +33,7 @@ export function FcfsSalesPage() {
   function create(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
-    const date = (key: string) => new Date(String(form.get(key))).toISOString();
+    const date = (key: string) => new Date(parseBusinessTime(String(form.get(key)))).toISOString();
     change.mutate({
       url: `/api/admin/drops/${id}/fcfs-sales`,
       body: {
@@ -48,7 +52,7 @@ export function FcfsSalesPage() {
           场次 #{s.saleId} · {s.status === 'SETTLED' ? '已结算' : fcfsCopy.phase[s.phase]}
         </h2>
         <p>
-          {new Date(s.opensAt).toLocaleString()} 至 {new Date(s.closesAt).toLocaleString()}
+          {time(s.opensAt)} 至 {time(s.closesAt)}
         </p>
         {s.skus.map((k) => (
           <details key={k.skuId}>
@@ -85,7 +89,7 @@ export function FcfsSalesPage() {
         {s.settleBlockedBy && <p>结算卡住 · {s.settleBlockedBy}</p>}
         {s.reconcileRuns.map((r, i) => (
           <p key={i}>
-            {new Date(r.createdAt).toLocaleString()} · 款式 {r.skuId} · {r.action} {r.reason} · 差额 {r.diff}
+            {time(r.createdAt)} · 款式 {r.skuId} · {r.action} {r.reason} · 差额 {r.diff}
           </p>
         ))}
         {s.status === 'ACTIVE' && (
@@ -115,16 +119,16 @@ export function FcfsSalesPage() {
       <h1>{fcfsCopy.title}</h1>
       <p>
         {data.backfillFinished ? '递补已结束' : '递补尚未结束'}{' '}
-        {data.backfillDeadline && new Date(data.backfillDeadline).toLocaleString()}
+        {data.backfillDeadline && time(data.backfillDeadline)}
       </p>
       <form className="fd-card fd-section" onSubmit={create}>
         <h2>新建场次</h2>
         <label>
-          开售时间 <input type="datetime-local" name="open" required />
+          开售时间（北京时间） <input type="datetime-local" name="open" required />
         </label>
         　
         <label>
-          停售时间 <input type="datetime-local" name="close" required />
+          停售时间（北京时间） <input type="datetime-local" name="close" required />
         </label>
         {data.sellable.map((s) => (
           <p key={s.skuId}>

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from 'antd';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
+import { loginPath } from '../../lib/redirect';
 import { fcfs, type Purchase } from '../../api/fcfs';
 import { ApiError } from '../../api/client';
 import { useSession } from '../../auth/useSession';
@@ -9,6 +10,11 @@ import { fcfsCopy as copy } from '../../skins/copy/fcfs';
 
 export function FcfsPanel({ id }: { id: number }) {
   const session = useSession();
+  return <BuyerPanel key={session.me?.id ?? 'guest'} id={id} session={session} />;
+}
+
+function BuyerPanel({ id, session }: { id: number; session: ReturnType<typeof useSession> }) {
+  const navigate = useNavigate();
   const [result, setResult] = useState<Purchase>();
   const [existing, setExisting] = useState<string>();
   const [message, setMessage] = useState('');
@@ -44,6 +50,10 @@ export function FcfsPanel({ id }: { id: number }) {
     refetchInterval: polling ? 2000 : false,
   });
   async function buy(sku: number) {
+    if (!session.loggedIn) {
+      await navigate(loginPath('/drops/' + id));
+      return;
+    }
     if (busy) return;
     setExisting(undefined);
     const abort = new AbortController();
@@ -105,10 +115,10 @@ export function FcfsPanel({ id }: { id: number }) {
               <strong>{s.skuName}</strong> · ¥{(s.priceCents / 100).toFixed(2)}　共 {s.quantity} 件　
               <Button
                 type="primary"
-                disabled={busy || s.soldOut || sale.phase !== 'OPEN' || !!order || !!pending}
+                disabled={busy || session.meLoading || s.soldOut || sale.phase !== 'OPEN' || !!order || !!pending}
                 onClick={() => void buy(s.skuId)}
               >
-                {s.soldOut ? copy.soldOut : copy.buy}
+                {s.soldOut ? copy.soldOut : session.loggedIn ? copy.buy : copy.login}
               </Button>
             </div>
           ))}
@@ -139,6 +149,12 @@ export function FcfsPanel({ id }: { id: number }) {
       {rejected.map((f) => (
         <p key={f.orderNo}>
           {f.skuName} · {f.orderNo} · 很抱歉，这一单没有成交。{f.reason && copy.rejected[f.reason]}
+          {f.reason === 'HAS_ORDER' && order && (
+            <>
+              {' '}
+              · <Link to={`/orders/${order.orderNo}`}>查看已有订单</Link>
+            </>
+          )}
         </p>
       ))}
       {compensated.map((f) => (
