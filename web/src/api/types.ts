@@ -1,6 +1,8 @@
 // 后端接口的返回结构。字段名和后端 record 一一对应；后端开了 non_null，值为 null 的字段不出现，所以都写成可选。
 // 时间都是业务时区（Asia/Shanghai）的本地时间字符串，不带时区，比如 "2026-11-29T08:34:05.47495"。
 
+import type { DrawResult } from '../draw/domain/draw';
+
 export type DropStatus = 'DRAFT' | 'PUBLISHED' | 'DRAWN' | 'CANCELLED';
 export type DropPhase = 'UPCOMING' | 'OPEN' | 'CLOSED' | 'UNAVAILABLE';
 
@@ -86,6 +88,8 @@ export interface MyRegistration {
 
 /** GET /api/users/me/registrations 的一项：库里的一行登记。以后加的字段（抽签结果等）都是可选的。 */
 export interface MyRegistrationItem {
+  entryRef?: string;
+  drawResult?: DrawResult;
   dropId: number;
   dropTitle: string;
   /** PUBLISHED、DRAWN 或 CANCELLED */

@@ -4,6 +4,7 @@ import { SafetyCertificateOutlined } from '@ant-design/icons';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiError, fieldMessage } from '../../api/client';
 import { bindRealName, queryKeys } from '../../api/endpoints';
+import type { Me } from '../../api/types';
 import { useSession } from '../../auth/useSession';
 import { ErrorState } from '../../components/PageStates';
 import { useSkin } from '../../theme/SkinContext';
@@ -33,6 +34,7 @@ export function RealNamePage() {
   const mutation = useMutation({
     mutationFn: (v: Values) => bindRealName(v.realName.trim(), v.idNumber.trim()),
     onSuccess: (me) => {
+      if (queryClient.getQueryData<Me>(queryKeys.currentMe())?.id !== me.id) return;
       queryClient.setQueryData(meKey, me);
       void queryClient.invalidateQueries({ queryKey: ['eligibility'] });
       form.resetFields();

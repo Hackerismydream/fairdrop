@@ -2,9 +2,10 @@ import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { Spin } from 'antd';
 import { type QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { loginPath } from './lib/redirect';
 import { setUnauthorizedHandler } from './api/client';
-import { queryKeys } from './api/endpoints';
 import { PaymentBoundary } from './payment/interfaces/PaymentBoundary';
+import { clearPrivateQueries } from './auth/useSession';
 import { RequireAdmin, RequireLogin } from './auth/guards';
 import { LinkButton } from './components/LinkButton';
 import { EmptyState } from './components/PageStates';
@@ -14,6 +15,7 @@ import { DropListPage } from './pages/user/DropListPage';
 import { LoginPage } from './pages/user/LoginPage';
 import { MinePage } from './pages/user/MinePage';
 import { RealNamePage } from './pages/user/RealNamePage';
+import { PublicDrawPage } from './draw/interfaces/PublicDraw';
 import { AppTheme } from './theme/AppTheme';
 
 const OrdersPage = lazy(() => import('./payment/interfaces/OrderPages').then(m => ({ default: m.OrdersPage })));
@@ -23,6 +25,7 @@ const AdminOrdersPage = lazy(() => import('./payment/interfaces/AdminPaymentPage
 const AdminBackfillPage = lazy(() => import('./payment/interfaces/AdminPaymentPages').then(m => ({ default: m.AdminBackfillPage })));
 
 // 管理端单独打包，用户端首屏不用下载
+const AdminDrawPage = lazy(() => import('./draw/interfaces/AdminDrawPage').then(m => ({ default: m.AdminDrawPage })));
 const AdminLayout = lazy(() => import('./layouts/AdminLayout').then((m) => ({ default: m.AdminLayout })));
 const AdminDropsPage = lazy(() => import('./pages/admin/AdminDropsPage').then((m) => ({ default: m.AdminDropsPage })));
 const DropEditPage = lazy(() => import('./pages/admin/DropEditPage').then((m) => ({ default: m.DropEditPage })));
@@ -36,10 +39,10 @@ function UnauthorizedBridge() {
   const queryClient = useQueryClient();
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      queryClient.removeQueries({ queryKey: queryKeys.me });
+      clearPrivateQueries(queryClient);
       if (location.pathname === '/login') return;
       const from = location.pathname + location.search;
-      void navigate(`/login?expired=1&redirect=${encodeURIComponent(from)}`, { replace: true });
+      void navigate(loginPath(from, true), { replace: true });
     });
     return () => setUnauthorizedHandler(null);
   }, [navigate, location, queryClient]);
@@ -80,6 +83,7 @@ export function AppRoutes() {
             <Route path="me/orders" element={<RequireLogin><PaymentBoundary><OrdersPage /></PaymentBoundary></RequireLogin>} />
             <Route path="orders/:orderNo" element={<RequireLogin><PaymentBoundary><OrderPage /></PaymentBoundary></RequireLogin>} />
             {import.meta.env.DEV && <Route path="mock-cashier/:paymentNo" element={<RequireLogin><PaymentBoundary><CashierPage /></PaymentBoundary></RequireLogin>} />}
+            <Route path="drops/:dropId/draw" element={<PublicDrawPage />} />
             <Route path="login" element={<LoginPage />} />
             <Route
               path="me"
@@ -112,6 +116,7 @@ export function AppRoutes() {
             <Route path="drops/:dropId/orders" element={<PaymentBoundary><AdminOrdersPage /></PaymentBoundary>} />
             <Route path="drops/:dropId/backfill" element={<PaymentBoundary><AdminBackfillPage /></PaymentBoundary>} />
             <Route path="drops/new" element={<DropEditPage />} />
+            <Route path="drops/:dropId/draw" element={<AdminDrawPage />} />
             <Route path="drops/:dropId/edit" element={<DropEditPage />} />
             <Route path="drops/:dropId/readiness" element={<ReadinessPage />} />
             <Route path="readiness" element={<ReadinessPage />} />
