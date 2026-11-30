@@ -232,6 +232,9 @@ public class LoadGen {
                 log("补登第 %d 轮完成：%s", r, rs);
             }
             summary.put("retryRounds", rounds);
+            summary.put("still503AfterRetries", Arrays.stream(latest).filter(at -> at.http == 503).count());
+            summary.put("asyncTimeouts", history.stream().filter(at -> !at.switchPass && at.http == 503
+                    && "ASYNC_TIMEOUT".equals(at.code)).count());
 
             // ---------------- 截止，等开抽前检查 ready
             Map<String, Object> closed = Json.obj(adminPost("/api/admin/bench/drops/" + dropId + "/close"));
@@ -533,7 +536,8 @@ public class LoadGen {
         Map<String, Object> passSummary(Attempt[] res, double seconds) {
             Map<String, Integer> byStatus = new LinkedHashMap<>();
             long[] lat = new long[res.length];
-            int n2xx = 0;
+            int n503 = 0;
+            int other5xx = 0;
             int n200 = 0;
             int n202 = 0;
             int errors = 0;
@@ -550,9 +554,12 @@ public class LoadGen {
                 if (at.http == 202) {
                     n202++;
                 }
-                if (at.http >= 200 && at.http < 300) {
-                    n2xx++;
-                } else {
+                if (at.http == 503) {
+                    n503++;
+                } else if (at.http >= 500 && at.http < 600) {
+                    other5xx++;
+                }
+                if (at.http < 200 || at.http >= 300) {
                     errors++;
                 }
             }
@@ -563,6 +570,10 @@ public class LoadGen {
             m.put("qps", round(res.length / seconds, 0));
             m.put("http200", n200);
             m.put("http202", n202);
+            m.put("http503", n503);
+            m.put("http5xxOther", other5xx);
+            m.put("rate503", round(res.length == 0 ? 0 : (double) n503 / res.length, 6));
+            m.put("errorRateExcl503", round(res.length == 0 ? 0 : (double) (errors - n503) / res.length, 6));
             m.put("errors", errors);
             m.put("errorRate", round(res.length == 0 ? 0 : (double) errors / res.length, 6));
             m.put("byStatus", byStatus);
@@ -586,24 +597,26 @@ public class LoadGen {
             for (Attempt at : main) {
                 int s = (int) ((at.endNs - mainStartNs) / 1_000_000_000L);
                 maxSec = Math.max(maxSec, s);
-                int[] b = buckets.computeIfAbsent(s, k -> new int[5]);
+                int[] b = buckets.computeIfAbsent(s, k -> new int[6]);
                 if (at.http == 200) {
                     b[0]++;
                 } else if (at.http == 202) {
                     b[1]++;
                 } else if (at.http >= 400 && at.http < 500) {
                     b[2]++;
-                } else if (at.http >= 500) {
+                } else if (at.http == 503) {
                     b[3]++;
-                } else {
+                } else if (at.http >= 500 && at.http < 600) {
                     b[4]++;
+                } else {
+                    b[5]++;
                 }
             }
             try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("timeline.csv")))) {
-                w.println("second,http200,http202,http4xx,http5xx,exception");
+                w.println("second,http200,http202,http4xx,http503,http5xx,exception");
                 for (int s = 0; s <= maxSec; s++) {
-                    int[] b = buckets.getOrDefault(s, new int[5]);
-                    w.printf("%d,%d,%d,%d,%d,%d%n", s, b[0], b[1], b[2], b[3], b[4]);
+                    int[] b = buckets.getOrDefault(s, new int[6]);
+                    w.printf("%d,%d,%d,%d,%d,%d,%d%n", s, b[0], b[1], b[2], b[3], b[4], b[5]);
                 }
             }
         }

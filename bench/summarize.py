@@ -14,6 +14,9 @@ import pathlib
 import re
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from http_invariants import http_checks
+
 RESULTS = pathlib.Path(__file__).resolve().parent / "results"
 
 
@@ -38,16 +41,32 @@ def container_cpu(name, summary):
     return {k.replace("fairdrop-", "").replace("-1", ""): round(sum(v) / len(v)) for k, v in acc.items() if v}
 
 
+def count_503(batch):
+    return sum(n for key, n in batch["byStatus"].items() if key.partition(":")[0] == "503")
+
+
 def load_table(names):
-    print("| 结果目录 | 模式 | 并发 | 请求数 | 用时 s | QPS | P50 ms | P95 ms | P99 ms | 最大 ms | 错误率 | 202 |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|---|")
+    print("| 结果目录 | 模式 | 并发 | 请求数 | 用时 s | QPS | P50 ms | P95 ms | P99 ms | 最大 ms | 其他错误率（除 503） | 503（主轮） | 补登后仍 503 | 202 |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for n in names:
         d = load(n)
         if not d:
             continue
         m, l = d["main"], d["main"]["latencyMs"]
+        if "http503" in m:
+            main503, rate503, error_rate = m["http503"], m["rate503"], m["errorRateExcl503"]
+        else:
+            main503 = count_503(m)
+            errors = sum(count for key, count in m["byStatus"].items()
+                         if not key.startswith("2") and key.partition(":")[0] != "503")
+            rate503 = main503 / m["requests"]
+            error_rate = errors / m["requests"]
+        still503 = d.get("still503AfterRetries")
+        if still503 is None:
+            still503 = count_503((d["retryRounds"] or [m])[-1])
         print(f"| {n} | {d['ackMode']} | {d['concurrency']} | {m['requests']} | {m['seconds']} | {m['qps']:.0f} | "
-              f"{l['p50']} | {l['p95']} | {l['p99']} | {l['max']} | {m['errorRate'] * 100:.2f}% | {m['http202']} |")
+              f"{l['p50']} | {l['p95']} | {l['p99']} | {l['max']} | {error_rate * 100:.2f}% | "
+              f"{main503}（{rate503 * 100:.2f}%） | {still503} | {m['http202']} |")
 
 
 def backlog(name):
@@ -304,6 +323,18 @@ def archive_evidence(root, registry, lines, errors):
 
         raw = (path / "summary.json").is_file()
         block = name.split("/", 1)[0]
+        raw_failures = []
+        if block in ("drill", "modes"):
+            raw_failures = [reason for _, ok, reason in http_checks(path, drill=block == "drill", archive=True)
+                            if not ok]
+        if raw_failures:
+            sources = [path / f for f in ("timeline.csv", "requests.csv", "failover.json", "summary.json")
+                       if (path / f).is_file()]
+            links = "、".join(f"[{p.name}]({p.relative_to(root)})" for p in sources)
+            notes.append(f"{links}：{'；'.join(raw_failures)}")
+            for reason in raw_failures:
+                errors.append(f"{rel}：{reason}")
+                blockers.append((name, path, reason))
         lists = list(interrupted_loss_lists(path)) if not raw and block in ("drill", "modes") else []
         list_blocks_waiver = False
         for source, note, blocked in lists:
@@ -317,19 +348,21 @@ def archive_evidence(root, registry, lines, errors):
         switched = is_drill and (path / "failover.json").is_file()
         if switched and not raw:
             reason = waivers.pop(rel, None) if not path.name.endswith(".partial") else None
-            if reason and not list_blocks_waiver:
+            if reason and not list_blocks_waiver and not raw_failures:
                 notes.append(f"已开始隔离，尚无对账汇总，[豁免记录](waivers.json) {reason}")
             else:
                 notes.append("已开始隔离，尚无对账汇总")
                 if reason:
-                    notes.append(f"清单阻止豁免，[未采纳的豁免记录](waivers.json) {reason}")
+                    notes.append(f"原始证据阻止豁免，[未采纳的豁免记录](waivers.json) {reason}")
                 errors.append(f"{rel} 已开始隔离，尚无对账汇总（缺少 summary.json）")
                 blockers.append((name, path / "failover.json", "已开始隔离，尚无对账汇总"))
         # 已有派生汇总或 DONE 的旧现场也保留，不能用原始文件缺失掩盖已记录的丢失。
         if raw or (path / "DONE").is_file() or any((path / f).is_file() for f in evidence_files.get(block, ())):
             evidence.append((name, path))
         elif not switched:
-            if lists:
+            if raw_failures:
+                notes.append("已写 HTTP 证据，尚无对账汇总")
+            elif lists:
                 notes.append("已写对账清单，尚无对账汇总")
             else:
                 notes.append("切主前中断，不作证据" if is_drill else "对账前中断，不作证据")

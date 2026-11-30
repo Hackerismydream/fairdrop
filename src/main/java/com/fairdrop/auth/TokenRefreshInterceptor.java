@@ -1,15 +1,19 @@
 package com.fairdrop.auth;
 
+import com.fairdrop.common.DependencyFailures;
+
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.AsyncHandlerInterceptor;
 
 /**
  * 第一层拦截器，拦所有请求，只做两件事，从不拦截：
  * <ol>
- *   <li>带了有效 token：把用户放进 {@link UserContext}，并把 token 有效期续满；</li>
+ *   <li>带了有效 token：读到身份后尝试续期，把用户放进 {@link UserContext}；</li>
  *   <li>请求结束（无论成功还是异常）：清掉 ThreadLocal。</li>
  * </ol>
  * 要不要登录由第二层 {@link LoginRequiredInterceptor} 判断。拆成两层是为了让公开接口也能续期：
@@ -22,6 +26,9 @@ import org.springframework.web.servlet.AsyncHandlerInterceptor;
  */
 @Component
 public class TokenRefreshInterceptor implements AsyncHandlerInterceptor {
+
+    private static final Logger log = LoggerFactory.getLogger(TokenRefreshInterceptor.class);
+    public static final String AUTH_UNAVAILABLE = TokenRefreshInterceptor.class.getName() + ".unavailable";
 
     private final TokenStore tokenStore;
 
@@ -36,9 +43,13 @@ public class TokenRefreshInterceptor implements AsyncHandlerInterceptor {
         if (request.getDispatcherType() == DispatcherType.ASYNC) {
             return true;
         }
-        BearerToken.from(request)
-                .flatMap(tokenStore::findAndRefresh)
-                .ifPresent(UserContext::set);
+        try {
+            BearerToken.from(request).flatMap(tokenStore::findAndRefresh).ifPresent(UserContext::set);
+        } catch (RuntimeException ex) {
+            var match = DependencyFailures.classify(ex).orElseThrow(() -> ex);
+            request.setAttribute(AUTH_UNAVAILABLE, true);
+            log.warn("{}", DependencyFailures.describe(match, ex, DependencyFailures.requestOperation()));
+        }
         return true;
     }
 
