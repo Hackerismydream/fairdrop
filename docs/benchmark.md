@@ -52,7 +52,7 @@
 **`bench` profile 只用于压测**，必须和 `dev` 一起开（`--spring.profiles.active=dev,bench`），单独开会启动失败。打开后应用会多两样东西，数据都和开发环境分开（库 `fairdrop_bench`、Redis db 2、名字带 `.bench` 的队列）：
 
 - **`BenchSeeder`**：批量准备已实名的压测用户（手机号 170 开头，实名哈希是假的），并给每人签一个 token，写到 `bench/out/`（不进 git）；
-- **`/api/admin/bench/drops`**：建发售、提前截止的接口，要 ADMIN。
+- **`/api/admin/bench/drops`**：建发售、提前截止的接口，要 ADMIN。名单冻结前提前截止会导致配置哈希按新截止时间重算。接入 ai-rule 后，在 dev、bench 下对已有公告的发售这样操作，公告仍记录旧哈希，`verify_draw.py` 会报告配置哈希不一致。
 
 压测脚本会做这几件事，只能在本机开发环境上跑：
 

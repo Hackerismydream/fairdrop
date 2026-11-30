@@ -38,6 +38,21 @@ class ScheduledDrawIntegrationTest extends IntegrationTestBase {
     @MockitoSpyBean Clock clock;
 
     @Test
+    void dueIdsIncludesTheExactApplicationClockMarginBoundary() {
+        // 真实登记窗口尚未截止，即使后台扫描到候选，readiness 也不会让它冻结。
+        var close = LocalDateTime.now(clock).plusHours(1);
+        var draft = drops.createDraft(new DropForm("扫描余量", close.minusHours(2), close,
+                close.plusMinutes(10), 30, List.of(new DropForm.SkuForm("款式", 1))));
+        long id = drops.publish(draft.id()).id();
+        var snapshot = DropConfigSnapshot.parse(publication.document(id).configSnapshot());
+        var start = snapshot.freezeAt().minus(properties.freezeMargin());
+        org.mockito.Mockito.doReturn(start.minusMillis(1)).when(clock).instant();
+        assertThat(runner.dueIds()).doesNotContain(id);
+        org.mockito.Mockito.doReturn(start).when(clock).instant();
+        assertThat(runner.dueIds()).contains(id);
+    }
+
+    @Test
     void scheduledFreezeUsesPublishedRoundWhenReadyBeforeMargin() {
         // Redis 的真实截止和静置期都已过去。发布、扫描和放行信标共用可控的应用时钟。
         var close = LocalDateTime.now(clock).minusMinutes(2);

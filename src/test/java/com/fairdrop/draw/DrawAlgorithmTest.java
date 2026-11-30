@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fairdrop.drop.Drop;
 import com.fairdrop.drop.DropSku;
+import com.fairdrop.drop.PublishingDrop;
 
 import org.junit.jupiter.api.Test;
 
@@ -82,7 +83,9 @@ class DrawAlgorithmTest {
         b.setId(2L);
         var a = DropSku.of(42L, "甲", 1);
         a.setId(1L);
-        var snapshot = DropConfigSnapshot.of(drop, List.of(b, a), chain, 5000);
+        var view = PublishingDrop.of(drop, List.of(b, a));
+        assertThat(view.skus()).extracting(PublishingDrop.Sku::id).containsExactly(1L, 2L);
+        var snapshot = DropConfigSnapshot.of(view, chain, 5000);
         String json = snapshot.canonicalJson();
         String expected =
                 """
@@ -90,5 +93,11 @@ class DrawAlgorithmTest {
         assertThat(json).isEqualTo(expected);
         assertThat(DrawAlgorithm.hash(json)).isEqualTo("43e7daeddb46a0b0c4412dd7382d55764c613b576e7aeb6fb59ab67a1c590384");
         assertThat(DropConfigSnapshot.parse(json)).isEqualTo(snapshot);
+
+        var unordered = new PublishingDrop(view.id(), view.skin(), view.opensAt(), view.closesAt(),
+                view.drawAt(), view.paymentWindowMinutes(), List.of(view.skus().get(1), view.skus().get(0)));
+        String directJson = DropConfigSnapshot.of(unordered, chain, 5000).canonicalJson();
+        assertThat(directJson).isEqualTo(expected);
+        assertThat(DrawAlgorithm.hash(directJson)).isEqualTo(DrawAlgorithm.hash(json));
     }
 }

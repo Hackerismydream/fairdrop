@@ -1,6 +1,10 @@
 package com.fairdrop.draw;
 
 import com.fairdrop.drop.DropChangeNotifier;
+import com.fairdrop.drop.DropQueryService;
+import com.fairdrop.drop.DropStateService;
+import com.fairdrop.drop.DropStatus;
+import com.fairdrop.skin.QuotaBucketing.SkuQuota;
 import com.fairdrop.skin.SkinRegistry;
 
 import org.slf4j.Logger;
@@ -19,6 +23,8 @@ import java.util.UUID;
 public class DrawRunner {
     private static final Logger log = LoggerFactory.getLogger(DrawRunner.class);
     private static final Logger timing = LoggerFactory.getLogger("com.fairdrop.draw.timing");
+    private final DropQueryService drops;
+    private final DropStateService dropState;
     private final Clock clock;
     private final DrawProperties properties;
     private final JdbcClient db;
@@ -37,6 +43,8 @@ public class DrawRunner {
             BeaconSource beacon,
             SkinRegistry skins,
             DropChangeNotifier notifier,
+            DropQueryService drops,
+            DropStateService dropState,
             Clock clock,
             DrawProperties properties) {
         this.clock = clock;
@@ -48,6 +56,8 @@ public class DrawRunner {
         this.beacon = beacon;
         this.skins = skins;
         this.notifier = notifier;
+        this.drops = drops;
+        this.dropState = dropState;
     }
 
     record Work(long id, long dropId, int roundNo, String status) {}
@@ -60,36 +70,43 @@ public class DrawRunner {
                 .truncatedTo(ChronoUnit.MILLIS);
     }
 
-    public void tick() {
+    List<Long> dueIds() {
         var now = drawTime();
-        List<Long> due =
-                db.sql("""
-                        SELECT d.id FROM fd_drop d WHERE d.skin=? AND d.status='PUBLISHED' AND d.closes_at<=?
-                        AND (d.draw_freeze_at IS NULL OR d.draw_freeze_at<=?)
-                        AND NOT EXISTS (SELECT 1 FROM fd_draw x WHERE x.drop_id=d.id AND x.round_no=1)
-                        """)
-                        .params(skins.activeSkin(), now, now.plus(properties.freezeMargin()))
-                        .query(Long.class)
-                        .list();
-        for (long id : due) {
+        var ids = drops.publishedClosedIds(now);
+        if (ids.isEmpty()) return List.of();
+        return db.sql("""
+                SELECT d.id FROM fd_drop d WHERE d.id IN (:ids)
+                AND (d.draw_freeze_at IS NULL OR d.draw_freeze_at<=:cutoff)
+                AND NOT EXISTS (SELECT 1 FROM fd_draw x WHERE x.drop_id=d.id AND x.round_no=1)
+                """)
+                .param("ids", ids)
+                .param("cutoff", now.plus(properties.freezeMargin()))
+                .query(Long.class).list();
+    }
+
+    List<Work> pending() {
+        var candidates = db.sql("""
+                SELECT id,drop_id,round_no,status FROM fd_draw
+                WHERE (status IN ('COMMITTED','SEEDED','DRAWN') OR (status='PUBLISHED' AND notified_at IS NULL))
+                AND (lease_until IS NULL OR lease_until<NOW(3))
+                """)
+                .query(Work.class).list();
+        var statuses = drops.statusesInActiveSkin(candidates.stream().map(Work::dropId).distinct().toList());
+        return candidates.stream().filter(work -> {
+            var status = statuses.get(work.dropId);
+            return status != null && (status == DropStatus.PUBLISHED || work.status.equals("PUBLISHED"));
+        }).toList();
+    }
+
+    public void tick() {
+        for (long id : dueIds()) {
             try {
                 roster.freeze(id, true);
             } catch (RuntimeException e) {
                 log.warn("冻结失败，稍后重试 dropId={}", id, e);
             }
         }
-        var work =
-                db.sql("""
-                        SELECT x.id,x.drop_id,x.round_no,x.status FROM fd_draw x JOIN fd_drop d ON d.id=x.drop_id
-                        WHERE d.skin=? AND (
-                            (d.status='PUBLISHED' AND x.status IN ('COMMITTED','SEEDED','DRAWN'))
-                            OR (x.status='PUBLISHED' AND x.notified_at IS NULL))
-                        AND (x.lease_until IS NULL OR x.lease_until<NOW(3))
-                        """)
-                        .param(skins.activeSkin())
-                        .query(Work.class)
-                        .list();
-        for (Work row : work) {
+        for (Work row : pending()) {
             try {
                 advance(row);
             } catch (RuntimeException e) {
@@ -134,7 +151,7 @@ public class DrawRunner {
     private boolean step(Work w, String owner) {
         // 先锁发售，再锁抽签，与取消和冻结的顺序相同。认领者暂停后回来也必须重新核对租约。
         var drop = roster.lock(w.dropId);
-        if (drop.getStatus() != com.fairdrop.drop.DropStatus.PUBLISHED) return false;
+        if (drop.getStatus() != DropStatus.PUBLISHED) return false;
         var input =
                 db.sql("""
                         SELECT d.config_snapshot,x.beacon_round,x.seed FROM fd_draw x JOIN fd_drop d ON d.id=x.drop_id
@@ -171,13 +188,14 @@ public class DrawRunner {
                                 .params(w.dropId, w.roundNo)
                                 .query(DrawAlgorithm.Entry.class)
                                 .list();
+                var quotas = snapshot.skus().stream().map(s -> new SkuQuota(s.id(), s.quota())).toList();
                 long started = System.nanoTime();
                 var results =
                         DrawAlgorithm.rank(
                                 w.dropId,
                                 input.get().seed,
                                 entries,
-                                key -> skins.quotaBucketing().quotaOf(snapshot, key));
+                                key -> skins.quotaBucketing().quotaOf(quotas, key));
                 long ranked = System.nanoTime();
                 for (int i = 0; i < results.size(); i += DrawBatchMapper.BATCH_SIZE) {
                     var batch =
@@ -199,10 +217,7 @@ public class DrawRunner {
                                     + " id=? AND status='DRAWN'")
                         .params(drawTime(), w.id)
                         .update();
-                if (db.sql("UPDATE fd_drop SET status='DRAWN' WHERE id=? AND status='PUBLISHED'")
-                                .param(w.dropId)
-                                .update()
-                        != 1) throw new IllegalStateException("公布时发售状态已变");
+                if (!dropState.markDrawn(w.dropId)) throw new IllegalStateException("公布时发售状态已变");
                 return true;
             }
             default -> throw new IllegalStateException("未知抽签状态 " + w.status);

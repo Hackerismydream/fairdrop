@@ -1,35 +1,46 @@
 package com.fairdrop.draw;
 
 import com.fairdrop.drop.Drop;
-import com.fairdrop.drop.DropSku;
-import com.fairdrop.drop.DropSkuMapper;
+import com.fairdrop.drop.DropQueryService;
+import com.fairdrop.drop.PublishingDrop;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
-import java.util.List;
 
 @Service
 public class DrawConfiguration {
     private final JdbcClient db;
-    private final DropSkuMapper skus;
+    private final DropQueryService drops;
     private final BeaconSource source;
     private final DrawProperties properties;
 
     public DrawConfiguration(
-            JdbcClient db, DropSkuMapper skus, BeaconSource source, DrawProperties properties) {
+            JdbcClient db, DropQueryService drops, BeaconSource source, DrawProperties properties) {
         this.db = db;
-        this.skus = skus;
+        this.drops = drops;
         this.source = source;
         this.properties = properties;
     }
 
-    /** 调用方持有发售行锁，发布与快照一起提交。 */
-    public DropConfigSnapshot pin(Drop drop, List<DropSku> dropSkus) {
-        return save(
-                DropConfigSnapshot.of(
-                        drop, dropSkus, source.chain(), properties.commitLead().toMillis()));
+    public DropConfigSnapshot preview(PublishingDrop drop) {
+        return DropConfigSnapshot.of(drop, source.chain(), properties.commitLead().toMillis());
+    }
+
+    /** 按当前配置计算现在发布会得到的快照。 */
+    public DropConfigSnapshot preview(long dropId) {
+        return preview(drops.publishingView(dropId));
+    }
+
+    DropConfigSnapshot pin(PublishingDrop drop) {
+        return save(preview(drop));
+    }
+
+    /** bench 和 dev 在插入已发布种子的同一事务内调用。 */
+    public void pinPublished(long dropId) {
+        if (stored(dropId).isPresent()) throw new IllegalStateException("发售已经固定过快照");
+        pin(drops.publishingView(dropId));
     }
 
     private DropConfigSnapshot save(DropConfigSnapshot snapshot) {
@@ -79,17 +90,16 @@ public class DrawConfiguration {
                                             .query(String.class)
                                             .optional()
                                             .map(DropConfigSnapshot::parse);
-                            var dropSkus = skus.selectByDropId(drop.getId());
+                            var view = drops.publishingView(drop);
                             // bench 提前截止只改变窗口，保留发布时已固定的链参数与提前量。
                             return previous.map(
                                             old ->
                                                     save(
                                                             DropConfigSnapshot.of(
-                                                                    drop,
-                                                                    dropSkus,
+                                                                    view,
                                                                     old.beacon().chain(),
                                                                     old.commitLeadMillis())))
-                                    .orElseGet(() -> pin(drop, dropSkus));
+                                    .orElseGet(() -> pin(view));
                         });
     }
 }

@@ -144,6 +144,13 @@ common、config、auth 是全局基础设施。新模块可以直接用 `auth.Us
   - infrastructure 执行：`UPDATE … SET status = :to WHERE id = :id AND status = :from AND <条件>`。
   - application 处理结果：影响 0 行，说明别人先改了，翻成业务错误码或幂等返回。
   - 不先查出实体、改字段、再整体保存。
+- **依赖超时一律回 503 `SERVICE_BUSY` 加 `Retry-After`**（dep-timeouts，11-30 定，详见 `build/dep-timeouts.md`）：
+  - Redis 命令超时、连不上、切主时的只读和加载中，MySQL 连接池等不到连接，都回 503，`code = SERVICE_BUSY`，带 `Retry-After`（整数秒），不回 500。具体认哪些异常见 dep-timeouts 第 3 节。
+  - `common` 的全局异常处理沿 cause 链统一分类（`DependencyFailures`）。HTTP 请求链路上，不要为了翻成 503 去 catch，往上抛就行。有意降级、要自己接住的，在模块说明里写明：后台消费者和定时任务（登记的写库退避、fcfs 的消费者碰到 Redis 出错放回队列），鉴权拦截器，fcfs 的「订单生成中」。要判断是不是依赖暂时不可用，调 `DependencyFailures.classify`，不自己按类名列。
+  - 503 告诉调用方：这次可能没生效，也可能生效了一部分，过 `Retry-After` 秒可以再试。默认不保证同样的请求重试安全，前端对写操作不自动重试；要前端自动重试的接口，模块说明里写明它为什么重试安全（去重、幂等键、条件更新），比如登记、fcfs 的抢购。
+  - 死锁、锁等待超时不算，照旧 500：它们说明事务之间有冲突，要在模块里处理。
+  - 拦截器、过滤器这类挡在前面的组件，依赖超时时也回 503，不能回成 401、403：前端见了 401 会清登录态。拦截器抛的异常经过 `@RestControllerAdvice`；过滤器抛的不经过，会走 Tomcat 的 `/error`，所以过滤器自己调 `DependencyFailures.classify`，照 `LoginRequiredInterceptor` 的写法直接写 503。
+  - 要调用方过一会儿再试的 503 都带 `Retry-After`（比如 fcfs 的 `SALE_NOT_READY`）；不带的 503（比如短信没配）前端不重试。前端只按「503 加 `Retry-After`」判断，不按错误码一个个列。
 
 ## 五、设计模式
 
