@@ -38,6 +38,45 @@
     Third card, four lines: "RabbitMQ 磁盘", "BROKER_CONFIRM", "持久化消息已写盘", "Redis 切主，消息还在".
     Fourth card, four lines: "MySQL", "SYNC_DB", "登记行已提交", "Redis 切主，行还在". Add one final implementation-status line to this card: "已实现，没有压过".
 
+- id: 12-overview
+  goal: ⑤ 回 200 排在 ④ 写完盘之后，落库是后台的 ⑥ 到 ⑧，截止以后 ⑨ 查到队列排空了才开抽。
+  alt: 用户、应用、Redis 主节点和从节点、RabbitMQ、消费者、MySQL、开抽前检查八个部件，蓝框的 RabbitMQ 是确认点，① 到 ⑨ 标出先后。
+  layout: |
+    A grid of EIGHT cards in two rows of four equal columns. Top row, left to right: user, app, Redis master, Redis replica. Bottom row, left to right: check, broker, consumer, database. The broker card sits directly below the app card. Exactly TEN arrows, each a plain stroke with one arrowhead and its label set beside its own line:
+    between user and app, two parallel horizontal arrows, ① pointing right on top and ⑤ pointing left below it;
+    ② one horizontal arrow from app to Redis master;
+    one horizontal arrow from Redis master to Redis replica, labelled only with its caption and carrying NO circled number;
+    between app and broker, two parallel vertical arrows, ③ pointing down on the left and ④ pointing up on the right;
+    between broker and consumer, two parallel horizontal arrows, ⑥ pointing right on top and ⑧ pointing left below it;
+    ⑦ one horizontal arrow from consumer to database;
+    ⑨ one horizontal arrow from check to broker.
+    No other arrows: nothing connects either Redis card to the bottom row, and nothing connects the check card to anything except the broker. No containers, no icons, no title. Labels are plain text, no quotation marks. Wrap long labels at word boundaries and keep all type large.
+  layout_m: |
+    Top to bottom. 1) user card, full width. 2) app card, full width; between them two parallel vertical arrows, ① pointing down and ⑤ pointing up, the label of ① to the left of its line and the label of ⑤ to the right of its line, wrapping to two lines if needed. 3) Redis master card and 4) Redis replica card, stacked, both indented from the LEFT edge by about one fifth of the width so that an empty lane stays free along the left margin; ② runs straight down from the app card into the Redis master card; the replication arrow runs straight down from Redis master to Redis replica, caption only, NO circled number. ③ and ④ are two parallel vertical lines inside that left lane, from the bottom of the app card down to the top of the broker card, passing beside both Redis cards without touching them; ③ points down, ④ points up; set their two labels in the gap just above the broker card, to the right of the lines. 5) ONE row of two cards side by side: broker on the left at about 55% width, check card on the right; ⑨ is a short horizontal arrow from the check card into the broker card, its label directly under the check card. This row is the only place where two cards share a line. 6) consumer card, full width; between broker and consumer two parallel vertical arrows, ⑥ pointing down and ⑧ pointing up, labels beside their own lines. 7) database card, full width; ⑦ runs straight down from consumer. Exactly these ten arrows, no others. No title, no icons. Labels are plain text, no quotation marks. Keep code identifiers unbroken.
+  accent: [RabbitMQ 卡片的边框和标题, 箭头 ④ 的线条和它的标签]
+  red: []
+  content: |
+    Eight cards.
+    User card: heading "用户" only, no subtitle line.
+    App card: heading "应用", subtitle "请求线程和发送线程池".
+    Redis master card: heading "Redis 主节点", subtitle "去重位、首次受理记录".
+    Redis replica card: heading "Redis 从节点", subtitle "切主以后升成新主".
+    Broker card: heading "RabbitMQ", subtitle "确认点：持久化消息写盘".
+    Consumer card: heading "消费者", subtitle "批量落库".
+    Database card: heading "MySQL", then two subtitle lines "fd_registration" and "唯一索引 (drop_id, user_id)".
+    Check card: heading "开抽前检查", then two subtitle lines "截止后再过 15 秒静置期" and "队列排空才放行".
+    Arrow labels; each circled number appears exactly once, on its own arrow:
+    "① 提交登记" from user to app.
+    "② 执行 register.lua，判截止和去重" from app to Redis master.
+    "③ 发持久化消息，带 mandatory" from app to broker.
+    "④ 写完盘回 basic.ack" from broker to app.
+    "⑤ 回 200，3 秒内没等到确认回 202" from app to user.
+    "⑥ 一批最多 500 条" from broker to consumer.
+    "⑦ 一条多行的 INSERT" from consumer to database.
+    "⑧ 提交以后才 ack" from consumer to broker.
+    "⑨ 查主队列和死信队列" from check card to broker.
+    "异步复制" from Redis master to Redis replica; this arrow has no circled number.
+
 - id: 12-architecture
   goal: 请求线程交出 future 就还给 Tomcat，写盘确认触发回调后，Spring 才回 200。
   alt: Redis 记下丙的去重位、A 款和受理时间 T，请求线程提交发送任务后返回 CompletableFuture。发送线程池把消息发到 RabbitMQ，写盘确认由回调处理，批量消费者另将同一条登记写进 fd_registration，提交后才 ack。
