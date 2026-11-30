@@ -13,9 +13,9 @@
   layout_m: |
     Single column, top to bottom: the five boxes in the order given in Content, each box full width.
     Arrows ① ② ③ ④ point down between consecutive boxes.
-    Along the right side of the column, three thin gray vertical brackets with a gray label to the left of each bracket,
-    placed inside the free space between the boxes and the right edge: the first bracket spans boxes 1 and 2,
-    the second spans boxes 3 and 4, the third spans box 5 only. Put each label on one line, at least 32px tall.
+    Reserve the right quarter for three thin gray vertical brackets beside the boxes. The first spans boxes 1 and 2,
+    the second spans boxes 3 and 4, the third spans box 5 only. Put each gray label immediately to the right of
+    its bracket, centered vertically, on one horizontal line at least 32px tall.
     Above box 1, the label "从这里开始" with a short arrow pointing down to the top of box 1.
   accent: [框 "01–05 先弄清楚要做什么" 的边框, 标签 "从这里开始" 和它的短箭头]
   red: []
