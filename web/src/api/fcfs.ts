@@ -40,20 +40,22 @@ export interface AdminSku {
   restockQty: number;
   quantity: number;
   liveOrders: number;
-  reservations: { reserved: number; confirmed: number; persisting: number };
+  reservations: { reserved?: number; confirmed?: number; persisting?: number };
   buckets: { stockBucket: string; initial: number; remaining?: number }[];
 }
 export interface AdminSale extends Omit<Sale, 'skus'> {
   status: 'ACTIVE' | 'SETTLED';
   warmedAt?: string;
   skus: AdminSku[];
-  deadLetters: number;
+  deadLetters: number | null;
+  manualItems: { skuId: number; reason: string; orderNos: string[]; losses: Record<string, string>; expected: number; actual: number }[];
   transfers: { done: number; started: number };
   reconcileRuns: { action: string; skuId: number; diff: number; createdAt: string; reason?: string }[];
   settleBlockedBy?: string;
 }
 export interface Dashboard {
   backfillFinished: boolean;
+  creationBlockedBy?: 'DROP_HAS_NO_PRICE';
   backfillDeadline?: string;
   sellable: {
     skuId: number;

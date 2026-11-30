@@ -66,7 +66,8 @@ export function FcfsSalesPage() {
               {k.liveOrders}
             </summary>
             <p>
-              预留 {k.reservations.reserved} 已确认 {k.reservations.confirmed} 已认领 {k.reservations.persisting}
+              {k.reservations.reserved === undefined ? '预留状态暂不可读' :
+                `预留 ${k.reservations.reserved} 已确认 ${k.reservations.confirmed} 已认领 ${k.reservations.persisting}`}
             </p>
             <table>
               <thead>
@@ -89,9 +90,20 @@ export function FcfsSalesPage() {
           </details>
         ))}
         <p>
-          调拨完成 {s.transfers.done} 进行中 {s.transfers.started} 死信 {s.deadLetters}
+          调拨完成 {s.transfers.done} 进行中 {s.transfers.started} 死信 {s.deadLetters ?? '暂不可读'}
         </p>
         {s.settleBlockedBy && <p>结算卡住 · {s.settleBlockedBy}</p>}
+        {s.manualItems?.length > 0 && (
+          <details>
+            <summary>人工核对（{s.manualItems.length} 项）</summary>
+            {s.manualItems.map((item) => (
+              <div key={item.skuId + ':' + item.reason}>
+                <p>款式 {item.skuId} · {item.reason} · 期望 {item.expected}，实际 {item.actual}</p>
+                <ul>{item.orderNos.map(no => <li key={no}>{no} {item.losses[no]}</li>)}</ul>
+              </div>
+            ))}
+          </details>
+        )}
         {s.reconcileRuns.map((r, i) => (
           <p key={i}>
             {time(r.createdAt)} · 款式 {r.skuId} · {r.action} {r.reason} · 差额 {r.diff}
@@ -126,6 +138,7 @@ export function FcfsSalesPage() {
         {data.backfillFinished ? '递补已结束' : '递补尚未结束'}{' '}
         {data.backfillDeadline && ` · 递补截止时间 ${time(data.backfillDeadline)}`}
       </p>
+      {data.creationBlockedBy === 'DROP_HAS_NO_PRICE' && <p>这场发售的发布快照缺少价格，无法创建抢购场次。</p>}
       <form className="fd-card fd-section fd-fcfs-box" onSubmit={create}>
         <h2 className="fd-section-title">新建场次</h2>
         <label>
@@ -157,7 +170,7 @@ export function FcfsSalesPage() {
         <Button
           type="primary"
           htmlType="submit"
-          disabled={!data.backfillFinished || data.sales.some((s) => s.status === 'ACTIVE') || change.isPending}
+          disabled={!!data.creationBlockedBy || !data.backfillFinished || data.sales.some((s) => s.status === 'ACTIVE') || change.isPending}
         >
           创建场次
         </Button>
