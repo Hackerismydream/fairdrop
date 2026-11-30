@@ -26,7 +26,8 @@ fi
 
 mkdir -p "$OUT_DIR" "$RESULTS_DIR"
 
-log() { echo "[$(date +%H:%M:%S)] $*" >&2; }
+# 挂断后终端写入可能返回 EIO，退出清理仍需继续。
+log() { echo "[$(date +%H:%M:%S)] $*" >&2 || true; }
 
 # compose 命令在哪个目录执行。整台机器只有一套 compose（项目名 fairdrop、端口固定），从 git worktree 里执行的话，
 # 项目名一样、挂载路径（./docker/...、./src/main/resources/db/schema.sql）却变了，compose 会把容器重建掉。

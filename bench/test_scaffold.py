@@ -1,9 +1,11 @@
 """离线验证中断续跑和指标缺失，无需启动中间件。"""
 import contextlib
+import fnmatch
 import io
 import json
 import os
 import pathlib
+import pty
 import shutil
 import subprocess
 import sys
@@ -54,6 +56,121 @@ bench_begin drill "$4"
             self.assertIn(str(rejected.relative_to(root)), index)
             self.assertIn("all-zero 未成立", index)
 
+    @contextlib.contextmanager
+    def completed_window(self):
+        # 同一逻辑轮已有合格结果和完整回执，单独验证旧现场对正式 INDEX 的影响。
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            root = base / "results/w1"
+            drill = "BROKER_CONFIRM-skuswitch-r1"
+            mode = "SYNC_DB-c50-r1"
+            drill_values = dict(lostUsers=0, switchToldSuccessButNotInDb=0, skuMismatch=0,
+                                allUsersConfirmed=True, bitsReallyLost=True)
+            registry = json.loads((schedule.HERE / "resume-metrics.yaml").read_text())
+            groups = []
+            for group in registry["reg-confirm"]:
+                fields = {k: v for k, v in group["metrics"].items() if v[1] in ("all-zero", "all-true")}
+                pattern = group["glob"].format(mode="BROKER_CONFIRM", kind="skuswitch")
+                if fields and fnmatch.fnmatchcase(f"drill/{drill}/drill-summary.json", pattern):
+                    groups.append(dict(group, glob=pattern, dimensions={}, metrics=fields))
+            groups.append(next(g for g in registry["modes"] if "提示成功却不在名单" in g["metrics"]))
+            (base / "resume-metrics.yaml").write_text(json.dumps({"check": groups}))
+            planned = []
+            for block, name, file, contents in [
+                    ("drill", drill, "drill-summary.json", drill_values),
+                    ("modes", mode, "summary.json", {"reconcile": {"toldSuccessButNotInDb": 0, "dbRowsEqualsUsers": True}})]:
+                d = root / block / name
+                d.mkdir(parents=True)
+                (d / "DONE").write_text("{}")
+                (d / file).write_text(json.dumps(contents))
+                group = dict(complete=True, spec=dict(runs=[dict(block=block, name=name)]))
+                (d.parent / ".group-r1.json").write_text(json.dumps(group))
+                planned.append(f"{block}/{name}")
+            (root / "window.json").write_text(json.dumps(dict(planned=planned, end="done")))
+            with patch.object(summarize, "RESULTS", root.parent), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(summarize.window_index(root), 0)
+                yield root, root / "drill/.failed/attempt1" / drill, root / "modes/.failed/attempt2" / mode
+
+    def test_interruption_before_failover_or_mode_reconciliation_is_only_listed(self):
+        with self.completed_window() as (root, drill, mode):
+            for d in (drill, mode):
+                d.mkdir(parents=True)
+                (d / "build.txt").write_text("cpu.max before=50000 100000")
+                (d / "env.txt").write_text("时钟超限，不作数")
+            self.assertEqual(summarize.window_index(root), 0)
+            index = (root / "INDEX.md").read_text()
+            for d, note in [(drill, "切主前中断，不作证据"), (mode, "对账前中断，不作证据")]:
+                self.assertIn(str(d.relative_to(root)), index)
+                self.assertIn(note, index)
+
+    def test_unreconciled_failover_requires_a_reason_for_that_exact_archive(self):
+        with self.completed_window() as (root, drill, _):
+            drill.mkdir(parents=True)
+            (drill / "failover.json").write_text("{}")
+            rel = str(drill.relative_to(root))
+            self.assertEqual(summarize.window_index(root), 1)
+            index = (root / "INDEX.md").read_text()
+            self.assertIn("切主后未取得对账", index)
+            self.assertIn("逐轮零丢人 | all-zero | 失败", index)
+            for record in [{rel: " "}, {rel.replace("attempt1", "another"): "取证后终止"}]:
+                (root / "waivers.json").write_text(json.dumps(record))
+                self.assertEqual(summarize.window_index(root), 1)
+            (root / "waivers.json").write_text(json.dumps({rel: "人工终止后数据库现场已释放"}))
+            self.assertEqual(summarize.window_index(root), 0)
+            index = (root / "INDEX.md").read_text()
+            self.assertIn(rel, index)
+            self.assertIn("人工终止后数据库现场已释放", index)
+            self.assertIn("(waivers.json)", index)
+
+    def test_archived_raw_reconciliation_survives_missing_drill_summary(self):
+        with self.completed_window() as (root, drill, _):
+            drill.mkdir(parents=True)
+            (drill / "failover.json").write_text("{}")
+            r = dict(toldSuccessButNotInDb=0, switchToldSuccessButNotInDb=0,
+                     toldSkuDiffersFromDb=0, dbRows=10, usersToldSuccess=10)
+            raw = drill / "summary.json"
+            for field, value in [("toldSuccessButNotInDb", 1), ("switchToldSuccessButNotInDb", 1),
+                                 ("toldSkuDiffersFromDb", 1), ("dbRows", 9), ("usersToldSuccess", 9)]:
+                with self.subTest(field=field):
+                    raw.write_text(json.dumps(dict(users=10, reconcile=dict(r, **{field: value}))))
+                    self.assertEqual(summarize.window_index(root), 1)
+                    index = (root / "INDEX.md").read_text()
+                    self.assertIn(str(raw.relative_to(root)), index)
+                    self.assertNotIn("读取失败", index)
+            # 有效性没过的记录留在 INDEX，仍要逐项查实际对账值。
+            (drill / "FAILED").write_text(json.dumps({"validity": ["新主少 0 个去重位"], "invariant": []}))
+            (drill / "drill-summary.json").write_text(json.dumps(dict(bitsReallyLost=False, allUsersConfirmed=True,
+                lostUsers=0, switchToldSuccessButNotInDb=0, skuMismatch=0)))
+            self.assertEqual(summarize.window_index(root), 1)  # 最后一份原始对账仍少一人。
+            raw.write_text(json.dumps(dict(users=10, reconcile=r)))
+            self.assertEqual(summarize.window_index(root), 0)
+            self.assertIn("新主少 0 个去重位", (root / "INDEX.md").read_text())
+            (drill / "FAILED").write_text(json.dumps({"validity": ["负载中断"], "invariant": ["缺席名单有 1 行"]}))
+            (root / "waivers.json").write_text(json.dumps({str(drill.relative_to(root)): "尝试放过已知丢失"}))
+            self.assertEqual(summarize.window_index(root), 1)
+            self.assertIn("缺席名单有 1 行", (root / "INDEX.md").read_text())
+
+    def test_cleanup_continues_after_terminal_disconnects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = pathlib.Path(tmp) / "cleaned"
+            master, slave = pty.openpty()
+            os.close(master)
+            try:
+                for close_stderr in ("no", "yes"):
+                    with self.subTest(close_stderr=close_stderr):
+                        proc = subprocess.run(["bash", "-c", """
+source "$1/lib.sh"
+if [[ "$3" == yes ]]; then exec 2>&-; fi
+trap 'log "恢复资源"; touch "$2"' EXIT
+trap 'exit 129' HUP
+kill -HUP "$$"
+""", "_", str(schedule.HERE), str(marker), close_stderr], stderr=slave)
+                        self.assertEqual(proc.returncode, 129)
+                        self.assertTrue(marker.is_file())
+                        marker.unlink()
+            finally:
+                os.close(slave)
+
     def test_switch_success_missing_from_db_is_counted_once_even_without_sku(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = pathlib.Path(tmp)
@@ -89,7 +206,9 @@ public class SwitchLoss {
             self.assertEqual(r["switchToldSuccessButNotInDb"], 1)
             self.assertEqual((d / "switch-lost-users.csv").read_text().splitlines(), ["userId", "1"])
             self.assertEqual(self.drill_check(d, 2, r["switchToldSuccessButNotInDb"]).returncode, 1)
-            self.assertIn("换款式确认后缺席 1 人，清单 1 行", (d / "FAILED").read_text())
+            failures = json.loads((d / "FAILED").read_text())
+            self.assertIn("换款式确认后缺席 1 人，清单 1 行，要求均为 0", failures["invariant"])
+            self.assertEqual(failures["validity"], [])
             self.assertFalse((d / "DONE").exists())
 
     def drill_check(self, directory, bits, switch_lost=None):
@@ -141,7 +260,9 @@ redis_master() { echo 1; }; redis_replica() { echo 1; }; log() { :; }; sleep() {
             d = pathlib.Path(tmp)
             self.assertEqual(self.drill_check(d, 0).returncode, 1)
             self.assertEqual(json.loads((d / "drill-summary.json").read_text())["bitsLostOnFailover"], 0)
-            self.assertIn("去重位", (d / "FAILED").read_text())
+            failures = json.loads((d / "FAILED").read_text())
+            self.assertEqual(failures["invariant"], [])
+            self.assertIn("新主比旧主少 0 个去重位，要求大于 0", failures["validity"])
             self.assertFalse((d / "DONE").exists())
 
     def test_processing_responses_split_at_isolation_by_completion_time(self):

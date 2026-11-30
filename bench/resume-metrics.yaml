@@ -6,6 +6,7 @@
         "mode": ["BROKER_CONFIRM", "REDIS_STREAM"],
         "kind": ["drill", "skuswitch"]
       },
+      "validity": ["bitsReallyLost"],
       "metrics": {
         "主轮 200 人数": ["main200", "range"],
         "主轮 202 人数": ["main202", "range"],

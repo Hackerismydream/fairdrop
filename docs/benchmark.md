@@ -210,14 +210,31 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 
 `drill-summary.json` 的 `main202Percent` 以全主轮人数为分母。隔离前后的人数分别为 `main202BeforeIsolation`、`main202AfterIsolation`，对应的 Percent 字段以各段内主轮响应数为分母。请求按响应结束时刻归段，恰好等于隔离时刻归入后段。某段没有响应时，该段比例为空，索引会注明缺少有效的数值。另登记 `main202AfterIsolationPercentOfMain`，表示隔离后 202 占全轮人数。第 1 条简历引用时需写明分母，隔离前收到的 202 仅进全轮统计。
 
-对账或有效性检查失败会留下 `checks.txt`、`FAILED` 和已取得的原始数据；演练在判定结果前写出 drill-summary.json。索引的范围统计只使用当前窗口计划内、配对已完成的运行。索引同时列出在途 .partial、.failed 和 .rejected；对 all-zero、all-true 的检查会追查同一窗口中各次尝试。历史现场违反不变量、存在 FAILED 或缺少验证所需证据时，索引返回非零。复跑成功仍须说明之前发生过的失败。旧构建缺少新字段时索引报告缺失，历史冒烟不能据此补写为零。
+每次失败保留 `checks.txt`、`FAILED` 和已取得的数据。`FAILED` 是 JSON，`invariant` 数组列出已观测到的对账异常，`validity` 数组列出未达到的演练条件、环境或负载问题。两类可以同时出现。当前尝试只要有一项失败就不能发布 DONE。续跑保留旧现场，范围统计只取计划内已完成配对的结果。
+
+| 归档现场 | 同一窗口续跑成功后，INDEX 如何处理 |
+|---|---|
+| 演练只有开跑前的记录，没有 `failover.json` 和对账结果 | 列出现场，标记「切主前中断，不作证据」。普通模式等不切主的块在对账前中断，同样只留记录。 |
+| 有 `failover.json`，还没有 `summary.json` | 无法确认切主后的名单，对应断言及整窗索引都失败。只有逐现场记明原因的豁免可以放过这一缺口。 |
+| 已写 `summary.json` | 直接从 `reconcile` 核对丢人、换款式缺席、款式不符及确认入库人数，即使来不及写 `drill-summary.json` 或 `FAILED` 也能追到原值。核对的项目取决于该模式的指标约定。 |
+| 仅因切主时机、零丢位或环境问题被淘汰，实际对账通过 | 列出失败原因。实际丢位等有效性门槛由最终纳入的每次运行重新满足。任何已观测到的不变量失败都会保留在索引中。 |
+
+需要说明切主后缺对账时，在该窗口根目录建 `waivers.json`。键是 INDEX 列出的归档目录相对路径，值写明这一次为何缺失、为何接受。本例的现场目录和原因需换成本轮实际值。
+
+```json
+{
+  "drill/.failed/1710000000.ABC123/BROKER_CONFIRM-drill-r2": "切主后人为终止，名单快照未取得。本次不计入零丢失证据，已另跑完整配对。"
+}
+```
+
+索引同时链接豁免、原现场并展示原因。空原因、路径不匹配或试图豁免已知对账失败时，索引仍返回非零。豁免的尝试不提供「零丢人」证据。旧版纯文本 FAILED 仍可读取。索引保留旧检查器已报告的对账异常，其他旧原因按原文列出，同时核查实际对账值。
 
 ### 后面的模块怎么加块
 
 以新增 `draw` 为例：
 
 1. 在 `bench/schedule.py` 的 `SEGMENTS` 将块名加入对应段。块名同时是窗口下的目录名。在 `BLOCKS` 注册生成配对的 `plan(options)` 和生成子命令参数的 `command(run, options)`。plan 每次 yield 时间上必须相邻的一组 Run，命名包含场景、并发及轮次；command 返回脚本名和位置参数组成的列表。调度器会在脚本名后插入可选的第一个参数 `--smoke`。
-2. 块脚本 source `bench/lib.sh`，先处理 `bench_smoke_option`，持共享 compose 锁，使用调度器传入的 `BENCH_RUN_NAME` 调用 `bench_begin draw <运行名> [--smoke]`。已有 DONE 时跳过。bench_begin 自动消费 `BENCH_HOST_BEFORE`，`BENCH_WARMUP_USERS` 是当次预热人数。使用函数设置的 `dir` 写数据，处理 HUP、INT、TERM 并在退出时恢复资源。检查失败时写清原因到 checks.txt 和 FAILED，保留 .partial 并返回非零；只有检查和恢复全部成功才调用 `bench_end`。
+2. 块脚本 source `bench/lib.sh`，先处理 `bench_smoke_option`，持共享 compose 锁，使用调度器传入的 `BENCH_RUN_NAME` 调用 `bench_begin draw <运行名> [--smoke]`。已有 DONE 时跳过。bench_begin 自动消费 `BENCH_HOST_BEFORE`，`BENCH_WARMUP_USERS` 是当次预热人数。使用函数设置的 `dir` 写数据，处理 HUP、INT、TERM 并在退出时恢复资源。检查失败时在 checks.txt 记明原因，并将各项原因按 `{"invariant":[],"validity":[]}` 写入 FAILED，保留 .partial、返回非零。检查和恢复全部成功后才调用 `bench_end`。
 3. 汇总文件独立定义，例如 `draw-summary.json`。估时只使用同块已经发布的 DONE，旧扁平目录若未记录块名就跳过。新块提供 `summary.json` 的正整数 `users` 后可用同名运行按规模估时；没有可比样本显示「未测」。若规模口径或配对维度不同，需在 estimate 中定义对应的换算。
-4. 在 `bench/resume-metrics.yaml` 对相应条目追加 JSON 对象。例如 `{"glob":"draw/scenario-r*/draw-summary.json","metrics":{"遗漏人数":["lostUsers","all-zero"]}}`。字段路径相对于该 JSON 根对象。`range` 和 `sum` 聚合正式纳入的运行，`all-zero` 和 `all-true` 同时核对归档现场。用 `bench/window.sh --window local-plan --only draw --dry-run` 核对列表，再用本地小窗口验证证据和 INDEX。
+4. 在 `bench/resume-metrics.yaml` 对相应条目追加 JSON 对象。例如 `{"glob":"draw/scenario-r*/draw-summary.json","metrics":{"遗漏人数":["lostUsers","all-zero"]}}`。字段路径相对于该 JSON 根对象。`range` 和 `sum` 聚合正式纳入的运行，对账类 `all-zero` 和 `all-true` 也核对有数据的归档现场。只用于判断一次运行是否有效的字段，在同组的 `validity` 数组中列出，例如 `"validity":["bitsReallyLost"]`。用 `bench/window.sh --window local-plan --only draw --dry-run` 核对列表，再用本地小窗口验证证据和 INDEX。
 5. AI 块接入时须在 `window.sh` 及调度入口调整密钥传递，仅在运行 eval.sh 的单条命令注入。当前入口在启动其他块前移除密钥，未来块不能从其子进程环境取回。
