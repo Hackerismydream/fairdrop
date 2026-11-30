@@ -562,7 +562,7 @@ redis_master() { echo 1; }; redis_replica() { echo 1; }; log() { :; }; sleep() {
                 "1,0,3,2,500,,INTERNAL_ERROR,,,true,2,\n"
                 "2,0,3,2,503,,ASYNC_TIMEOUT,,,true,2,\n"
                 "1,1,4000,2,503,,ASYNC_TIMEOUT,,,false,1,\n"
-                "1,2,8000,2,502,,,,false,1,\n")
+                "1,2,8000,2,502,,BAD_GATEWAY,,,false,1,\n")
             switch = {"byStatus": {"500": 1, "503:ASYNC_TIMEOUT": 1}}
             (drill / "failover.json").write_text(json.dumps({"skuSwitch": switch}))
             summary = dict(main={"byStatus": {"503:ASYNC_TIMEOUT": 1}, "http5xxOther": 2},
