@@ -2,7 +2,7 @@
 
 | 模块 id | 依赖（合并前必须在 main 上） | 迁移文件 | 分支 |
 |---|---|---|---|
-| ai-rule | ai-gateway、draw-core | `db/migrations/0007-ai-rule.sql` | `feat/ai-rule` |
+| ai-rule | ai-gateway、draw-core、draw-layering | `db/migrations/0007-ai-rule.sql` | `feat/ai-rule` |
 
 - 撑简历第四版第 5 条的后半句和【120】、【d】、【e】三个数。
 - 等 ai-gateway 和 draw-core 都合进 main 再开工：模型调用走网关，校验要用 draw-core 的配置快照和 `fd_drop.config_hash`。
