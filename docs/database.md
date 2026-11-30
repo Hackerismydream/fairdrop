@@ -220,7 +220,6 @@
 | 表 | 变更 | 为哪个需求 | 连带要改的 |
 |---|---|---|---|
 | `fd_user` | `role` 的 CHECK 加上 `'STORE_CLERK'` | AUTH-5 | `UserRole` 枚举；拦截器加店员接口的路由规则 |
-| DROP-5 | `fd_fcfs_sale`（发售统一先登记抽签；递补结束后剩余的名额由 fcfs 按场次卖，`fd_drop` 不加玩法字段） | `uk_fcfs_sale_active` | 先到先得计划中 |
 | `fd_drop` | 加 `pickup_starts_on DATE`、`pickup_ends_on DATE` | PICK-2 | 提货期；时段只能落在这个范围内 |
 | `fd_drop` | 加 `backfill_deadline DATETIME(3) NULL` | BACK-3 | 过了这个时间不再递补。规则待定 |
 | `fd_drop` | 索引 `idx_drop_status_opens` 改成 `(skin, status, opens_at)` | DROP-1 | 发售多了以后才需要 |
