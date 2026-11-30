@@ -416,6 +416,41 @@ data: {"type":"message_stop"}
     }
 
     @Test
+    void simultaneousResubmissionsCreateOnlyOneTurn() throws Exception {
+        String user = login("139" + randomDigits()), path = create(user);
+        var gate = new CyclicBarrier(2);
+        Callable<Reply> send =
+                () -> {
+                    gate.await(3, TimeUnit.SECONDS);
+                    return prompt(path, user, "same-client-id", "回执");
+                };
+        var clients = Executors.newFixedThreadPool(2);
+        try {
+            var first = clients.submit(send);
+            var second = clients.submit(send);
+            var responses =
+                    List.of(first.get(8, TimeUnit.SECONDS), second.get(8, TimeUnit.SECONDS));
+            assertThat(responses).anySatisfy(r -> assertThat(r.body).contains("event:done", "回执"));
+            assertThat(responses)
+                    .allSatisfy(
+                            r -> {
+                                if (r.status == 409)
+                                    assertThat(r.body).contains("CS_TURN_IN_PROGRESS");
+                                else {
+                                    assertThat(r.status).isEqualTo(200);
+                                    assertThat(r.body).contains("event:done", "回执");
+                                }
+                            });
+            var detail = json.readTree(call(path, user, null).body);
+            assertThat(detail.path("turns").asInt()).isOne();
+            assertThat(detail.path("messages").size()).isEqualTo(2);
+            assertThat(agents.slots().get(0).running()).isZero();
+        } finally {
+            clients.shutdownNow();
+        }
+    }
+
+    @Test
     void anOccupiedSlotRejectsNewTurnsAndItsDeathReleasesEveryClaim() throws Exception {
         String user = login("139" + randomDigits());
         String first = create(user), second = create(user), third = create(user);

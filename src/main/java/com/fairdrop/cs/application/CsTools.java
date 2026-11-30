@@ -65,11 +65,14 @@ public class CsTools {
 
     public Object call(String hash, String name, Map<String, Object> args) {
         CsSession s = repo.byToken(hash).orElseThrow(() -> BizException.unauthorized("会话令牌已失效"));
-        if (!s.turnState().equals("RUNNING"))
-            throw BizException.conflict("CS_NO_RUNNING_TURN", "当前没有提问");
+        String tool = LABELS.containsKey(name) ? name : "unknown";
         long started = System.nanoTime();
         String result = "OK";
         try {
+            if (!s.turnState().equals("RUNNING")) {
+                LOG.error("空闲客服会话收到工具调用 session={} tool={}", s.sessionNo(), tool);
+                throw BizException.conflict("CS_NO_RUNNING_TURN", "当前没有提问");
+            }
             String parameter = parameter(name);
             if (!args.keySet().equals(parameter == null ? Set.of() : Set.of(parameter)))
                 throw invalid();
@@ -99,7 +102,7 @@ public class CsTools {
                     "客服工具 session={} turn={} tool={} result={} elapsedMs={}",
                     s.sessionNo(),
                     s.turns(),
-                    LABELS.containsKey(name) ? name : "unknown",
+                    tool,
                     result,
                     (System.nanoTime() - started) / 1_000_000);
         }
