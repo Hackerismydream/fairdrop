@@ -595,6 +595,11 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         mvc.perform(bearer(get(dashboard + "/backfill"), admin)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.deadLetters").isNumber())
                 .andExpect(jsonPath("$.buckets.length()").value(2));
+
+        update("UPDATE fd_drop SET skin='another' WHERE id=?", f.drop());
+        mvc.perform(bearer(get("/api/orders/me"), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.page.total").value(0));
+        mvc.perform(bearer(get(dashboard + "/orders"), admin)).andExpect(status().isNotFound());
     }
 
     @Test
