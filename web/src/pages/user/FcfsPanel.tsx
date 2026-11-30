@@ -112,7 +112,7 @@ function BuyerPanel({ id, session }: { id: number; session: ReturnType<typeof us
           </p>
           {sale.skus.map((s) => (
             <div key={s.skuId}>
-              <strong>{s.skuName}</strong> · ¥{(s.priceCents / 100).toFixed(2)}　共 {s.quantity} 件　
+              <strong>{s.skuName}</strong> · ¥{(s.priceCents / 100).toFixed(2)} 共 {s.quantity} 件
               <Button
                 type="primary"
                 disabled={busy || session.meLoading || s.soldOut || sale.phase !== 'OPEN' || !!order || !!pending}

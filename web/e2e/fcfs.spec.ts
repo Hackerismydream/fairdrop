@@ -12,12 +12,12 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
     .slice(1)
     .map((r) => r.split(',')[1]);
   const admin = readFileSync(path.join(accounts!, 'admin.token'), 'utf8').trim();
-  async function api(path: string, token: string, method = 'GET', data?: unknown) {
+  async function api<T = unknown>(path: string, token: string, method = 'GET', data?: unknown) {
     const response = await request.fetch(path, { method, headers: { Authorization: 'Bearer ' + token }, data });
     expect(response.ok(), path + ' ' + response.status()).toBeTruthy();
-    return response.json();
+    return (await response.json()) as T;
   }
-  const drop = await api(
+  const drop = await api<{ dropId: number; skuIds: number[] }>(
     '/api/admin/bench/drops?quota=2&priceCents=59900&title=' + encodeURIComponent('星夜收藏 · 补货场次'),
     admin,
     'POST',
@@ -26,10 +26,14 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
   await api(`/api/drops/${id}/registrations`, users[0], 'POST', { skuId: drop.skuIds[0] });
   await api(`/api/admin/bench/drops/${id}/close?delayMs=1000`, admin, 'POST');
   await expect
-    .poll(async () => (await api(`/api/admin/drops/${id}/fcfs`, admin)).backfillFinished, {
-      timeout: 270000,
-      intervals: [1000, 3000],
-    })
+    .poll(
+      async () =>
+        (await api<{ backfillFinished: boolean }>(`/api/admin/drops/${id}/fcfs`, admin)).backfillFinished,
+      {
+        timeout: 270000,
+        intervals: [1000, 3000],
+      },
+    )
     .toBe(true);
   async function visit(token: string, url: string) {
     const page = await browser.newPage({ baseURL: process.env.FAIRDROP_WEB, timezoneId: 'Asia/Shanghai' });
@@ -38,7 +42,7 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
     return page;
   }
   const manage = await visit(admin, `/admin/drops/${id}/fcfs`);
-  const clock = (await api('/api/admin/bench/clock', admin)).nowMs;
+  const clock = (await api<{ nowMs: number }>('/api/admin/bench/clock', admin)).nowMs;
   const opening = Math.ceil((clock + 10000) / 60000) * 60000;
   const local = (ms: number) => new Date(ms + 8 * 3600000).toISOString().slice(0, 16);
   await manage.getByLabel('开售时间').fill(local(opening));
@@ -60,7 +64,11 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
   await expect(buyer).toHaveURL(/\/mock-cashier\//);
   await buyer.getByRole('button', { name: '模拟支付成功' }).click();
   await expect
-    .poll(async () => (await api(`/api/orders/me?dropId=${id}`, users[1])).page.items[0]?.status)
+    .poll(
+      async () =>
+        (await api<{ page: { items: { status: string }[] } }>(`/api/orders/me?dropId=${id}`, users[1])).page
+          .items[0]?.status,
+    )
     .toBe('PAID');
   const later = await visit(users[2], `/drops/${id}`);
   await expect(later.getByRole('button', { name: '已售罄' })).toBeDisabled();

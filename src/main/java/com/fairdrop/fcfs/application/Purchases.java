@@ -3,6 +3,7 @@ package com.fairdrop.fcfs.application;
 import com.fairdrop.common.BizException;
 import com.fairdrop.fcfs.domain.*;
 import com.fairdrop.payment.application.*;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import org.springframework.stereotype.Service;
 
@@ -11,7 +12,11 @@ import java.util.concurrent.*;
 
 @Service
 public class Purchases {
-    public record Result(String result, String orderNo, long skuId, boolean repeated) {}
+    public record Result(
+            String result,
+            String orderNo,
+            long skuId,
+            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean repeated) {}
 
     private final ActiveSales active;
     private final Transfers transfers;

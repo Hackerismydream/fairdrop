@@ -842,4 +842,41 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
         settle(f);
         assertThat(sales.require(f.sale.id()).status()).isEqualTo("SETTLED");
     }
+
+    @Test
+    void signedInBuyerGetsRetryAfterWhenReservationReplyTimesOut() throws Exception {
+        var f = open(6);
+        String token = login("139" + String.format("%08d", users.incrementAndGet()));
+        org.mockito.Mockito.doThrow(new io.lettuce.core.RedisCommandTimeoutException("test"))
+                .when(stock)
+                .reserve(
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.anyLong(),
+                        org.mockito.ArgumentMatchers.anyString());
+        mvc.perform(
+                        bearer(post("/api/drops/" + f.sale.dropId() + "/fcfs/purchases"), token)
+                                .contentType("application/json")
+                                .content("{\"skuId\":" + f.sku + "}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Retry-After", "1"))
+                .andExpect(jsonPath("$.code").value("SERVICE_BUSY"));
+    }
+
+    @Test
+    void allSlotsAlreadyWonRequireExplicitRestock() {
+        var d = drawn(1);
+        long user = users.incrementAndGet();
+        db.sql(
+                        "INSERT INTO"
+                            + " fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entry_ref)"
+                            + " VALUES(?,?,?,1,1,'0',?)")
+                .params(d[0], user, "sku:" + d[1], String.format("%016x", user))
+                .update();
+        issuer.issueOnce();
+        assertThatThrownBy(() -> create(d[0], d[1], 0))
+                .isInstanceOfSatisfying(
+                        BizException.class, e -> assertThat(e.code()).isEqualTo("NOTHING_TO_SELL"));
+        assertThat(repo.skus(create(d[0], d[1], 2)).get(0).quantity()).isEqualTo(2);
+    }
 }

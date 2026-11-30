@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type SubmitEvent } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { Button, Popconfirm } from 'antd';
 import { Link, useParams } from 'react-router';
@@ -30,10 +30,14 @@ export function FcfsSalesPage() {
   const data = dashboard.data;
   if (dashboard.isError) return <ErrorState error={dashboard.error} onRetry={() => void dashboard.refetch()} />;
   if (!data) return <p>正在加载场次…</p>;
-  function create(e: FormEvent<HTMLFormElement>) {
+  function create(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
-    const date = (key: string) => new Date(parseBusinessTime(String(form.get(key)))).toISOString();
+    const date = (key: string) => {
+      const value = form.get(key);
+      if (typeof value !== 'string') throw new Error('缺少场次时间');
+      return new Date(parseBusinessTime(value)).toISOString();
+    };
     change.mutate({
       url: `/api/admin/drops/${id}/fcfs-sales`,
       body: {
@@ -61,7 +65,7 @@ export function FcfsSalesPage() {
               {k.liveOrders}
             </summary>
             <p>
-              预留 {k.reservations.reserved}　已确认 {k.reservations.confirmed}　已认领 {k.reservations.persisting}
+              预留 {k.reservations.reserved} 已确认 {k.reservations.confirmed} 已认领 {k.reservations.persisting}
             </p>
             <table>
               <thead>
@@ -84,7 +88,7 @@ export function FcfsSalesPage() {
           </details>
         ))}
         <p>
-          调拨完成 {s.transfers.done}　进行中 {s.transfers.started}　死信 {s.deadLetters}
+          调拨完成 {s.transfers.done} 进行中 {s.transfers.started} 死信 {s.deadLetters}
         </p>
         {s.settleBlockedBy && <p>结算卡住 · {s.settleBlockedBy}</p>}
         {s.reconcileRuns.map((r, i) => (
@@ -126,7 +130,7 @@ export function FcfsSalesPage() {
         <label>
           开售时间（北京时间） <input type="datetime-local" name="open" required />
         </label>
-        　
+
         <label>
           停售时间（北京时间） <input type="datetime-local" name="close" required />
         </label>
@@ -134,7 +138,7 @@ export function FcfsSalesPage() {
           <p key={s.skuId}>
             <label>
               {s.skuName} · 可售 {s.sellable} 件（释放 {s.released}，历史补货 {s.restocked}，有效订单{' '}
-              {s.liveOrders}）　本次补货{' '}
+              {s.liveOrders}） 本次补货{' '}
               <input type="number" min="0" max="1000000" name={'sku' + s.skuId} defaultValue="0" required />
             </label>
           </p>
@@ -144,7 +148,7 @@ export function FcfsSalesPage() {
           <label>
             库存桶数 <input type="number" name="buckets" min="1" max="32" defaultValue="8" required />
           </label>
-          　
+
           <label>
             总池占比 (%) <input type="number" name="pool" min="0" max="50" defaultValue="20" required />
           </label>
