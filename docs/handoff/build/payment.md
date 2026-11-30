@@ -457,13 +457,15 @@ UPDATE fd_order SET status='CLOSED', closed_at=NOW(3), close_reason='FORFEIT'
   - 成功的时间点在 `expireAt` 以后的，拒绝，回 409 `MOCK_EXPIRED`；带 `force=true` 时照样成功（bench 造晚到的回调用）；
   - 按参数安排回调：`delayMs`（默认 0）、`repeat`（默认 1，同一个回调发几次；0 是只在渠道里记成功、不发回调，等主动查询来问，bench 和测试用）、`arriveAtMs`（MySQL 时间的 Unix 毫秒，bench 用；给了就按它，忽略 `delayMs`）。
   - `arriveAtMs` 是 MySQL 的时间。应用跑在宿主机、MySQL 在虚拟机里，两边的时钟会差几毫秒到几百毫秒。每次安排回调前查一次 `SELECT NOW(3)`，和本机时间比出偏差，换成本机时间再排。
-- 回调由 `MockCallbackSender` 用 JDK `HttpClient` 发到本应用的 `POST /api/payments/callbacks/mock`，走真实的 HTTP 和验签。地址是 `fairdrop.payment.mock.callback-base-url`，没配时用 `http://127.0.0.1:<本应用端口>`（启动后从 `WebServerInitializedEvent` 取端口）。
+- 回调由 `MockCallbackSender` 用 JDK `HttpClient` 发到本应用的 `POST /api/payments/callbacks/mock`，走真实的 HTTP 和验签。排时间用它自己的私有 `ScheduledExecutorService`（字段，不注册成 bean：注册成 bean 会让 Boot 不建默认的 `taskScheduler`，`_architecture.md` 第二节），发请求用 `HttpClient.sendAsync`，`@PreDestroy` 里关。不用 Spring 的 `TaskScheduler`：演练里 1600 笔回调排在 400 毫秒内，每笔都是同步 HTTP 加一个库事务，会占满共用的 `scheduling-` 线程，拖住别的定时任务（第 19 节）。地址是 `fairdrop.payment.mock.callback-base-url`，没配时用 `http://127.0.0.1:<本应用端口>`（启动后从 `WebServerInitializedEvent` 取端口）。
 - 回调收到非 200 或连不上：重试，最多 5 次，间隔 1、2、4、8、16 秒；还不行就放弃，等主动查询（14.2）。`repeat` 的几次分别发，各自重试。
 - 回调体：`{"paymentNo": "…", "channelTxnId": "…", "amountCents": 59900, "paidAt": "2026-12-08T12:30:00.123+08:00"}`。
 - 签名头 `X-Mock-Signature`：小写十六进制的 HMAC-SHA256（密钥，原始请求体字节）。密钥 `fairdrop.payment.mock.secret`：仓库的配置文件里不写（演示用的也不写）；没配时启动时用 `SecureRandom` 生成 32 字节，只放在内存里，不打日志。回调是本进程发给本进程的（发到本应用的端口），随机密钥就够用。要固定密钥（比如手动用 curl 签一个回调调试），只用环境变量 `FAIRDROP_PAYMENT_MOCK_SECRET` 配，按 UTF-8 至少 32 字节，不够就启动失败。测试要验签或自己签回调时，从 bean 里取密钥（比如注入 `MockSignature`），不往 `application-test.yml` 里写。
 - `query(paymentNo)`：返回渠道知道的状态（`SUCCEEDED` 带流水号和到账时间，或者 `PENDING`、`UNKNOWN`）。
 - `refund(refundNo, paymentNo, channelTxnId, amountCents)`：内存里记一笔，返回成功。按 `refundNo` 幂等：同一个退款号再调，返回成功、不再执行（14.1）。可以配置前 N 次失败（测试退款重试用）；bench 的故障开关可以按比例让一次调用失败（21.1）。
-- **渠道的账**：成功的支付（支付号、流水号、金额、到账时间、安排了几次回调）和执行过的退款（退款号、支付号、金额、被调了几次）记在内存里。bench 用 `GET /api/admin/bench/channel` 导出，审计拿它和库对账（21.2 第 3 项）。
+  - **失败分两种，各占一半**：「没执行」（不记账，直接回失败）和「执行了」（先记进渠道的账，再回失败，模拟执行完以后超时）。只有后一种能让「退款失败后换了退款号重试，渠道退了两次」这种 bug 露出来：前一种失败换号重试，渠道也只执行一次，审计第 3 项照样是 0。
+- **渠道的账**：成功的支付（支付号、流水号、金额、到账时间、安排了几次回调、发售 id）和执行过的退款（退款号、支付号、金额、被调了几次 `calls`、其中执行了却回失败的次数、发售 id）记在内存里。bench 用 `GET /api/admin/bench/channel` 导出，审计拿它和库对账（21.2 第 3 项）。
+- 测试之间要清掉模拟渠道的状态：回调重试最长到 31 秒，测试容器又是共享的，上一个用例留下的回调会落到下一个用例里。模拟渠道加一个只给测试用的 `reset()`，清掉支付、退款，取消排着的回调；`TestStateReset` 调它。
 
 ### 10.3 处理成功回调
 
@@ -756,8 +758,8 @@ interface BucketBackfill {
 |---|---|
 | `POST /api/admin/bench/payments?dropId=&orderNo=` | 不带 `orderNo`：给这场还没有支付的 `PENDING_PAYMENT` 订单各建一笔；带 `orderNo`：给这一张再建一笔。服务端直接建，不走用户 token。返回 `[{orderNo, paymentNo, source, expireAtMs}]`，`expireAtMs` 是 MySQL 时间的 Unix 毫秒 |
 | `GET /api/admin/bench/clock` | 返回 MySQL 的 `NOW(3)`（Unix 毫秒），脚本按它安排一切 |
-| `PUT /api/admin/bench/payment-faults` | 设故障开关：`{closeAfterUpdate: 0.05, relayAfterConfirm: 0.05, extraCopies: 2, refundFailRate: 0.2}`。前两个是在第 11 节、12.2 第 6 步那两处抛异常的比例，`refundFailRate` 是模拟渠道退款调用失败的比例。`GET` 同一个路径返回开关和已经注入的次数 |
-| `GET /api/admin/bench/channel` | 模拟渠道的账（10.2）：`{payments: [{paymentNo, channelTxnId, amountCents, succeededAtMs, callbacks}], refunds: [{refundNo, paymentNo, amountCents, calls}], callbacksPending, callbackRetries}`。`callbacks` 是安排了几次回调，0 是只记成功、不回调 |
+| `PUT /api/admin/bench/payment-faults` | 设故障开关：`{closeAfterUpdate: 0.05, relayAfterConfirm: 0.05, extraCopies: 2, refundFailRate: 0.2}`。前两个是在第 11 节、12.2 第 6 步那两处抛异常的比例，`refundFailRate` 是模拟渠道退款调用失败的比例（10.2：一半没执行、一半执行了再回失败）。**每次设都把已经注入的次数和模拟渠道的账清零**：演练每次运行在第 2 步设一次，三次运行之间不用重启，也不会拿上一次的数凑数。`GET` 同一个路径返回开关和已经注入的次数，退款失败分成 `refundFailedSkipped`、`refundFailedAfterExecute` 两个数 |
+| `GET /api/admin/bench/channel?dropId=` | 模拟渠道的账（10.2）：`{payments: [{paymentNo, channelTxnId, amountCents, succeededAtMs, callbacks}], refunds: [{refundNo, paymentNo, amountCents, calls, failedAfterExecute}], callbacksPending, callbackRetries}`。`callbacks` 是安排了几次回调，0 是只记成功、不回调。带 `dropId` 只返回这场发售的支付和退款 |
 
 这几个控制器和 `BenchFaults` 在 `infrastructure/mock/`，只在 bench 注册。别的 profile 下 `PaymentFaults` 是什么都不做的实现。
 
@@ -905,7 +907,7 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
 
 **定时任务照 `_architecture.md` 第二节「定时任务和线程池」。** 五个任务都在 interfaces 的 `PaymentSchedules` 里写 `@Scheduled(fixedDelayString = …)`，不写 `scheduler = …`，由 Spring Boot 默认的 `taskScheduler` 触发。转发要等 broker 确认（一条最多 5 秒），直接在调度线程上跑，会占住 draw 的 `DrawSchedule` 也要用的线程，所以本模块的任务交给自己的线程池跑：
 
-- `PaymentSchedules` 自己建一个 `ThreadPoolExecutor`（`schedules.threads` 个线程，线程名前缀 `payment-`），是私有字段，不注册成 bean（理由见 `_architecture.md` 第二节）；`@PreDestroy` 里 `shutdown`，最多等 10 秒；
+- `PaymentSchedules` 自己建一个 `ThreadPoolExecutor`（`schedules.threads` 个线程，线程名前缀 `payment-`，守护线程），是私有字段，不注册成 bean（理由见 `_architecture.md` 第二节）；`@PreDestroy` 里 `shutdown`，最多等 10 秒，等不完就 `shutdownNow`（照 `BrokerConfirmPublisher`）。测试里卡在 `CountDownLatch` 上的任务，在 `finally` 里放开 latch；
 - 每个任务一个 `AtomicBoolean`。`@Scheduled` 方法 `compareAndSet(false, true)` 成功才把这一轮交给线程池，这一轮跑完在 `finally` 里放开；没成功说明上一轮还在跑，这一轮跳过。`@Scheduled` 方法立刻返回，不占调度线程；
 - 五个任务各最多一轮，五个线程够用，不会被拒绝；万一被拒绝，放开标记，记 warn；
 - 全局的调度线程数：main 上还没设，本模块的 PR 在 `application.yml` 设 `spring.task.scheduling.pool.size: 4`（已经有人设了就不重复）。`@EnableScheduling` 已经由 #25 写在 `config/SchedulingConfiguration`；draw-core 的 `DrawSchedule` 上还有一个，draw-core 合并时去掉，本模块不用管。
@@ -997,7 +999,7 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
    - 模拟渠道没有排着没发的回调（`callbacksPending = 0`），并且最后一笔支付建好以后已经过了 40 秒：建支付 30 秒后第一次问，一轮 2 秒、最多 5000 条，40 秒时不发回调的那些支付都至少被问过一次。
 
    不拿「渠道成功的支付在库里都是 `SUCCEEDED`」当结束条件：那是审计第 3 项要查的，拿它当结束条件，第 3 项就永远是 0。
-8. 导出模拟渠道的账（`GET /api/admin/bench/channel`）到 `channel.json`，注入的次数（`GET /api/admin/bench/payment-faults`）到 `faults.json`。跑 `bench/audit_payment.py`，输出 `audit.json`；`timeline.json` 记每笔回调的到达时间（`notified_at`）和订单的 `expire_at`。
+8. 导出模拟渠道这场发售的账（`GET /api/admin/bench/channel?dropId=`）到 `channel.json`，注入的次数（`GET /api/admin/bench/payment-faults`，第 2 步设开关时已经清零）到 `faults.json`。跑 `bench/audit_payment.py`，输出 `audit.json`；`timeline.json` 记每笔回调的到达时间（`notified_at`）和订单的 `expire_at`。审计和有效性只统计这一场：查库按 `drop_id` 过滤，渠道的账只用这场的。
 9. 跑 3 次，结果在 `bench/results/<窗口>/payment/run-<n>/`。
 
 ### 21.2 `bench/audit_payment.py`
@@ -1020,7 +1022,7 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
 - `DUPLICATE_PAYMENT` 的退款；
 - 只靠主动查询入账的支付（`channel.json` 里 `callbacks = 0`，库里 `SUCCEEDED`）；
 - 付了款的递补订单，和递补订单上关单以后才到账的退款；
-- 注入的故障：`closeAfterUpdate`、`relayAfterConfirm`、退款失败各大于 0 次，`extraCopies` 多发的消息大于 0 条。
+- 注入的故障：`closeAfterUpdate`、`relayAfterConfirm` 各大于 0 次，`extraCopies` 多发的消息大于 0 条；退款失败的两种（没执行、执行了再回失败）各大于 0 次。
 
 `audit.json` 里写出每项的违例数和每种情况的次数。
 
@@ -1056,13 +1058,13 @@ ai-cs 的工具只能操作本人的订单（D11），本模块给：
    - 「放弃这个名额」要二次确认，文案写明「放弃以后名额马上给下一位候补，不能撤回」；
    - 递补来的订单写「你从候补递补上来，第 N 轮」。
 3. **模拟收银台** `/mock-cashier/:paymentNo`（只在 dev 下有入口）：页面上标明「模拟渠道，不会真的扣钱」；「模拟支付成功」按钮。
-4. **抽签结果**（draw-web）：用 `GET /api/orders/me?dropId=` 查本人在这场的订单。中签的、递补上的显示订单状态和「去付款」；`LOST` 显示「候补没有轮到」，下面一行小字「名额已转先到先得」（和 draw-api 8.7 同一句）；其余候补照 draw-api 的文案。
+4. **抽签结果**（draw-web）：用 `GET /api/orders/me?dropId=` 查本人在这场的订单。中签的、递补上的显示订单状态和「去付款」；中签却查不到订单的（本模块合并以前发布的 v1 发售，第 9 节），只显示「中签」，不显示付款入口，也不显示「订单生成中」；`LOST` 显示「候补没有轮到」，下面一行小字「名额已转先到先得」（和 draw-api 8.7 同一句）；其余候补照 draw-api 的文案。
 5. **管理端**：
    - 发售详情的订单页：按状态计数、列表、退款卡住的数量；
    - 发售详情的递补页：每个桶的名额、游标、截止时间、释放数，每个名额现在第几轮；
-   - **发售编辑页**（`web/src/pages/admin/DropEditPage.tsx`）：款式加「价格（元）」，读草稿时带出来（`priceCents / 100`），保存时换成分带上（`priceCents`）。现在这一页只发 `name`、`totalQuota`：不改的话，从页面建的发售价格都是 0；先用接口设好价格、再在页面里改一下草稿，价格也会被清成 0（草稿的款式整组替换，第 15 节）。
+   - **发售编辑页**（`web/src/pages/admin/DropEditPage.tsx`）：款式加「价格（元）」，读草稿时带出来（`priceCents / 100`），保存时换成分带上（`priceCents = Math.round(元 × 100)`：直接乘 100，`2.3 × 100` 是 `229.99999999999997`，后端会截成 229 分）。现在这一页只发 `name`、`totalQuota`：不改的话，从页面建的发售价格都是 0；先用接口设好价格、再在页面里改一下草稿，价格也会被清成 0（草稿的款式整组替换，第 15 节）。
 6. **用户端发售详情**：每个款式显示价格（`DropView` 的 `priceCents`，0 显示「免费」）。
-7. 文案放 `skins/`，不放假数据。Playwright 走查：中签 → 付款成功；中签 → 放弃 → 候补的人收到订单；管理端编辑草稿、保存以后，价格还在。
+7. 文案放 `skins/`，不放假数据。Playwright 走查：中签 → 付款成功；中签 → 放弃 → 候补的人收到订单；管理端编辑草稿、保存以后，价格还在（用 2.30、19.99 这种价格）。
 
 ## 24. 要改的文档
 
