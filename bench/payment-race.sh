@@ -25,6 +25,9 @@ if ((bench_skipped)); then exit 0; fi
 if [[ -z "$(mysql_root -e "SHOW DATABASES LIKE 'fairdrop_bench'")" ]]; then
   mysql_root -e "CREATE DATABASE fairdrop_bench CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; GRANT ALL PRIVILEGES ON fairdrop_bench.* TO 'fairdrop'@'%';"
 fi
+# 空库先按最终形态建基础表，已有库再由迁移补齐列和索引。
+docker exec -i -e MYSQL_PWD=fairdrop "$MYSQL" mysql -ufairdrop --default-character-set=utf8mb4 fairdrop_bench \
+  <"$REPO_DIR/src/main/resources/db/schema.sql"
 "$REPO_DIR/db/migrate.sh" fairdrop_bench
 work=$(mktemp -d "$OUT_DIR/payment.XXXXXX")
 port=${PAYMENT_BENCH_PORT:-18093}
