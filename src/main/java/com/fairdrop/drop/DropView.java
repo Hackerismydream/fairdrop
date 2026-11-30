@@ -10,13 +10,13 @@ public record DropView(Long id, String title, String skin, DropStatus status, Dr
                        LocalDateTime opensAt, LocalDateTime closesAt, LocalDateTime drawAt,
                        Integer paymentWindowMinutes, List<SkuView> skus) {
 
-    public record SkuView(Long id, String name, Integer totalQuota) {
+    public record SkuView(Long id, String name, Integer totalQuota, int priceCents) {
     }
 
     static DropView of(Drop drop, List<DropSku> skus, LocalDateTime now) {
         return new DropView(drop.getId(), drop.getTitle(), drop.getSkin(), drop.getStatus(), drop.phaseAt(now),
                 drop.getOpensAt(), drop.getClosesAt(), drop.getDrawAt(), drop.getPaymentWindowMinutes(),
-                skus.stream().map(s -> new SkuView(s.getId(), s.getName(), s.getTotalQuota())).toList());
+                skus.stream().map(s -> new SkuView(s.getId(), s.getName(), s.getTotalQuota(), s.getPriceCents())).toList());
     }
 
     /** 一批发售和它们的全部款式（一次查出来的）拼成列表，顺序跟 drops 一样。 */

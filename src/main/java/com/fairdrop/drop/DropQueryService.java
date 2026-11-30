@@ -38,6 +38,10 @@ public class DropQueryService {
         return toViews(drops);
     }
 
+    public List<Long> listedIdsInActiveSkin() {
+        return dropMapper.selectListedForUser(skins.activeSkin()).stream().map(Drop::getId).toList();
+    }
+
     /** 用户可见的单场发售；草稿、已取消、其他外壳的一律当作不存在。 */
     public Drop requireVisible(long dropId) {
         Drop drop = requireInActiveSkin(dropId);

@@ -2,6 +2,7 @@
 # 免得哪台机器忘了设 profile，就拿 dev 账号、dev 验证码回显跑了起来。
 # 本地开发用 dev profile（mvn spring-boot:run 默认带上），见 application-dev.yml。
 spring:
+  task.scheduling.pool.size: 4
   application:
     name: fairdrop
   datasource:

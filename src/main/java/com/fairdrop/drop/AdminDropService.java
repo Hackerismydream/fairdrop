@@ -184,7 +184,7 @@ public class AdminDropService {
     private void insertSkus(long dropId, List<DropForm.SkuForm> skus) {
         try {
             for (DropForm.SkuForm sku : skus) {
-                skuMapper.insert(DropSku.of(dropId, sku.name().trim(), sku.totalQuota()));
+                skuMapper.insert(DropSku.of(dropId, sku.name().trim(), sku.totalQuota(), sku.priceCents()));
             }
         } catch (DuplicateKeyException e) {
             throw BizException.badRequest("DROP_SKU_NAME_DUPLICATE", "同一场发售里款式名不能重复");

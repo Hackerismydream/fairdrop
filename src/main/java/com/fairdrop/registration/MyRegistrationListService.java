@@ -22,12 +22,13 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 「我的登记」列表：GET /api/users/me/registrations。只看库里的行，不查 Redis，三种确认模式都一样。
  *
- * <p>最多四条 SQL，不发 COUNT，也不逐行查：
+ * <p>最多五条 SQL，不发 COUNT，也不逐行查：
  * <ol>
  *   <li>当前外壳下已发布、已抽签、已取消的发售（几十行）；</li>
  *   <li>这个人在这些发售里的登记，按落库时间倒序，多取一条判断有没有下一页；</li>
  *   <li>这一页涉及的发售的款式。</li>
  *   <li>这一页的本人抽签结果。</li>
+ *   <li>有候补时，批量读取相应桶的递补进度。</li>
  * </ol>
  * 不用 MyBatis-Plus 的分页插件：它会先发一条 COUNT。前端只要「还有没有下一页」，不要总数。
  * 外壳下一场发售都没有时只发第 1 条；这一页为空时只发前两条。
