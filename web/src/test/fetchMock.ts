@@ -4,11 +4,9 @@ export interface MockResponse {
   status?: number;
   body?: unknown;
   headers?: Record<string, string>;
-  /** 延迟多久返回，用来测「请求进行中」 */
-  delayMs?: number;
 }
 
-type Handler = MockResponse | ((init: RequestInit | undefined, url: string) => MockResponse);
+type Handler = MockResponse | ((init: RequestInit | undefined, url: string) => MockResponse | Promise<MockResponse>);
 
 /**
  * 按「方法 路径」配假响应，比如 'POST /api/drops/1/registrations'。同一个 key 给数组时按顺序一次一个，
@@ -43,10 +41,7 @@ export function mockFetch(routes: Record<string, Handler | Handler[]>) {
     } else {
       handler = route;
     }
-    const res = typeof handler === 'function' ? handler(init, url) : handler;
-    if (res.delayMs) {
-      await new Promise((r) => setTimeout(r, res.delayMs));
-    }
+    const res = typeof handler === 'function' ? await handler(init, url) : handler;
     const status = res.status ?? 200;
     const isProblem = status >= 400;
     return new Response(res.body === undefined ? null : JSON.stringify(res.body), {

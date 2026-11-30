@@ -1,0 +1,67 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/** 两场同时开放的发售，登记 POST 恒回带头 503。记录所有实际发出的写请求。 */
+async function openDrop(page: Page) {
+  const posts: string[] = [];
+  const drops = [1, 2].map((id) => ({
+    id, title: `发售 ${id}`, skin: 'trendy-toy', status: 'PUBLISHED', phase: 'OPEN',
+    opensAt: '2026-11-29T08:00:00', closesAt: '2026-12-06T08:00:00', drawAt: '2026-12-06T09:00:00',
+    paymentWindowMinutes: 30, skus: [{ id, name: `款式 ${id}`, totalQuota: 10 }],
+  }));
+  await page.addInitScript(() => {
+    sessionStorage.setItem('fairdrop.token', 'test-session');
+    if (location.pathname === '/drops/1') {
+      history.replaceState({ idx: 0 }, '', '/drops/2');
+      history.pushState({ idx: 1 }, '', '/drops/1');
+    }
+  });
+  await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'POST') {
+      posts.push(path);
+      return route.fulfill({
+        status: 503, headers: { 'Retry-After': '2' },
+        json: { code: 'SERVICE_BUSY', detail: '服务繁忙，请稍后重试' },
+      });
+    }
+    if (path === '/api/skin') return route.fulfill({ json: { skin: 'trendy-toy' } });
+    if (path === '/api/users/me') {
+      return route.fulfill({ json: { id: 7, nickname: 'u', role: 'USER', realNameVerified: true } });
+    }
+    if (path === '/api/drops') return route.fulfill({ json: { serverTime: '2026-11-30T12:00:00', drops } });
+    if (path.endsWith('/eligibility')) return route.fulfill({ json: { eligible: true } });
+    if (path.endsWith('/registrations/me')) return route.fulfill({ json: { status: 'NOT_REGISTERED' } });
+    throw new Error(`未预期的请求 ${path}`);
+  });
+  await page.clock.install();
+  await page.goto('/drops/1');
+  await page.getByRole('button', { name: '提交登记' }).click();
+  await expect(page.getByRole('button', { name: /正在重试（/ })).toBeDisabled();
+  return posts;
+}
+
+test('倒计时中从 A 后退到 B，超时后前进回 A，两个页面都不会自动登记', async ({ page }) => {
+  const posts = await openDrop(page);
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: '发售 2' })).toBeVisible();
+  await expect.soft(page.getByText(/人太多/)).toHaveCount(0, { timeout: 1000 });
+  await page.clock.runFor(3000);
+  await page.goForward();
+  await expect(page.getByRole('heading', { name: '发售 1' })).toBeVisible();
+  await page.clock.runFor(3000);
+  await expect(page.getByRole('button', { name: '提交登记' })).toBeEnabled();
+  expect(posts).toEqual(['/api/drops/1/registrations']);
+});
+
+test('离线时倒计时到点，从主导航离开后再联网，登记 POST 仍只有一个', async ({ page, context }) => {
+  const posts = await openDrop(page);
+  await context.setOffline(true);
+  await page.clock.runFor(3000);
+  await expect(page.getByRole('button', { name: /正在重试$/ })).toBeVisible();
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '全部发售' }).click();
+  await expect(page).toHaveURL('/');
+  await context.setOffline(false);
+  await page.clock.runFor(3000);
+  expect(posts).toEqual(['/api/drops/1/registrations']);
+});
