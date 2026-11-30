@@ -75,7 +75,7 @@ common、config、auth 是全局基础设施。新模块可以直接用 `auth.Us
   - `com.fasterxml.jackson.databind.JsonNode`：JSON 列的值（比如调用记录的 `output_summary`、校验的 `fields`），只当数据用；
   - `org.springframework.stereotype.*`：让无状态的领域服务能注入。
 
-**架构测试**（硬性要求，只管新模块；11-30 定，审查人以后可以改成建议）：每个新模块带一个 ArchUnit 测试（`com.tngtech.archunit:archunit-junit5`，test 范围；第一个用到的模块加依赖），审查时看它过没过。只查两条：
+**架构测试**（硬性要求，只管新模块；11-30 定，要改成建议由协调人或主人定）：每个新模块带一个 ArchUnit 测试（`com.tngtech.archunit:archunit-junit5`，test 范围；第一个用到的模块加依赖），审查时看它过没过。只查两条：
 
 1. `<模块>.domain` 不依赖本模块的其他三层，不依赖上面列出的以外的框架包；
 2. 别的模块不 import `<模块>.infrastructure`。
