@@ -14,6 +14,7 @@ import time
 import uuid
 from contextlib import ExitStack
 from pathlib import Path
+from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener, install_opener, urlopen
 
@@ -118,6 +119,24 @@ class Drill:
         if oracle:
             argv.append(str(oracle))
         self.stub = self.process(argv, f"stub-{stage}")
+
+        # The first stage-four delivery can arrive before the JVM writes the admin token.
+        # Reset the fresh stub while the application is still stopped.
+        def reset_stub():
+            if self.stub.poll() is not None:
+                raise RuntimeError("模型桩启动失败")
+            reset = Request(
+                f"http://127.0.0.1:{self.stub_port}/__config",
+                b'{"reset":true}',
+                headers={"Content-Type": "application/json"},
+            )
+            try:
+                with urlopen(reset, timeout=2):
+                    return True
+            except URLError:
+                return False
+
+        wait(reset_stub, "桩已就绪并清零", 15)
         token = self.tmp / "admin.token"
         token.unlink(missing_ok=True)
         settings = {
@@ -176,7 +195,8 @@ class Drill:
             self.mysql,
             "local",
         )
-        self.probe.begin(POST)
+        if self.probe.state(POST) != "CLOSED":
+            raise RuntimeError("新应用的审核熔断器尚未关闭")
         with (self.tmp / "users.csv").open() as f:
             self.users = {int(row["userId"]): row["token"] for row in csv.DictReader(f)}
         self.actors = list(self.users)[2000:2010]
