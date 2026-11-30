@@ -659,7 +659,7 @@
   const msgChip = (m) => chip(m.re ? "warn" : "acc", "#" + m.n + " 款式 " + m.sku + " · " + m.t + (m.re ? " · 重发" : ""));
   function cells(f, o) {
     const c = {};
-    c.req = esc(f.req).replace("&lt;br&gt;", "<br>");
+    c.req = esc(f.req).replace("&lt;br&gt;", "<br>").replace("&lt;wbr&gt;", "<wbr>");
     c.pool = '<span class="slots">' + Array.from({ length: 8 }, (_, k) => '<i class="' + (k === 0 && f.pool.s !== "idle" ? f.pool.s : "") + '"></i>').join("") + "</span>" +
       (f.pool.s === "busy" ? "1 个在发" : f.pool.s === "fail" ? "发送失败" : "空闲") + "，排队 0 / 2000";
     const ck = f.clock;
