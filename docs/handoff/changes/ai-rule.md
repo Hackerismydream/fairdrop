@@ -57,3 +57,17 @@
 `make test` 在合入 #49 后发现测试库清表次序与建表次序不符，`4608cc8` 将 24 张表按逆序清理。复跑时清表断言通过，`MyDrawIntegrationTest` 的 7 个用例在冻结时收到 DRAW_NOT_READY，日志未给出具体未就绪项。同一提交和同一把锁下再跑全量，406 项通过，失败、错误、跳过均为 0，用时 4 分 57 秒。`make web-test` 的 lint、类型检查及 17 个文件的 99 项测试均通过。迁移检查通过新库空操作及 6 次历史对照（5 个不同版本）。
 
 完整后端通过后，在同一把锁下用 dev 后端和 Vite 运行 `npm run e2e`，4/4 通过（4.2 分钟），含浏览器后退缓存与用户端、管理端发布走查。此前 dev 首轮有一次未观察到后退缓存恢复，另一次用生产构建预览时，打开刚创建的门店后编辑框名称为空（两次分别 3/4）。本轮保留该预览问题供前端跟进。
+
+### 同一持锁窗口的原始回执
+
+本地原件目录为 `bench/results/local-pr50-r1-7397/validation/`。以下 SHA-256 均按日志原始字节计算。2026-12-01 05:13:42 至 05:28:42（UTC+8），三步在同一把 Compose 锁下串行运行，工作树代码头均为 `4608cc83ba0fb98a3e8a7c0e96b30af6298bbe33`。
+
+| 步骤 | 原文件 | 原始输出 | 退出记录 | 日志 SHA-256 |
+|---|---|---|---|---|
+| 完整后端首跑，05:19:25 结束 | `backend-first.log` | `Tests run: 406, Failures: 0, Errors: 7, Skipped: 0` | 5 分 40 秒，make 退出 2 | `ca270abf3f92e4625e26206a5099203d004e2fe0f056e0f9341b00f8a496644c` |
+| 同提交完整后端重跑，05:24:25 结束 | `backend-repeat.log` | `Tests run: 406, Failures: 0, Errors: 0, Skipped: 0` | 4 分 57 秒，make 退出 0 | `43c733e34f71059fff55b8620bdef56a544303ef02800b511a08aa1f1b63e20f` |
+| 随后 dev 浏览器走查 | `browser-dev.log` | `4 passed (4.2m)` | Playwright 退出 0 | `b26c6a6234b48517cf5de7f033e4280d6a66644c4b1e1f6f758d82bed6411d6a` |
+
+后端两次均运行 `make test COMPOSE=docker-compose COMPOSE_DIR="$HOME/code/fairdrop" MVN_ARGS="-s $HOME/.cache/fairdrop-maven/settings.xml"`，使用 test profile 和共享 Compose。浏览器通过 `npm run e2e` 顺序执行原仓库的四项 Playwright 测试，使用 dev 后端、Vite、固定信标（承诺提前 5 秒、冻结余量 2 秒、取消余量 1 秒）。应用 JAR 的 SHA-256 为 `23d106e2fad37d0046e93b2a73c2a52f59d8ee882bd7470881b36fdb9b32d9a2`。全程未提供真模型凭据。
+
+首跑 7 个错误均在 `MyDrawIntegrationTest` 的冻结步骤，异常原文为「开抽前检查未通过」。该轮日志没有记录具体未就绪项，根因未查明。同提交复跑该测试类 9/9 通过，全量 66 份 Surefire XML 合计 406 项。批次外层保留首次失败并退出 1，持锁回执在 `compose-window.log`。较早两次浏览器运行分别保存在 `browser-dev-first.log` 和 `browser-preview.log`。
