@@ -656,7 +656,7 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
     }
 
     @Test
-    void v1PriceIsRejectedWithoutAllocatingStock() {
+    void v1PriceIsRejectedWithoutAllocatingStock() throws Exception {
         var d = drawn(5);
         String snapshot =
                 draw.pinnedSnapshot(d[0])
@@ -670,6 +670,9 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
                 .isInstanceOfSatisfying(
                         BizException.class,
                         e -> assertThat(e.code()).isEqualTo("DROP_HAS_NO_PRICE"));
+        mvc.perform(bearer(get("/api/admin/drops/" + d[0] + "/fcfs"), adminToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.creationBlockedBy").value("DROP_HAS_NO_PRICE"));
         assertThat(repo.history(d[0])).isEmpty();
     }
 
@@ -1327,8 +1330,14 @@ WHERE audit.scope_key=? AND audit.action='NONE'
                                         && item.orderNos().contains(r.orderNo()));
         settle(f);
         assertThat(sales.require(r.saleId()).status()).isEqualTo("ACTIVE");
-        // 人工补齐同单号凭据后，后台仍能拾到原退库行。
         restore(r, "P");
+        var receipts = resv(r).replace(":resv", ":receipts");
+        redis.opsForHash().put(receipts, r.orderNo(), "RETURN");
+        writer.returnOnce();
+        assertThat(left(f)).isZero();
+        assertThat(ledger.facts(r.saleId()).get(0).returnState()).isEqualTo("COUNTED");
+        // 人工确认原桶仍缺这件并清除矛盾的凭据后，后台可以继续处理。
+        redis.opsForHash().delete(receipts, r.orderNo());
         writer.returnOnce();
         assertThat(left(f)).isOne();
     }
@@ -1380,6 +1389,22 @@ WHERE audit.scope_key=? AND audit.action='NONE'
         mvc.perform(bearer(get(route), token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.sales[0].saleId").value(id));
+    }
+
+    @Test
+    void partialRedisScanDoesNotPublishIncompleteReservationTotals() throws Exception {
+        var f = open(2);
+        reserve(f, 2 * users.incrementAndGet());
+        org.mockito.Mockito.doThrow(
+                        new io.lettuce.core.RedisCommandTimeoutException("second bucket"))
+                .when(stock)
+                .scan(
+                        org.mockito.ArgumentMatchers.argThat(s -> s.id() == f.sale.id()),
+                        org.mockito.ArgumentMatchers.eq("1"));
+        mvc.perform(bearer(get("/api/admin/fcfs-sales/" + f.sale.id()), adminToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.skus[0].reservations").isEmpty());
     }
 
     @Test
