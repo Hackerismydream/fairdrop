@@ -89,7 +89,7 @@
 # 没画：竖版第 3 版把「名额怎么分桶」画成了「名能怎么分桶」，两次重画用完。正文 2.7 节改成一段文字，2.8 节有组件。
 - id: 05-skin-points
   goal: 外壳的三个扩展点是三个接口；每个外壳为每个接口各写一个实现；SkinRegistry 启动时按 fairdrop.skin 挑出一个外壳的三个实现；演唱会和校园的实现还没有写
-  alt: 最上面一个框是 SkinRegistry，写着按 fairdrop.skin 挑一行；下面一排三个框是三个接口：谁能登记、名额怎么分桶、怎么履约。再下面三行，每行一个外壳：潮玩一行三个实现，必须实名、按款式、到店提货，用强调色；演唱会、校园两行是灰色虚线框，写着第 22 章、第 23 章。一根箭头从 SkinRegistry 指向潮玩那一行。
+  alt: 最上面一个框是 SkinRegistry，写着按 fairdrop.skin 挑一行；下面一排三个框是三个接口：谁能登记、名额怎么分桶、怎么履约。再下面三行，每行一个外壳：潮玩一行三个实现，必须实名、按款式、到店提货，用强调色；演唱会、校园两行是灰色虚线框，写着参考项目不写。一根箭头从 SkinRegistry 指向潮玩那一行。
   layout: |
     Top left: one box.
     To the right of it, one header row of three boxes, evenly spaced, in the order given in Content.
@@ -112,6 +112,6 @@
     Top-left box: monospace name "SkinRegistry", gray subtitle "按 fairdrop.skin 挑一行".
     Header boxes, in order: monospace name "EligibilityPolicy" with gray subtitle "谁能登记"; monospace name "QuotaBucketing" with gray subtitle "名额怎么分桶"; monospace name "FulfillmentMethod" with gray subtitle "怎么履约".
     First row container label "trendy-toy 潮玩". Its boxes, in order: "必须实名"; "按款式"; "到店提货".
-    Second row container label "concert 演唱会，第 22 章". Its boxes, in order: "同行人也要实名"; "按场次和票档"; "电子票入场".
-    Third row container label "campus 校园，第 23 章". Its boxes, in order: "学号认证"; "按院系配额"; "现场签到".
+    Second row container label "concert 演唱会，参考项目不写". Its boxes, in order: "同行人也要实名"; "按场次和票档"; "电子票入场".
+    Third row container label "campus 校园，参考项目不写". Its boxes, in order: "学号认证"; "按院系配额"; "现场签到".
     Arrow label: ① "fairdrop.skin=trendy-toy".

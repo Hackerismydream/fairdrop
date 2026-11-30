@@ -12,8 +12,11 @@
 --   1. 表名统一加 fd_ 前缀。user 是 MySQL 关键字、drop 是保留字，加前缀免得每条 SQL 都写反引号。
 --   2. 时间列都是业务时区（Asia/Shanghai，+08:00）的 DATETIME(3)。应用侧用 LocalDateTime + 统一的 Clock，
 --      MySQL 容器的 default-time-zone 也是 +08:00，所以 CURRENT_TIMESTAMP 和应用写入的时间是同一口径。
---   3. 不建外键：表要能按 user_id 分库分表，外键跨不了分片；关联完整性由应用保证。
---   4. 主键用自增。分库分表时要换成分布式 ID，用户 id 还要另有一个稠密编号给登记去重的 BitMap 用。
+--   3. 不建外键：按架构约定，每张表只归一个模块读写，别的模块要数据调这个模块提供的方法；建了外键，库就把两个模块绑在一起了。
+--      关联完整性由应用保证。这个项目不做分库分表；按 user_id 查的表保留 user_id 打头的索引（现在是 fd_registration 的 idx_registration_user）。
+--   4. 主键都用 MySQL 自增（BIGINT AUTO_INCREMENT，实体上是 MyBatis-Plus 的 IdType.AUTO），不换分布式 ID。
+--      用户 id 是稠密的自增编号，登记去重直接拿它当 Redis BitMap 的偏移量。
+--      自增 id 能被猜出数量和顺序，以后对外、不能被猜的编号（订单号、核销码）另外生成，不拿主键充当（计划中）。
 
 SET NAMES utf8mb4;
 
