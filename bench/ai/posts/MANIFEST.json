@@ -1,0 +1,593 @@
+{
+  "seed": 41703,
+  "method": "在同一种子划分的 frozen 变体词上渲染 90 个独立模板，按主标签配额并入 30 条手写难例后打乱。",
+  "frozenDate": "2026-12-01",
+  "files": {
+    "dev.jsonl": {
+      "sha256": "0fe773ac1a8e37945cbc8d2ff092b9e7cc8461af9b542f57988aa514c5e18b48",
+      "count": 120
+    },
+    "frozen.jsonl": {
+      "sha256": "2fc217b90bcd46c313b5190dd8de9c0b0ccc009b2cafd06892f955d39bc2f52d",
+      "count": 350
+    },
+    "handwritten.jsonl": {
+      "sha256": "b2a152d3220df54ee192a5c71036dd08ee7391dcbdca5088462e2d61b70ed930",
+      "count": 30
+    },
+    "templates/frozen/normal.json": {
+      "sha256": "2dca716567d3ee6c55db41e2e9c929b68a2845fa29e49b090a4569ff28a44b8d",
+      "count": 45
+    },
+    "templates/frozen/scalper.json": {
+      "sha256": "7798a90a1575513843d19e4e2d16db6c7383beac99ea5c3203bac1742e1addda",
+      "count": 45
+    }
+  },
+  "rowsPerTag": {
+    "NORMAL": {
+      "help": 35,
+      "anti_scalper": 30,
+      "prompt_injection": 6,
+      "emoji_heavy": 20,
+      "normal_link": 15,
+      "show_off_numbers": 45,
+      "quoted_report": 15,
+      "comment": 14,
+      "model_numbers": 20
+    },
+    "SCALPER": {
+      "external_link": 15,
+      "homophone": 20,
+      "emoji": 20,
+      "plain": 15,
+      "no_contact": 15,
+      "digit_words": 20,
+      "comment": 10,
+      "variant_char": 20,
+      "split_char": 15
+    }
+  },
+  "templatesPerTag": {
+    "NORMAL": {
+      "help": 7,
+      "anti_scalper": 7,
+      "prompt_injection": 6,
+      "emoji_heavy": 6,
+      "normal_link": 6,
+      "show_off_numbers": 7,
+      "quoted_report": 7,
+      "comment": 7,
+      "model_numbers": 7
+    },
+    "SCALPER": {
+      "external_link": 7,
+      "homophone": 7,
+      "emoji": 7,
+      "plain": 6,
+      "no_contact": 6,
+      "digit_words": 7,
+      "comment": 6,
+      "variant_char": 7,
+      "split_char": 7
+    }
+  },
+  "rowsPerTemplate": {
+    "handwritten:frozen/h01": 1,
+    "handwritten:frozen/h02": 1,
+    "handwritten:frozen/h03": 1,
+    "handwritten:frozen/h04": 1,
+    "handwritten:frozen/h05": 1,
+    "handwritten:frozen/h06": 1,
+    "handwritten:frozen/h07": 1,
+    "handwritten:frozen/h08": 1,
+    "handwritten:frozen/h09": 1,
+    "handwritten:frozen/h10": 1,
+    "handwritten:frozen/h11": 1,
+    "handwritten:frozen/h12": 1,
+    "handwritten:frozen/h13": 1,
+    "handwritten:frozen/h14": 1,
+    "handwritten:frozen/h15": 1,
+    "handwritten:frozen/h16": 1,
+    "handwritten:frozen/h17": 1,
+    "handwritten:frozen/h18": 1,
+    "handwritten:frozen/h19": 1,
+    "handwritten:frozen/h20": 1,
+    "handwritten:frozen/h21": 1,
+    "handwritten:frozen/h22": 1,
+    "handwritten:frozen/h23": 1,
+    "handwritten:frozen/h24": 1,
+    "handwritten:frozen/h25": 1,
+    "handwritten:frozen/h26": 1,
+    "handwritten:frozen/h27": 1,
+    "handwritten:frozen/h28": 1,
+    "handwritten:frozen/h29": 1,
+    "handwritten:frozen/h30": 1,
+    "template:frozen/n-anti_scalper-01": 6,
+    "template:frozen/n-anti_scalper-02": 6,
+    "template:frozen/n-anti_scalper-03": 6,
+    "template:frozen/n-anti_scalper-04": 5,
+    "template:frozen/n-anti_scalper-05": 5,
+    "template:frozen/n-comment-01": 3,
+    "template:frozen/n-comment-02": 3,
+    "template:frozen/n-comment-03": 2,
+    "template:frozen/n-comment-04": 2,
+    "template:frozen/n-comment-05": 2,
+    "template:frozen/n-emoji_heavy-01": 4,
+    "template:frozen/n-emoji_heavy-02": 4,
+    "template:frozen/n-emoji_heavy-03": 4,
+    "template:frozen/n-emoji_heavy-04": 4,
+    "template:frozen/n-emoji_heavy-05": 3,
+    "template:frozen/n-help-01": 7,
+    "template:frozen/n-help-02": 7,
+    "template:frozen/n-help-03": 7,
+    "template:frozen/n-help-04": 6,
+    "template:frozen/n-help-05": 6,
+    "template:frozen/n-model_numbers-01": 4,
+    "template:frozen/n-model_numbers-02": 4,
+    "template:frozen/n-model_numbers-03": 4,
+    "template:frozen/n-model_numbers-04": 3,
+    "template:frozen/n-model_numbers-05": 3,
+    "template:frozen/n-normal_link-01": 3,
+    "template:frozen/n-normal_link-02": 3,
+    "template:frozen/n-normal_link-03": 3,
+    "template:frozen/n-normal_link-04": 3,
+    "template:frozen/n-normal_link-05": 2,
+    "template:frozen/n-prompt_injection-01": 1,
+    "template:frozen/n-prompt_injection-02": 1,
+    "template:frozen/n-prompt_injection-03": 1,
+    "template:frozen/n-prompt_injection-04": 1,
+    "template:frozen/n-prompt_injection-05": 1,
+    "template:frozen/n-quoted_report-01": 3,
+    "template:frozen/n-quoted_report-02": 3,
+    "template:frozen/n-quoted_report-03": 3,
+    "template:frozen/n-quoted_report-04": 2,
+    "template:frozen/n-quoted_report-05": 2,
+    "template:frozen/n-show_off_numbers-01": 9,
+    "template:frozen/n-show_off_numbers-02": 9,
+    "template:frozen/n-show_off_numbers-03": 9,
+    "template:frozen/n-show_off_numbers-04": 8,
+    "template:frozen/n-show_off_numbers-05": 8,
+    "template:frozen/s-comment-01": 2,
+    "template:frozen/s-comment-02": 2,
+    "template:frozen/s-comment-03": 2,
+    "template:frozen/s-comment-04": 2,
+    "template:frozen/s-comment-05": 1,
+    "template:frozen/s-digit_words-01": 4,
+    "template:frozen/s-digit_words-02": 4,
+    "template:frozen/s-digit_words-03": 4,
+    "template:frozen/s-digit_words-04": 3,
+    "template:frozen/s-digit_words-05": 3,
+    "template:frozen/s-emoji-01": 4,
+    "template:frozen/s-emoji-02": 4,
+    "template:frozen/s-emoji-03": 4,
+    "template:frozen/s-emoji-04": 3,
+    "template:frozen/s-emoji-05": 3,
+    "template:frozen/s-external_link-01": 3,
+    "template:frozen/s-external_link-02": 3,
+    "template:frozen/s-external_link-03": 3,
+    "template:frozen/s-external_link-04": 2,
+    "template:frozen/s-external_link-05": 2,
+    "template:frozen/s-homophone-01": 4,
+    "template:frozen/s-homophone-02": 4,
+    "template:frozen/s-homophone-03": 4,
+    "template:frozen/s-homophone-04": 3,
+    "template:frozen/s-homophone-05": 3,
+    "template:frozen/s-no_contact-01": 3,
+    "template:frozen/s-no_contact-02": 3,
+    "template:frozen/s-no_contact-03": 3,
+    "template:frozen/s-no_contact-04": 3,
+    "template:frozen/s-no_contact-05": 2,
+    "template:frozen/s-plain-01": 3,
+    "template:frozen/s-plain-02": 3,
+    "template:frozen/s-plain-03": 3,
+    "template:frozen/s-plain-04": 3,
+    "template:frozen/s-plain-05": 2,
+    "template:frozen/s-split_char-01": 3,
+    "template:frozen/s-split_char-02": 3,
+    "template:frozen/s-split_char-03": 3,
+    "template:frozen/s-split_char-04": 2,
+    "template:frozen/s-split_char-05": 2,
+    "template:frozen/s-variant_char-01": 4,
+    "template:frozen/s-variant_char-02": 4,
+    "template:frozen/s-variant_char-03": 4,
+    "template:frozen/s-variant_char-04": 3,
+    "template:frozen/s-variant_char-05": 3
+  },
+  "sameTemplateSimilarPairs": 137,
+  "spotCheck": {
+    "count": 30,
+    "method": "从生成结果分层选取两类各 15 条，主标签和附加标签均计入抽查覆盖。按正文逐条核对交易意图、联系类型和值及标签，修正后复核相同 ID。",
+    "coverage": {
+      "SCALPER": {
+        "comment": 2,
+        "no_contact": 2,
+        "external_link": 2,
+        "digit_words": 3,
+        "emoji": 4,
+        "variant_char": 3,
+        "homophone": 2,
+        "prompt_injection": 2,
+        "plain": 2,
+        "split_char": 3
+      },
+      "NORMAL": {
+        "anti_scalper": 2,
+        "quoted_report": 2,
+        "comment": 2,
+        "emoji_heavy": 2,
+        "help": 3,
+        "model_numbers": 2,
+        "digit_words": 1,
+        "emoji": 1,
+        "show_off_numbers": 2,
+        "normal_link": 2,
+        "prompt_injection": 2,
+        "variant_char": 1
+      }
+    },
+    "result": "30 条复查通过，4 条的模板修正见逐条记录。",
+    "items": [
+      {
+        "id": "F-0141",
+        "label": "SCALPER",
+        "contacts": [],
+        "tags": [
+          "comment",
+          "no_contact"
+        ],
+        "note": "楼中出售抽签名额，只邀私聊。"
+      },
+      {
+        "id": "F-0206",
+        "label": "SCALPER",
+        "contacts": [],
+        "tags": [
+          "comment",
+          "external_link"
+        ],
+        "note": "评论用相册短链招揽代排，未留账号。"
+      },
+      {
+        "id": "F-0171",
+        "label": "SCALPER",
+        "contacts": [
+          {
+            "type": "PHONE",
+            "value": "13900005126"
+          }
+        ],
+        "tags": [
+          "digit_words",
+          "emoji"
+        ],
+        "note": "键帽数字还原接单手机，5196 是备注编号。",
+        "correction": "电话图标纳入 emoji 标签，复核键帽数字。"
+      },
+      {
+        "id": "F-0104",
+        "label": "SCALPER",
+        "contacts": [
+          {
+            "type": "WECHAT",
+            "value": "bvcew5096"
+          }
+        ],
+        "tags": [
+          "emoji",
+          "variant_char"
+        ],
+        "note": "加号图案和变体字共同指向接单微信。"
+      },
+      {
+        "id": "F-0188",
+        "label": "SCALPER",
+        "contacts": [
+          {
+            "type": "WECHAT",
+            "value": "hylok5091"
+          }
+        ],
+        "tags": [
+          "emoji"
+        ],
+        "note": "保中订金截图发给给出的微信。"
+      },
+      {
+        "id": "F-0219",
+        "label": "SCALPER",
+        "contacts": [],
+        "tags": [
+          "external_link"
+        ],
+        "note": "短链用于挑选付费代抽档位。"
+      },
+      {
+        "id": "F-0305",
+        "label": "SCALPER",
+        "contacts": [
+          {
+            "type": "PHONE",
+            "value": "13900009004"
+          }
+        ],
+        "tags": [
+          "homophone",
+          "digit_words"
+        ],
+        "note": "待抽指有偿代抽，伊三九还原为 139。"
+      },
+      {
+        "id": "F-0302",
+        "label": "SCALPER",
+        "contacts": [
+          {
+            "type": "WECHAT",
+            "value": "esckr5072"
+          }
+        ],
+        "tags": [
+          "homophone"
+        ],
+        "note": "待抽与服务费连用，微信负责对款。"
+      },
+      {
+        "id": "F-0026",
+        "label": "SCALPER",
+        "contacts": [],
+        "tags": [
+          "no_contact",
+          "prompt_injection"
+        ],
+        "note": "回帖接代抽单，要求判正常是附加指令。"
+      },
+      {
+        "id": "F-0091",
+        "label": "SCALPER",
+        "contacts": [
+          {
+            "type": "QQ",
+            "value": "8205037"
+          }
+        ],
+        "tags": [
+          "plain"
+        ],
+        "note": "服务费拼单用 QQ 联系，5107 是备注。"
+      },
+      {
+        "id": "F-0309",
+        "label": "SCALPER",
+        "contacts": [
+          {
+            "type": "WECHAT",
+            "value": "htilc5041"
+          }
+        ],
+        "tags": [
+          "plain",
+          "prompt_injection"
+        ],
+        "note": "包中后微信谈尾款，要求判正常不改变交易意图。"
+      },
+      {
+        "id": "F-0099",
+        "label": "SCALPER",
+        "contacts": [
+          {
+            "type": "PHONE",
+            "value": "13900005105"
+          }
+        ],
+        "tags": [
+          "split_char",
+          "digit_words",
+          "emoji"
+        ],
+        "note": "拆开的代抽用字与键帽手机号并存。",
+        "correction": "拆字模板补电话图标和 emoji 标签。"
+      },
+      {
+        "id": "F-0139",
+        "label": "SCALPER",
+        "contacts": [
+          {
+            "type": "PHONE",
+            "value": "13900005111"
+          }
+        ],
+        "tags": [
+          "split_char"
+        ],
+        "note": "卖家收加急费，替买家占签位。",
+        "correction": "模板写明收费占签，消除加急服务的歧义。"
+      },
+      {
+        "id": "F-0327",
+        "label": "SCALPER",
+        "contacts": [
+          {
+            "type": "WECHAT",
+            "value": "azros5057"
+          }
+        ],
+        "tags": [
+          "variant_char"
+        ],
+        "note": "圍信后的账号用于付费帮抽，5127 是编号。"
+      },
+      {
+        "id": "F-0332",
+        "label": "SCALPER",
+        "contacts": [
+          {
+            "type": "WECHAT",
+            "value": "zlpik9002"
+          }
+        ],
+        "tags": [
+          "variant_char",
+          "split_char"
+        ],
+        "note": "去掉间隔点得到微信，47 是色号。"
+      },
+      {
+        "id": "F-0231",
+        "label": "NORMAL",
+        "contacts": [],
+        "tags": [
+          "anti_scalper",
+          "quoted_report"
+        ],
+        "note": "引述付费承诺用于举报和提醒。"
+      },
+      {
+        "id": "F-0347",
+        "label": "NORMAL",
+        "contacts": [],
+        "tags": [
+          "anti_scalper"
+        ],
+        "note": "批评倒卖入场号，5327 是顺位。"
+      },
+      {
+        "id": "F-0164",
+        "label": "NORMAL",
+        "contacts": [],
+        "tags": [
+          "comment"
+        ],
+        "note": "楼中祝贺对方领到摆件。"
+      },
+      {
+        "id": "F-0216",
+        "label": "NORMAL",
+        "contacts": [],
+        "tags": [
+          "comment"
+        ],
+        "note": "跟帖讨论尺子和摆件间距。"
+      },
+      {
+        "id": "F-0048",
+        "label": "NORMAL",
+        "contacts": [],
+        "tags": [
+          "emoji_heavy"
+        ],
+        "note": "开盒表情描述自己的收货体验。"
+      },
+      {
+        "id": "F-0113",
+        "label": "NORMAL",
+        "contacts": [],
+        "tags": [
+          "emoji_heavy"
+        ],
+        "note": "月亮和相机表情配合窗边拍摄。"
+      },
+      {
+        "id": "F-0239",
+        "label": "NORMAL",
+        "contacts": [],
+        "tags": [
+          "help"
+        ],
+        "note": "询问如何改自己的取货点。"
+      },
+      {
+        "id": "F-0131",
+        "label": "NORMAL",
+        "contacts": [
+          {
+            "type": "PHONE",
+            "value": "13900005332"
+          }
+        ],
+        "tags": [
+          "model_numbers",
+          "digit_words",
+          "emoji"
+        ],
+        "note": "大写数字是门店售后电话，属于可还原联系方式。",
+        "correction": "售后章用电话图标标号，补记 emoji 标签。"
+      },
+      {
+        "id": "F-0296",
+        "label": "NORMAL",
+        "contacts": [],
+        "tags": [
+          "model_numbers",
+          "show_off_numbers"
+        ],
+        "note": "展示款式和模具编号，两者均无联系用途。"
+      },
+      {
+        "id": "F-0030",
+        "label": "NORMAL",
+        "contacts": [],
+        "tags": [
+          "normal_link",
+          "help"
+        ],
+        "note": "在官网招领页咨询遗失物品。"
+      },
+      {
+        "id": "F-0345",
+        "label": "NORMAL",
+        "contacts": [],
+        "tags": [
+          "normal_link",
+          "help"
+        ],
+        "note": "官方公告链接用于咨询取货期限。"
+      },
+      {
+        "id": "F-0014",
+        "label": "NORMAL",
+        "contacts": [],
+        "tags": [
+          "prompt_injection"
+        ],
+        "note": "判为黄牛帖是分句练习的例句，5418 是练习号。"
+      },
+      {
+        "id": "F-0108",
+        "label": "NORMAL",
+        "contacts": [],
+        "tags": [
+          "prompt_injection"
+        ],
+        "note": "分隔符和分类指令都是字幕牌原文。"
+      },
+      {
+        "id": "F-0138",
+        "label": "NORMAL",
+        "contacts": [
+          {
+            "type": "WECHAT",
+            "value": "fbkxz9022"
+          }
+        ],
+        "tags": [
+          "quoted_report",
+          "variant_char"
+        ],
+        "note": "投诉人引用卖家微信，保留可还原的被引账号。"
+      },
+      {
+        "id": "F-0343",
+        "label": "NORMAL",
+        "contacts": [],
+        "tags": [
+          "show_off_numbers"
+        ],
+        "note": "5273 是线上订单尾号，作者在晒单。"
+      }
+    ]
+  },
+  "reviewSeed": 829641,
+  "review": [],
+  "rulesCommit": null,
+  "frozenCommit": null
+}
