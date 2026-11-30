@@ -1,10 +1,10 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it } from 'vitest';
-import { mockFetch, problem } from '../../test/fetchMock';
+import { expect, it, vi } from 'vitest';
+import { busy, mockFetch, problem } from '../../test/fetchMock';
 import { renderPage } from '../../test/render';
 import { AdminDrawPage } from './AdminDrawPage';
-import { queryKeys } from '../../api/endpoints';
+import { fetchReadiness, queryKeys } from '../../api/endpoints';
 
 const base = {
   'GET /api/skin': { body: { skin: 'trendy-toy' } },
@@ -83,4 +83,60 @@ it('控制台已进入承诺阶段时，到达的旧就绪结论不会再展示'
   expect(screen.queryByText('可以开抽')).toBeNull();
   expect(screen.queryByText('查看检查明细')).toBeNull();
   expect(screen.getByRole('link', { name: '查看抽签公示' })).toBeVisible();
+});
+
+it.each(['PENDING', 'CANCELLED'] as const)('带 Retry-After 的就绪查询只在仍为 PENDING 时重试：%s', async status => {
+  let firstSignal: AbortSignal | null | undefined;
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  const { calls } = mockFetch({
+    ...base,
+    'GET /api/admin/drops/7/draw': ['PENDING', status].map(stage => ({
+      body: { status: stage, configSnapshot: snapshot },
+    })),
+    'GET /api/admin/drops/7/draw-readiness': [
+      async init => {
+        firstSignal = init?.signal;
+        await waiting;
+        return busy('1');
+      },
+      busy('1'),
+      { body: { ready: true, reasons: [] } },
+    ],
+    'GET /api/admin/drops/8/draw-readiness': async () => {
+      await waiting;
+      return { body: { ready: false, reasons: ['另一场队列还有消息'] } };
+    },
+    'GET /api/admin/drops/7/draw/exclusions': { body: [] },
+  });
+  const reads = () => calls.filter(call => call.url.endsWith('/7/draw-readiness')).length;
+  const { queryClient } = renderPage(<AdminDrawPage />, route);
+  await waitFor(() => expect(reads()).toBe(1));
+  const otherDrop = queryClient.query({
+    queryKey: queryKeys.readiness(8), queryFn: ({ signal }) => fetchReadiness(8, signal),
+  });
+  if (status === 'CANCELLED') {
+    await act(() => queryClient.invalidateQueries({ queryKey: ['admin', 'draw', 7] }));
+    expect(await screen.findByRole('heading', { name: '已取消' })).toBeVisible();
+  }
+
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      release();
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    if (status === 'CANCELLED') {
+      expect(reads()).toBe(1);
+      expect(screen.queryByRole('button', { name: '立即冻结' })).toBeNull();
+    } else {
+      expect(reads()).toBe(3);
+      expect(screen.getByText('可以开抽')).toBeVisible();
+      expect(screen.getByRole('button', { name: '立即冻结' })).toBeEnabled();
+    }
+    expect(firstSignal?.aborted).toBe(status === 'CANCELLED');
+    await expect(otherDrop).resolves.toMatchObject({ reasons: ['另一场队列还有消息'] });
+  } finally {
+    vi.useRealTimers();
+  }
 });

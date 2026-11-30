@@ -59,3 +59,11 @@
 - `make web-build` 通过。生产预览的 `npm run e2e -- draw-display.spec.ts` 通过 3 项。默认 StrictMode 开发入口的 `make e2e` 通过全部 7 项，用时 5.0 分钟。两个入口均核对门店六项回填、新建默认营业时间，以及卡片内全部 20 款的文字位置。
 - `python3 -B -m unittest discover -s tools/draw-verify` 通过 14 项。复算测试的 drand 中继使用本机桩，真实走查的发售快照使用 fixed。
 - 合入 #49 后，在 `a5e0995` 清除走查专用环境变量，以默认配置运行 `make test`。后端 373 项全部通过，失败、错误和跳过均为 0，用时 4 分 54 秒。此前走查专用的单中继地址覆盖了默认的四中继配置，导致租约预算断言失败。该断言在本次复验中通过。
+
+### 二审后的开抽资格复验
+
+开抽前检查区只在 PENDING 挂载。离开该阶段时，该控制台退订当前场次的就绪查询，TanStack Query 通过传给 fetch 的 AbortSignal 取消在途请求和后续重试。其他场次保留自己的查询。
+
+生产构建的 Chromium 通过本机回环接口复验。先扣住就绪 GET，移除剔除项收到 409，等页面显示「已取消」再放行带 `Retry-After: 1` 的 503。经过两个重试点，GET 总数从修复前的 3 次降为 1 次，冻结按钮不可见，冻结 POST 为 0。保持 PENDING 的对照中，前两次 GET 返回带头 503，第三次成功后冻结按钮恢复可用。
+
+`make web-test` 通过 lint、类型检查和 21 个文件的 130 项 Vitest。`make web-build` 通过。生产预览的 `draw-display.spec.ts` 和 `registration-retry.spec.ts` 共 6 项通过。

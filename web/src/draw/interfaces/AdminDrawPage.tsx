@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { Alert, Button, Form, Input, InputNumber, Popconfirm, Select, Skeleton } from 'antd';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
 import { fetchDrops, fetchReadiness, queryKeys } from '../../api/endpoints';
 import { ErrorState } from '../../components/PageStates';
@@ -18,17 +18,33 @@ function ActionError({ error }: { error: Error | null }) {
   } />;
 }
 
+function PendingChecks({ draw, start, busy }: { draw: Draw; start: UseMutationResult<Draw, Error, void>; busy: boolean }) {
+  const id = draw.config.dropId;
+  const ready = useQuery({
+    queryKey: queryKeys.readiness(id), queryFn: ({ signal }) => fetchReadiness(id, signal),
+    refetchInterval: 3000,
+  });
+  return <>
+    <h2 className="fd-section-title">开抽前检查</h2>
+    {ready.isPending ? <Skeleton active /> : ready.isError ? <ErrorState error={ready.error} onRetry={() => void ready.refetch()} /> :
+      <Alert showIcon type={ready.data.ready ? 'success' : 'warning'} title={ready.data.ready ? '可以开抽' : '还不能开抽'}
+        description={ready.data.reasons.length > 0 && <ul>{ready.data.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>} />}
+    <Link to={`/admin/drops/${id}/readiness`}>查看检查明细</Link>
+    <FreezeDeadline draw={draw} />
+    <div><Popconfirm title="冻结名单后不能再修改剔除记录，确认冻结？" onConfirm={() => start.mutate()}
+      okText="确认冻结" cancelText="返回">
+      <Button type="primary" loading={start.isPending} disabled={busy || ready.isError || !ready.data?.ready}>立即冻结</Button>
+    </Popconfirm></div>
+    <ActionError error={start.error} />
+  </>;
+}
+
 function Console({ draw }: { draw: Draw }) {
   const id = draw.config.dropId;
   const editable = draw.status === 'PENDING';
   const client = useQueryClient();
   const [form] = Form.useForm<ExclusionForm>();
   const [adding, setAdding] = useState(false);
-  const ready = useQuery({
-    queryKey: queryKeys.readiness(id), queryFn: ({ signal }) => fetchReadiness(id, signal),
-    enabled: editable,
-    refetchInterval: editable ? 3000 : false,
-  });
   const key = ['admin', 'draw-exclusions', id, draw.status];
   const list = useQuery({ queryKey: key, queryFn: ({ signal }) => exclusions(id, signal) });
   const refresh = async () => {
@@ -60,19 +76,7 @@ function Console({ draw }: { draw: Draw }) {
   const busy = start.isPending || change.isPending;
   return <>
     <section className="fd-card fd-section fd-draw">
-      {editable ? <>
-        <h2 className="fd-section-title">开抽前检查</h2>
-        {ready.isPending ? <Skeleton active /> : ready.isError ? <ErrorState error={ready.error} onRetry={() => void ready.refetch()} /> :
-          <Alert showIcon type={ready.data.ready ? 'success' : 'warning'} title={ready.data.ready ? '可以开抽' : '还不能开抽'}
-            description={ready.data.reasons.length > 0 && <ul>{ready.data.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>} />}
-        <Link to={`/admin/drops/${id}/readiness`}>查看检查明细</Link>
-        <FreezeDeadline draw={draw} />
-        <div><Popconfirm title="冻结名单后不能再修改剔除记录，确认冻结？" onConfirm={() => start.mutate()}
-          okText="确认冻结" cancelText="返回">
-          <Button type="primary" loading={start.isPending} disabled={busy || ready.isError || !ready.data?.ready}>立即冻结</Button>
-        </Popconfirm></div>
-        <ActionError error={start.error} />
-      </> : <>
+      {editable ? <PendingChecks draw={draw} start={start} busy={busy} /> : <>
         <h2 className="fd-section-title">{statusLabels[draw.status]}</h2>
         <WaitingForBeacon draw={draw} admin />
         <Link to={`/drops/${id}/draw`}>{draw.status === 'CANCELLED' ? '查看取消记录' : '查看抽签公示'}</Link>
