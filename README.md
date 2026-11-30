@@ -38,6 +38,7 @@
 - **对照组**：黑马点评秒杀的做法（Lua 里 `XADD`，脚本返回就算成功）保留成 `REDIS_STREAM` 模式，压测和切主演练拿它做对比。
 - **同步写库**：最朴素的登记（判阶段、判资格、INSERT，唯一索引一人一签，截止看应用的时钟）保留成 `SYNC_DB` 模式，课程第 10、11 章拿它做基线。
 - **压测和切主演练**：压测客户端、Toxiproxy 注入复制延迟和切主的脚本、原始结果，都在 `bench/`。
+- **可复算抽签后端**：截止后承诺名单，取得指定轮次的 drand 随机数并公布排名，提供本人结果、取消记录和 Python 复算脚本。
 - **演示前端**：用户端（发售列表、详情和登记、验证码登录、实名、我的登记）和管理端（门店、发售、开抽前检查面板）。
 - **模型调用网关**已实现，按功能限并发和每日预算，记录提示词版本、耗时、四个 token 桶和成本。规则检查、黄牛帖识别、粉丝客服计划中。
 
@@ -46,7 +47,7 @@
 按课程的顺序：
 
 - 发售页缓存：两级缓存，处理穿透、击穿和雪崩
-- 可复算抽签：截止后冻结名单，用公开的随机数抽签
+- 抽签前端：公示页、本人结果和管理端开抽控制台
 - 中签支付与递补：超时关单、支付回调和关单同时到达、一个名额只递补一次
 - 先到先得：补上原版秒杀缺的失败路径，把爆款的库存拆成几个桶
 - 门店分时提货：按门店、日期、时段管理提货名额，改约和核销码
@@ -263,10 +264,34 @@ make web-test       # 前端：lint、类型检查、Vitest
 
 ## 复算一场抽签
 
+dev（`make run`）发布的发售使用 drand quicknet。断网时已承诺的场次等待原轮次，恢复联网后继续。离线演示可用 `FAIRDROP_DRAW_BEACON=fixed make run`，然后发布新发售。
+
 服务公布结果后执行下列命令。脚本只使用 Python 3 标准库，同时校验名单、承诺日志和每一条名次。将参数 1 换成发售 id。
 
 ```sh
 python3 tools/draw-verify/verify_draw.py --base-url http://127.0.0.1:8080 --drop 1 --log
+```
+
+drand 发售公示了随机数和签名后，可在命令末加 `--check-drand`，核对链参数、公开轮次、随机数与签名。`--drand-url` 可重复指定。退出码 1 表示核对失败，2 表示所有 drand 中继均无法访问。签名核对采用 SHA-256 自洽检查。
+
+公告由发布扩展写入后，登记期间即可用同一条命令核对公告。承诺后取消的场次会核对承诺、两份名单和取消记录，报告原因及记录时间距本轮出数的秒数。目录模式下这两种状态分别只需要 draw.json、或 draw.json 加 entries.csv 和 exclusions.csv，核对日志时再提供 log.ndjson。
+
+从第一行开始按游标保存当前外壳的完整日志。请为每次存档选用新的文件名，另行记录可信的存档时间。
+
+```sh
+base=http://127.0.0.1:8080
+archive=log-$(date +%Y%m%d-%H%M%S).ndjson
+set -e
+after=0
+: > "$archive.part"
+while true; do
+  page=$(curl -fsS "$base/api/draws/log?after=$after")
+  [ -n "$page" ] || break
+  printf '%s\n' "$page" >> "$archive.part"
+  after=$(printf '%s\n' "$page" | tail -1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["seq"])')
+done
+mv "$archive.part" "$archive"
+python3 tools/draw-verify/verify_draw.py --base-url "$base" --drop 1 --log --log-archive "$archive"
 ```
 
 离线时把 draw.json、entries.csv、exclusions.csv、results.csv 及完整的 log.ndjson 放在同一目录，运行 `python3 tools/draw-verify/verify_draw.py <目录> --log`。退出码 0 表示一致。接口和文件格式见 [抽签公示与管理](docs/api.md#抽签公示与管理)。

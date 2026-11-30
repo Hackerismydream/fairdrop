@@ -29,7 +29,7 @@
 | GET | `/api/admin/drops/{id}` | ADMIN | 发售详情，任何状态、任何外壳 |
 | PUT | `/api/admin/drops/{id}` | ADMIN | 修改草稿：整体覆盖，款式整组替换；不是草稿 409 `DROP_NOT_DRAFT` |
 | POST | `/api/admin/drops/{id}/publish` | ADMIN | 发布 DRAFT → PUBLISHED，提交后预热登记窗口。不是草稿 409 `DROP_NOT_DRAFT`；发布前检查不过 409：`DROP_TIME_INVALID`、`DROP_ALREADY_CLOSED`、`DROP_SKUS_EMPTY`、`DROP_SKU_QUOTA_INVALID` |
-| POST | `/api/admin/drops/{id}/cancel` | ADMIN | 取消，草稿和已发布的都能取消；已抽签、已取消 409 `DROP_NOT_CANCELLABLE` |
+| POST | `/api/admin/drops/{id}/cancel` | ADMIN | 取消，可选体 `{"reason":"原因"}`，最多 200 字且不能换行。承诺后必须填原因，并在实际轮次的取消截止前提交。已抽签、已取消 409 `DROP_NOT_CANCELLABLE` |
 | GET | `/api/admin/drops/{id}/draw-readiness` | ADMIN | 开抽前检查 |
 | GET | `/api/admin/stores` | ADMIN | 门店分页列表，含停用的，按 id 排序。参数 `name`（可选，按名字模糊查，`%` 和 `_` 按普通字符算）、`page`、`size` 同上 |
 | POST | `/api/admin/stores` | ADMIN | 新建门店，201；重名（含已停用的）409 `STORE_NAME_TAKEN` |
@@ -130,8 +130,8 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 - 只有库里的行，按落库时间（`created_at`）倒序，同一毫秒的按 id 倒序。去重位在、库里还没有行的（处理中、核对中）不在这里，要看 `GET /api/drops/{id}/registrations/me`。三种确认模式都一样，不查 Redis。
 - 只列当前外壳的发售。`dropStatus` 是 `PUBLISHED`、`DRAWN` 或 `CANCELLED`，取消了的也列出来；`phase` 按服务端时钟现算，取消的是 `UNAVAILABLE`。
 - 没有总数，`hasMore` 说明还有没有下一页（服务端多取一条判断）。`page` 小于 1、`size` 不在 1–50 之间：400 `INVALID_REQUEST`。
-- `skuName` 在款式被删掉时没有。以后加的字段（抽签结果、订单状态）都是可选的，没有就不出现。
-- 固定三条 SQL，不发 COUNT：查当前外壳的发售、按 `idx_registration_user` 查这一页的登记、查这一页涉及的发售的款式，见 [database.md 的 `fd_registration`](database.md#25-fd_registration-登记)。
+- `skuName` 在款式被删掉时没有。冻结后列出本人的 `entryRef`，有结果时列出与 `/draw/me` 相同的 `drawResult`。没有值的字段省略。
+- 外壳没有发售时 1 条 SQL，空页 2 条，非空页 4 条，不发 COUNT。依次查当前外壳的发售、按 `idx_registration_user` 查这一页的登记、查这一页涉及的发售的款式和本人的抽签行，见 [database.md 的 `fd_registration`](database.md#25-fd_registration-登记)。
 
 ## 开抽前检查的响应
 
@@ -151,7 +151,7 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 ## 抽签公示与管理
 
 
-时间字符串采用 `+08:00`，精确到毫秒。首轮 `roundNo=1`。公开接口允许匿名访问。管理接口使用 `Authorization: Bearer <token>`。
+公示文件和快照的时间字符串采用 `+08:00`，精确到毫秒。发售列表与「我的登记」的时间按 Asia/Shanghai 解读，不带时区。首轮 `roundNo=1`。公开接口允许匿名访问。管理接口使用 `Authorization: Bearer <token>`。
 
 | 方法与路径 | 请求 | 成功响应 |
 |---|---|---|
@@ -159,7 +159,8 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 | GET `/api/drops/{id}/draw/entries.csv` | 无 | 200 UTF-8，每行 `entry_ref,bucket_key,seats`，按匿名编号升序 |
 | GET `/api/drops/{id}/draw/exclusions.csv` | 无 | 200 UTF-8，每行 `entry_ref,reason_code`，按匿名编号升序 |
 | GET `/api/drops/{id}/draw/results.csv` | 无 | 200 UTF-8，每行 `bucket_key,bucket_rank,entry_ref,score,won`，按桶名、数值名次升序，won 为 true 或 false |
-| GET `/api/draws/log?after=0` | 可选游标，默认 0 | 200 NDJSON，每行 `{seq,skin,dropId,roundNo,drawJsonSha256,prevHash,entryHash,createdAt}`。`drawJsonSha256` 是不可变 `commitment` 对象的规范 JSON（键排序、UTF-8、无空白）的 SHA-256。每页最多 500 行，下一页传本页最后一个 seq，空响应表示结束 |
+| GET `/api/draws/log?after=0` | 可选游标，默认 0，可同时传正整数 `dropId` 过滤 | 200 NDJSON，每行 `{seq,skin,dropId,roundNo,drawJsonSha256,prevHash,entryHash,createdAt}`。`drawJsonSha256` 是本行原文的 SHA-256，轮号 0 对应公告锚定对象，1 对应承诺，−1 对应取消记录。每页最多 500 行，下一页传本页最后一个 seq，空响应表示结束 |
+| GET `/api/drops/{id}/draw/me` | 登录，按 token 查本人 | 200 `{dropId,drawStatus,entry,entryRef?,skuId?,skuName?,quota?,drawResult?}`，草稿、已取消、外壳不符回 404 `DROP_NOT_FOUND` |
 | GET `/api/admin/drops/{id}/draw` | 无 | 200 同公示 JSON，前端据此显示状态和时间线 |
 | POST `/api/admin/drops/{id}/draw` | 无请求体 | 200 同公示 JSON。通过开抽前检查后可提前冻结，已冻结时返回当前进度 |
 | GET `/api/admin/drops/{id}/draw/exclusions` | 无 | 200 数组，每项 `{userId,reasonCode,note?,decidedBy}` |
@@ -171,7 +172,10 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 - `PENDING` 起含 `status,configSnapshot,configHash,freezeAt,waitingForRandomness`。`configSnapshot` 是可直接保存或计算 SHA-256 的原文字符串。解析后含 `schemaVersion,dropId,skin,opensAt,closesAt,drawAt,paymentWindowMinutes,skus:[{id,name,quota}],commitLeadMillis,beacon:{chain:{source,chainHash,genesis,period},round}`。genesis 为 Unix 秒，period 为秒。
 - `COMMITTED` 起含不可变对象 `commitment:{algorithmVersion,dropId,roundNo,configHash,listHash,exclusionHash,entryCount,excludedCount,originalRound,beaconRound,lateCommit,frozenAt,committedAt}`。两个名单 CSV 开放。界面在此状态轮询。`waitingForRandomness` 仅在此时为 true。
 - `SEEDED` 起含 `randomness,seed,seededAt`，信标提供签名时有 `signature`。`DRAWN` 增加 `drawnAt`。`PUBLISHED` 增加 `publishedAt,winnersByBucket`，例如 `{"sku:1":2,"sku:2":0}`，同时开放结果 CSV。
-- 开抽前检查沿用 `GET /api/admin/drops/{id}/draw-readiness` 的 `ready,reasons,settleAfterCloseMillis`。编辑页建议抽签时间至少为「截止 + 静置期 + 承诺提前量 + 自动冻结余量」。`freezeAt` 是原轮次最晚承诺时间；自动冻结可以提前一个余量开始，倒计时可标「原轮次承诺截止」。draw-api 将提供 `DrandBeacon`、`GET /api/drops/{id}/draw/me`、「我的登记」的抽签字段和复算脚本的 `--online` 选项。
+- 开抽前检查沿用 `GET /api/admin/drops/{id}/draw-readiness` 的 `ready,reasons,settleAfterCloseMillis`。编辑页建议抽签时间至少为「截止 + 静置期 + 承诺提前量 + 自动冻结余量」。`freezeAt` 是原轮次最晚承诺时间；自动冻结可以提前一个余量开始，倒计时可标「原轮次承诺截止」。复算脚本的 `--check-drand` 选项核对 drand 链和实际出数。
+- 名单承诺后取消的场次返回 `CANCELLED`，附 `commitment` 与 `cancellation.record` 原文，`waitingForRandomness=false`。两份名单继续开放，结果文件回 409 `DRAW_FILE_UNAVAILABLE`。承诺前取消的场次公示回 404。
+- `/draw/me` 的 `entry` 在冻结前为 `NOT_FROZEN`，冻结后缺席为 `NOT_ENTERED`。`ENTERED` 附匿名编号及快照中的款式和名额。`EXCLUDED` 附编号与 `drawResult:{outcome:"EXCLUDED",reasonCode}`。公布后入围者得到 `WON` 或 `WAITLIST` 和 `bucketRank`，候补另有 `waitlistPosition=bucketRank-quota`。私有备注始终省略。`LOST` 留给付款递补截止后的结果。
+- `POST /api/admin/drops/{id}/cancel` 的原因首尾空白去除，全空按缺省处理。非法原因回 400 `INVALID_REQUEST`，承诺后缺少原因回 400 `CANCEL_REASON_REQUIRED`，达到取消截止回 409 `DRAW_CANCEL_CLOSED`。
 
 错误沿用 Problem Details，业务判断读 `code`。
 
@@ -181,7 +185,7 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 | 400 | INVALID_REQUEST_BODY | JSON 或字段类型错误、未知 reasonCode |
 | 400 | Spring 默认参数错误 | 路径、查询参数类型不对或缺少必填查询参数，可能没有 code |
 | 401 / 403 | UNAUTHENTICATED / FORBIDDEN | 管理路由缺少登录态或 ADMIN 权限 |
-| 404 | DROP_NOT_FOUND | 发售不存在、外壳不匹配。公示及状态查询对草稿、已取消发售也回 404 |
+| 404 | DROP_NOT_FOUND | 发售不存在、外壳不匹配。公示及状态查询对草稿、承诺前取消的发售回 404，承诺后取消继续公开 |
 | 409 | DRAW_NOT_READY | 立即冻结时检查未通过，扩展字段 `reasons` 为中文原因数组 |
 | 409 | DRAW_FILE_UNAVAILABLE | 名单尚未承诺或结果尚未公布 |
 | 409 | DRAW_NOT_OPEN / DRAW_FROZEN | 发售状态不支持本次写入，或名单已经冻结 |
