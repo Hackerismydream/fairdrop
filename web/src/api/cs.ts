@@ -1,6 +1,6 @@
 import { api, ApiError, handleUnauthorized, parseRetryAfter, retryLaterSeconds } from './client';
 import { getToken } from './session';
-import { csText } from '../skins/cs';
+import { csText } from '../skins/copy/cs';
 
 export interface SessionView {
   sessionNo: string;

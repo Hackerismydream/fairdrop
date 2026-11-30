@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CsDetail, ActionCard } from './CsPages';
-import { csText } from '../../skins/cs';
+import { csText } from '../../skins/copy/cs';
 import { api } from '../../api/client';
 import * as cs from '../../api/cs';
 import type { Action, Detail } from '../../api/cs';
@@ -101,7 +101,7 @@ it('polls through RUNNING after disconnect and replaces the partial answer from 
   mount(<CsDetail />);
   const input = await screen.findByPlaceholderText(csText.prompt);
   fireEvent.change(input, { target: { value: '查订单' } });
-  fireEvent.click(screen.getByRole('button', { name: csText.send }));
+  fireEvent.click(screen.getByRole('button', { name: /发\s*送/ }));
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
   expect(input).toBeDisabled();
   expect(await screen.findByText('付款已入账', {}, { timeout: 4000 })).toBeInTheDocument();

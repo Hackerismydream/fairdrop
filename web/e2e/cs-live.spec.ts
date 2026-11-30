@@ -13,16 +13,16 @@ test('粉丝通过 SSE 收到确认单，取消后转人工，管理员结案', 
   const response = page.waitForResponse(
     (r) => r.url().endsWith('/messages') && r.request().method() === 'POST',
   );
-  await page.getByRole('button', { name: '发送' }).click();
+  await page.getByRole('button', { name: /发\s*送/ }).click();
   expect((await response).headers()['content-type']).toContain('text/event-stream');
   await expect(page.getByText('放弃中签确认单', { exact: true })).toBeVisible();
   await expect(page.getByText(/金额 79\.00 元/)).toBeVisible();
   await expect(page.getByRole('button', { name: '确认放弃' })).toBeEnabled();
-  await page.getByRole('button', { name: '不了' }).click();
+  await page.getByRole('button', { name: /不\s*了/ }).click();
   await expect(page.getByText('已取消', { exact: true })).toBeVisible();
   const session = new URL(page.url()).pathname.split('/').at(-1)!;
   await page.getByRole('button', { name: '转人工' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: '提交' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /提\s*交/ }).click();
   await expect(input).toBeDisabled();
   await expect(page.getByText(/工作人员会在站外联系你/).first()).toBeVisible();
 

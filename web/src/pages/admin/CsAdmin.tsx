@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Pagination, Select, Table } from 'antd';
 import { api } from '../../api/client';
 import type { SessionView } from '../../api/cs';
-import { csText as t } from '../../skins/cs';
+import { csText as t } from '../../skins/copy/cs';
 
 export function CsAdmin() {
   const [status, setStatus] = useState('HANDOFF'),
@@ -76,7 +76,7 @@ export function CsAgents() {
           dataIndex: key,
           title:
             (
-              { slot: t.slot, sessions: t.sessions, running: t.running, restarts: t.restarts } as Record<
+              { slot: t.slot, status: t.slotStatus, pid: t.pid, lastExitAt: t.lastExitAt, exitCode: t.exitCode, sessions: t.sessions, running: t.running, restarts: t.restarts } as Record<
                 string,
                 string
               >

@@ -1,6 +1,6 @@
 // 管理端顶部导航：三个入口，以及当前页面算哪一个。
 
-import { csText } from '../skins/cs';
+import { csText } from '../skins/copy/cs';
 export const ADMIN_NAV = [
   { to: '/admin/cs', label: csText.admin },
   { to: '/admin/drops', label: '发售' },

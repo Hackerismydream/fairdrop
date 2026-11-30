@@ -15,7 +15,7 @@ import {
   type SessionView,
   type Tool,
 } from '../../api/cs';
-import { csText as t } from '../../skins/cs';
+import { csText as t } from '../../skins/copy/cs';
 import './cs.css';
 
 export function CsEntry() {
@@ -252,7 +252,7 @@ function Conversation({ no, admin }: { no: string; admin: boolean }) {
     } catch (e) {
       if (ac.signal.aborted) return;
       if (e instanceof ApiError) {
-        setHint(e.message);
+        setHint(e.status === 503 ? t.unavailable : e.message);
         setText(draft);
       } else {
         setHint(t.waiting);
@@ -285,7 +285,7 @@ function Conversation({ no, admin }: { no: string; admin: boolean }) {
           <Card size="small" title={t.modelCalls}>
             {Object.entries(d.modelCalls ?? {}).map(([k, v]) => (
               <div key={k}>
-                {k} {v ?? t.unknown}
+                {t.billing[k] ?? k} {v ?? t.unknown}
               </div>
             ))}
           </Card>
