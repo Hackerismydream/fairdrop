@@ -17,6 +17,10 @@ class CsCallContextProvider implements CsCallContextResolver {
         this.agent = agent;
     }
 
+    public void observeTurn(CsCallContext context, int pluginTurn) {
+        agent.observeTurn(context.refKey(), context.turnNo(), pluginTurn);
+    }
+
     public Optional<CsCallContext> resolve(String id) {
         return repo.byAgent(id)
                 .map(

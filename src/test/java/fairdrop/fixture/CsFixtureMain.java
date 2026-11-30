@@ -70,8 +70,9 @@ public class CsFixtureMain {
                 Probe probe,
                 InternalCredential auth,
                 JdbcTemplate db,
-                @Value("${fixture.log-file}") Path log) {
-            return new ProbeController(probe, auth, db, log);
+                @Value("${fixture.log-file}") Path log,
+                @Value("${fairdrop.cs.agent.work-dir}") Path agentDirectory) {
+            return new ProbeController(probe, auth, db, log, agentDirectory);
         }
     }
 
@@ -107,12 +108,19 @@ public class CsFixtureMain {
         final InternalCredential auth;
         final JdbcTemplate db;
         final Path log;
+        final Path agentDirectory;
 
-        ProbeController(Probe probe, InternalCredential auth, JdbcTemplate db, Path log) {
+        ProbeController(
+                Probe probe,
+                InternalCredential auth,
+                JdbcTemplate db,
+                Path log,
+                Path agentDirectory) {
             this.probe = probe;
             this.auth = auth;
             this.db = db;
             this.log = log;
+            this.agentDirectory = agentDirectory;
         }
 
         @PostMapping("/internal/fixture/arm")
@@ -145,9 +153,17 @@ public class CsFixtureMain {
             var source =
                     db.queryForList(
                             "SELECT CAST(header AS CHAR) FROM fd_cs_dsh_session UNION ALL SELECT"
-                                + " CAST(event AS CHAR) FROM fd_cs_dsh_event",
+                                    + " CAST(event AS CHAR) FROM fd_cs_dsh_event",
                             String.class);
             source.add(Files.readString(log));
+            try (var files = Files.walk(agentDirectory)) {
+                for (var file :
+                        files.filter(p -> p.getFileName().toString().endsWith(".log"))
+                                .filter(Files::isRegularFile)
+                                .toList()) {
+                    source.add(Files.readString(file));
+                }
+            }
             int hits =
                     (int)
                             source.stream()

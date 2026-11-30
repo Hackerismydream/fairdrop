@@ -59,6 +59,8 @@ public class AgentPool implements AgentGateway {
         final CsSession session;
         final String id;
         boolean active;
+        boolean cancelRequested;
+        boolean turnWarning;
         long last = System.nanoTime();
         int closeFailures;
 
@@ -71,6 +73,7 @@ public class AgentPool implements AgentGateway {
 
     private final List<ProcessSlot> slots = new ArrayList<>();
     private final Map<String, Attachment> routes = new HashMap<>();
+    private final Map<String, Integer> resumeErrors = new HashMap<>();
     private Path root, cwd;
     private FileChannel channel;
     private FileLock lock;
@@ -228,7 +231,7 @@ public class AgentPool implements AgentGateway {
                                                 .toString(),
                                         "--profile",
                                         "acp"));
-        pb.directory(cwd.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD);
+        pb.directory(cwd.toFile());
         var env = pb.environment();
         env.clear();
         env.put("TZ", "Asia/Shanghai");
@@ -262,7 +265,16 @@ public class AgentPool implements AgentGateway {
                 if (closing || slot.process != null) return;
                 slot.status = "STARTING";
                 slot.starts++;
-                process = builder(slot).start();
+                var builder = builder(slot);
+                LOG.info(
+                        "客服进程启动 slot={} command={}",
+                        slot.index,
+                        builder.command().stream()
+                                .map(v -> Path.of(v).getFileName().toString())
+                                .toList());
+                process = builder.start();
+                Process started = process;
+                workers.execute(() -> forwardDiagnostics(slot.index, started));
                 slot.process = process;
                 writeRecord(slot, process);
                 slot.rpc = new AcpConnection(process, json);
@@ -283,10 +295,42 @@ public class AgentPool implements AgentGateway {
                 }
             }
             process.onExit().thenAcceptAsync(p -> down(slot, p), workers);
+            Process generation = process;
+            slot.rpc.endOfStream.thenRunAsync(
+                    () -> {
+                        synchronized (this) {
+                            if (closing || slot.process != generation || !generation.isAlive())
+                                return;
+                            slot.status = "DOWN";
+                        }
+                        terminate(generation.toHandle());
+                    },
+                    workers);
         } catch (Exception e) {
             LOG.warn("客服槽位启动失败 slot={} type={}", slot.index, e.getClass().getSimpleName());
             if (process != null) terminate(process.toHandle());
             down(slot, process);
+        }
+    }
+
+    private static void forwardDiagnostics(int slot, Process process) {
+        var log = org.slf4j.LoggerFactory.getLogger("cs.agent." + slot);
+        try (var lines = process.errorReader(java.nio.charset.StandardCharsets.UTF_8)) {
+            for (String line; (line = lines.readLine()) != null; ) {
+                // Plugin errors can embed an entire request. Log only recognized diagnostic fields.
+                var fields =
+                        java.util.regex.Pattern.compile(
+                                        "\\b(?:ERR_[A-Z_]+|ECONNREFUSED|ETIMEDOUT|MODULE_NOT_FOUND|SessionOwnershipLostError|SyntaxError|TypeError|RangeError)\\b")
+                                .matcher(line)
+                                .results()
+                                .map(java.util.regex.MatchResult::group)
+                                .distinct()
+                                .limit(4)
+                                .toList();
+                log.info("dsh stderr {}", fields.isEmpty() ? "[诊断内容已隐藏]" : fields);
+            }
+        } catch (IOException ignored) {
+            // The process may already have closed its descriptor.
         }
     }
 
@@ -316,7 +360,9 @@ public class AgentPool implements AgentGateway {
         if (!ownsDirectory()) throw BizException.serviceBusy(2);
         var old = routes.get(s.sessionNo());
         if (old != null && old.slot.status.equals("UP")) {
+            if (old.active) throw BizException.conflict("CS_TURN_IN_PROGRESS", "正在回答");
             old.active = true;
+            old.cancelRequested = false;
             return;
         }
         var available =
@@ -367,11 +413,17 @@ public class AgentPool implements AgentGateway {
             var a = new Attachment(slot, s, id);
             a.active = true;
             routes.put(s.sessionNo(), a);
+            resumeErrors.remove(s.sessionNo());
         } catch (Exception e) {
             repo.token(s.id(), null);
-            if (resume
-                    && e.getCause() != null
-                    && "not resumable".equals(e.getCause().getMessage())) {
+            String cause = e.getCause() == null ? "" : e.getCause().getMessage();
+            if (resume && e instanceof TimeoutException) {
+                LOG.warn("客服恢复超时 session={}", s.sessionNo());
+            } else if (resume
+                    && !"lease unavailable".equals(cause)
+                    && ("not resumable".equals(cause)
+                            || resumeErrors.merge(s.sessionNo(), 1, Integer::sum) >= 3)) {
+                resumeErrors.remove(s.sessionNo());
                 repo.change(s.id(), "ACTIVE", "CLOSED", "LOST", null);
                 throw BizException.conflict("CS_SESSION_LOST", "这个对话没法继续了");
             }
@@ -384,10 +436,22 @@ public class AgentPool implements AgentGateway {
     }
 
     @Override
+    public synchronized void releaseClaim(CsSession session) {
+        var attachment = routes.get(session.sessionNo());
+        if (attachment == null) return;
+        attachment.active = false;
+        detach(session);
+    }
+
+    @Override
     public synchronized CompletableFuture<String> prompt(
             CsSession s, String text, Consumer<Event> listener) {
         var a = routes.get(s.sessionNo());
         if (a == null) return CompletableFuture.failedFuture(new EOFException());
+        if (a.cancelRequested) {
+            a.active = false;
+            return CompletableFuture.completedFuture("cancelled");
+        }
         var conn = a.slot.rpc;
         // Fast reader only queues events. Complete the prompt after the last queued update.
         var tail =
@@ -418,7 +482,10 @@ public class AgentPool implements AgentGateway {
 
     public synchronized void cancel(CsSession s) {
         var a = routes.get(s.sessionNo());
-        if (a != null) a.slot.rpc.notify("session/cancel", Map.of("sessionId", a.id));
+        if (a != null) {
+            a.cancelRequested = true;
+            a.slot.rpc.notify("session/cancel", Map.of("sessionId", a.id));
+        }
     }
 
     public synchronized void detach(CsSession s) {
@@ -450,6 +517,21 @@ public class AgentPool implements AgentGateway {
     public synchronized int attachedAtTurn(String no) {
         var a = routes.get(no);
         return a == null ? 0 : a.session.turns();
+    }
+
+    public synchronized void observeTurn(String no, int turn, int pluginTurn) {
+        var attachment = routes.get(no);
+        if (attachment != null
+                && !attachment.turnWarning
+                && turn - attachment.session.turns() != pluginTurn) {
+            attachment.turnWarning = true;
+            LOG.warn(
+                    "客服挂载轮次差异 session={} turn={} attachedAtTurn={} pluginTurn={}",
+                    no,
+                    turn,
+                    attachment.session.turns(),
+                    pluginTurn);
+        }
     }
 
     public synchronized List<Slot> slots() {

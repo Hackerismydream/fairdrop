@@ -20,6 +20,7 @@ final class AcpConnection implements AutoCloseable {
     private final Map<String, Consumer<Event>> listeners = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> permissions = new ConcurrentHashMap<>();
     private volatile boolean closed;
+    final CompletableFuture<Void> endOfStream = new CompletableFuture<>();
 
     AcpConnection(Process process, ObjectMapper json) {
         this.process = process;
@@ -95,6 +96,7 @@ final class AcpConnection implements AutoCloseable {
             closed = true;
             pending.forEach((id, f) -> f.completeExceptionally(new EOFException()));
             pending.clear();
+            endOfStream.complete(null);
         }
     }
 

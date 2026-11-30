@@ -1,0 +1,221 @@
+package fairdrop.fixture;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import io.modelcontextprotocol.client.McpClient;
+import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
+import io.modelcontextprotocol.spec.McpSchema;
+
+import java.io.*;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.*;
+
+/** ACP peer for business-boundary tests. MCP requests go through the actual loopback servlet. */
+public class FakeAcpAgent {
+    private final ObjectMapper json = new ObjectMapper();
+    private final PrintStream rpc = System.out;
+    private final Map<String, McpSyncClient> clients = new HashMap<>();
+    private final Map<String, JsonNode> hanging = new HashMap<>();
+    private final Map<String, JsonNode> permission = new HashMap<>();
+
+    public static void main(String[] args) throws Exception {
+        var peer = new FakeAcpAgent();
+        System.setOut(System.err);
+        try (var reader =
+                new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
+            for (String line; (line = reader.readLine()) != null; ) {
+                var request = peer.json.readTree(line);
+                try {
+                    peer.receive(request);
+                } catch (Exception e) {
+                    if (request.has("id"))
+                        peer.write(
+                                Map.of(
+                                        "id",
+                                        request.get("id"),
+                                        "error",
+                                        Map.of(
+                                                "code",
+                                                -32603,
+                                                "message",
+                                                "fixture operation failed")));
+                }
+            }
+        }
+    }
+
+    void write(Map<String, Object> payload) throws IOException {
+        var message = new HashMap<>(payload);
+        message.put("jsonrpc", "2.0");
+        rpc.println(json.writeValueAsString(message));
+        rpc.flush();
+    }
+
+    void result(JsonNode request, Object value) throws IOException {
+        write(Map.of("id", request.get("id"), "result", value));
+    }
+
+    void update(String id, Map<String, Object> event) throws IOException {
+        write(
+                Map.of(
+                        "method",
+                        "session/update",
+                        "params",
+                        Map.of("sessionId", id, "update", event)));
+    }
+
+    void answer(JsonNode request, String text, String stop) throws IOException {
+        update(
+                request.at("/params/sessionId").asText(),
+                Map.of(
+                        "sessionUpdate",
+                        "agent_message_chunk",
+                        "content",
+                        Map.of("type", "text", "text", text)));
+        result(request, Map.of("stopReason", stop));
+    }
+
+    void receive(JsonNode request) throws Exception {
+        var p = request.path("params");
+        String id = p.path("sessionId").asText(), method = request.path("method").asText();
+        switch (method) {
+            case "initialize" ->
+                    result(
+                            request,
+                            Map.of(
+                                    "protocolVersion",
+                                    1,
+                                    "agentCapabilities",
+                                    Map.of(
+                                            "sessionCapabilities",
+                                            Map.of("resume", Map.of(), "close", Map.of()))));
+            case "session/new", "session/resume" -> {
+                var mcp = p.required("mcpServers").required(0);
+                var url = URI.create(mcp.required("url").asText());
+                if (!"127.0.0.1".equals(url.getHost())) throw new IllegalArgumentException();
+                var transport =
+                        HttpClientStreamableHttpTransport.builder(
+                                        "http://127.0.0.1:" + url.getPort())
+                                .endpoint(url.getPath())
+                                .customizeRequest(
+                                        r ->
+                                                r.header(
+                                                        "Authorization",
+                                                        mcp.at("/headers/0/value").asText()))
+                                .build();
+                var client =
+                        McpClient.sync(transport).requestTimeout(Duration.ofSeconds(4)).build();
+                try {
+                    client.initialize();
+                    if (client.listTools().tools().size() != 7) throw new IOException();
+                    if (id.isEmpty()) id = UUID.randomUUID().toString();
+                    clients.put(id, client);
+                    result(request, Map.of("sessionId", id));
+                } catch (Exception failure) {
+                    client.close();
+                    throw failure;
+                }
+            }
+            case "session/close" -> {
+                var client = clients.remove(id);
+                if (client != null) client.close();
+                result(request, Map.of());
+            }
+            case "session/cancel" -> {
+                var pending = hanging.remove(id);
+                if (pending != null) result(pending, Map.of("stopReason", "cancelled"));
+            }
+            case "session/prompt" -> {
+                String text = p.at("/prompt/0/text").asText();
+                if (text.equals("等待取消")) {
+                    hanging.put(id, request);
+                } else if (text.startsWith("#permission ")) {
+                    String name = text.substring("#permission ".length());
+                    String key = UUID.randomUUID().toString();
+                    var options =
+                            name.equals("无选项")
+                                    ? List.of()
+                                    : List.of(
+                                            Map.of("kind", "allow_once", "optionId", "allow_once"),
+                                            Map.of(
+                                                    "kind",
+                                                    "reject_once",
+                                                    "optionId",
+                                                    "reject_once"));
+                    update(
+                            id,
+                            Map.of("sessionUpdate", "tool_call", "toolCallId", key, "title", name));
+                    permission.put(key, request);
+                    write(
+                            Map.of(
+                                    "id",
+                                    key,
+                                    "method",
+                                    "session/request_permission",
+                                    "params",
+                                    Map.of(
+                                            "sessionId",
+                                            id,
+                                            "toolCall",
+                                            Map.of("toolCallId", key),
+                                            "options",
+                                            options)));
+                } else if (text.equals("查我的订单")) {
+                    var called =
+                            clients.get(id)
+                                    .callTool(
+                                            new McpSchema.CallToolRequest(
+                                                    "get_my_orders", Map.of()));
+                    answer(
+                            request,
+                            ((McpSchema.TextContent) called.content().get(0)).text(),
+                            "end_turn");
+                } else if (text.equals("检查运行环境")) {
+                    var allowed =
+                            Set.of(
+                                    "LC_CTYPE",
+                                    "PATH",
+                                    "HOME",
+                                    "DSH_HOME",
+                                    "TZ",
+                                    "DSH_TELEMETRY_DISABLED",
+                                    "DEEPSEEK_BASE_URL",
+                                    "DEEPSEEK_API_KEY",
+                                    "FAIRDROP_CS_JAVA_PID",
+                                    "FAIRDROP_CS_PROCESS_ID",
+                                    "FAIRDROP_CS_DB_HOST",
+                                    "FAIRDROP_CS_DB_PORT",
+                                    "FAIRDROP_CS_DB_NAME",
+                                    "FAIRDROP_CS_DB_USER",
+                                    "FAIRDROP_CS_DB_PASSWORD",
+                                    "FAIRDROP_CS_LEASE_MS",
+                                    "FAIRDROP_CS_LEASE_WAIT_MS",
+                                    "FAIRDROP_CS_MAX_STEPS_PER_TURN",
+                                    "FAIRDROP_CS_MAX_SESSION_TOKENS",
+                                    "FAIRDROP_CS_CACHE_READ_WEIGHT",
+                                    "FAIRDROP_CS_PROMPT_VERSION");
+                    boolean ok =
+                            allowed.containsAll(System.getenv().keySet())
+                                    && ProcessHandle.current().parent().orElseThrow().pid()
+                                            == Long.parseLong(System.getenv("FAIRDROP_CS_JAVA_PID"))
+                                    && "1".equals(System.getenv("DSH_TELEMETRY_DISABLED"));
+                    answer(request, ok ? "隔离正确" : "环境不符", "end_turn");
+                } else answer(request, text, text.equals("提前结束") ? "max_tokens" : "end_turn");
+            }
+            case "" -> {
+                var origin = permission.remove(request.path("id").asText());
+                if (origin != null)
+                    answer(
+                            origin,
+                            request.at("/result/outcome/optionId")
+                                    .asText(request.at("/result/outcome/outcome").asText()),
+                            "end_turn");
+            }
+            default -> throw new IllegalArgumentException();
+        }
+    }
+}

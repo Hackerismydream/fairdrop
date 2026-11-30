@@ -100,16 +100,21 @@ public class CsTurnService {
             s.requireAvailable(config.maxTurnsPerSession());
             agent.attach(s);
             var turn = new Turn(s, s.turns() + 1, config.turnTimeout());
-            tx.executeWithoutResult(
-                    st -> {
-                        if (!repo.claim(s.id(), config.maxTurnsPerSession())) {
-                            var fresh = sessions.mine(user, no);
-                            fresh.requireActive();
-                            fresh.requireAvailable(config.maxTurnsPerSession());
-                            throw BizException.conflict("CS_TURN_IN_PROGRESS", "正在回答");
-                        }
-                        repo.message(s.id(), turn.no, "USER", client, text, null, null, null);
-                    });
+            try {
+                tx.executeWithoutResult(
+                        st -> {
+                            if (!repo.claim(s.id(), config.maxTurnsPerSession())) {
+                                var fresh = sessions.mine(user, no);
+                                fresh.requireActive();
+                                fresh.requireAvailable(config.maxTurnsPerSession());
+                                throw BizException.conflict("CS_TURN_IN_PROGRESS", "正在回答");
+                            }
+                            repo.message(s.id(), turn.no, "USER", client, text, null, null, null);
+                        });
+            } catch (RuntimeException failure) {
+                agent.releaseClaim(s);
+                throw failure;
+            }
             running.put(s.id(), turn);
             turn.event("turn", Map.of("turnNo", turn.no, "clientMessageId", client));
             work.execute(() -> drive(turn, text));

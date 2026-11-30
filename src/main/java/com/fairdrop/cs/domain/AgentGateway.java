@@ -19,6 +19,8 @@ public interface AgentGateway {
 
     void attach(CsSession session);
 
+    void releaseClaim(CsSession session);
+
     CompletableFuture<String> prompt(CsSession session, String text, Consumer<Event> listener);
 
     void cancel(CsSession session);
@@ -30,6 +32,8 @@ public interface AgentGateway {
     boolean ownsDirectory();
 
     int attachedAtTurn(String sessionNo);
+
+    void observeTurn(String sessionNo, int turn, int pluginTurn);
 
     void detachIdle();
 

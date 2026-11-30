@@ -66,6 +66,7 @@ class InternalMessagesController {
                         .resolve(session)
                         .orElseThrow(() -> BizException.badRequest("CS_NO_RUNNING_TURN", "当前没有提问"));
         String version = req.getHeader("anthropic-version");
+        resolver.get().observeTurn(context, pos.get("turn").intValue());
         return relay.relay(body, context, version == null ? "2023-06-01" : version);
     }
 }

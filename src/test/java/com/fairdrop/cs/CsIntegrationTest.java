@@ -32,16 +32,14 @@ class CsIntegrationTest extends IntegrationTestBase {
         registry.add("fairdrop.internal.port", () -> 0);
         registry.add(
                 "fairdrop.cs.agent.command[0]",
-                () ->
-                        Arrays.stream(System.getenv("PATH").split(java.io.File.pathSeparator))
-                                .map(dir -> Path.of(dir, "python3"))
-                                .filter(Files::isExecutable)
-                                .findFirst()
-                                .orElseThrow()
-                                .toString());
+                () -> Path.of(System.getProperty("java.home"), "bin/java").toString());
+        registry.add("fairdrop.cs.agent.command[1]", () -> "-cp");
         registry.add(
-                "fairdrop.cs.agent.command[1]",
-                () -> Path.of("src/test/resources/cs/fake-acp.py").toAbsolutePath().toString());
+                "fairdrop.cs.agent.command[2]",
+                () ->
+                        System.getProperty(
+                                "surefire.test.class.path", System.getProperty("java.class.path")));
+        registry.add("fairdrop.cs.agent.command[3]", () -> "fairdrop.fixture.FakeAcpAgent");
     }
 
     @LocalServerPort int port;
@@ -126,6 +124,43 @@ class CsIntegrationTest extends IntegrationTestBase {
                                 Integer.class,
                                 session.substring(session.lastIndexOf('/') + 1)))
                 .isZero();
+    }
+
+    @Test
+    void permissionDecisionsAndPersonalMcpReadLeaveOrdersUnchanged() throws Exception {
+        String owner = login("139" + randomDigits());
+        String session = create(owner);
+        var count = db.queryForObject("SELECT COUNT(*) FROM fd_order", Integer.class);
+        for (var check :
+                Map.of(
+                                "mcp__fairdrop__list_drops",
+                                "allow_once",
+                                "bash",
+                                "reject_once",
+                                "无选项",
+                                "cancelled")
+                        .entrySet()) {
+            var reply =
+                    call(
+                            session + "/messages",
+                            owner,
+                            Map.of(
+                                    "clientMessageId",
+                                    UUID.randomUUID().toString(),
+                                    "text",
+                                    "#permission " + check.getKey()));
+            assertThat(reply.body).contains(check.getValue(), "event:done");
+        }
+        assertThat(
+                        call(
+                                        session + "/messages",
+                                        owner,
+                                        Map.of("clientMessageId", "own-orders-01", "text", "查我的订单"))
+                                .body)
+                .contains("[]", "event:done");
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM fd_order", Integer.class))
+                .isEqualTo(count);
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM fd_cs_action", Integer.class)).isZero();
     }
 
     private static Map<String, String> bodyWithId(String id) {
