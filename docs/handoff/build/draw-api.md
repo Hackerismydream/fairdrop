@@ -2,10 +2,11 @@
 
 | 模块 id | 依赖（合并前必须在 main 上） | 迁移文件 | 分支 |
 |---|---|---|---|
-| draw-api | draw-core（PR #11）、draw-layering（计划 D14） | 不改表 | `feat/draw-api` |
+| draw-api | draw-core（PR #11）、draw-layering（计划 D14） | `0012-draw-api.sql`（只建一张表，第 23 节） | `feat/draw-api` |
 
 - 撑简历第四版第 2 条（可复算抽签）：把信标从本地固定值换成 drand 的公开随机数，用户能查到自己的编号和结果，复算脚本能去 drand 核对随机数。
 - 另外定公示日志的「公告锚定行」（第 16 节，主人 11-30 对 R-1 的决定）：本模块做日志和复算脚本这一半，ai-rule 引用这一节做写入那一半。
+- 另外做承诺以后的取消规则（第 23 节，PR #11 审查 S1，协调人 11-30 定）：这一轮随机数产生以前可以取消，产生以后不能；承诺过的发售取消以后，公示文件和两份名单照样能查，取消原因追加进公示日志。drop 那一半（扩展点 `CancelHook`、取消改成事务、可选的原因）也由本模块加（23.2）：draw-layering 已经派出，不往它里面加（协调人 11-30 定）。
 - **开工条件：draw-core 和 draw-layering 都合进 main。** draw-layering 只调跨模块的部分、不改行为，draw 不分层（`_architecture.md` 第七节、`build/draw-layering.md`）。下文的类名按它合并后的样子写；实际不一样的以 main 为准，在 PR 描述里列出对应关系。
 - 流程照 `docs/handoff/build/_process.md`：推分支、开 PR、贴本地测试输出，不自己合。
 - 分层和模块之间怎么调用照 `docs/handoff/build/_architecture.md`。本模块的包结构和对外接口见第 4 节，用到的模式见第 5 节。
@@ -21,6 +22,7 @@
   - draw 包：`BeaconSource`、`FixedBeacon`、`DrawRunner`、`DrawConfiguration`（draw-layering 加的 `preview`）、`DrawPublication`、`DrawRoster`、`CommitLog`、`PublicDrawController`、`DrawProperties`；
   - `registration/MyRegistrationListService` 和 `MyRegistrationListIntegrationTest`（SQL 条数的断言）；
   - `drop/DropQueryService.requireVisible`；`auth/PublicApi`（加在类上，整个类免登录）；
+  - `drop/AdminDropService.cancel`、`AdminDropController`：取消现在是一条 UPDATE，本模块改成带扩展点的事务（23.2）；
   - `tools/draw-verify/verify_draw.py`、`test_verify.py`。
 - 前端现状（知道前端已经有什么）：`web/src/api/types.ts`、`web/src/lib/serverClock.ts`。
 
@@ -42,6 +44,8 @@ draw-core 做完以后还差四件事：
 
 还有一件定格式的事：主人 11-30 定了 R-1，公告正文、校验结论、放行记录要在发布时锚进公示日志，事后改了能查出来。公示日志和复算脚本归 draw，行的格式在这里定（第 16 节）。
 
+最后一件是 PR #11 审查的 S1：名单承诺以后、结果公布以前，管理员都能取消发售。这一轮随机数一产生就是公开的，平台又知道每个编号是谁，可以先算出谁中签，不满意就取消；取消以后公示页和两份名单都回 404，承诺从公示页上消失。协调人定了规则，见第 23 节。
+
 ## 2. 改了什么
 
 | 项 | 内容 | 节 |
@@ -55,6 +59,7 @@ draw-core 做完以后还差四件事：
 | 配置 | dev 默认 drand；test、bench 用 fixed；e2e 用新的 `make run-e2e` | 14 |
 | 复算脚本 | `verify_draw.py --check-drand` 去 drand 核对这一轮 | 15 |
 | 公告锚定行 | 公示日志加 `round_no = 0` 的一种行；`CommitLog.appendAnchor` 给 ai-rule 调；复算脚本核对公告正文、校验结论、放行记录 | 16 |
+| 承诺以后的取消 | 这一轮随机数产生前 `cancel-guard` 截止；承诺后取消的，公示文件和两份名单照样能查，`status` 是 `CANCELLED`；取消记录进公示日志（`round_no = −1`）；复算脚本加「已取消」模式 | 23 |
 
 ## 3. 不做
 
@@ -62,7 +67,7 @@ draw-core 做完以后还差四件事：
 - 发布以后换信标、换轮次；drand 长时间取不到时人工换种子。取不到就一直等，管理端显示等待提示（7.5）。
 - 申诉、结果通知推送。
 - 前端页面（draw-web 做）。
-- 改表。
+- 改已有的表。只新建一张 `fd_draw_cancellation`（23.4），迁移是 `0012-draw-api.sql`。
 
 ## 4. 包结构和对外接口
 
@@ -75,12 +80,16 @@ draw 不分四层（计划 D14、`_architecture.md` 第七节），照第三节�
 | `MyDrawRules` | 新 | 本人结果的规则：由抽签状态和入围、剔除、结果三行算出 `entry` 和 `drawResult`，含候补位次的公式。纯函数，测试不起 Spring |
 | `Beacons`、`ConfiguredBeacons` | 新 | 按快照里的链选信标（第 12 节） |
 | `DrandBeacon`、`DrandProperties` | 新 | 第 11 节；配置前缀 `fairdrop.draw.drand` |
-| `DrawProperties` | 改 | 加 `beacon`（第 14 节）；构造它的测试跟着加参数 |
+| `DrawProperties` | 改 | 加 `beacon`（第 14 节）、`cancelGuard`（23.1）；构造它的测试跟着加参数 |
 | `DrawRunner` | 改 | 取随机数挪到事务外（第 13 节） |
 | `DrawConfiguration` | 改 | `preview(PublishingDrop)` 取链改用 `beacons.current()`（第 12 节） |
 | `PublicDrawController` | 改 | 日志接口加 `dropId` 参数（10.3） |
-| `CommitLog` | 改 | 按 `dropId` 查（10.3）；加 `appendAnchor`（第 16 节） |
+| `CommitLog` | 改 | 按 `dropId` 查（10.3）；加 `appendAnchor`（第 16 节）、`appendCancellation`（23.4） |
 | `DrawJson` | 新 | 规范 JSON 和时间格式的两个静态方法，`DropConfigSnapshot` 和 ai-rule 共用（16.5） |
+| `drop.CancelHook`、`drop.CancellingDrop` | 新 | drop 的扩展点，在取消事务里调（23.2） |
+| `drop.AdminDropService`、`drop.AdminDropController` | 改 | 取消改成带扩展点的事务，收可选的原因（23.2） |
+| `DrawCancelHook` | 新 | 实现 drop 的 `CancelHook`（23.2）：承诺以后的取消规则、写取消记录和日志行（23.3、23.4） |
+| `DrawPublication` | 改 | 承诺以后取消的发售，公示文件和两份名单照样返回（23.5） |
 
 registration 是还没分层的现有模块，照 `_architecture.md` 第三节的过渡规则改：
 
@@ -88,12 +97,14 @@ registration 是还没分层的现有模块，照 `_architecture.md` 第三节�
 - `MyRegistrationListService` 在第 3 条 SQL 之后调它一次；`Item` 加两个可空字段。
 - registration 不 import draw。
 
+drop 也照第三节的过渡规则改（23.2）：在 `com.fairdrop.drop` 包里加扩展点 `CancelHook` 和它的参数 `CancellingDrop`，`AdminDropService.cancel` 改成带扩展点的事务；drop 不 import draw。
+
 **对外接口：**
 
 - 给别的模块用：
   - `MyDrawQuery.find(userId, dropId)`，返回第 8.2 节的 `MyDraw`。ai-cs 的「查本人中签结果」工具以后直接用它，不另写查询；
   - `CommitLog.appendAnchor`、`DrawJson`，ai-rule 在发布事务里用（第 16 节）。
-- 用别的模块：drop 的 `DropQueryService.requireVisible`（已有）；registration 的扩展点 `MyRegistrationDrawLookup`（draw 实现它）。
+- 用别的模块：drop 的 `DropQueryService.requireVisible`（已有）、`requireInActiveSkin`（draw-layering 加的）、扩展点 `CancelHook`（draw 实现它）；registration 的扩展点 `MyRegistrationDrawLookup`（draw 实现它）。
 
 **依赖方向：** draw → registration、drop、skin。registration、drop、skin 都不 import draw，draw-layering 加的架构测试会查。
 
@@ -105,6 +116,7 @@ registration 是还没分层的现有模块，照 `_architecture.md` 第三节�
 | 适配器 | `DrandBeacon` | 把 drand 的 HTTP 接口和 JSON（`round`、`randomness`、`signature`，十六进制）转成 `BeaconSource.Value`。中继地址、超时、校验都在这一个类里 | drand 的字段名、状态码散进抽签流程 |
 | 按键选实现 | `ConfiguredBeacons.forChain` | 链在发布时写进了快照和配置哈希；取数按快照里的链找实现，配置只决定以后发布的发售用哪条链 | 改一次配置，已经发布的发售就取不到随机数（第 1 节第 6 条） |
 | 扩展点（依赖倒置） | registration 定义 `MyRegistrationDrawLookup`，draw 的 `MyDrawQuery` 实现 | 列表要抽签字段；但 draw 已经依赖 registration（读名单），registration 再调 draw 就成环 | 要么 registration import draw 成环，要么 registration 直接查 draw 的表，违反表归属 |
+| 扩展点（依赖倒置） | drop 定义 `CancelHook`（本模块加在 drop 包里，23.2），draw 的 `DrawCancelHook` 实现，`AdminDropService.cancel` 在取消事务里调 | 取消归 drop（协调人定），但「名单承诺以后、随机数产生以前」要看 draw 的表；draw 已经依赖 drop。drop 在接口上写明「这里可以拒绝取消」，读 `cancel` 的人看得出会被谁拦 | 要么 drop import draw 成环，要么 drop 直接查 `fd_draw`，违反表归属 |
 
 考虑过、没用的：
 
@@ -124,10 +136,10 @@ registration 是还没分层的现有模块，照 `_architecture.md` 第三节�
   - 本模块新加的字段里没有时间。
 - **不是 JSON 的响应**：`/api/draws/log` 是 NDJSON，三个 CSV 是纯文本。前端的 `api` 客户端要按文本取，不能当 JSON 解析。
 - **倒计时**用 `web/src/lib/serverClock.ts` 的服务端时钟（用 `GET /api/drops` 的 `serverTime` 校准），不用本机时钟。
-- **发售可见性**：草稿、已取消、不是当前外壳的发售，公示接口、管理端状态接口（`GET /api/admin/drops/{id}/draw`）、`/draw/me` 回 404 `DROP_NOT_FOUND`。管理端其他抽签接口对草稿、已取消各回什么，按 10.2 的表，不一样。「我的登记」里已取消的发售照样列出（现状）。
-- **抽签状态** `DrawStatus`：`PENDING`（还没冻结，库里没有这一轮的 `fd_draw` 行）→ `FROZEN` → `COMMITTED` → `SEEDED` → `DRAWN` → `PUBLISHED`。
+- **发售可见性**：草稿、已取消、不是当前外壳的发售，公示接口、管理端状态接口（`GET /api/admin/drops/{id}/draw`）、`/draw/me` 回 404 `DROP_NOT_FOUND`。管理端其他抽签接口对草稿、已取消各回什么，按 10.2 的表，不一样。「我的登记」里已取消的发售照样列出（现状）。例外：名单承诺以后才取消的发售，公示接口和管理端状态接口照样返回，`status` 是 `CANCELLED`（第 23 节）；`/draw/me` 仍回 404。
+- **抽签状态** `DrawStatus`：`PENDING`（还没冻结，库里没有这一轮的 `fd_draw` 行）→ `FROZEN` → `COMMITTED` → `SEEDED` → `DRAWN` → `PUBLISHED`；另有接口算出来的 `CANCELLED`（23.5）。
   - FROZEN 和承诺在同一个事务里提交，正常看不到；前端按 COMMITTED 处理。
-  - 发售在公布前取消的，抽签停在原状态，接口回 404。
+  - 发售在承诺以前取消的，接口回 404。承诺以后、这一轮随机数产生以前取消的，`fd_draw.status` 停在 `COMMITTED`，公示接口回 `CANCELLED`。随机数产生以后不能取消（第 23 节）。
   - 抽签 `PUBLISHED` 和发售 `DRAWN` 在同一个事务里提交：列表里 `dropStatus=DRAWN` 就是结果已公布。
 
 ## 7. 前端各处要的数据从哪来
@@ -141,19 +153,20 @@ registration 是还没分层的现有模块，照 `_architecture.md` 第三节�
 | 用哪一轮随机数 | 承诺前：`configSnapshot.beacon.round`；承诺后：`commitment.beaconRound`（迟到顺延时和 `originalRound` 不同） |
 | 这一轮的产生时间 | `(genesis + (round − 1) × period) × 1000`，Unix 毫秒；`genesis`（秒）、`period`（秒）在 `configSnapshot.beacon.chain` |
 | 随机数来源 | `configSnapshot.beacon.chain.source`：`drand` 或 `fixed`。fixed 要注明「本地固定信标，只用于测试和演示」 |
-| 名单预计冻结时间 | `freezeAt` |
+| 名单冻结倒计时，文案写「按时冻结的截止时间，到时还没准备好会顺延轮次」 | `freezeAt`。自动冻结从它前一个余量开始（draw-core 的 `freeze-margin`，PR #11 审查 M2），余量不在公示文件里。超过截止才承诺时，公示文件用 `lateCommit` 标记迟到 |
 | 承诺状态 | `status`；COMMITTED 起有 `commitment`（`frozenAt`、`committedAt`、`entryCount`、`excludedCount`、`listHash`、`exclusionHash`） |
 | 是否迟到 | `commitment.lateCommit`；迟到时显示「原定第 originalRound 轮，顺延到第 beaconRound 轮」 |
 | 随机数 | `randomness`（SEEDED 起） |
 | 四个文件 | `draw.json`：`GET /api/drops/{id}/draw` 原样另存；`entries.csv`、`exclusions.csv`：COMMITTED 起；`results.csv`：PUBLISHED。状态不够时不显示链接，不要等点了再报 409 |
 | 各款中签人数 | `winnersByBucket`（PUBLISHED），键是 `sku:<id>`，款式名从 `configSnapshot.skus` 里按 id 找 |
 | 复算命令 | 固定文本，见 15.3 |
+| 已取消（承诺以后取消的） | `status` 是 `CANCELLED`：原因、取消时间从 `cancellation.record` 解析，显示「取消记录上的时间比第 N 轮随机数产生时间早 X 秒」和原因；承诺、`entries.csv`、`exclusions.csv` 照常显示，没有随机数和结果（第 23 节） |
 
 ### 7.2 公示页 `/drops/:id/draw`
 
 - 7.1 的全部内容；
 - 承诺时间线：`commitment.frozenAt`、`commitment.committedAt`、`seededAt`、`drawnAt`、`publishedAt`；
-- 公示日志里这一场的行：`GET /api/draws/log?dropId={id}`（10.3），最多两行：公告锚定行（`roundNo` 0，ai-rule 合了以后才有）和承诺行（`roundNo` 1）。并说明「完整日志从 `after=0` 开始翻页存档」；
+- 公示日志里这一场的行：`GET /api/draws/log?dropId={id}`（10.3），最多三行：公告锚定行（`roundNo` 0，ai-rule 合了以后才有）、承诺行（`roundNo` 1）和取消行（`roundNo` −1，承诺以后取消的才有，23.4）。并说明「完整日志从 `after=0` 开始翻页存档」；
 - 公告（ai-rule 合了以后才有）：`announcement` 一节的标题、正文。校验结论、配置哈希从 `anchor` 原文解析；有人工放行时，放行原因和放行项从 `overrideRecord` 原文解析（16.4）。页面上显示的只来自这几个原文，不用别的字段。
 
 ### 7.3 「我的结果」（发售详情页，登录后）
@@ -169,7 +182,7 @@ registration 是还没分层的现有模块，照 `_architecture.md` 第三节�
 | 显示或操作 | 接口 |
 |---|---|
 | 开抽前检查结论 | `GET /api/admin/drops/{id}/draw-readiness`（已有；`ready`、`reasons`） |
-| freeze_at 倒计时 | `GET /api/admin/drops/{id}/draw` 的 `freezeAt`，加服务端时钟 |
+| 名单冻结倒计时，文案「按时冻结的截止时间，到时还没准备好会顺延轮次」（同 7.1） | `GET /api/admin/drops/{id}/draw` 的 `freezeAt`，加服务端时钟 |
 | 剔除名单增删 | `GET`、`POST`、`DELETE /api/admin/drops/{id}/draw/exclusions`（10.2） |
 | 立即冻结 | `POST /api/admin/drops/{id}/draw`（10.2） |
 | 状态时间线 | 同 7.2 |
@@ -181,8 +194,8 @@ registration 是还没分层的现有模块，照 `_architecture.md` 第三节�
 
 - 公示区、公示页、管理端：
   - `status` 是 FROZEN、COMMITTED、SEEDED、DRAWN 时，每 3 秒拉一次 `GET /draw`；
-  - PENDING 时每 30 秒拉一次，或者等到 `freezeAt` 再拉；
-  - PUBLISHED 不再拉；
+  - PENDING 时每 30 秒拉一次。不要算好时间等到 `freezeAt` 才拉：自动冻结从 `freezeAt` 前一个余量开始，余量不在公示文件里；
+  - PUBLISHED、CANCELLED 不再拉；
   - 404 停止，显示「发售不存在或已取消」。
 - 「我的结果」：不单独轮询。页面上 `GET /draw` 的状态变了（尤其变成 PUBLISHED）时，再拉一次 `/draw/me`。
 
@@ -196,7 +209,8 @@ registration 是还没分层的现有模块，照 `_architecture.md` 第三节�
 ### 8.2 响应 200
 
 ```ts
-type DrawStatus = 'PENDING' | 'FROZEN' | 'COMMITTED' | 'SEEDED' | 'DRAWN' | 'PUBLISHED';
+/** CANCELLED 只出现在公示文件里（承诺以后取消的发售，23.5）；/draw/me 对已取消的发售回 404，MyDraw.drawStatus 不会是它 */
+type DrawStatus = 'PENDING' | 'FROZEN' | 'COMMITTED' | 'SEEDED' | 'DRAWN' | 'PUBLISHED' | 'CANCELLED';
 type MyEntry = 'NOT_FROZEN' | 'NOT_ENTERED' | 'ENTERED' | 'EXCLUDED';
 type ExclusionReason = 'MULTI_ACCOUNT' | 'RATE_ABUSE' | 'MANUAL';
 
@@ -282,7 +296,7 @@ WHERE x.drop_id = :dropId AND x.round_no = 1
 | 状态 | code | 什么时候 |
 |---|---|---|
 | 401 | `UNAUTHENTICATED` | 没登录、token 过期 |
-| 404 | `DROP_NOT_FOUND` | 发售不存在、草稿、已取消、不是当前外壳 |
+| 404 | `DROP_NOT_FOUND` | 发售不存在、草稿、已取消（承诺以后取消的也是，23.5）、不是当前外壳 |
 | 400 | Spring 默认的参数错误，没有 `code` | `id` 不是数字（`GlobalExceptionHandler` 只改写了请求体读不出来那一种） |
 
 ### 8.6 例子
@@ -357,7 +371,7 @@ interface MyRegistrationItem {
 
 | dropStatus | entryRef | drawResult | 显示 |
 |---|---|---|---|
-| CANCELLED | 任意 | 任意 | 已取消（现状） |
+| CANCELLED | 任意 | 任意 | 已取消（现状）。有 `entryRef` 的是名单承诺以后取消的，加一个「查看取消原因」链到公示页（23.5） |
 | PUBLISHED | 没有 | 没有 | 等待抽签 |
 | PUBLISHED | 有 | 没有 | 已冻结，编号 {entryRef}，等待公布 |
 | PUBLISHED 或 DRAWN | 有 | EXCLUDED | 未进入抽签名单 |
@@ -424,10 +438,10 @@ WHERE x.round_no = 1 AND x.drop_id IN (:dropIds)
 
 | 方法和路径 | 成功响应 | 错误 |
 |---|---|---|
-| `GET /api/drops/{id}/draw` | 200 `DrawDocument`（下面） | 404 `DROP_NOT_FOUND` |
+| `GET /api/drops/{id}/draw` | 200 `DrawDocument`（下面） | 404 `DROP_NOT_FOUND`（草稿、承诺以前取消的；承诺以后取消的回 200，`status` 是 `CANCELLED`，23.5） |
 | `GET /api/drops/{id}/draw/entries.csv` | 200 `text/csv`，没有表头，每行 `entry_ref,bucket_key,seats`，按 entry_ref 升序 | 404；409 `DRAW_FILE_UNAVAILABLE`（还没承诺） |
 | `GET /api/drops/{id}/draw/exclusions.csv` | 200，没有表头，每行 `entry_ref,reason_code` | 同上 |
-| `GET /api/drops/{id}/draw/results.csv` | 200，没有表头，每行 `bucket_key,bucket_rank,entry_ref,score,won`，`won` 是 `true` 或 `false` | 404；409 `DRAW_FILE_UNAVAILABLE`（还没公布） |
+| `GET /api/drops/{id}/draw/results.csv` | 200，没有表头，每行 `bucket_key,bucket_rank,entry_ref,score,won`，`won` 是 `true` 或 `false` | 404；409 `DRAW_FILE_UNAVAILABLE`（还没公布；承诺以后取消的一直是 409） |
 | `GET /api/draws/log?after=0` | 200 NDJSON，每页最多 500 行；下一页传本页最后一行的 `seq`；空响应表示没有了 | 400 `INVALID_REQUEST`（`after` 小于 0） |
 
 ```ts
@@ -475,6 +489,7 @@ interface DrawDocument {
   /** 原文字符串，可以直接存或算 SHA-256；用的时候 JSON.parse 成 DrawConfig */
   configSnapshot: string;
   configHash: string;
+  /** 按时冻结的截止时间 = 第 R 轮产生时间 − commit-lead。自动冻结从截止前一个 freeze-margin 开始，到时还没准备好会顺延轮次并记 lateCommit */
   freezeAt: string;
   /** 只有 COMMITTED 时是 true */
   waitingForRandomness: boolean;
@@ -494,6 +509,8 @@ interface DrawDocument {
   winnersByBucket?: Record<string, number>;
   /** ai-rule 合了以后、这场有已发布公告时才有，见 16.4 */
   announcement?: DrawAnnouncementSection;
+  /** status 是 CANCELLED 时才有，见 23.5 */
+  cancellation?: DrawCancellation;
 }
 
 /** /api/draws/log 的一行 */
@@ -501,9 +518,9 @@ interface CommitLogLine {
   seq: number;
   skin: string;
   dropId: number;
-  /** 1：抽签承诺行；0：公告锚定行（第 16 节） */
+  /** 1：抽签承诺行；0：公告锚定行（第 16 节）；−1：取消行（23.4） */
   roundNo: number;
-  /** 承诺行是 DrawCommitment 规范 JSON 的 SHA-256；公告锚定行是锚定对象原文的 SHA-256 */
+  /** 承诺行是 DrawCommitment 规范 JSON 的 SHA-256；公告锚定行是锚定对象原文的 SHA-256；取消行是取消记录原文的 SHA-256 */
   drawJsonSha256: string;
   prevHash: string;
   entryHash: string;
@@ -547,18 +564,18 @@ interface ExclusionForm {
 | 400 | `INVALID_REQUEST` | 参数越界、请求体字段校验失败 |
 | 400 | `INVALID_REQUEST_BODY` | JSON 或字段类型错、`reasonCode` 不认识 |
 | 401、403 | `UNAUTHENTICATED`、`FORBIDDEN` | 没登录、不是 ADMIN |
-| 404 | `DROP_NOT_FOUND` | 发售不存在、外壳不对；`GET …/draw` 对草稿、已取消也回 404（下表） |
+| 404 | `DROP_NOT_FOUND` | 发售不存在、外壳不对；`GET …/draw` 对草稿、承诺以前取消的也回 404（下表） |
 | 409 | `DRAW_NOT_READY` | 立即冻结时开抽前检查没过；扩展字段 `reasons` 是中文原因数组，原样显示 |
 | 409 | `DRAW_NOT_OPEN` | 两种情况：立即冻结时发售不是已发布，文案「只有已发布的发售可以开抽」；增删剔除时发售已取消或已抽签 |
 | 409 | `DRAW_FROZEN` | 已经冻结，不能再增删剔除 |
 | 409 | `DRAW_ALREADY_EXCLUDED` | 重复剔除同一个人 |
 | 409 | `DRAW_REF_COLLISION` | 冻结时匿名编号冲突，整次冻结回滚（极少见，提示重试） |
 
-草稿和已取消的发售，各接口实际回什么（按 `257b94a` 核对，draw-layering 不改这些行为）：
+草稿和已取消的发售，各接口实际回什么（按 `257b94a` 核对，draw-layering 不改这些行为；本模块只改第一行的「承诺以后取消」，第 23 节）：
 
 | 接口 | 草稿 | 已取消 |
 |---|---|---|
-| `GET /api/admin/drops/{id}/draw` | 404 `DROP_NOT_FOUND` | 404 `DROP_NOT_FOUND` |
+| `GET /api/admin/drops/{id}/draw` | 404 `DROP_NOT_FOUND` | 承诺以前取消的 404 `DROP_NOT_FOUND`；承诺以后取消的 200，`status` 是 `CANCELLED` |
 | `POST /api/admin/drops/{id}/draw`（立即冻结） | 409 `DRAW_NOT_OPEN` | 409 `DRAW_NOT_OPEN` |
 | `GET …/draw/exclusions` | 200（只查存在和外壳） | 200 |
 | `POST`、`DELETE …/draw/exclusions` | 能改，回 204（只拦已取消和已抽签） | 409 `DRAW_NOT_OPEN`；冻结以后才取消的回 409 `DRAW_FROZEN`（先判断冻结） |
@@ -569,7 +586,7 @@ interface ExclusionForm {
 
 `GET /api/draws/log?dropId={id}`：
 
-- 只返回这场发售的日志行，按 `seq` 升序。每场最多两行：公告锚定行（`roundNo` 0）和承诺行（`roundNo` 1）；日志表 `(drop_id, round_no)` 唯一。
+- 只返回这场发售的日志行，按 `seq` 升序。每场最多三行：公告锚定行（`roundNo` 0）、承诺行（`roundNo` 1）、取消行（`roundNo` −1）；日志表 `(drop_id, round_no)` 唯一。
 - 可以和 `after` 一起用。
 - 和不带 `dropId` 时一样，只看当前外壳，不查发售可见性：已承诺后取消的发售，它的日志行照样查得到。
 - 这场还没有日志行：200，空响应体。
@@ -690,6 +707,9 @@ fairdrop:
     # 新发布的发售用哪条链：fixed（本地固定信标）或 drand。已经发布的按快照里的链取，改这里不影响它们
     beacon: ${FAIRDROP_DRAW_BEACON:fixed}
     commit-lead: ${FAIRDROP_DRAW_COMMIT_LEAD:10m}
+    freeze-margin: ${FAIRDROP_DRAW_FREEZE_MARGIN:2m}
+    # 名单承诺以后，离这一轮随机数产生不到这么久就不能再取消（第 23 节）。启动校验 0 < cancel-guard < commit-lead
+    cancel-guard: ${FAIRDROP_DRAW_CANCEL_GUARD:30s}
     # entry-pepper、fixed-seed、genesis、period 不变
     drand:
       chain-hash: 52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971
@@ -709,9 +729,9 @@ fairdrop:
 | 环境 | 信标 | 怎么设 |
 |---|---|---|
 | dev（`make run`） | drand | `application-dev.yml` 写 `beacon: ${FAIRDROP_DRAW_BEACON:drand}` |
-| test | fixed | `application-test.yml` 显式写 `beacon: fixed`；要测 drand 的用例自己改成 drand 并把 `base-urls` 指向本地桩 |
-| bench | fixed | `application-bench.yml` 显式写 `beacon: fixed` |
-| e2e | fixed，承诺提前量 5 秒 | Makefile 加 `run-e2e`：`FAIRDROP_DRAW_BEACON=fixed FAIRDROP_DRAW_COMMIT_LEAD=5s` 再 `make run`。`docs/frontend.md` 的走查说明改成先 `make run-e2e` |
+| test | fixed | `application-test.yml` 显式写 `beacon: fixed`；要测 drand 的用例自己改成 drand 并把 `base-urls` 指向本地桩；`cancel-guard: 1s` |
+| bench | fixed | `application-bench.yml` 显式写 `beacon: fixed`、`cancel-guard: 1s` |
+| e2e | fixed，承诺提前量 5 秒，冻结余量 2 秒，取消余量 1 秒 | Makefile 加 `run-e2e`：`FAIRDROP_DRAW_BEACON=fixed FAIRDROP_DRAW_COMMIT_LEAD=5s FAIRDROP_DRAW_FREEZE_MARGIN=2s FAIRDROP_DRAW_CANCEL_GUARD=1s` 再 `make run`。`docs/frontend.md` 的走查说明改成先 `make run-e2e` |
 
 - e2e 不改 `period`：period 是 fixed 链身份的一部分，改了以后，走查时发布的发售回到 `make run` 就取不到随机数（第 12 节）。用 dev 的 30 秒周期，一场走查多等不到 30 秒。
 - 走查里「后端是不是用 `run-e2e` 起的」的检查由 draw-web 加：发布后看 `configSnapshot.beacon.chain.source` 是不是 fixed，不是就直接失败，提示用 `make run-e2e`。
@@ -763,15 +783,16 @@ python3 tools/draw-verify/verify_draw.py --base-url {站点地址} --drop {id} -
 
 ### 16.1 行类型
 
-公示日志 `fd_draw_commit_log` 按 `round_no` 分两种行：
+公示日志 `fd_draw_commit_log` 按 `round_no` 分三种行（取消行由第 23 节加）：
 
 | `round_no` | 行 | `draw_json_sha256` 是什么 | 谁写、什么时候 |
 |---|---|---|---|
 | ≥ 1 | 抽签承诺行（现有） | `DrawCommitment` 规范 JSON 的 SHA-256 | draw，冻结时 |
 | 0 | 公告锚定行 | 锚定对象（16.3）规范 JSON 原文的 SHA-256 | ai-rule，发布时 |
+| −1 | 取消行 | 取消记录（23.4）规范 JSON 原文的 SHA-256 | draw，名单承诺以后取消发售时 |
 
 - **表不改。** 列名 `draw_json_sha256` 照旧，对公告锚定行来说它存的是锚定对象的哈希。唯一键 `uk_log_draw (drop_id, round_no)` 保证一场发售最多一行公告锚定行。
-- **同一条链。** 两种行共用每个外壳一条的哈希链和同一个 `seq` 序列。一场发售的公告锚定行在发布时写，承诺行在冻结时写，所以公告锚定行的 `seq` 一定更小。
+- **同一条链。** 三种行共用每个外壳一条的哈希链和同一个 `seq` 序列。一场发售的公告锚定行在发布时写，承诺行在冻结时写，所以公告锚定行的 `seq` 一定更小；取消行在承诺以后写，`seq` 比承诺行大。
 
 ### 16.2 哈希输入
 
@@ -949,7 +970,7 @@ README 写一段：怎么存日志（`curl` 翻页存成 `log.ndjson`），以�
    - 快照里是 fixed 链的发售，在 `current` 换成 drand 以后照样用 FixedBeacon 抽完（怎么换 `current` 不限：测试配置、测试里替换 bean 都行）。
    - 同一个用例里，另一场按 fixed 发布、还没冻结的发售，在 `current` 换成 drand 以后走一次 bench 提前截止（`closeForBench`）再读公示：快照里的链还是 fixed。现有的 `DrawIntegrationTest` 跑的时候配置没变，守不住这一条。
 4. `/draw/me` 集成测试：8.3 的每一行一个用例，另外：
-   - 没登录 401；草稿、已取消、别的外壳 404；
+   - 没登录 401；草稿、已取消（承诺前后取消的都算）、别的外壳 404；
    - **DRAWN 不泄露**：推进到 DRAWN（结果行已经写了、还没公布），响应里没有 `drawResult`、没有 `bucketRank`；
    - WON、WAITLIST 的 `entryRef`、`bucketRank` 和 `results.csv` 里这一行一致；`waitlistPosition = bucketRank − quota`；`won` 和 `bucketRank ≤ quota` 一致；
    - 两个用户各查各的，看不到对方的；
@@ -968,6 +989,7 @@ README 写一段：怎么存日志（`curl` 翻页存成 `log.ndjson`），以�
    - 写进去的行 `roundNo` 是 0，`drawJsonSha256` 是原文的 SHA-256，`entryHash` 按 16.2 算得出来，日志头的 `last_seq`、`last_hash` 跟着更新；
    - 同一场写第二次抛唯一键冲突，日志头不变（事务回滚）；
    - 先写锚定行、再冻结同一场：两行在同一条链上，`?dropId` 返回两行，锚定行在前；把整条日志导出成 `log.ndjson`，配上手写的 `announcement` 一节，复算脚本目录模式带 `--log` 通过。
+9. 承诺以后的取消：23.8 的 Java 用例。
 
 **Python**（`tools/draw-verify/test_verify.py`，用 `http.server` 在本进程里起桩）：
 
@@ -1002,6 +1024,8 @@ README 写一段：怎么存日志（`curl` 翻页存成 `log.ndjson`），以�
 - 存档里某一行的 `entryHash` 和当前日志同一个 `seq` 的不同（模拟重写整条链）：报「和存档不一致」；
 - 存档比当前日志长：报错。
 
+承诺以后的取消：23.8 的 Python 用例。
+
 ## 18. 验收
 
 - `make test` 全过，PR 里列出比基线多的用例；`make web-test` 过；`npm run e2e` 用 `make run-e2e` 起的后端跑过；`python3 -m unittest` 跑 `tools/draw-verify/test_verify.py` 过。
@@ -1016,6 +1040,8 @@ README 写一段：怎么存日志（`curl` 翻页存成 `log.ndjson`），以�
 - 第 6–10 节写的接口和实现一致；有出入的在 PR「说明里的缺口」里列出。
 - `CommitLog.appendAnchor` 和复算脚本的公告核对照第 16 节做了，有测试；ai-rule 还没合，用手写的公示文件测。
 - 复算脚本在结果公布前能只核对公告；`--log-archive` 能和存档比对。README 写了两种用法。
+- 承诺以后的取消照第 23 节做了：截止按实际轮次的产生时间减 `cancel-guard`，先拿锁再读时钟；承诺后取消的公示文件和两份名单照样能查；取消行进日志；复算脚本有「已取消」模式和「有承诺、取不到公示文件」的检查。23.8 的用例都有。
+- `0012-draw-api.sql` 能重复执行，`bench/check-migrations.sh` 通过。
 
 ## 19. 要改的文档
 
@@ -1028,22 +1054,30 @@ README 写一段：怎么存日志（`curl` 翻页存成 `log.ndjson`），以�
 - `docs/frontend.md`：走查先 `make run-e2e`。
 - `README.md`：「复算一场抽签」加 `--check-drand`、只核对公告的模式、怎么存日志和 `--log-archive`；dev 默认 drand、断网时怎么办。
 - `docs/requirements.md`：DRAW-3 改成后端已实现（drand），DRAW-6 改成后端已实现。
+- 承诺以后的取消（第 23 节）：
+  - `docs/api.md`：取消接口的可选请求体和两个新错误码，`CANCELLED`，取消行；
+  - `docs/design.md` 抽签一节：截止怎么定、为什么先拿锁再读时钟、能查出什么和查不出什么（23.7）；
+  - `docs/database.md`：`fd_draw_cancellation`；
+  - `docs/requirements.md` 5.2：加一条「名单承诺以后，只能在这一轮随机数产生以前取消；取消记录进公示日志」；
+  - README「复算一场抽签」：已取消的模式。
 - `CHANGELOG.md`。
-- `docs/handoff/changes/draw-api.md`，含「用到的模式」。
+- `docs/handoff/changes/draw-api.md`，含「用到的模式」；另写一段给课程：面试被问「平台能不能挑结果」怎么答（23.7）。
 - 不改 `course/`。
 
 ## 20. 对已有表和接口的改动
 
-- 表：不改。
+- 表：新建 `fd_draw_cancellation`（`0012-draw-api.sql`，23.4），已有的表不改。
 - 接口：
   - 新接口 `GET /api/drops/{id}/draw/me`；
   - 「我的登记」每项加两个可选字段（只加不改）；
   - `GET /api/draws/log` 加可选参数 `dropId`；
-  - 公示日志多一种行：`roundNo` 为 0 的公告锚定行（ai-rule 合了以后才会写）。
+  - 公示日志多一种行：`roundNo` 为 0 的公告锚定行（ai-rule 合了以后才会写）；
+  - 公示日志再多一种行：`roundNo` 为 −1 的取消行；承诺以后取消的发售，公示接口和两份名单照样返回，`status` 是 `CANCELLED`；取消接口多两个错误码（第 23 节）。
 - 行为：
   - `DrawRunner` 取随机数挪到事务外；
-  - 新发布的发售用哪条链由 `fairdrop.draw.beacon` 定，dev 默认 drand。
-- 配置：新加 `fairdrop.draw.beacon`、`fairdrop.draw.drand.*`；`commit-lead` 可以用环境变量 `FAIRDROP_DRAW_COMMIT_LEAD` 改；Makefile 加 `run-e2e`。
+  - 新发布的发售用哪条链由 `fairdrop.draw.beacon` 定，dev 默认 drand；
+  - 名单承诺以后，到了这一轮随机数产生前 `cancel-guard` 就不能取消（第 23 节）。
+- 配置：新加 `fairdrop.draw.beacon`、`fairdrop.draw.drand.*`、`fairdrop.draw.cancel-guard`；`commit-lead` 和 `freeze-margin` 分别用环境变量 `FAIRDROP_DRAW_COMMIT_LEAD` 和 `FAIRDROP_DRAW_FREEZE_MARGIN` 覆盖；Makefile 加 `run-e2e`。
 
 ## 21. 这个模块要支撑的简历条目
 
@@ -1056,6 +1090,7 @@ README 写一段：怎么存日志（`curl` 翻页存成 `log.ndjson`），以�
 - 换了随机数源，已经发布的发售怎么办？——链写进了配置快照和配置哈希，取数按快照里的链找实现；配置只影响以后发布的。
 - 用户怎么确认自己的结果？——`/draw/me` 给出自己的 entry_ref，在 `results.csv` 里找到这一行，再用脚本复算整份名单。
 - 公告事后被改能查出来吗？——发布时把公告正文的哈希、校验结论、放行记录的哈希作为一行写进公示日志，和抽签承诺在同一条哈希链上；事后改了，复算脚本对不上，登记期间就能查，不用等结果公布。查不出的照实说：改了又改回来的，只有当时核对过或存过档的人能发现；控制整个库的平台能重写整条链，要有人存过日志、用 `--log-archive` 比才查得出。
+- 平台能不能挑结果（看了随机数不满意就取消）？——照 23.7 最后一段答。
 
 ## 22. 说明里的默认做法（主人可以改）
 
@@ -1063,3 +1098,236 @@ README 写一段：怎么存日志（`curl` 翻页存成 `log.ndjson`），以�
 - **`LOST` 本模块不返回，留给 payment。** 理由见 8.3。
 - **dev 默认用 drand**（11.6）。理由：演示的就是真的公开随机数。代价是 dev 断网时，到点的发售会一直停在 COMMITTED，要用 `FAIRDROP_DRAW_BEACON=fixed make run` 起。想让 dev 默认 fixed、联网演示时再切 drand，改 `application-dev.yml` 一行。
 - **锚进公示日志的放行记录只有五个键，不含管理员 id**（16.3）：和 ai-rule 公开接口「不公开管理员 id」一致。代价是两人确认没法由复算脚本核对，只能信库里的约束。想让外人也能核对两人确认，可以加两个管理员 id 的哈希，但同一个管理员在不同发售里的哈希相同，等于公开了「是不是同一个人」，所以默认不加。
+
+## 23. 承诺以后的取消（PR #11 审查 S1，协调人 11-30 定）
+
+**问题。** draw-core 里，从承诺（COMMITTED）到公布（PUBLISHED）之间管理员都能取消发售。这一轮的随机数一产生就是公开的，平台又知道每个 entry_ref 对应哪个 user_id，可以先算出谁中签，不满意就取消、重建一场，等于能否决一次结果。取消以后公示接口和两份名单都回 404，承诺从公示页上消失，只剩日志里的一行。
+
+**规则**（协调人定）：
+
+1. 名单承诺以后，到这一轮随机数产生之前，可以取消；随机数产生以后不能再取消，抽签照常公布。
+2. 承诺过的发售取消以后，`draw.json` 和两份名单照样能查，`status` 显示已取消；取消原因追加进公示日志。
+3. 取消规则在 drop 的取消流程里，经扩展点 `CancelHook` 改（23.2）；draw 实现，不直接改 drop 的代码。drop 那一半也由本模块做：draw-layering 已经派出，不往它里面加（协调人 11-30 定）。
+
+还没承诺的发售（PENDING，包括草稿）照现在的规矩取消：没有公开的承诺，也就没有能否决的结果，不留记录，公示接口照旧 404。
+
+### 23.1 截止时间
+
+- **按这一轮的产生时间判断，不按抽签状态。** drand 的随机数在产生时间就公开了，本服务取到、改成 SEEDED 要晚一点；断网时会一直停在 COMMITTED。按「状态还是 COMMITTED」判断，平台可以在 drand 公开以后、自己取到以前取消。
+- **「这一轮」是承诺里的 `beaconRound`**（迟到顺延以后的实际轮次），不是 `originalRound`。产生时间 = `(genesis + (beaconRound − 1) × period) × 1000` 毫秒，链参数取这一行 `fd_draw` 的 `beacon_genesis`、`beacon_period_s`，和 7.1 的公式一样。
+- **截止 = 产生时间 − `cancel-guard`**，到了截止（含截止那一毫秒）就拒绝。
+  - `cancel-guard` 留给两件事：本机时钟和 drand 网络的时钟差；取消事务拿到锁以后到提交的那几毫秒。
+  - 默认 30 秒；test、bench、e2e 用 1 秒（这几个环境的 `commit-lead` 是 5 秒）。
+  - 启动校验 `0 < cancel-guard < commit-lead`，不满足就启动失败。小于 `commit-lead` 才保证准时承诺的发售有取消窗口：准时承诺大约在 `freezeAt − freeze-margin`，窗口大约是 `commit-lead + freeze-margin − cancel-guard`。按第 14 节的 e2e 配置，约为 5 + 2 − 1 = 6 秒。
+- **时钟用应用的 `Clock`。** `FixedBeacon` 判断「到没到轮次时间」用的也是它。测试用固定的 Clock 时，「还能取消」和「还取不到随机数」用的是同一个时钟。
+- **先拿锁，再读时钟。** 对已有承诺的发售，取消事务依次锁发售行、抽签行和日志头。三把锁都拿到以后才读一次 `Clock`、判断截止。锁等待可以很长（InnoDB 默认 50 秒）：在等锁以前判断的话，判断时没过截止，提交时可能已经过了产生时间。拿到锁以后只剩几条写。
+
+### 23.2 drop 那一半：扩展点 `CancelHook`
+
+drop 还没分层，照 `_architecture.md` 第三节的过渡规则，本模块在 drop 包里加接口和调用，PR 里写明。draw-layering 已经派出，不往它里面加（协调人 11-30 定）。签名照 `_architecture.md` 第七节，放在 `com.fairdrop.drop`：
+
+```java
+public interface CancelHook {
+    void onCancelling(CancellingDrop drop);
+}
+
+/** reason 是管理员填的原因，没填是 null。 */
+public record CancellingDrop(long id, String skin, DropStatus status, String reason) {}
+```
+
+`AdminDropService.cancel` 现在是一条条件 UPDATE，不开事务。改成一个事务：
+
+```java
+public DropView cancel(long dropId, String reason) {
+    tx.executeWithoutResult(s -> {
+        Drop drop = 在事务里锁发售行;                          // draw-layering 4.2 的 lockForUpdate，或者同一条 DropMapper.lockById
+        if (drop == null) → 现在 requireExists 回的 404 DROP_NOT_FOUND;
+        if (drop.getStatus() 不是 DRAFT、PUBLISHED) → 现在的 409 DROP_NOT_CANCELLABLE，文案不变;
+        CancellingDrop view = new CancellingDrop(drop.getId(), drop.getSkin(), drop.getStatus(), reason);
+        for (CancelHook hook : cancelHooks) hook.onCancelling(view);
+        if (dropMapper.cancel(dropId) != 1) throw new IllegalStateException("取消时发售状态已变");
+    });
+    return detail(dropId);
+}
+```
+
+- `AdminDropService` 的构造参数加 `List<CancelHook> cancelHooks`，和 `PublishHook` 一样按 `@Order` 排序。draw 的实现是 100。
+- 顺序是锁行、查状态、调钩子、再条件更新。钩子要知道取消前的状态（草稿还是已发布），所以不像发布那样先条件更新。行已经锁住，条件更新必定改到 1 行。
+- 钩子的约定同 `PublishHook`（`_architecture.md` 第七节）：加入取消事务，不能 `REQUIRES_NEW`；要锁自己的表时发售行在前；不调模型、不发外部 HTTP。排在 draw（`@Order(100)`）后面的钩子仍在同一事务内运行，此时 draw 已经判过截止。这些钩子不能等锁，也不能做耗时操作。抛 `BizException` 就回滚整个取消，错误码原样回前端。
+- 请求体：`AdminDropController.cancel` 收可选的 `CancelForm(String reason)`（`@RequestBody(required = false)`）。`reason` 去掉首尾空白后为空就当 null；最多 200 字，不能有 `\r`、`\n`，否则 400 `INVALID_REQUEST`（`@Size`、`@Pattern`，走现有的校验处理）。不带请求体和现在一样。
+- 还没承诺的发售，取消的结果、错误码和文案都和现在一样，差别只是一个事务里多一次加锁读。现有的取消测试不改。
+
+### 23.3 取消时 draw 做什么
+
+`DrawCancelHook implements CancelHook`（`@Component`、`@Order(100)`，包内可见）。drop 的取消事务已经锁了发售行、确认状态是 DRAFT 或 PUBLISHED，然后调它：
+
+1. `SELECT … FROM fd_draw WHERE drop_id = ? AND round_no = 1 FOR UPDATE`。没有这一行（还没冻结；草稿也没有）：直接返回，什么都不做。
+2. 状态是 `SEEDED`、`DRAWN`：抛 409 `DRAW_CANCEL_CLOSED`。`PUBLISHED` 时发售已经是 `DRAWN`，drop 自己就回 409 `DROP_NOT_CANCELLABLE`，走不到这里。
+3. 状态是 `COMMITTED`（`FROZEN` 和承诺在同一个事务里，看不到）：
+   1. `reason` 是 null：抛 400 `CANCEL_REASON_REQUIRED`，文案「名单已经公开承诺，取消要填原因，原因会写进公示日志」；
+   2. `commitLog.lock(skin)` 锁日志头；
+   3. 读 `at = clock.instant()`，截到毫秒。`at` 不早于截止：抛 409 `DRAW_CANCEL_CLOSED`；
+   4. 生成取消记录原文（23.4），插一行 `fd_draw_cancellation`，调 `commitLog.appendCancellation(skin, dropId, recordJson, at)` 追加 `round_no = −1` 的日志行；
+   5. `fd_draw.status` 不改，留在 `COMMITTED`。draw-layering 4.4 的待办扫描按发售状态把它滤掉，不会再推进。
+4. 返回以后 drop 把发售条件更新成 `CANCELLED`，提交。任何一步抛异常，整个取消回滚：发售还是 `PUBLISHED`，没有取消记录，日志不变。
+
+`DRAW_CANCEL_CLOSED` 的文案：「第 {beaconRound} 轮随机数 {HH:mm:ss} 产生，取消截止到 {HH:mm:ss}。过了截止不能取消，抽签照常公布」，时间按 Asia/Shanghai。
+
+**和取种子的竞争。** 取种子的短事务（第 13 节第 4 步）也是先锁发售行，并且要求发售还是 `PUBLISHED`。取消先提交，取种子影响 0 行；取种子先提交，取消看到 `SEEDED`，回 409。正常走不到这一步：截止早于产生时间，产生时间以前 `FixedBeacon` 不给值、drand 也还没有这一轮。锁的顺序是第二道防线。
+
+### 23.4 取消记录和日志行
+
+**新表**（`db/migrations/0012-draw-api.sql`，`schema.sql` 同步）：
+
+```sql
+CREATE TABLE IF NOT EXISTS fd_draw_cancellation (
+    drop_id     BIGINT      NOT NULL,
+    record_json TEXT        NOT NULL COMMENT '取消记录的规范 JSON 原文；公示日志里这场 round_no = -1 那一行的 draw_json_sha256 是它的 SHA-256',
+    created_at  DATETIME(3) NOT NULL COMMENT '等于记录里的 cancelledAt',
+    PRIMARY KEY (drop_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '名单承诺以后取消的发售：取消记录原文';
+```
+
+- 归 draw：只有 `DrawCancelHook` 写，`DrawPublication` 读。
+- 只建新表，和别的迁移谁先合并都没关系（计划第四节）。编号按计划第四节「draw-api 没有预留号，从 0012 往后分配」分给本模块。
+- 为什么另建表：日志表只存哈希，原因原文没有地方放；原文又要原样给出，复算脚本才能直接对它算哈希（和 16.4 的 `anchor` 一样，不重新序列化）。不加在 `fd_draw` 上：那是给已有的表加列，列的顺序要和别的迁移排先后。
+
+**取消记录**：规范 JSON，用 `DrawJson.canonical` 生成（16.5），键按字母序，没有空白：
+
+```json
+{"beaconRound":12345678,"cancelVersion":1,"cancelledAt":"2026-12-01T19:58:12.345+08:00","commitmentSha256":"…","dropId":42,"reason":"门店临时停业","type":"cancel"}
+```
+
+| 字段 | 值 |
+|---|---|
+| `type` | 固定 `cancel` |
+| `cancelVersion` | 固定 1。以后改字段就加一，复算脚本认新旧两种 |
+| `dropId` | 发售 id |
+| `beaconRound` | 承诺里的 `beaconRound` |
+| `commitmentSha256` | 本场承诺行的 `drawJsonSha256`，把这次取消和那一次承诺绑在一起 |
+| `reason` | 管理员填的原因 |
+| `cancelledAt` | `DrawJson.time(at)`，等于日志行的 `createdAt` |
+
+- 不放管理员 id，理由同 16.3。
+- 原因会永久公开、进哈希链。管理端的取消框提示「原因会永久公开，不要填个人信息」。长度和换行由 drop 的请求校验管（23.2：最多 200 字，不能有换行）。
+
+**日志行**：
+
+- `round_no = −1`，`draw_json_sha256` = SHA-256（取消记录原文的 UTF-8 字节），`created_at` = `at`。
+- `entryHash` 的公式不变（16.2），`roundNo` 写成 `-1`。现有的 `verify_log` 不用改，认得出这一行。
+- 唯一键 `uk_log_draw (drop_id, round_no)` 保证一场最多一行取消行。它在承诺以后写，`seq` 一定比承诺行大。
+- `CommitLog.appendCancellation(String skin, long dropId, String recordJson, Instant at)`：包内可见，`@Transactional(propagation = MANDATORY)`。照 `appendAnchor` 的做法锁日志头、写行、更新日志头（`DrawCancelHook` 已经锁过日志头，同一个事务里再锁一次不会等）。追加前校验 `type`、`cancelVersion`、`dropId`、`commitmentSha256`（本场承诺行的哈希）和 `cancelledAt`。取消时间须等于 `DrawJson.time(at)`，并且不早于本场承诺的 `committedAt`。任一项不符就抛 `IllegalArgumentException`，整次取消事务回滚。日志只能追加，写错一行就永远改不掉。
+
+### 23.5 接口
+
+**取消**是 drop 的接口，请求体由本模块加（23.2）：`POST /api/admin/drops/{id}/cancel`，请求体可选 `{"reason": "门店临时停业"}`。
+
+| 状态 | code | 什么时候 |
+|---|---|---|
+| 200 | — | 取消成功，回 `DropView`（现有） |
+| 400 | `INVALID_REQUEST` | 原因超过 200 字或带换行（23.2） |
+| 400 | `CANCEL_REASON_REQUIRED` | 名单已经承诺，没填原因（本模块） |
+| 409 | `DROP_NOT_CANCELLABLE` | 已抽签、已取消（现有） |
+| 409 | `DRAW_CANCEL_CLOSED` | 这一轮随机数已经产生，或者离产生不到 `cancel-guard`（本模块） |
+
+现有的前端不带请求体：草稿和还没承诺的发售照样能取消；已经承诺的回 `CANCEL_REASON_REQUIRED`，前端用现有的错误提示显示文案。取消框加原因输入由 draw-web 做。
+
+**承诺以后取消的发售**，各接口回什么。「承诺以后取消」的判断：发售是 `CANCELLED`，并且有 `fd_draw_cancellation` 行。
+
+| 接口 | 回什么 |
+|---|---|
+| `GET /api/drops/{id}/draw`、`GET /api/admin/drops/{id}/draw` | 200 `DrawDocument`：`status` 是 `CANCELLED`，有 `commitment`、`cancellation`；`waitingForRandomness` 是 false；没有 `randomness` 和它以后的字段 |
+| `entries.csv`、`exclusions.csv` | 200，和取消前一样 |
+| `results.csv` | 409 `DRAW_FILE_UNAVAILABLE`（不会有结果） |
+| `GET /api/draws/log?dropId=` | 承诺行、取消行；有公告的还有锚定行 |
+| `/draw/me` | 404 `DROP_NOT_FOUND`，不变。本人的编号在「我的登记」里照样有（第 9 节），可以拿去 `entries.csv` 里找 |
+| 管理端立即冻结、增删剔除 | 不变（10.2 的表） |
+
+承诺以前取消的发售，所有接口都和现在一样回 404。
+
+- `DrawPublication` 里的 `drops.requireVisible(id)` 改成 `drops.requireInActiveSkin(id)`（draw-layering 4.2 加的），再加本模块的判断：草稿 404；`CANCELLED` 并且没有取消记录 404；其他照常。只看有没有取消记录，不看有没有 `fd_draw` 行：本模块合进来以前就在承诺后取消的旧数据（只可能是测试和 dev 的数据）没有取消记录，照旧 404。
+- `CANCELLED` 是接口算出来的。`fd_draw.status` 没有这个值，表的 CHECK 不改。
+
+```ts
+type DrawStatus = 'PENDING' | 'FROZEN' | 'COMMITTED' | 'SEEDED' | 'DRAWN' | 'PUBLISHED' | 'CANCELLED';
+
+interface DrawDocument {
+  // ……10.1 的字段
+  /** status 是 CANCELLED 时才有 */
+  cancellation?: DrawCancellation;
+}
+
+interface DrawCancellation {
+  /** 取消记录的规范 JSON 原文（23.4）。脚本直接对这个字符串算 SHA-256；页面上的原因和取消时间从它解析，不另给字段（理由同 16.4） */
+  record: string;
+}
+```
+
+### 23.6 复算脚本
+
+`draw.json` 的 `status` 是 `CANCELLED` 时，脚本走第三种模式「已取消」：
+
+1. 承诺部分照常核对：配置哈希、发布轮次、承诺提前量、冻结和承诺时间、实际轮次和迟到标志；`entries.csv`、`exclusions.csv` 的哈希等于承诺里的 `listHash`、`exclusionHash`。不读 `results.csv`。有公告的照 16.4 核对公告。
+2. 解析 `cancellation.record`：`type` 是 `cancel`，`cancelVersion` 是 1，`dropId`、`beaconRound` 等于承诺里的，`commitmentSha256` 等于 SHA-256（承诺的规范 JSON）。
+3. 核对记录里的时间满足 `committedAt <= cancelledAt < 第 beaconRound 轮的产生时间`。早于承诺时报「取消记录早于承诺」，等于或晚于产生时间时报「取消记录未早于随机数产生」。脚本只能核对这个区间，平台的 `cancel-guard` 没有写进公示文件。
+4. `draw.json` 里不能有 `randomness`、`seed`、`signature`、`seededAt`、`drawnAt`、`publishedAt`、`winnersByBucket`，否则报「已取消的抽签不该有随机数和结果」。
+5. 带 `--log`：日志里 `(dropId, −1)` 正好一行；`drawJsonSha256` 等于 SHA-256（`record` 原文），`createdAt` 等于 `cancelledAt`，`seq` 比承诺行大。 验链按 `seq` 排序。第 16.5 节的公告锚定行在调用 `appendAnchor` 前由发布方取时间，日志头在方法内才锁住，并发发布时 `createdAt` 可能随 `seq` 倒退。
+6. 通过时打印「取消记录上的时间比第 N 轮随机数产生时间早 X 秒。记录的原因是……」。
+7. 不带 `--log`：做 1–4，最后打印「没有核对公示日志，取消记录有没有写进日志没有查」。
+
+另外两条，已有的两种模式也要做：
+
+- 公示文件不是 `CANCELLED`、带 `--log` 时，日志里不能有这场的 `(dropId, −1)`，否则报「日志里有取消行，公示文件不是已取消」。
+- `--base-url` 模式下 `GET /draw` 回 404：再取一次 `/api/draws/log?dropId=`。里面有这场的承诺行，就报「公示日志里有这场的承诺，公示文件却取不到」，退出码 1。平台直接改库，把承诺过的发售改成已取消、又不写取消记录，在这里能查出来。
+
+`--log-archive` 照旧，三种模式都能用。
+
+### 23.7 能查出什么、查不出什么
+
+面试被问「平台能不能挑结果」照这一节答，课程也照这一节讲（第 19 节的 changes 文件）。
+
+- **应用时钟准确且信标按时出数时，管理端有取消截止。** 承诺以后能取消的时间是从承诺到「这一轮随机数产生前 `cancel-guard`」。这段时间里随机数还不存在，平台算不出谁中签。过了截止，接口拒绝取消。即便平台拖着不取已公开的随机数，公众也能看到该轮已经出数而公示页仍在等待。
+- **取消会留痕。** 承诺过的发售取消以后，公示文件、两份名单、承诺行、取消行都还在，取消原因永久公开。复算脚本可核对取消记录与承诺的哈希，并查出记录上的时间比该轮随机数产生时间早多少秒。公示页从同一份记录取原因。
+- **直接改库的：**
+  - 把发售改成已取消、不写取消记录：公示文件回 404，但日志里的承诺行还在，`--base-url` 模式报「有承诺、取不到公示文件」（23.6）；
+  - 事后改取消原因或时间：哈希对不上；
+- **当前日志单独查不出事后补写。** 随机数产生后补一条取消记录，把 `cancelledAt` 写在允许区间内，或者在发售仍为 COMMITTED 时把服务器时钟往回调再走正常取消接口，都可能留下同样的记录。时间由平台填写。若有人在该轮产生后、补写前存过完整日志，就能指出当时还没有这一行。`--log-archive` 只检查存档是当前日志的前缀，末尾追加一行照样通过。要发现这种补写，得人工比较可信的存档时间和 `cancelledAt`，确认存档时已过记录标注的时间，存档里却还没有取消行。
+- **FixedBeacon 下这条规则没有意义。** 固定信标的随机数由配置算出，提前就知道。fixed 只用于测试和演示（7.1 已注明）。
+- **代价：过了截止就取消不了。** drand 一直取不到的发售（比如 dev 断网，11.6）会一直停在 COMMITTED，也取消不了，只能等网络恢复、走完抽签（第 3 节「取不到就一直等」照旧）。生产上真遇到长时间取不到，要人工处理，这次不做。
+
+面试时的回答：「名单承诺以后，管理端按应用时钟在本轮随机数产生前关闭取消入口。承诺和两份名单仍可查，取消原因随公示文件公开。复算脚本能核对取消记录与承诺是否对得上，以及记录上的时间是否早于该轮产生时间。这个时间是平台写的。平台若在出数后补写，只有在补写前存过日志、能对照存档时间的人才有证据指出来。」
+
+### 23.8 测试
+
+**Java**（抽签集成测试，FixedBeacon，测试里用能拨动的 Clock）：
+
+- 还没冻结的发售取消：和现在一样，没有取消记录，日志不变，公示接口 404。
+- 承诺以后、截止以前取消（带原因）：
+  - `fd_draw.status` 还是 `COMMITTED`；`fd_draw_cancellation` 有一行，原文能解析，各字段对；日志多一行 `roundNo` −1，`drawJsonSha256`、`entryHash` 照 16.2 算得出来，日志头跟着更新；
+  - `GET /draw` 回 `CANCELLED`，有 `commitment`、`cancellation`；两份名单 200，内容和取消前一样；`results.csv` 409；`/draw/me` 404；日志 `?dropId` 返回承诺行和取消行；
+  - 把时钟拨过产生时间、跑几轮 `DrawRunner`：还是 `COMMITTED`，没有随机数。
+- 截止边界：`at` 等于截止时回 409 `DRAW_CANCEL_CLOSED`，发售还是 `PUBLISHED`，没有取消记录，日志头不变；截止前 1 毫秒能取消。
+- `SEEDED`、`DRAWN` 时取消：409 `DRAW_CANCEL_CLOSED`。已公布（发售 `DRAWN`）：409 `DROP_NOT_CANCELLABLE`。
+- 承诺以后不带原因：400 `CANCEL_REASON_REQUIRED`，什么都没改。
+- 迟到顺延的发售：截止按 `beaconRound` 算，不按 `originalRound`。`originalRound` 已经产生、`beaconRound` 的截止还没到时，能取消。
+- **先拿锁再读时钟**：测试里另一个事务先锁住日志头（模拟别的发售正在冻结），这时发取消请求；等锁期间把时钟拨过截止；放锁以后取消回 409，没有取消记录。
+- `appendCancellation`：事务外调用抛 `IllegalTransactionStateException`。以下三种情况各自抛 `IllegalArgumentException`，日志行数和日志头均保持原值：`cancelledAt` 与 `at` 不符、`cancelledAt` 与 `at` 一致但比本场 `committedAt` 早 1 毫秒、`commitmentSha256` 不符。取消时间恰等于承诺时间且其余字段合法时可以追加。同一场写第二次撞唯一键，事务回滚。
+- 启动校验：`cancel-guard` 为 0，或者不小于 `commit-lead`：启动失败。
+- 端到端：把承诺后取消的那一场导出成目录（`draw.json`、两份名单、`log.ndjson`），复算脚本带 `--log` 通过，打印取消那一行。
+- **取消钩子**（`CancelHookIntegrationTest`，放 `drop` 的测试包，写法同 draw-layering 的 `PublishHookIntegrationTest`：`@DirtiesContext`，`@Import` 一个 `@Order(150)` 的测试钩子，带模式字段）：
+  - 「记录」：取消一场已发布、还没冻结的发售，带原因：钩子收到的 `status` 是 `PUBLISHED`，`reason` 是去掉首尾空白的原因；取消一场草稿、不带请求体：`status` 是 `DRAFT`，`reason` 是 null；
+  - 「抛异常」：钩子抛 `BizException.conflict("TEST_HOOK", …)`，接口回 409 `TEST_HOOK`，发售还是原来的状态；
+  - 原因 201 字、带换行：400 `INVALID_REQUEST`，钩子没被调；
+  - 已取消、已抽签的发售：409 `DROP_NOT_CANCELLABLE`，钩子没被调；不存在：404 `DROP_NOT_FOUND`；
+  - 现有的取消测试不改、全过。
+
+**Python**（`test_verify.py`，手写的公示文件）：
+
+- 已取消、一致：通过，打印取消信息；
+- `cancelledAt` 比 `committedAt` 早 1 毫秒，报「取消记录早于承诺」。两者相等且还没到产生时间，核对通过。
+- `cancelledAt` 等于或晚于产生时间，报「取消记录未早于随机数产生」。
+- 改 `record` 里原因的一个字，带 `--log`：报日志哈希不符；`commitmentSha256` 不对：报错；
+- 已取消的 `draw.json` 里有 `randomness`：报错；
+- `PUBLISHED` 的公示文件、日志里有这场的取消行：报错；
+- `--base-url`：桩对 `/draw` 回 404、日志里有这场的承诺行：报「有承诺、取不到公示文件」，退出码 1；日志里也没有：照旧报取不到；
+- 不带 `--log`：做 1–4，打印提示行。

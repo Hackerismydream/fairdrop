@@ -16,9 +16,13 @@ public class MybatisBudgetRepository implements BudgetRepository {
     }
 
     @Override
+    public void ensureDay(LlmFeature feature, LocalDate day) {
+        mapper.ensure(feature, day);
+    }
+
+    @Override
     public String tryReserve(
             LlmFeature feature, LocalDate day, long reserve, int callCap, long costCap) {
-        mapper.ensure(feature, day);
         if (mapper.reserve(feature, day, reserve, callCap, costCap) == 1) return null;
         return balance(feature, day).denialAfterFailedReserve(callCap);
     }

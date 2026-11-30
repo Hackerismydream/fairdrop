@@ -46,6 +46,21 @@ class ScaffoldTest(unittest.TestCase):
                 self.assertEqual((root / "INDEX.md").read_text().count("全部为 0"), 4)
                 archived = root / "ai/.failed/run1/gateway-drill-2"
                 archived.mkdir(parents=True)
+                report = archived / "drill-summary.json"
+                missing_open = dict(counts, valid=False, firstOpenRequestCount=None, requestsWhileOpen=None)
+                report.write_text(json.dumps(missing_open))
+                (archived / "FAILED").write_text(json.dumps(dict(invariant=[], validity=["未观测到熔断"])))
+                self.assertEqual(summarize.window_index(root), 0)
+                self.assertIn("未观测到熔断", (root / "INDEX.md").read_text())
+                published = root / plan[1] / "drill-summary.json"
+                published.write_text(json.dumps(missing_open))
+                self.assertEqual(summarize.window_index(root), 1)
+                published.write_text(json.dumps(counts))
+                # 已经观测到熔断时，缺读数和真实非零差值都必须留在索引中。
+                report.write_text(json.dumps(dict(missing_open, firstOpenRequestCount=8)))
+                self.assertEqual(summarize.window_index(root), 1)
+                report.write_text(json.dumps(dict(missing_open, firstOpenRequestCount=8, requestsWhileOpen=2)))
+                self.assertEqual(summarize.window_index(root), 1)
                 (archived / "drill-summary.json").write_text(json.dumps(dict(counts, excessInFlight=1)))
                 self.assertEqual(summarize.window_index(root), 1)
                 index = (root / "INDEX.md").read_text()
