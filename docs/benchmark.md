@@ -238,3 +238,15 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 3. 汇总文件独立定义，例如 `draw-summary.json`。估时只使用同块已经发布的 DONE，旧扁平目录若未记录块名就跳过。新块提供 `summary.json` 的正整数 `users` 后可用同名运行按规模估时；没有可比样本显示「未测」。若规模口径或配对维度不同，需在 estimate 中定义对应的换算。
 4. 在 `bench/resume-metrics.yaml` 对相应条目追加 JSON 对象。例如 `{"glob":"draw/scenario-r*/draw-summary.json","metrics":{"遗漏人数":["lostUsers","all-zero"]}}`。字段路径相对于该 JSON 根对象。`range` 和 `sum` 聚合正式纳入的运行，对账类 `all-zero` 和 `all-true` 也核对有数据的归档现场。只用于判断一次运行是否有效的字段，在同组的 `validity` 数组中列出，例如 `"validity":["bitsReallyLost"]`。用 `bench/window.sh --window local-plan --only draw --dry-run` 核对列表，再用本地小窗口验证证据和 INDEX。
 5. AI 块接入时须在 `window.sh` 及调度入口调整密钥传递，仅在运行 eval.sh 的单条命令注入。当前入口在启动其他块前移除密钥，未来块不能从其子进程环境取回。
+
+## 模型和单价
+
+2026-11-30 核对了 DeepSeek 的人民币价格表。当前建议模型名为 `deepseek-flash`。官方区分峰谷；网关使用一组可配置的单价，本版统一用高峰价核算上界。每百万 token 输入未命中 2 元、缓存读 0.04 元、输出 8 元；空闲时段对应 1、0.02、4 元。供应商没有单独的缓存写报价。网关账本按配置计价，实际账单还取决于服务时段。[官方人民币价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
+
+客户端向 `/chat/completions` 发送非流式 JSON 请求，设 `response_format.type=json_object`，提示词含 JSON 要求与输出示例。usage 中的 `prompt_cache_miss_tokens`、`prompt_cache_hit_tokens`、`completion_tokens` 分别进入未命中输入、缓存读和输出；缓存写为空。[JSON 输出](https://api-docs.deepseek.com/zh-cn/guides/json_mode/) · [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)
+
+网关显式设置 `thinking: {"type": "disabled"}`。官方默认开启思考模式，关闭后，结构化请求的输出额度用于生成 JSON。仅报告 `prompt_tokens` 且没有命中与未命中拆分时，全量输入计入未命中桶，按已配置输入单价中的最高价结算，并标记估算。[官方思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)
+
+### 网关演练
+
+先打包当前 jar，在本机运行 `bench/ai/gateway-drill.sh`。脚本持 compose 锁，在 fairdrop_bench 上依次跑正常、部分 500、全部超时、半开恢复、每日预算、并发限制。结果目录的 drill-summary.json 给出每段桩请求数、状态分布和四项对账。模块阶段只记录一次冒烟，不上简历。

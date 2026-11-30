@@ -65,6 +65,62 @@ management:
         include: health
 
 fairdrop:
+  ai:
+    provider: deepseek
+    pending-stale-after: 3m
+    deepseek:
+      base-url: https://api.deepseek.com
+      model: deepseek-flash
+      api-key: ${DEEPSEEK_API_KEY:}
+      connect-timeout: 3s
+      prompt-header: false
+    pricing:
+      deepseek-flash: { input-uncached: 2, cache-read: 0.04, output: 8 }
+    prompts:
+      gateway-probe: v1
+    features:
+      announcement-check:
+        enabled: true
+        max-concurrency: 2
+        acquire-timeout: 2s
+        attempt-timeout: 25s
+        deadline: 60s
+        max-retries: 1
+        schema-reask: 1
+        max-input-tokens: 12000
+        max-output-tokens: 1500
+        daily-call-cap: 200
+        daily-cost-cap-yuan: 5
+        reserve-per-attempt-yuan: 0.05
+        breaker: { window: 20, min-calls: 10, failure-rate: 0.5, open-for: 30s }
+      post-moderation:
+        enabled: false
+        max-concurrency: 4
+        acquire-timeout: 0s
+        attempt-timeout: 3s
+        deadline: 5s
+        max-retries: 0
+        schema-reask: 1
+        max-input-tokens: 2000
+        max-output-tokens: 300
+        daily-call-cap: 20000
+        daily-cost-cap-yuan: 20
+        reserve-per-attempt-yuan: 0.01
+        breaker: { window: 50, min-calls: 20, failure-rate: 0.5, open-for: 30s }
+      cs-agent:
+        enabled: false
+        max-concurrency: 8
+        acquire-timeout: 1s
+        attempt-timeout: 20s
+        deadline: 45s
+        max-retries: 1
+        schema-reask: 0
+        max-input-tokens: 16000
+        max-output-tokens: 1000
+        daily-call-cap: 5000
+        daily-cost-cap-yuan: 20
+        reserve-per-attempt-yuan: 0.05
+        breaker: { window: 20, min-calls: 10, failure-rate: 0.5, open-for: 30s }
   # 外壳：决定资格规则、分桶维度、履约方式用哪套实现。现在只实现了 trendy-toy
   skin: trendy-toy
   # 业务时区。服务端判断「是否在登记期」统一用这个时区的 Clock
