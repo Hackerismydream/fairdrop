@@ -24,6 +24,9 @@ spring:
 fairdrop:
   announcement:
     required: false
+  payment:
+    rabbit.queue: fairdrop.backfill.test
+    schedules.enabled: false
   draw:
     beacon: fixed
     cancel-guard: 1s

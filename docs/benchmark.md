@@ -294,3 +294,13 @@ dev 30 条用于调提示词，frozen 120 条包含 60 条一致和 60 条不一
 桩冒烟用 `bench/ai/eval.sh announcements --stub --split dev`。统一窗口运行 `bench/ai/eval.sh announcements --split frozen --runs 3 --concurrency 4 --max-calls 200`，从每轮 score.json 读取 interceptRate、falseBlockRate、interceptRateStrict、undeterminedRate。前两项都把无法判定计入拦截。skipped 或调用复用会使该轮无效。模型名、提示词版本、哈希和单价核对日期保存在 build.txt。真模型结果待统一评测。
 
 统一窗口的 ai 块先执行网关桩演练，再评测公告。正式窗口执行三轮 frozen，每轮 120 条，并发 4，最多 200 次模型请求。启动窗口前由运行者设置环境变量。窗口只将凭据传给正式评测命令。local 窗口带 `--smoke` 时改用 dev 和本机桩，每轮 30 条。
+
+## 支付到期边界
+
+构建后运行 `bench/payment-race.sh --smoke`。脚本持有 compose 锁，使用 fairdrop_bench、FixedBeacon、模拟渠道和 bench 队列。200 个名额、300 人登记，覆盖到期前后通知、两笔都付、回调丢失、递补订单付款、确认后重发和退款重试。
+
+`channel.json` 导出本场实际发生的支付和退款。`faults.json` 导出本场的故障次数，两份文件都含发售号。`timeline.json` 记录截止时间、首次成功处理时间、来源和入账结果。到期前后按首次 HTTP 回调分组，无回调补查组要求首次来源为 QUERY 且实际入账。
+
+用 `bench/with-compose-lock.sh python3 -B bench/audit_payment.py <发售号> <结果目录>` 结合原数据库重算。逐笔核对本单入账和全额退款是否恰有一个去向，再对照渠道原始流水。支付差异明细见 `paymentDifferences`。七项违例均为零且场景覆盖 `valid=true` 才通过。
+
+正式 payment 块每场 2000 个名额、3000 人登记，共三场。构建阶段的数据只作冒烟，不上简历。

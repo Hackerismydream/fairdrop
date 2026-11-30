@@ -19,7 +19,8 @@ public record DropConfigSnapshot(
         List<Sku> skus,
         Beacon beacon,
         long commitLeadMillis) {
-    public record Sku(long id, String name, int quota) {}
+    public record Sku(long id, String name, int quota,
+                      @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Integer priceCents) {}
 
     public record Beacon(BeaconSource.Chain chain, long round) {}
 
@@ -29,10 +30,10 @@ public record DropConfigSnapshot(
         List<Sku> sorted =
                 drop.skus().stream()
                         .sorted(Comparator.comparingLong(PublishingDrop.Sku::id))
-                        .map(s -> new Sku(s.id(), s.name(), s.totalQuota()))
+                        .map(s -> new Sku(s.id(), s.name(), s.totalQuota(), s.priceCents()))
                         .toList();
         return new DropConfigSnapshot(
-                1,
+                2,
                 drop.id(),
                 drop.skin(),
                 time(drop.opensAt()),
@@ -66,7 +67,12 @@ public record DropConfigSnapshot(
 
     public static DropConfigSnapshot parse(String json) {
         try {
-            return DrawJson.parse(json, DropConfigSnapshot.class);
+            var snapshot = DrawJson.parse(json, DropConfigSnapshot.class);
+            if ((snapshot.schemaVersion != 1 && snapshot.schemaVersion != 2) || snapshot.skus.stream().anyMatch(s ->
+                    snapshot.schemaVersion == 1 ? s.priceCents != null : s.priceCents == null || s.priceCents < 0 || s.priceCents > 10_000_000)) {
+                throw new IllegalArgumentException("快照版本或价格无效");
+            }
+            return snapshot;
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException("发售的配置快照损坏", e);
         }
