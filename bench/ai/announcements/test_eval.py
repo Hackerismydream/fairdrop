@@ -237,7 +237,9 @@ class EvaluationTest(unittest.TestCase):
                                     dict(
                                         id=2,
                                         callKey=f"EVAL:r:{lost}:1",
-                                        status=gateway_status,
+                                        status="PENDING"
+                                        if len(queries) == 1
+                                        else gateway_status,
                                     )
                                 ]
                             )
@@ -289,7 +291,18 @@ class EvaluationTest(unittest.TestCase):
                     thread = Thread(target=server.serve_forever)
                     thread.start()
                     try:
-                        with patch.object(run_eval, "ROOT", folder):
+                        # Advance the lookup deadline without sleeping for the gateway timeout.
+                        with (
+                            patch.object(run_eval, "ROOT", folder),
+                            patch.object(
+                                run_eval,
+                                "monotonic",
+                                side_effect=(0, 0, 1, 1)
+                                if gateway_status == "OK"
+                                else (0, 0, 190),
+                            ),
+                            patch.object(run_eval, "sleep"),
+                        ):
                             rc = run_eval.run(
                                 "dev",
                                 "r",
@@ -318,7 +331,8 @@ class EvaluationTest(unittest.TestCase):
                             evalRunId=["r"],
                             size=["100"],
                         )
-                    ],
+                    ]
+                    * (2 if gateway_status == "OK" else 1),
                 )
                 records = {r["itemId"]: r for r in rows(folder / "results.jsonl")}
                 report = json.loads((folder / "score.json").read_text())

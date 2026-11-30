@@ -5,6 +5,7 @@ from http.client import HTTPException
 import os
 import json
 from pathlib import Path
+from time import monotonic, sleep
 import sys
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener, ProxyHandler
@@ -13,6 +14,9 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from score import score, verified_items
 from eval_common import evaluate, write_json
+
+
+RESPONSE_TIMEOUT = 190
 
 
 def verify_done(folder, expected):
@@ -38,7 +42,7 @@ def verify_done(folder, expected):
             )
 
 
-def reconcile_call(api, send, run_id, item, attempt):
+def reconcile_call(api, send, run_id, item, attempt, deadline):
     key = f"EVAL:{run_id}:{item['id']}:{attempt}"
     filters = dict(
         feature="ANNOUNCEMENT_CHECK",
@@ -49,19 +53,30 @@ def reconcile_call(api, send, run_id, item, attempt):
     )
     evidence = {}
     try:
-        matches = [
-            row
-            for row in api("/api/admin/ai/calls?" + urlencode(filters))["items"]
-            if row["callKey"] == key
-        ]
-        if len(matches) != 1:
-            return {"lookup": "NO_UNIQUE_MATCH"}, None
-        row = matches[0]
-        evidence = {
-            k: row.get(k) for k in ("id", "callKey", "status", "attempts", "costYuan")
-        }
-        if row["status"] in ("PENDING", "IN_FLIGHT", "ABANDONED"):
-            return evidence, None
+        while True:
+            reply = api(
+                "/api/admin/ai/calls?" + urlencode(filters),
+                timeout=max(1, min(5, deadline - monotonic())),
+            )
+            matches = [row for row in reply["items"] if row["callKey"] == key]
+            if len(matches) > 1:
+                return {"lookup": "AMBIGUOUS"}, None
+            if matches:
+                row = matches[0]
+                evidence = {
+                    k: row.get(k)
+                    for k in ("id", "callKey", "status", "attempts", "costYuan")
+                }
+                if row["status"] == "ABANDONED":
+                    return evidence, None
+                if row["status"] not in ("PENDING", "IN_FLIGHT"):
+                    break
+            else:
+                evidence = {"lookup": "NOT_FOUND"}
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                return evidence, None
+            sleep(min(1, remaining))
         # A persisted terminal row owns this exact key. Its idempotent replay returns
         # the business verdict and the original cost in micros (the list rounds yuan).
         replay = send(item, attempt)
@@ -82,7 +97,7 @@ def run(
     base = f"http://127.0.0.1:{int(port)}"
     http = build_opener(ProxyHandler({}))
 
-    def api(path, payload=None):
+    def api(path, payload=None, *, timeout=RESPONSE_TIMEOUT):
         req = Request(
             base + path,
             None if payload is None else json.dumps(payload).encode(),
@@ -91,7 +106,7 @@ def run(
                 "Content-Type": "application/json",
             },
         )
-        with http.open(req, timeout=190) as res:
+        with http.open(req, timeout=timeout) as res:
             return json.load(res)
 
     prompt_id, version = prompt.split("@")
@@ -154,6 +169,14 @@ def run(
             ),
         )
 
+    lookup_deadline = None
+
+    def reconcile(item, attempt):
+        nonlocal lookup_deadline
+        if lookup_deadline is None:
+            lookup_deadline = monotonic() + RESPONSE_TIMEOUT
+        return reconcile_call(api, send, run_id, item, attempt, lookup_deadline)
+
     with (folder / "attempts.jsonl").open("x") as log:
 
         def journal(state, record):
@@ -172,9 +195,7 @@ def run(
             int(cap),
             4,
             journal=journal,
-            reconcile=lambda item, attempt: reconcile_call(
-                api, send, run_id, item, attempt
-            ),
+            reconcile=reconcile,
         )
     (folder / "results.jsonl").write_text(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in results)
