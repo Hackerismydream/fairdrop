@@ -248,6 +248,7 @@ def run(jar, directory, count, work):
                 rows(f"SELECT status FROM fd_fcfs_sale WHERE id={sid}") == [["SETTLED"]]
             ),
             600,
+            interval=2,
         )
         lines = logfile.read_text().splitlines()
         skipped = {line.split()[-1] for line in lines if f"FCFS_SKIP {sid} " in line}
