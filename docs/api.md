@@ -2,7 +2,7 @@
 
 后端只提供 JSON 接口，路径都在 `/api` 下。本机 dev 环境的地址是 `http://127.0.0.1:8080`；前端开发服务器（5173）和 full profile 的 nginx（8081）都把 `/api` 转发到后端。
 
-- 要登录的接口带请求头 `Authorization: Bearer <token>`。token 从 `POST /api/auth/login` 拿，30 分钟有效，每次带着它访问都会续满。
+- 要登录的接口带请求头 `Authorization: Bearer <token>`。token 从 `POST /api/auth/login` 拿，30 分钟有效，每次带着它访问会尝试续满。
 - 请求体和响应体都是 JSON。时间是业务时区 Asia/Shanghai 的本地时间，不带时区，比如 `2026-12-20T20:00:00`。
 - 分页接口的参数是 `page`（从 1 开始，默认 1）和 `size`（1–100，默认 20），返回 `{"items":[...],"total":N,"page":1,"size":20}`。
 - 每个接口的 curl 例子和真实输出见 [getting-started.md](getting-started.md)：[走一遍登录流程](getting-started.md#走一遍登录流程)、[用管理接口建一场发售](getting-started.md#用管理接口建一场发售)、[走一遍登记](getting-started.md#走一遍登记)。
@@ -83,7 +83,11 @@ Spring MVC 自己处理的错误没有 `code` 字段，前端按 `status` 判断
 | 409 | `STORE_NAME_TAKEN` | 门店重名，停用的门店也算 |
 | 429 | `CODE_SEND_TOO_FREQUENT` | 同一手机号 60 秒内再次发码，响应头带 `Retry-After`（秒） |
 | 500 | `INTERNAL_ERROR` | 没有处理到的异常，详情只打在服务端日志里 |
+| 503 | `SERVICE_BUSY` | 依赖暂时不可用，detail 为「服务繁忙，请稍后重试」，响应头 `Retry-After: 1` |
+| 503 | `ASYNC_TIMEOUT` | MVC 异步请求到期，响应头 `Retry-After: 1` |
 | 503 | `SMS_NOT_CONFIGURED` | dev 以外的环境没有接短信通道，发不了验证码 |
+
+503 带 `Retry-After` 表示可以在指定秒数后再试。写操作可能已部分生效，默认需用户手动确认重试。登记可以自动用原款式重交一次，去重位和首次受理记录保留第一次的结果。重交得到 202 时还需等过重发冷却，再查名单或按原款式提交。截止后无法补交。登录由用户手动再点，发 token 前可能已消费验证码，提示失效时再获取。短信通道未配置的 503 没有重试头。
 
 只在 bench profile 下出现的两个见下文[压测 profile 的接口](#压测-profile-的接口)。
 
