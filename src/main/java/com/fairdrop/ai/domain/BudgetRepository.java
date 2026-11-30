@@ -9,6 +9,9 @@ public interface BudgetRepository {
         }
     }
 
+    /** 建立当天的零余额行，调用方应先独立提交，再尝试预留。 */
+    void ensureDay(LlmFeature feature, LocalDate day);
+
     String tryReserve(LlmFeature feature, LocalDate day, long reserve, int callCap, long costCap);
 
     void settle(LlmFeature feature, LocalDate day, long reserve, long actual);
