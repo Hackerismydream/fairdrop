@@ -378,7 +378,7 @@ public class SwitchLoss {
             self.assertEqual(failures["validity"], [])
             self.assertFalse((d / "DONE").exists())
 
-    def drill_check(self, directory, bits, switch_lost=None, switch_status=None):
+    def drill_check(self, directory, bits, switch_lost=None, switch_status=None, split_fails=False):
         s = {"ackMode": "BROKER_CONFIRM", "users": 4, "mainDurationMs": 80, "afterClose": {"ready": True},
              "main": {"requests": 4, "http200": 2, "http202": 2, "byStatus": {"200:REGISTERED": 2, "202:PROCESSING": 2}},
              "retryRounds": [{"byStatus": {"200:REGISTERED": 2}}],
@@ -405,9 +405,12 @@ public class SwitchLoss {
         # 从正式演练入口验证汇总与发布顺序；隔离、负载和应用日志用同一份可控现场代替。
         scripts = directory / "bench"
         scripts.mkdir()
-        for name in ("drill.sh", "failover_windows.py", "check-run.py"):
+        for name in ("drill.sh", "failover_windows.py", "check-run.py", "http_invariants.py"):
             if (schedule.HERE / name).exists():
                 shutil.copy(schedule.HERE / name, scripts / name)
+        if split_fails:
+            with (scripts / "failover_windows.py").open("a") as script:
+                script.write("\nraise SystemExit(1)\n")
         (scripts / "lib.sh").write_text("""
 set -euo pipefail
 BENCH_DIR="$TEST_DIR/bench"; OUT_DIR="$TEST_DIR"; REDIS_DB=2; TOXI=fixture
@@ -454,6 +457,56 @@ redis_master() { echo 1; }; redis_replica() { echo 1; }; log() { :; }; sleep() {
             self.assertEqual(self.drill_check(d, 2, switch_lost=0, switch_status=statuses).returncode, 1)
             failures = json.loads((d / "FAILED").read_text())
             self.assertEqual(failures["invariant"], ["503 以外的 5xx 共 3 次，要求 0", "ASYNC_TIMEOUT 共 1 次，要求 0"])
+
+    def test_failed_split_records_http_failures_before_rejecting_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp)
+            (d / "windows.json").write_text("{}")
+            proc = self.drill_check(d, 2, 0, {"500": 1, "503:ASYNC_TIMEOUT": 1}, split_fails=True)
+            self.assertEqual(proc.returncode, 1)
+            failures = json.loads((d / "FAILED").read_text())
+            self.assertEqual(failures["invariant"], ["503 以外的 5xx 共 1 次，要求 0", "ASYNC_TIMEOUT 共 1 次，要求 0"])
+            self.assertTrue(any("windows.json" in item for item in failures["validity"]))
+            self.assertFalse((d / "windows.json").exists())
+            self.assertFalse((d / "DONE").exists())
+
+    def test_successful_rerun_cannot_hide_http_failures_without_windows_or_marker(self):
+        # 完整回执来自成功的重跑。旧轮可在生成分段、甚至写 FAILED 之前中断。
+        with self.completed_window() as (root, drill, _):
+            drill.mkdir(parents=True)
+            batch = {"byStatus": {"500:INTERNAL_ERROR": 1, "503:ASYNC_TIMEOUT": 1}}
+            summary = dict(users=4, ackMode="BROKER_CONFIRM", afterClose={"ready": True},
+                           main=dict(batch, requests=4), retryRounds=[batch],
+                           reconcile=dict(toldSuccessButNotInDb=0, switchToldSuccessButNotInDb=0,
+                                          toldSkuDiffersFromDb=0, dbRows=4, usersToldSuccess=4))
+            summary["failover"] = {"skuSwitch": batch}
+            (drill / "summary.json").write_text(json.dumps(summary))
+            (drill / "failover.json").write_text(json.dumps({"skuSwitch": batch}))
+            proc = subprocess.run([sys.executable, "-I", schedule.HERE / "check-run.py", "drill", drill,
+                                   "BROKER_CONFIRM", "--sku-switch"], capture_output=True)
+            self.assertEqual(proc.returncode, 1)
+            failed = json.loads((drill / "FAILED").read_text())
+            self.assertEqual(failed["invariant"], ["503 以外的 5xx 共 3 次，要求 0", "ASYNC_TIMEOUT 共 3 次，要求 0"])
+            self.assertTrue(any("windows.json" in item for item in failed["validity"]))
+            for marker in (failed, dict(invariant=[], validity=["分段失败"]), None):
+                if marker is None:
+                    (drill / "FAILED").unlink()
+                else:
+                    (drill / "FAILED").write_text(json.dumps(marker))
+                self.assertEqual(summarize.window_index(root), 1)
+                index = (root / "INDEX.md").read_text()
+                self.assertIn("逐轮零丢人 | all-zero | 失败", index)
+                for reason in failed["invariant"]:
+                    self.assertIn(reason, index)
+            (drill / "failover.json").unlink()
+            self.assertEqual(summarize.window_index(root), 1)
+            self.assertIn("ASYNC_TIMEOUT 共 3 次", (root / "INDEX.md").read_text())
+            (drill / "failover.json").write_text(json.dumps({"skuSwitch": batch}))
+            # 换款式比总汇总更早落盘，缺总汇总的豁免也不能遮住已知 HTTP 失败。
+            (drill / "summary.json").unlink()
+            (root / "waivers.json").write_text(json.dumps({str(drill.relative_to(root)): "切主后中断"}))
+            self.assertEqual(summarize.window_index(root), 1)
+            self.assertIn("ASYNC_TIMEOUT 共 1 次", (root / "INDEX.md").read_text())
 
     def test_zero_lost_bits_invalidates_a_zero_loss_drill(self):
         with tempfile.TemporaryDirectory() as tmp:

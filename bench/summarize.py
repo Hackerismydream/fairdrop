@@ -14,6 +14,9 @@ import pathlib
 import re
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from http_invariants import http_checks
+
 RESULTS = pathlib.Path(__file__).resolve().parent / "results"
 
 
@@ -43,7 +46,7 @@ def count_503(batch):
 
 
 def load_table(names):
-    print("| 结果目录 | 模式 | 并发 | 请求数 | 用时 s | QPS | P50 ms | P95 ms | P99 ms | 最大 ms | 500 等（除 503 的错误率） | 503（主轮） | 补登后仍 503 | 202 |")
+    print("| 结果目录 | 模式 | 并发 | 请求数 | 用时 s | QPS | P50 ms | P95 ms | P99 ms | 最大 ms | 其他错误率（除 503） | 503（主轮） | 补登后仍 503 | 202 |")
     print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for n in names:
         d = load(n)
@@ -320,6 +323,17 @@ def archive_evidence(root, registry, lines, errors):
 
         raw = (path / "summary.json").is_file()
         block = name.split("/", 1)[0]
+        raw_failures = []
+        if block in ("drill", "modes"):
+            raw_failures = [reason for _, ok, reason in http_checks(path, drill=block == "drill", archive=True)
+                            if not ok]
+        if raw_failures:
+            sources = [p for p in (path / "summary.json", path / "failover.json") if p.exists()]
+            links = "、".join(f"[{p.name}]({p.relative_to(root)})" for p in sources)
+            notes.append(f"{links}：{'；'.join(raw_failures)}")
+            for reason in raw_failures:
+                errors.append(f"{rel}：{reason}")
+                blockers.append((name, path, reason))
         lists = list(interrupted_loss_lists(path)) if not raw and block in ("drill", "modes") else []
         list_blocks_waiver = False
         for source, note, blocked in lists:
@@ -333,12 +347,12 @@ def archive_evidence(root, registry, lines, errors):
         switched = is_drill and (path / "failover.json").is_file()
         if switched and not raw:
             reason = waivers.pop(rel, None) if not path.name.endswith(".partial") else None
-            if reason and not list_blocks_waiver:
+            if reason and not list_blocks_waiver and not raw_failures:
                 notes.append(f"已开始隔离，尚无对账汇总，[豁免记录](waivers.json) {reason}")
             else:
                 notes.append("已开始隔离，尚无对账汇总")
                 if reason:
-                    notes.append(f"清单阻止豁免，[未采纳的豁免记录](waivers.json) {reason}")
+                    notes.append(f"原始证据阻止豁免，[未采纳的豁免记录](waivers.json) {reason}")
                 errors.append(f"{rel} 已开始隔离，尚无对账汇总（缺少 summary.json）")
                 blockers.append((name, path / "failover.json", "已开始隔离，尚无对账汇总"))
         # 已有派生汇总或 DONE 的旧现场也保留，不能用原始文件缺失掩盖已记录的丢失。
