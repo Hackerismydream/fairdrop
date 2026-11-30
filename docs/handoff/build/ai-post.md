@@ -1,5 +1,7 @@
 # 模块 ai-post：社区帖子与黄牛帖识别（含开售时段隔离）
 
+> **第四版把这个模块并入 ai-moderation（黄牛帖识别和线索关联），说明由 Claude 重写，不要照这份做。** 见 `docs/handoff/2026-11-30-plan-v4.md`。
+
 - 依赖（必须已经合进 main）：ai-rule, antiscalper
 - 对应课程章节：第 20 章 AI：黄牛帖识别
 - 需求编号：POST-1, POST-2, POST-3, POST-4, AI-1
