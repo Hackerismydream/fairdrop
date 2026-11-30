@@ -25,11 +25,11 @@ dep-timeouts 第 6 节的前端部分，分支 `feat/dep-timeouts-web`。后端�
   - 写操作照旧不自动重试。
 - **登记提交**（`RegisterPanel`）：
   - 回 503 带 `Retry-After`：按钮倒计时，写「人太多，正在重试（N 秒）」，到点用第一次提交的款式自动再交一次；
-  - 从首次点击起锁住款式和按钮，按截止时刻显示剩余秒数。切换发售或离开页面时，取消倒计时、联网等待和客户端的在途请求；
+  - 从首次点击起锁住款式和按钮，按截止时刻显示剩余秒数。切换发售或整页离开时，取消倒计时、联网等待和客户端的在途请求。从浏览器后退缓存返回时可重新选款并手动登记；
   - 每次点击只自动一次，自动重试还是 503 就显示「服务繁忙，稍后再试」，让用户自己点；
   - 自动重试拿到 202：照常轮询「我的登记」，过了重发冷却（3 秒）还是处理中就马上给重交提示，平时要等 20 秒；
   - 自动重试拿到 409 `REGISTRATION_CLOSED`：写「刚才那次没有确认成功，登记已截止」，不用平时的「已截止，不能补交」；
-  - 202 后重置本场登记查询，重新读取 `/api/drops/{dropId}/registrations/me`。轮询遇到带头 503 时显示查询中，已有本轮的处理中结果时继续展示，直到查到终态。
+  - 202 后重置本场登记查询，重新读取 `/api/drops/{dropId}/registrations/me`。轮询遇到带头 503 时显示查询中，已有本轮的处理中结果时继续展示。`NOT_REGISTERED` 带 `verifying: true` 时仍在核对，继续轮询并按原定时间提示重交。查到已登记或核对结束后仍未登记时结束轮询。
 - **取当前用户**（`/api/users/me`）出错：
   - `useSession` 多了 `meError`、`retryMe`，首次读取和缓存刷新失败都显示错误，保留昵称等上次读到的资料；
   - `RequireAdmin` 显示「服务繁忙，稍后再试」和「重试」，不显示「需要管理员权限」；
@@ -57,11 +57,11 @@ dep-timeouts 第 6 节的前端部分，分支 `feat/dep-timeouts-web`。后端�
 
 ## 测试
 
-- 前端 `npm test` 共 97 项，最初基线 60 项，本轮修订前 87 项。覆盖以下行为。
+- 前端 `npm test` 共 99 项，最初基线 60 项，首轮审查前 87 项，复核前 97 项。覆盖以下行为。
   - `queryClient.test.ts`：只重试 503 带 `Retry-After` 和网络错误、最多两次、间隔按 `Retry-After` 最多 10 秒；接到 QueryClient 上，503 带 `Retry-After` 等过再查，不带的和 500 只查一次；
   - `client.test.ts`：503 不清 token、不跳登录页；`retryLaterSeconds` 只认 503 带 `Retry-After`；
   - `registration.test.ts`：BUSY、自动重试后的已截止、自动重试后的 202；
-  - `RegisterPanel.test.tsx` 覆盖首次请求、倒计时和重试三段的 SKU，时间跳过截止时刻，离场中止请求，以及 202 后旧 GET 晚到或首轮查询连续繁忙时的提示和恢复。
+  - `RegisterPanel.test.tsx` 覆盖首次请求、倒计时和重试三段的 SKU，时间跳过截止时刻，离场中止请求，以及 202 后旧 GET 晚到、首轮查询连续繁忙及名单暂时未登记且正在核对时的提示和恢复。核对后分别验证已登记、普通未登记两个结果。
   - `App.test.tsx`：主题查询回 500 或无头 503 时只请求一次，已有过期缓存的实名页和管理页在刷新失败后给出重试。
   - `guards.test.tsx`：`/me` 503 时不显示「需要管理员权限」、不清 token、重试成功进得去；普通用户照旧 403；`/me` 401 清 token 去登录页；
   - `UserLayout.test.tsx`：`/me` 503 时显示提示和重试、菜单里没有「去实名」；登出 503 照样清 token；
@@ -69,7 +69,7 @@ dep-timeouts 第 6 节的前端部分，分支 `feat/dep-timeouts-web`。后端�
   - `LoginPage.test.tsx`：登录 503 不自动重发，按钮能点；
   - `MinePage.test.tsx`：`/me` 503 时不显示「去实名」；列表 503 自动重试两次以后显示服务端原话和重试。
 - `npm run lint`、`npm run typecheck`、`npm run build` 均通过。此分支的 `make test` 通过 286 项。
-- `npm run e2e -- registration-retry.spec.ts` 使用浏览器历史及断网/联网事件，断言离开当前发售后没有新的登记 POST。
+- `npm run e2e -- registration-retry.spec.ts` 覆盖切换发售、离场后联网和整页后退。整页用例断言 `pageshow.persisted` 为真，恢复后只有用户重新点击才发出第二个 POST。
 - 浏览器复核使用生产构建和 Chromium 拦截 API，覆盖换发售、离线恢复、旧查询晚到、轮询连续 503、款式、休眠、主题和缓存刷新。
 
 ## 已知的坑

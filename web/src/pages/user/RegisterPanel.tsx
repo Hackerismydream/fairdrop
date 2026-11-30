@@ -31,6 +31,11 @@ const SLOW_HINT_AFTER_MS = 20_000;
  */
 const RESUBMIT_HINT_AFTER_BUSY_RETRY_MS = 3_000;
 
+function awaitingConfirmation(mine: MyRegistration | undefined): boolean {
+  // 核对期间去重位可能已经丢失，旧消息仍可能写进名单。
+  return !mine || mine.status === 'PROCESSING' || (mine.status === 'NOT_REGISTERED' && mine.verifying === true);
+}
+
 /** 倒计时到期且在线时唤醒本次提交。面板离开也唤醒，让调用方结束这次点击。 */
 function waitForRetry(seconds: number, signal: AbortSignal, onTick: (secondsLeft: number) => void) {
   const deadline = Date.now() + seconds * 1000;
@@ -86,7 +91,21 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
   // 数字是倒计时剩余秒数，0 表示到点但还未联网。
   const [submission, setSubmission] = useState<'submitting' | 'retrying' | number | null>(null);
   const controller = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => controller.current?.abort(), []);
+  useLayoutEffect(() => {
+    // 整页离开时浏览器可能冻结面板，后退时复用同一实例。
+    function onPageHide() {
+      if (!controller.current) return;
+      controller.current.abort();
+      controller.current = null;
+      setSubmission(null);
+      setOutcome((previous) => previous?.kind === 'BUSY' ? null : previous);
+    }
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      controller.current?.abort();
+    };
+  }, []);
   const resultRef = useRef<HTMLDivElement>(null);
 
   const eligibility = useQuery({
@@ -102,12 +121,11 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
     refetchInterval: (q) => {
       // 200 之后消费端还要一小会儿才写库，这期间「我的登记」是处理中：隔两秒再查，写进名单就停
       if (pollingSince === null) return q.state.data?.status === 'PROCESSING' ? 2000 : false;
-      if (q.state.data && q.state.data.status !== 'PROCESSING') return false;
-      return pollDelay(Date.now() - pollingSince);
+      return awaitingConfirmation(q.state.data) ? pollDelay(Date.now() - pollingSince) : false;
     },
   });
 
-  const polling = pollingSince !== null && (!mine.data || mine.data.status === 'PROCESSING');
+  const polling = pollingSince !== null && awaitingConfirmation(mine.data);
 
   // 处理中太久给个提示，但不停。503 之后自动重试拿到的处理中，过了冷却就提示
   const slowAfterMs = outcome?.afterBusyRetry ? RESUBMIT_HINT_AFTER_BUSY_RETRY_MS : SLOW_HINT_AFTER_MS;
@@ -144,8 +162,10 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
     } catch (error) {
       if (!signal.aborted) show(outcomeFromError(error, { afterBusyRetry: auto }));
     } finally {
-      controller.current = null;
-      if (!signal.aborted) setSubmission(null);
+      if (controller.current === attempt) {
+        controller.current = null;
+        if (!signal.aborted) setSubmission(null);
+      }
     }
   }
 

@@ -356,6 +356,38 @@ describe('登记面板：503 加 Retry-After（服务繁忙）', () => {
     expect(posts(calls)).toHaveLength(2);
   });
 
+  it.each(['REGISTERED', 'NOT_REGISTERED'])('202 后名单暂时没有记录，保持轮询直到核对结束并返回 %s', async (terminal) => {
+    let verifying = true;
+    const { calls } = mockFetch({
+      ...base,
+      'POST /api/drops/1/registrations': [busy('1'), processing(1)],
+      'GET /api/drops/1/registrations/me': [
+        mine('NOT_REGISTERED'),
+        () => verifying ? mine('NOT_REGISTERED', { verifying: true }) : mine(terminal),
+      ],
+    });
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(await screen.findByRole('button', { name: '提交登记' }));
+    const card = within(screen.getByRole('region', { name: /我的登记/ }));
+    await card.findByText('系统核对中', {}, { timeout: 3000 });
+    expect(screen.getByText(/正在查询「我的登记」/)).toBeVisible();
+    await screen.findByText(/已经等了一会儿还是处理中/, {}, { timeout: 5000 });
+    const reads = () => calls.filter((c) => c.url.endsWith('/registrations/me')).length;
+    expect(reads()).toBeGreaterThan(2);
+
+    verifying = false;
+    const outcome = within(screen.getByRole('alert'));
+    const message = terminal === 'REGISTERED' ? '处理完成：已登记' : '你还没有登记这场发售。';
+    expect(await outcome.findByText(message, {}, { timeout: 3000 })).toBeVisible();
+    expect(screen.queryByText(/正在查询「我的登记」/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/按原来的款式再提交一次/)).not.toBeInTheDocument();
+    const readsAtConfirmation = reads();
+    await wait(1500); // 此时轮询间隔为 1 秒
+    expect(reads()).toBe(readsAtConfirmation);
+    expect(posts(calls)).toHaveLength(2);
+  });
+
   it('自动重试拿到 409 REGISTRATION_CLOSED：写「刚才那次没有确认成功，登记已截止」，不用普通的已截止', async () => {
     mockFetch({
       ...base,

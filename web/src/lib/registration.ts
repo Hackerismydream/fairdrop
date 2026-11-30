@@ -316,7 +316,7 @@ export function tagColorOf(tone: MineView['tone']): 'success' | 'processing' | '
   return tone === 'info' ? 'processing' : tone;
 }
 
-/** 拿到 202 之后自动查「我的登记」：先每秒一次，10 秒后每 2 秒，30 秒后每 5 秒，一直查到不是处理中为止。 */
+/** 202 后等待名单确认时的查询间隔，先每秒一次，10 秒后每 2 秒，30 秒后每 5 秒。 */
 export function pollDelay(elapsedMs: number): number {
   if (elapsedMs < 10_000) return 1000;
   if (elapsedMs < 30_000) return 2000;

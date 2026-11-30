@@ -1,6 +1,9 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { expect, test, type Page } from '@playwright/test';
 
-/** 两场同时开放的发售，登记 POST 恒回带头 503。记录所有实际发出的写请求。 */
+test.use({ channel: 'chromium', launchOptions: { ignoreDefaultArgs: ['--disable-back-forward-cache'] } });
+
+/** 两场同时开放的发售，首次登记回带头 503。记录所有实际发出的写请求。 */
 async function openDrop(page: Page) {
   const posts: string[] = [];
   const drops = [1, 2].map((id) => ({
@@ -20,6 +23,9 @@ async function openDrop(page: Page) {
     const path = new URL(request.url()).pathname;
     if (request.method() === 'POST') {
       posts.push(path);
+      if (posts.length > 1) {
+        return route.fulfill({ json: { status: 'REGISTERED', dropId: 1, skuId: 1, message: '已接收' } });
+      }
       return route.fulfill({
         status: 503, headers: { 'Retry-After': '2' },
         json: { code: 'SERVICE_BUSY', detail: '服务繁忙，请稍后重试' },
@@ -34,7 +40,6 @@ async function openDrop(page: Page) {
     if (path.endsWith('/registrations/me')) return route.fulfill({ json: { status: 'NOT_REGISTERED' } });
     throw new Error(`未预期的请求 ${path}`);
   });
-  await page.clock.install();
   await page.goto('/drops/1');
   await page.getByRole('button', { name: '提交登记' }).click();
   await expect(page.getByRole('button', { name: /正在重试（/ })).toBeDisabled();
@@ -42,6 +47,7 @@ async function openDrop(page: Page) {
 }
 
 test('倒计时中从 A 后退到 B，超时后前进回 A，两个页面都不会自动登记', async ({ page }) => {
+  await page.clock.install();
   const posts = await openDrop(page);
   await page.goBack();
   await expect(page.getByRole('heading', { name: '发售 2' })).toBeVisible();
@@ -55,6 +61,7 @@ test('倒计时中从 A 后退到 B，超时后前进回 A，两个页面都不�
 });
 
 test('离线时倒计时到点，从主导航离开后再联网，登记 POST 仍只有一个', async ({ page, context }) => {
+  await page.clock.install();
   const posts = await openDrop(page);
   await context.setOffline(true);
   await page.clock.runFor(3000);
@@ -64,4 +71,24 @@ test('离线时倒计时到点，从主导航离开后再联网，登记 POST �
   await context.setOffline(false);
   await page.clock.runFor(3000);
   expect(posts).toEqual(['/api/drops/1/registrations']);
+});
+
+test('整页离开并从后退缓存恢复，只有再次手动登记才发出第二个 POST', async ({ page }) => {
+  const posts = await openDrop(page);
+  await page.evaluate(() => window.addEventListener('pageshow', (event) => {
+    document.documentElement.dataset.persisted = String(event.persisted);
+  }));
+  await page.goto('/favicon.svg');
+  await delay(2500); // 在另一个文档等过 Retry-After 的 2 秒
+  expect(posts).toEqual(['/api/drops/1/registrations']);
+  await page.evaluate(() => history.back());
+  await expect(page.locator('html')).toHaveAttribute('data-persisted', 'true');
+  const submit = page.getByRole('button', { name: /提交登记$/ });
+  await expect(submit).toBeEnabled();
+  await expect(page.getByRole('radio')).toBeEnabled();
+  await expect(page.getByText(/人太多/)).toHaveCount(0);
+  expect(posts).toEqual(['/api/drops/1/registrations']);
+  await submit.click();
+  await expect(page.getByText('登记成功', { exact: true })).toBeVisible();
+  expect(posts).toEqual(['/api/drops/1/registrations', '/api/drops/1/registrations']);
 });
