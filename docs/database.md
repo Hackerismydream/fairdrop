@@ -567,62 +567,16 @@ UPDATE fd_order SET status = 'CLOSED', closed_at = NOW(3), close_reason = 'TIMEO
 
 先到先得的对账：每个桶「初始库存 + 调入 − 调出 − Redis 里剩下的」应该等于这个桶的有效订单数加上「已扣、订单还在路上」的数。差出来的按事实来源（订单）补偿 Redis，并记一行。
 
-### 4.7 社区帖子和审核
+### 4.7 社区帖子和审核（已实现）
 
-#### `fd_post` 帖子和评论（POST-1）
+| 表 | 存什么 | 关键约束和查询 |
+|---|---|---|
+| `fd_post` | 发售、父帖、作者、正文和哈希、请求编号、发布策略、规则版本及命中、模型 attempt 和租约、自动结论、最终判定、转发计划 | 作者与请求编号唯一。按发售或父帖分页。转发扫描 `next_dispatch_at` |
+| `fd_post_review` | 送审、直接判和改判的原因、候选账号、当时状态、人工结论和时间 | 生成列 `open_post_id` 使每帖最多有一个 OPEN，DONE 行保留 |
+| `fd_scalper_link` | 被判黄牛的帖子与账号的证据，记录 AUTHOR 或 PHONE 及帖子时间 | 帖子、账号、信号唯一。改判正常撤销证据 |
+| `fd_scalper_lead` | 一场发售中一个已登记账号的复核历史、证据版本、剔除原因和操作者 | 发售、账号唯一。冻结后新候选为 LATE |
 
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `user_id` | `BIGINT` | NOT NULL | |
-| `drop_id` | `BIGINT` | NULL | 关联的发售，比如晒单 |
-| `parent_id` | `BIGINT` | NULL | 评论指向帖子；帖子为 NULL |
-| `kind` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('POST','COMMENT')` | |
-| `content` | `VARCHAR(2000)` | NOT NULL | |
-| `content_hash` | `CHAR(64)` | NOT NULL | 和 AI 调用记录对齐；识别短时间内的重复刷屏 |
-| `review_policy` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('PRE','POST')` | 先审后发、先发后审 |
-| `status` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('PENDING_REVIEW','VISIBLE','HIDDEN','REJECTED')` | 见 requirements.md 4.8 节 |
-| `created_at`、`updated_at` | `DATETIME(3)` | | |
-
-索引：`idx_post_drop (drop_id, status, created_at)`（一场发售下的晒单流）、`idx_post_parent (parent_id, created_at)`（评论）、`idx_post_user (user_id, created_at)`、`idx_post_status (status, created_at)`（待审）。
-
-CHECK：`(kind = 'COMMENT' AND parent_id IS NOT NULL) OR (kind = 'POST' AND parent_id IS NULL)`。
-
-图片（二维码引流常见）要先有上传接口，计划中、待定。
-
-#### `fd_moderation_record` 审核记录（POST-2、POST-3）
-
-每个审核阶段的每一次结论一行，只插入不更新。
-
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `post_id` | `BIGINT` | NOT NULL | |
-| `stage` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('RULE','LLM','KEYWORD','HUMAN')` | `KEYWORD` 是模型超时或不可用时的降级 |
-| `attempt` | `INT` | NOT NULL | 同一阶段第几次 |
-| `verdict` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('PASS','BLOCK','SUSPECT','ERROR')` | |
-| `labels` | `VARCHAR(255)` | NULL | 比如「代抽,引流」 |
-| `rule_version` | `VARCHAR(32)` | NULL | 规则表或提示词的版本 |
-| `ai_call_id` | `BIGINT` | NULL | LLM 阶段对应的 `fd_ai_call` |
-| `reviewer_id` | `BIGINT` | NULL | 人工阶段的管理员 |
-| `created_at` | `DATETIME(3)` | NOT NULL | |
-
-索引：`uk_moderation (post_id, stage, attempt)`（消息重投时同一次审核不写两遍）、`idx_moderation_stage (stage, verdict, created_at)`（按阶段统计）。
-
-「规则加 LLM 比只用规则多召回多少」这类评测，用的是人工结论（`stage = 'HUMAN'`）和合成评测集，评测集放文件里，不进库。
-
-#### `fd_review_task` 人工审核队列（POST-2、POST-3）
-
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `post_id` | `BIGINT` | NOT NULL，唯一 | 一个帖子同时只有一个人工任务 |
-| `reason` | `VARCHAR(32)` | NOT NULL | `LLM_SUSPECT`、`KEYWORD_HIT`、`APPEAL` |
-| `status` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('OPEN','DONE')` | |
-| `assignee_id` | `BIGINT` | NULL | |
-| `created_at`、`done_at` | `DATETIME(3)` | | |
-
-索引：`uk_review_task_post (post_id)`、`idx_review_task_open (status, created_at)`。
+四张表的列、索引和 CHECK 见 [0008-ai-moderation.sql](../db/migrations/0008-ai-moderation.sql)。线索复核将 `SCALPER_LEAD` 写入 `fd_draw_exclusion.reason_code`，原有人工原因优先保留。冻结快照把该原因写入公开的 exclusions.csv 并计算哈希。
 
 ### 4.8 AI 调用记录与预算（已实现）
 
@@ -928,9 +882,12 @@ erDiagram
     fd_drop ||--o{ fd_order : "先到先得订单"
     fd_user ||--o{ fd_post : "发帖"
     fd_post ||--o{ fd_post : "评论"
-    fd_post ||--o{ fd_moderation_record : "审核"
-    fd_post ||--o| fd_review_task : "转人工"
-    fd_moderation_record }o--o| fd_ai_call : "LLM 阶段"
+    fd_post ||--o{ fd_post_review : "人工判定"
+    fd_post ||--o{ fd_scalper_link : "关联证据"
+    fd_user ||--o{ fd_scalper_link : "作者或号码"
+    fd_drop ||--o{ fd_scalper_lead : "按场复核"
+    fd_user ||--o{ fd_scalper_lead : "登记账号"
+    fd_post }o--o| fd_ai_call : "模型阶段"
     fd_drop ||--o{ fd_drop_announcement : "公告"
     fd_drop_announcement ||--o{ fd_announcement_check : "校验"
     fd_announcement_check }o--o| fd_ai_call : "抽取"
@@ -969,15 +926,22 @@ erDiagram
         varchar kind
         varchar status
     }
-    fd_moderation_record {
-        bigint post_id "post_id 加 stage 加 attempt 唯一"
-        varchar stage
-        int attempt
-        varchar verdict
-        bigint ai_call_id
+    fd_post_review {
+        bigint id PK
+        bigint post_id
+        varchar reason
+        varchar status
     }
-    fd_review_task {
-        bigint post_id UK
+    fd_scalper_link {
+        bigint id PK
+        bigint post_id
+        bigint user_id
+        varchar signal
+    }
+    fd_scalper_lead {
+        bigint id PK
+        bigint drop_id
+        bigint user_id
         varchar status
     }
     fd_ai_call {
@@ -1036,7 +1000,7 @@ erDiagram
 | PICK-2、PICK-3、PICK-6 | `fd_pickup_slot`、`fd_pickup_booking` | `booked BETWEEN 0 AND capacity`；`uk_pickup_booking_order` | **计划中** |
 | PICK-4 | `fd_pickup_booking.code_hash` | `uk_pickup_booking_code` | **计划中** |
 | PICK-5 | `fd_redemption` | `uk_redemption_booking` | **计划中** |
-| POST-1 | `fd_post` | | **计划中** |
-| POST-2、POST-3 | `fd_moderation_record`、`fd_review_task` | `uk_moderation`、`uk_review_task_post` | **计划中** |
+| POST-1 | `fd_post` | `uk_post_client` | **已实现** |
+| POST-2、POST-3、DRAW-1 | `fd_post_review`、`fd_scalper_link`、`fd_scalper_lead` | `uk_review_open`、`uk_link`、`uk_lead` | **已实现** |
 | ANN-1、ANN-2 | `fd_drop_announcement`、`fd_announcement_check` | `uk_announcement_published` | **计划中** |
 | AI-1 | `fd_ai_call`、`fd_ai_budget` | `uk_ai_call_key`、预算联合主键 | **已实现** |

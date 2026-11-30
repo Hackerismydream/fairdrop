@@ -23,7 +23,7 @@
 | GET `/api/admin/drops/{id}/draw` | 无 | 200 同公示 JSON，前端据此显示状态和时间线 |
 | POST `/api/admin/drops/{id}/draw` | 无请求体 | 200 同公示 JSON。通过开抽前检查后可提前冻结，已冻结时返回当前进度 |
 | GET `/api/admin/drops/{id}/draw/exclusions` | 无 | 200 数组，每项 `{userId,reasonCode,note?,decidedBy}` |
-| POST `/api/admin/drops/{id}/draw/exclusions` | JSON `{"userId":23,"reasonCode":"MANUAL","note":"审核确认"}` | 204。userId 为正整数，原因限 MULTI_ACCOUNT、RATE_ABUSE、MANUAL；note 可省略，最多 255 字，请填写非个人信息 |
+| POST `/api/admin/drops/{id}/draw/exclusions` | JSON `{"userId":23,"reasonCode":"MANUAL","note":"审核确认"}` | 204。userId 为正整数，手工新增允许 MULTI_ACCOUNT、RATE_ABUSE、MANUAL，SCALPER_LEAD 由线索复核写入和撤销；note 可省略，最多 255 字，请填写非个人信息 |
 | DELETE `/api/admin/drops/{id}/draw/exclusions?userId=23` | 正整数查询参数 | 204。未冻结时重复删除仍返回 204 |
 
 公示 JSON 随状态增加字段，空字段省略。

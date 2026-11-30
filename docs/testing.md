@@ -204,3 +204,9 @@ Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带
 ## 模型网关
 
 `make test` 包含 AiArchitectureTest、DeepSeekModelClientTest 和 GatewayIntegrationTest。HTTP 适配器用本机 HttpServer 核对报文、鉴权头、usage 和超时；守卫测试使用真实 MySQL、可控 Clock 和进程内桩，检查并发同键、预算竞争、熔断探测、逐请求结账、跨天和调用方回滚。test profile 选择 stub，各功能启用。六段端到端演练另见 [benchmark.md](benchmark.md)。
+
+## 审核与线索
+
+用 `make test` 运行 moderation 的归一化和审核链单元测试、ArchUnit、RabbitMQ / MySQL 集成测试、抽签前后的一致性和离线数据校验。进程内 StubModelClient 可编排超时、熔断和 UNSURE。租约测试控制 Clock，并发判定用屏障控制投递时机。外部接口冒烟用回环地址的模型桩。
+
+在共享环境使用 `bench/with-compose-lock.sh <命令>`。生产超时对照以 `bench/ai/eval.sh posts --stub --smoke --split dev --timeouts prod --timeout-rate 0.3` 运行。检查结果中的首次发送状态、重试后跳过的条目和退出码。

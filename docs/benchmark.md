@@ -277,3 +277,14 @@ python3 -I bench/summarize.py --window local-ai
 ```
 
 结果在 `bench/results/local-ai/ai/gateway-drill-1/`。每轮的 `drill-summary.json` 保存六段状态、桩请求数和原始对账值。窗口的 INDEX 按 all-zero 核对请求与入账尝试之差、超出并发上限数、预算段请求与额度之差、熔断打开后新增请求数。并发登记值 `excessInFlight` 取 `max(0, maxInFlightOverLimit)`，原始差值可以为负。超时段没有观测到开路时，`firstOpenRequestCount` 为空，`requestsWhileOpen` 记 0，该轮因有效性检查失败而无法发布 DONE。旧版失败归档中两者均为 null 且 `valid=false` 时，INDEX 也按 0 核对这一项；已经观测到开路却缺少计数仍会报错。只跑 ai 时，INDEX 会列出其他块缺少的指标并返回非零。直接运行 `bench/ai/gateway-drill.sh --smoke` 会创建独立的本地冒烟窗口。统一测量时运行三轮，模块冒烟不上简历。
+
+## 帖子评测与审核演练
+
+先从本分支打包。开发集 120 条，用于编写规则和提示词。独立作者在规则提交之后制作冻结集 350 条。评测前校验变体拆分、近似样本、模板分布和 git 提交顺序。运行环境、调用明细和口径都保存在窗口结果目录。
+
+```sh
+bench/ai/eval.sh posts --stub --smoke --split dev --runs 1 --concurrency 4 --max-calls 300
+bench/ai/moderation-drill.sh --smoke
+```
+
+脚本自行持有 compose 锁，启动 bench 应用和本地桩。审核演练的五段分别核对正常、故障、重投、开售窗口内 2000 人登记、证据复核到冻结并独立复算。每轮输出 drill-summary.json。开发机记录为「冒烟，不上简历」。真实模型评测的入口和口径见 [帖子评测说明](../bench/ai/posts/README.md)。
