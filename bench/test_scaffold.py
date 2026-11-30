@@ -202,6 +202,79 @@ class ScaffoldTest(unittest.TestCase):
                     rejected, = path.parent.glob(".rejected/*/*/score.json")
                     self.assertEqual(rejected.read_bytes(), original)
 
+    def test_invalid_posts_round_requires_the_original_host_evidence_before_retry(self):
+        from unittest.mock import Mock
+        options = SimpleNamespace(smoke=False, warmup=1, cooldown=0, rounds=1)
+        group = next(g for g in schedule.ai_runs(options) if g[0].mode == "posts")
+        runner = schedule.HERE / "ai/posts/receipt.py"
+        invoke = subprocess.run
+        for reason, host, rc, archive in [
+                ("missing CPU", dict(clockExceeded=False), 1, None),
+                ("clock exceeded", dict(clockExceeded=True, otherCpuMean=0), 3, ".rejected"),
+                ("busy host", dict(clockExceeded=False, otherCpuMean=float(schedule.CONF["OTHER_CPU_MAX"]) + 1), 0, ".rejected"),
+                ("eligible retry", dict(clockExceeded=False, otherCpuMean=0), 0, ".failed")]:
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp, patch.dict(
+                    os.environ, {"BENCH_WINDOW": "invalid-posts"}, clear=True):
+                root = pathlib.Path(tmp)
+                path = schedule.run_path(root, group[0])
+                path.mkdir(parents=True)
+                receipt = path.parent / (".group-" + path.name + ".json")
+                spec = dict(build={}, runs=[schedule.asdict(group[0])], smoke=False, warmup=1, failover=None)
+                schedule.write(receipt, dict(complete=False, spec=spec))
+                identity = dict(set="posts", split="frozen", datasetSha256="f"*64, maxCalls=800,
+                                timeouts=dict(profile="eval"))
+                base = root / "request-identity.json"
+                schedule.write(base, identity)
+                meta = dict(identity, runId="original")
+                schedule.write(path / "metadata.json", meta)
+                schedule.write(path / "score.json", dict(meta, valid=False, skipped=["F-0001"], reusedCalls=0))
+                schedule.write(path / "DONE", dict(block="ai", **host))
+                original = {p.name: p.read_bytes() for p in path.iterdir()}
+                dispatches = []
+                key = Mock(return_value="synthetic-only")
+
+                def launch(args, **kwargs):
+                    if args[0].name != "eval.sh":
+                        return subprocess.CompletedProcess(args, 0)
+                    verify = "--verify-done" in args
+                    env = kwargs["env"]
+                    self.assertEqual(env.get("DEEPSEEK_API_KEY"), None if verify else "synthetic-only")
+                    call = [sys.executable, "-BI", runner, "check" if verify else "prepare",
+                            path, base, "replacement", "", root / "request.json"]
+                    result = invoke(call, env=env, capture_output=True)
+                    if verify:
+                        self.assertEqual(result.returncode, 4, result.stderr)
+                        if kwargs.get("check"):
+                            result.check_returncode()
+                        return result
+                    result.check_returncode()
+                    dispatches.append("replacement")
+                    path.mkdir(exist_ok=True)
+                    fresh = dict(identity, runId="replacement")
+                    schedule.write(path / "metadata.json", fresh)
+                    schedule.write(path / "score.json", dict(fresh, valid=True, skipped=[], reusedCalls=0))
+                    schedule.write(path / "DONE", dict(block="ai", clockExceeded=False, otherCpuMean=0))
+                    return subprocess.CompletedProcess(args, 0)
+
+                with patch.object(subprocess, "run", side_effect=launch):
+                    if rc:
+                        with self.assertRaises(SystemExit) as error:
+                            schedule.execute(group, root, options, {}, credential=key)
+                        if rc == 3:
+                            self.assertEqual(error.exception.code, 3)
+                        else:
+                            self.assertIn("原轮时钟或 CPU", str(error.exception))
+                    else:
+                        schedule.execute(group, root, options, {}, credential=key)
+                self.assertEqual(schedule.read(receipt)["complete"], rc == 0)
+                self.assertEqual(dispatches, [] if rc else ["replacement"])
+                self.assertEqual(key.call_count, 0 if rc else 1)
+                old = next(path.parent.glob(archive + "/*/" + path.name)) if archive else path
+                self.assertEqual({p.name: p.read_bytes() for p in old.iterdir()}, original)
+                self.assertEqual(path.exists(), rc == 0 or not archive)
+                self.assertEqual((path.parent / ".failed").exists(), archive == ".failed")
+                self.assertEqual((path.parent / ".rejected").exists(), archive == ".rejected")
+
     def test_gateway_rounds_audit_each_receipt_and_keep_archived_overruns(self):
         options = SimpleNamespace(rounds=3)
         groups = list(schedule.gateway_drills(options))

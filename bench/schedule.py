@@ -221,13 +221,11 @@ def eval_receipt_status(run, path, options):
     flags = ["--smoke"] if options.smoke else []
     env = dict(os.environ, BENCH_RUN_NAME=run.name)
     env.pop("DEEPSEEK_API_KEY", None)
-    try:
-        subprocess.run([HERE / args[0], *args[1:], *flags, "--verify-done"], env=env, check=True)
-    except subprocess.CalledProcessError as exc:
-        # posts reserves 4 for an identity-matched, invalid regular round. Its runner owns .failed.
-        if run.mode == "posts" and exc.returncode == 4:
-            return "retry"
-        raise
+    result = subprocess.run([HERE / args[0], *args[1:], *flags, "--verify-done"], env=env)
+    # Code 4 identifies a matching, invalid regular posts round; the original host still owns its verdict.
+    retry = run.mode == "posts" and result.returncode == 4
+    if not retry:
+        result.check_returncode()
     done = read(path / "DONE")
     cpu, clock = done.get("otherCpuMean"), done.get("clockExceeded")
     if type(clock) is not bool or type(cpu) not in (int, float) or not math.isfinite(cpu) or cpu < 0:
@@ -237,7 +235,7 @@ def eval_receipt_status(run, path, options):
             return "clock"
         if cpu > float(CONF["OTHER_CPU_MAX"]):
             return "busy"
-    return "complete"
+    return "retry" if retry else "complete"
 
 
 def execute(group, root, a, identity, block_clock="", credential=""):
