@@ -32,6 +32,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -44,6 +45,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -163,6 +165,15 @@ public class LoadGen {
             for (int i = 0; i < all.length; i++) {
                 all[i] = i;
             }
+            Process cost = null;
+            if (a.has("db-cost")) {
+                cost = new ProcessBuilder("python3", "-BI", "bench/db-cost.py", out.toString(),
+                        Long.toString(dropId), Integer.toString(userIds.length))
+                        .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+                if (!"ready".equals(cost.inputReader().readLine())) {
+                    throw new IllegalStateException("MySQL 成本采样启动失败");
+                }
+            }
             mainStartNs = System.nanoTime();
             mainStartEpochMs = System.currentTimeMillis();
             mainRunning.set(true);
@@ -182,6 +193,7 @@ public class LoadGen {
             }
             double seconds = (mainEndNs - mainStartNs) / 1e9;
             summary.put("main", passSummary(main, seconds));
+            summary.put("mainDurationMs", (mainEndNs - mainStartNs) / 1e6);
             summary.put("cpu", cpu.result(seconds));
             log("主轮完成：%.1f 秒，%s", seconds, summary.get("main"));
             writeTimeline(main);
@@ -235,7 +247,13 @@ public class LoadGen {
                 summary.put("failover", drill.report);
             }
             summary.put("finishedAt", LocalDateTime.now(ZONE).toString());
-            Files.writeString(out.resolve("summary.json"), Json.write(summary, 0) + "\n");
+            writeJsonAtomically(out.resolve("summary.json"), summary);
+            if (cost != null) {
+                cost.getOutputStream().close();
+                if (cost.waitFor() != 0) {
+                    throw new IllegalStateException("MySQL 成本采样未完成");
+                }
+            }
             log("结果写到 %s", out.toAbsolutePath());
             System.out.println(Json.write(summary, 0));
         }
@@ -412,10 +430,16 @@ public class LoadGen {
             }
             Map<Long, Attempt> firstSuccess = new LinkedHashMap<>();
             Set<Long> attempted = new HashSet<>();
+            Set<Long> switchLost = new TreeSet<>();
             for (Attempt at : history) {
                 attempted.add(at.userId);
-                if (at.http == 200) {
+                if (at.http != 200) {
+                    continue;
+                }
+                if (!at.switchPass) {
                     firstSuccess.putIfAbsent(at.userId, at);
+                } else if (!inDb.contains(at.userId)) {
+                    switchLost.add(at.userId);
                 }
             }
             List<Attempt> lost = new ArrayList<>();
@@ -430,6 +454,13 @@ public class LoadGen {
             m.put("usersToldSuccess", firstSuccess.size());
             m.put("dbRows", inDb.size());
             m.put("toldSuccessButNotInDb", lost.size());
+            m.put("switchToldSuccessButNotInDb", switchLost.size());
+            if (skuSwitch) {
+                try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("switch-lost-users.csv")))) {
+                    w.println("userId");
+                    switchLost.forEach(w::println);
+                }
+            }
             m.put("inDbButNeverToldSuccess", inDbNotToldSuccess);
             m.put("inDbButNeverAttempted", inDbNotAttempted);
             m.put("dbRowsEqualsUsers", inDb.size() == userIds.length);
@@ -460,7 +491,7 @@ public class LoadGen {
 
         /**
          * 「告诉了款式 X、库里最终是款式 Y」：凡是 HTTP 200 的响应，回显的 skuId 和库里这个人的 sku_id 不一样，就记这个人一次。
-         * 库里没有这个人的，算在「告诉了成功却不在库里」，这里不重复算。
+         * 库里没有这个人的，按主轮及补登、换款式分别记入 toldSuccessButNotInDb、switchToldSuccessButNotInDb。
          */
         Map<String, Object> skuMismatch(List<Attempt> history, Map<Long, Long> dbSku, Drill drill) throws IOException {
             Set<Long> users = new HashSet<>();
@@ -769,6 +800,13 @@ public class LoadGen {
             // 心跳线程别再往主节点写，免得把演练时刻之后的写入也算成「没复制过去」
             stopProbe.set(true);
 
+            // 代理可能已经隔离了主节点，即使调用方随后超时。先留开始记录，再发第一条请求。
+            Path failoverFile = run.out.resolve("failover.json");
+            Map<String, Object> started = Map.of("isolationStartedAtMsSinceMainStart",
+                    (System.nanoTime() - run.mainStartNs) / 1_000_000);
+            writeJsonAtomically(failoverFile, started);
+            report.putAll(started);
+
             step(steps, "禁用 redis-app（应用连不上主节点）",
                     () -> toxi("/proxies/redis-app", "{\"enabled\":false}"));
             isolatedNs = System.nanoTime();
@@ -813,7 +851,7 @@ public class LoadGen {
                 }
                 report.put("lostOnFailover", d);
             }
-            Files.writeString(run.out.resolve("failover.json"), Json.write(report, 0) + "\n");
+            writeJsonAtomically(failoverFile, report);
             log("切主完成：%s", report.get("lostOnFailover"));
         }
 
@@ -946,6 +984,12 @@ public class LoadGen {
         }
     }
 
+    static void writeJsonAtomically(Path target, Map<String, Object> data) throws IOException {
+        Path temporary = target.resolveSibling(target.getFileName() + ".tmp");
+        Files.writeString(temporary, Json.write(data, 0) + "\n");
+        Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    }
+
     static String exec(String... cmd) throws Exception {
         Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
         String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
@@ -1032,6 +1076,7 @@ public class LoadGen {
             m.put("hostCores", Runtime.getRuntime().availableProcessors());
             m.put("loadGenAvgCores", round(selfEnd.minus(selfStart).toMillis() / 1000.0 / seconds, 2));
             if (appStart != null && appEnd != null) {
+                m.put("appCpuMillis", appEnd.minus(appStart).toMillis());
                 m.put("appAvgCores", round(appEnd.minus(appStart).toMillis() / 1000.0 / seconds, 2));
             }
             synchronized (system) {

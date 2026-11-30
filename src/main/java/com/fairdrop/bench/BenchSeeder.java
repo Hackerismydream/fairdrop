@@ -72,6 +72,12 @@ public class BenchSeeder implements ApplicationListener<ApplicationReadyEvent> {
 
     @Override
     public void onApplicationEvent(ApplicationReadyEvent event) {
+        var env = event.getApplicationContext().getEnvironment();
+        log.info("Bench config profiles={} ackMode={} cache.enabled={} ratelimit.registration-enabled={} restart-exemption={}",
+                String.join(",", env.getActiveProfiles()), env.getRequiredProperty("fairdrop.registration.ack-mode"),
+                env.getProperty("fairdrop.cache.enabled", "unset"),
+                env.getProperty("fairdrop.ratelimit.registration-enabled", "unset"),
+                env.getProperty("fairdrop.registration.verify.restart-exemption", "false"));
         int n = bench.seedUsers();
         if (n <= 0) {
             log.info("压测初始化：fairdrop.bench.seed-users 没设，不准备压测用户");

@@ -72,7 +72,7 @@ fairdrop:
       base-url: https://api.deepseek.com
       model: deepseek-flash
       api-key: ${DEEPSEEK_API_KEY:}
-      connect-timeout: 3s
+      connect-timeout: 1s
       prompt-header: false
     pricing:
       deepseek-flash: { input-uncached: 2, cache-read: 0.04, output: 8 }

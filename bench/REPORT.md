@@ -326,3 +326,7 @@ docker compose -p fairdrop down
 - 用 Toxiproxy 给 Redis 复制链路加 1 秒延迟，在 10 万人登记压测的第 20 秒隔离并 kill 主节点，两种方案各做 3 次：对照组每次 20–113 人提示成功却不在名单里，broker 确认方案 3 次都是 0。
 - 登记接口改成 RabbitMQ publisher confirm 之后才返回成功：并发 200 时 1462 QPS、P99 489.5ms，截止后库里正好 10 万行；代价是吞吐比对照组的 1861 QPS 低 21.4%，P99 多 123.4ms。
 - 用 JDK 写了一个压测和对账程序：10 万个不同用户闭环压测，截止后和 MySQL 逐人对账；6 轮共 60 万次登记没有一个错误，调截止接口后约 0.2 秒（159–201ms）库里就是 10 万行。
+
+## 怎么复跑
+
+从仓库根目录执行 `make package`，再用 `bench/window.sh --window w1 --segment 1 --dry-run` 核对 A/A、三模式、半核对照和切主演练的顺序及预计用时。空闲时去掉 `--dry-run` 执行。同一窗口名可以续跑。完成后执行 `python3 -I bench/summarize.py --window w1`，从 INDEX.md 回查每个数的运行、文件和字段。复跑的数字随本次构建单独保存。[窗口参数与口径](../docs/benchmark.md#统一窗口怎么跑)

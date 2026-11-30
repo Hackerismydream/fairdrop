@@ -26,7 +26,8 @@ fi
 
 mkdir -p "$OUT_DIR" "$RESULTS_DIR"
 
-log() { echo "[$(date +%H:%M:%S)] $*" >&2; }
+# 挂断后终端写入可能返回 EIO，退出清理仍需继续。
+log() { echo "[$(date +%H:%M:%S)] $*" >&2 || true; }
 
 # compose 命令在哪个目录执行。整台机器只有一套 compose（项目名 fairdrop、端口固定），从 git worktree 里执行的话，
 # 项目名一样、挂载路径（./docker/...、./src/main/resources/db/schema.sql）却变了，compose 会把容器重建掉。
@@ -231,4 +232,140 @@ assert_replica_linked() {
     log "从节点没在复制：$info"
     return 1
   fi
+}
+
+# 调用者只在读到显式 --smoke 时移除该参数，再将它传给各个探针。
+smoke_args=()
+bench_smoke_option() {
+  [[ "$1" == --smoke ]] || return 1
+  [[ "${BENCH_WINDOW:-}" == local-?* ]] || { log "--smoke 需要 local- 窗口"; exit 2; }
+  smoke_args=(--smoke)
+}
+
+# 每个窗口、块和名字都只能占一层目录，清理残留时也遵守这个边界。
+bench_name() {
+  [[ "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && "$1" != *.partial ]] || {
+    log "无效的结果名：$1"; return 1;
+  }
+}
+
+bench_path() {
+  bench_name "$1" && bench_name "$2" || return 1
+  if [[ -n "${BENCH_WINDOW:-}" ]]; then
+    bench_name "$BENCH_WINDOW" || return 1
+    echo "$RESULTS_DIR/$BENCH_WINDOW/$1/$2"
+  else
+    echo "$RESULTS_DIR/$2"
+  fi
+}
+
+bench_stats() {
+  local ids
+  ids="$(docker ps -q --filter label=com.docker.compose.project=fairdrop)"
+  [[ -n "$ids" ]] || { log "fairdrop 容器没有运行"; return 1; }
+  docker stats --no-stream --format '{{.Name}},{{.CPUPerc}},{{.MemUsage}}' $ids
+}
+
+bench_snapshot() {
+  uptime
+  top -l 1 -n 0
+  ps -Aco pcpu=,comm= | sort -rn | sed -n '1,10p'
+  bench_stats
+}
+
+bench_require_unlimited_mysql() {
+  local quota="$1"
+  if [[ ! "$quota" =~ ^max[[:space:]][0-9]+$ ]]; then
+    log "MySQL 已有限核 ${quota}，恢复预期配额后再测"
+    return 1
+  fi
+}
+
+bench_archive_partial() {
+  local archive="$(dirname "$result")/$1" attempt
+  mkdir -p "$archive"
+  attempt="$(mktemp -d "$archive/$(date +%s).XXXXXX")"
+  mv "$dir" "$attempt/${result##*/}"
+}
+
+bench_begin() {
+  bench_block="$1"
+  result="$(bench_path "$1" "$2")"
+  shift 2
+  dir="$result.partial"
+  bench_skipped=0
+  if [[ -f "$result/DONE" ]]; then bench_skipped=1; log "已完成 $result"; return; fi
+  [[ ! -e "$result" ]] || { log "保留已有结果 ${result}，请换名字"; return 1; }
+  if [[ -e "$dir" ]]; then
+    bench_archive_partial .failed
+  fi
+  mkdir -p "$dir"
+  mysql_cpu_before="$(docker exec "$MYSQL" cat /sys/fs/cgroup/cpu.max)"
+  echo "mysql cpu.max before=$mysql_cpu_before" >"$dir/build.txt"
+  bench_require_unlimited_mysql "$mysql_cpu_before" || return 1
+  bench_started="$(date +%s)"
+  bench_probe_flags=("$@")
+  export BENCH_ROOT_PID="${BENCH_ROOT_PID:-$$}"
+  if [[ -n "${BENCH_HOST_BEFORE:-}" ]]; then
+    cp "$BENCH_HOST_BEFORE" "$dir/host-before.txt"
+  else
+    local rc=0
+    "$BENCH_DIR/hostcheck.sh" --sample "$@" >"$dir/host-before.txt" || rc=$?
+    [[ "$rc" == 0 || "$rc" == 2 ]] || return "$rc"
+  fi
+  bench_snapshot >>"$dir/host-before.txt"
+  "$BENCH_DIR/hostcheck.sh" --env "$@" >"$dir/env.txt"
+  {
+    echo "commit $(git -C "$REPO_DIR" rev-parse HEAD)"
+    echo "src 未提交的改动：$(git -C "$REPO_DIR" status --porcelain -- src | wc -l | tr -d ' ') 个文件"
+    shasum -a 256 "$JAR" | awk '{print "jar " $1}'
+    java -version 2>&1
+  } >>"$dir/build.txt"
+  "$BENCH_DIR/hostcheck.sh" --monitor >"$dir/host-cpu.csv" &
+  bench_cpu_pid=$!
+}
+
+bench_stop_monitor() {
+  if [[ -n "${bench_cpu_pid:-}" ]]; then
+    kill "$bench_cpu_pid" 2>/dev/null || true
+    wait "$bench_cpu_pid" 2>/dev/null || true
+    bench_cpu_pid=""
+  fi
+}
+
+bench_end() {
+  bench_stop_monitor
+  bench_snapshot >>"$dir/host-after.txt"
+  local rc=0
+  "$BENCH_DIR/hostcheck.sh" --clock ${bench_probe_flags[@]+"${bench_probe_flags[@]}"} >>"$dir/host-after.txt" || rc=$?
+  [[ "$rc" == 0 || "$rc" == 3 ]] || return "$rc"
+  local ended
+  ended="$(date +%s)"
+  python3 -I - "$dir" "$bench_started" "$ended" "$bench_block" <<'PY'
+import csv, json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+start, end = map(int, sys.argv[2:4])
+with (d / "host-cpu.csv").open() as f:
+    cpu = [float(r["otherCpuPercent"]) for r in csv.DictReader(f)]
+if not cpu:
+    sys.exit("缺少运行中 CPU 样本")
+(d / "DONE").write_text(json.dumps(dict(block=sys.argv[4], start=start, end=end, seconds=end-start,
+                                        otherCpuMean=sum(cpu)/len(cpu),
+                                        clockExceeded=any("时钟超限，不作数" in (d / f).read_text()
+                                                          for f in ["host-before.txt", "env.txt", "host-after.txt"]))) + "\n")
+PY
+  if (( rc == 3 )); then
+    bench_archive_partial .rejected
+    return 3
+  fi
+  # DONE 随目录一起发布。即使进程恰好在 rename 前退出，也只有 .partial 可见。
+  mv "$dir" "$result"
+}
+
+# 每次新 JVM 都实际预热。只把摘要放进本次结果，原始预热文件在 out 下复用。
+bench_warmup() {
+  local work="$OUT_DIR/warmup-current"
+  rm -rf "$work"
+  BENCH_LOAD_DIR="$work" "$BENCH_DIR/load.sh" "$1-warmup" 200 "$2"
+  cp "$work/summary.json" "$dir/warmup.json"
 }

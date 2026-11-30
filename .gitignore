@@ -22,9 +22,12 @@ application-local.yml
 
 # 压测：token、管理员 token、应用日志（bench/out），每个请求一行的明细（大文件，汇总在 summary.json）
 bench/out/
+bench/hostcheck.local.conf
 bench/results/**/requests.csv
 # make bench 默认的结果目录（local-<模式>-*），本机自己跑的，不进 git
 bench/results/local-*/
+bench/results/.failed/*/local-*/
+bench/results/.rejected/*/local-*/
 
 # 前端：依赖和打包产物（web/.gitignore 里也有）
 web/node_modules/
