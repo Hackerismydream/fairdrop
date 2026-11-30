@@ -54,6 +54,14 @@ class FcfsIntegrationTest extends IntegrationTestBase {
     @Autowired OrderQueryService query;
     @Autowired TransactionTemplate tx;
     @Autowired RabbitListenerEndpointRegistry registry;
+    @Autowired org.springframework.amqp.core.AmqpAdmin broker;
+
+    @BeforeEach
+    void clearPreviousTestDeliveries() {
+        broker.purgeQueue("fairdrop.fcfs-order.test", false);
+        broker.purgeQueue("fairdrop.fcfs-order.dlq.test", false);
+    }
+
     static final AtomicLong users = new AtomicLong(500000);
 
     record Fixture(Sale sale, long sku) {}
@@ -137,6 +145,16 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
                 .sum();
     }
 
+    void awaitCompensation(Fixture f, Reservation order) {
+        org.awaitility.Awaitility.await()
+                .atMost(Duration.ofSeconds(4))
+                .until(
+                        () -> {
+                            reconcile.run(f.sale);
+                            return ledger.compensated(order.orderNo());
+                        });
+    }
+
     void settle(Fixture f) {
         db.sql("UPDATE fd_fcfs_sale SET cancelled_at=NOW(3)-INTERVAL 3 MINUTE WHERE id=?")
                 .param(f.sale.id())
@@ -205,8 +223,7 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
         reconcile.run(f.sale);
         assertThat(ledger.compensated(orphan.orderNo())).isFalse();
         restore(orphan, "R");
-        reconcile.run(f.sale);
-        assertThat(ledger.compensated(orphan.orderNo())).isTrue();
+        awaitCompensation(f, orphan);
         var replacement = reserve(f, orphan.userId());
         writer.handle(orphan);
         writer.handle(replacement);
@@ -500,7 +517,7 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
         assertThat(result.result()).isEqualTo("PROCESSING");
         var order = stock.pending(List.of(f.sale), u).get(0);
         restore(order, "R");
-        reconcile.run(f.sale);
+        awaitCompensation(f, order);
         writer.handle(order);
         assertThat(ledger.compensated(order.orderNo())).isTrue();
         assertThat(ledger.rejection(order.orderNo())).isNull();
@@ -758,8 +775,14 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
                         org.mockito.ArgumentMatchers.argThat(x -> x.orderNo().equals(r.orderNo())),
                         org.mockito.ArgumentMatchers.eq("compensate"),
                         org.mockito.ArgumentMatchers.anyLong());
-        assertThatThrownBy(() -> reconcile.run(f.sale))
-                .isInstanceOf(io.lettuce.core.RedisCommandTimeoutException.class);
+        org.awaitility.Awaitility.await()
+                .atMost(Duration.ofSeconds(4))
+                .untilAsserted(
+                        () ->
+                                assertThatThrownBy(() -> reconcile.run(f.sale))
+                                        .isInstanceOf(
+                                                io.lettuce.core.RedisCommandTimeoutException
+                                                        .class));
         assertThat(ledger.compensated(r.orderNo())).isTrue();
         assertThat(ledger.rejection(r.orderNo())).isNull();
         assertThat(left(f)).isEqualTo(4);

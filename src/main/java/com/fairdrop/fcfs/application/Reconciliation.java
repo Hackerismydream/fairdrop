@@ -68,6 +68,7 @@ public class Reconciliation {
         }
         var now = stock.now();
         Boolean defer = null;
+        var restored = new LinkedHashMap<Long, List<String>>();
         for (int i = 0; i < s.stockBuckets(); i++)
             for (var entry : stock.scan(s, "" + i)) {
                 var r = entry.order();
@@ -104,11 +105,11 @@ public class Reconciliation {
                 ledger.compensate(r);
                 String result = stock.transition(r, "compensate", grace.toMillis());
                 if (result.equals("DONE")) {
-                    ledger.audit(
-                            s.id(), r.skuId(), "COMPENSATED", "UNCONFIRMED", r.orderNo(), 1, 1);
+                    restored.computeIfAbsent(r.skuId(), k -> new ArrayList<>()).add(r.orderNo());
                     compensated++;
                 } else if (!result.equals("MISSING")) ledger.forgetCompensation(r.orderNo());
             }
+        restored.forEach((sku, numbers) -> ledger.compensationRun(s.id(), sku, numbers));
         if (s.warmedAt() != null && s.phase(now).equals("UPCOMING")) {
             for (var sku : sales.skus(s.id())) {
                 long remaining = remaining(s, sku.skuId());
@@ -226,7 +227,22 @@ public class Reconciliation {
                         }
                         if (expected != actual)
                             ledger.audit(s.id(), id, "MANUAL", "STOCK_DIFF", "", expected, actual);
-                        ledger.audit(s.id(), id, "NONE", "SETTLED", "", expected, actual);
+                        var buckets =
+                                images.stream()
+                                        .map(
+                                                b ->
+                                                        new Ledger.BucketCount(
+                                                                b.stockBucket(),
+                                                                b.remaining().getOrDefault(id, 0L),
+                                                                b.reservations().stream()
+                                                                        .filter(
+                                                                                e ->
+                                                                                        e.order()
+                                                                                                        .skuId()
+                                                                                                == id)
+                                                                        .count()))
+                                        .toList();
+                        ledger.settled(s.id(), id, expected, actual, buckets);
                     }
                 });
         diffLastRound.remove(s.id());

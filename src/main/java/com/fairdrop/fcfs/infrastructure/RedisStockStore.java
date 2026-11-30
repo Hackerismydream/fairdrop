@@ -68,7 +68,7 @@ class RedisStockStore implements StockStore {
                             Long.parseLong(reservations.get(i).toString()),
                             bucket,
                             reservations.get(i + 1).toString()));
-        return new BucketSnapshot(quantities, entries);
+        return new BucketSnapshot(bucket, quantities, entries);
     }
 
     public Instant now() {

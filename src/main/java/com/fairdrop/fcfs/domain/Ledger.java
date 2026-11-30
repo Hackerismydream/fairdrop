@@ -51,6 +51,12 @@ public interface Ledger {
 
     record Audit(long skuId, String action, String reason, long diff, LocalDateTime createdAt) {}
 
+    record BucketCount(String stockBucket, long remaining, long persisting) {}
+
+    void settled(long sale, long sku, long expected, long actual, List<BucketCount> buckets);
+
+    void compensationRun(long sale, long sku, List<String> orders);
+
     void redisLoss(Reservation order, String lost);
 
     Optional<String> blocked(long sale);

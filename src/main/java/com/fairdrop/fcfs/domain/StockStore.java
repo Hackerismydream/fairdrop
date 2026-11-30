@@ -4,7 +4,8 @@ import java.time.*;
 import java.util.*;
 
 public interface StockStore {
-    record BucketSnapshot(Map<Long, Long> remaining, List<Reservation.Entry> reservations) {}
+    record BucketSnapshot(
+            String stockBucket, Map<Long, Long> remaining, List<Reservation.Entry> reservations) {}
 
     BucketSnapshot snapshot(Sale sale, String bucket);
 

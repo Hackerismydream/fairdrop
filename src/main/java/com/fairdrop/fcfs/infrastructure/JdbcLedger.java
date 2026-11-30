@@ -11,7 +11,10 @@ import java.util.*;
 class JdbcLedger implements Ledger {
     private final JdbcClient db;
 
-    JdbcLedger(JdbcClient db) {
+    private final com.fasterxml.jackson.databind.ObjectMapper json;
+
+    JdbcLedger(JdbcClient db, com.fasterxml.jackson.databind.ObjectMapper json) {
+        this.json = json;
         this.db = db;
     }
 
@@ -208,6 +211,57 @@ ON DUPLICATE KEY UPDATE detail=IF(?='' OR JSON_CONTAINS(detail,JSON_QUOTE(?),'$.
                         no,
                         no,
                         no)
+                .update();
+    }
+
+    private String detail(Map<String, Object> detail) {
+        try {
+            return json.writeValueAsString(detail);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("无法写入库存核对明细", e);
+        }
+    }
+
+    public void settled(
+            long sale, long sku, long expected, long actual, List<BucketCount> buckets) {
+        recordRun(
+                sale,
+                sku,
+                expected,
+                actual,
+                "NONE",
+                Map.of("reason", "SETTLED", "buckets", buckets));
+    }
+
+    public void compensationRun(long sale, long sku, List<String> orders) {
+        recordRun(
+                sale,
+                sku,
+                orders.size(),
+                orders.size(),
+                "COMPENSATED",
+                Map.of("reason", "UNCONFIRMED", "orders", orders));
+    }
+
+    private void recordRun(
+            long sale,
+            long sku,
+            long expected,
+            long actual,
+            String action,
+            Map<String, Object> details) {
+        db.sql(
+                        """
+INSERT INTO fd_reconcile_run(kind,scope_key,expected,actual,diff,action,detail)
+VALUES('FCFS_STOCK',?,?,?,?,?,CAST(? AS JSON))
+""")
+                .params(
+                        "sale:" + sale + ":sku:" + sku,
+                        expected,
+                        actual,
+                        actual - expected,
+                        action,
+                        detail(details))
                 .update();
     }
 
