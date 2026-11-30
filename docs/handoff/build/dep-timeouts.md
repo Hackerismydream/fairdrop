@@ -16,7 +16,9 @@
   - `common/GlobalExceptionHandler`、`common/BizException`（已经支持 `Retry-After`）；
   - `auth/TokenRefreshInterceptor`、`auth/LoginRequiredInterceptor`、`auth/TokenStore`、`auth/AuthService`；
   - `registration/RegistrationService`（`gate.tryAccept` 在请求线程上同步执行）、`register.lua` 开头的返回值说明、`registration/broker/BrokerConfirmPublisher`；
-  - 登记的压力测试（`make stress-test`）、`bench/LoadGen.java`；
+  - `registration/RegistrationWindowWarmer`（启动时检查 confirm-timeout 小于 request-timeout）；
+  - 登记的压力测试（`make stress-test`）和 `RegistrationTestBase`（`register`、`concurrently`）、`IntegrationTestBase`（`RANDOM_PORT`）、`support/Toxiproxy`、`support/TestStateReset`；
+  - `bench/LoadGen.java`、`bench/summarize.py`、`bench/check-run.py`、`bench/drill.sh`；
   - 前端 `web/src/api/client.ts`（`ApiError` 已经有 `retryAfterSeconds`）。
 
 ## 1. 要解决的问题
@@ -31,7 +33,7 @@
 
 - HTTP 503，Problem Details，`code = SERVICE_BUSY`，`detail` 是「服务繁忙，请稍后重试」，带响应头 `Retry-After: 1`（整数秒）。
 - 响应里不写是哪个依赖超时了，日志里写。
-- **503 的意思**：这次请求可能没生效，也可能已经生效了一部分；可以过 `Retry-After` 秒再试。接口要做到用同样的请求重试是安全的。做不到的（比如登录，见第 5 节），在说明里写明「不能自动重试」，前端就不自动重试。
+- **503 的意思**：这次请求可能没生效，也可能已经生效了一部分；可以过 `Retry-After` 秒再试。默认不保证用同样的请求重试是安全的，前端对写操作不自动重试；要前端自动重试的接口，在说明里写明它为什么重试安全（登记，第 4.3 节；fcfs 的抢购）。重试会拿到误导人的结果的，也写明（登录，第 5 节；第 4.4 节的几个）。
 - Spring MVC 异步请求超时（`AsyncRequestTimeoutException`）本来就回 503，只是没有 `code`。这次补上 `code = ASYNC_TIMEOUT` 和 `Retry-After: 1`，**不用 `SERVICE_BUSY`**：应用启动时要求 confirm-timeout 小于 request-timeout（`RegistrationWindowWarmer`），`BrokerConfirmPublisher` 又用 `completeOnTimeout` 保证 future 到点完成，所以它只在 future 没按约定完成（bug）或者 JVM 停顿超过 7 秒时出现，不是依赖超时。归进 `SERVICE_BUSY` 的话，压测「500 是 0」照样能过，真 bug 就藏进了 503。记 error，压测和 bench 都断言它是 0（第 7、8 节）。前端照样按「503 加 `Retry-After`」重试，不看 `code`。
 - 已经有的别的 503 不动：短信通道没接（`SmsGatewayConfig` 的 `SMS_NOT_CONFIGURED`，不带 `Retry-After`）；fcfs 的 `SALE_NOT_READY`（还没合，带 `Retry-After: 1`）。
 - **前端怎么认**：503 带 `Retry-After` 的，是「过一会儿可以再试」；不带的（比如短信没配），当一般错误显示，不重试。前端按这个判断，不按 `code` 一个个列。
@@ -72,7 +74,7 @@
   拼这一行的方法放在 `DependencyFailures` 里（比如 `describe`），4.2 的拦截器、以后的消费者都用它。不加 Micrometer 计数器：现在没有谁读它（actuator 只暴露了 `health`），演练数的是这条 warn（第 8 节）。
 - 不是：照旧回 500 `INTERNAL_ERROR`，记 error 带堆栈，样子不变。
 
-`BizException` 加一个带 `Retry-After` 的 503 工厂方法，后面拦截器和以后的模块要主动回 `SERVICE_BUSY` 时用同一个。
+`BizException` 加一个带 `Retry-After` 的 503 工厂方法，以后的模块要主动回 `SERVICE_BUSY` 时用。拦截器照现在 `reject` 的写法直接写响应（第 4.2 节），不用它。
 
 异步请求超时：覆盖父类的 `handleAsyncRequestTimeoutException`，回 503 `ASYNC_TIMEOUT` 加 `Retry-After: 1`，记 error（带请求的方法和路由模板），见第 2 节。
 
@@ -87,8 +89,8 @@
 
 - `TokenRefreshInterceptor`：`findAndRefresh` 抛第 3 节的异常时不往外抛。请求按「没认出用户」往下走，同时在 request 上记一个属性（常量放 auth，比如 `AUTH_UNAVAILABLE`），记 warn（照 4.1 的格式）。别的异常照旧抛。
 - `LoginRequiredInterceptor`：现在没有用户就回 401。改成：没有用户、并且有这个属性，回 503 `SERVICE_BUSY` 加 `Retry-After: 1`，不回 401。写法跟现在的 `reject` 一样直接写响应，另加 `Retry-After` 头。前端收到 401 会清掉登录态，Redis 慢一下不能把人踢下线。只做第 4.1 节、不做这一条，就会出这个问题。
-- 公开接口（`@PublicApi`）照常按匿名处理。现在的公开接口都不读当前用户，按匿名处理返回的内容一样。前端判断登没登录用的是 `/api/users/me`，它要登录，Redis 超时时回 503，不会因为一次 200 把人当成没登录。以后哪个公开接口要读「可能有的当前用户」，也要看这个属性，有就回 503，不能按匿名回 200。
-- `findAndRefresh` 里 `HGETALL` 成功、续期的 `EXPIRE` 超时：这次请求照样认出用户，续期失败只记 warn，token 保持原来的过期时间。
+- 公开接口（`@PublicApi`）照常按匿名处理。现在的公开接口都不读当前用户，按匿名处理返回的内容一样。前端的登录态是本地有没有 token（`useSession`），只有 401 才清 token，所以 503 不会把人踢下线。`/api/users/me` 只提供用户信息和角色；它要登录，Redis 超时时回 503，前端要把这个错误当成「服务繁忙」，不能当成「不是管理员」「没实名」（第 6 节）。以后哪个公开接口要读「可能有的当前用户」，也要看这个属性，有就回 503，不能按匿名回 200。
+- `findAndRefresh` 里 `HGETALL` 成功、续期的 `EXPIRE` 超时：这次请求照样认出用户，token 保持原来的过期时间。`TokenStore` 接住续期的异常，用 `DependencyFailures.classify` 判断：是依赖暂时不可用就记 warn（照 4.1 的格式），别的照旧抛。
 - 管理接口（`/api/admin`）也一样：没有用户、有这个属性，回 503，不回 401。
 
 ### 4.3 登记
@@ -99,23 +101,38 @@
   - 冷却（等于 `confirm-timeout`，默认 3 秒）还没过：回 202，这时其实没有消息在路上；
   - 冷却过了：拿到重发许可，按首次受理的款式和时间发消息，回 200 或 202。
 
-  这和现在「确认失败、消息没发出去」是同一种情况，REG-1 已经覆盖：前端收到 202 轮询「我的登记」，一直是「处理中」就提示按原来的款式再提交一次（`web/src/lib/registration.ts` 现有的文案），那次提交已经过了冷却，会重发。所以自动重试拿到 202，照现有的 202 流程走，不用另做。这条路要有测试钉住（第 7 节第 4 条）。
+  这和现在「确认失败、消息没发出去」是同一种情况，REG-1 已经覆盖：前端收到 202 轮询「我的登记」，一直是「处理中」就提示按原来的款式再提交一次（`web/src/lib/registration.ts` 现有的文案），那次提交已经过了冷却，会重发。这条路要有测试钉住（第 7 节第 4、9 条）。
+- **生产上，503 之后的自动重试几乎一定落在冷却里。** 冷却 3 秒从脚本执行的时刻算；客户端 2 秒放弃，再等 `Retry-After` 1 秒，在第 3 秒左右重试。脚本只要比请求发出晚一点执行，重试就回 202，而且没有消息在路上。不会多一条登记，但对这批人自动重试没有用，要靠再交一次。所以前端在「503 之后的自动重试拿到 202」时，过了冷却（3 秒）还是「处理中」，就马上显示重交提示，不等现在的 20 秒（第 6 节）。
+  - 不加长登记的 `Retry-After`：脚本执行的时刻没有上界，加多长都只能减少、不能消除这种情况，还让所有人多等。
+- **截止前最后几秒的 503。** 脚本执行了、回复超时，重试时已经过了截止：`register.lua` 先判窗口，回 409 `REGISTRATION_CLOSED`。这个人有去重位、有首次受理记录，但没发过消息，不在名单里。「我的登记」会一直显示「处理中……截止前一直没变成已登记的话，请按原来的款式重新提交登记」，可截止后已经交不了。
+  - 和现在截止前拿到 202、没来得及重交是同一类，这次不补。
+  - 前端在「503 之后的自动重试拿到 409 `REGISTRATION_CLOSED`」时换一句话：「刚才那次没有确认成功，登记已截止」，不用普通的「已截止，不能补交」（第 6 节）。
 - `register` 在调 `gate` 之前还查了发售和用户（MySQL）。那里连不上库，也由 4.1 回 503，重试同样安全。
+
+### 4.4 别的接口
+
+这次只审了登记和登录。别的写操作前端不自动重试（第 2 节），用户手动再点。已知手动再点会拿到误导人的结果的，前端显示服务端的原话，不另做：
+
+| 接口 | 怎么会这样 | 再点拿到什么 |
+|---|---|---|
+| `AdminDropService.publish` | 提交以后再调 `detail()` 查库，第二次拿不到连接就回 503 | 409 `DROP_NOT_DRAFT` |
+| `AdminDropService.cancel` | 先 `UPDATE` 再调 `detail()` | 409 `DROP_NOT_CANCELLABLE` |
+| `UserController.bindRealName` | 绑定以后调 `require()` | 409 `REAL_NAME_ALREADY_VERIFIED` |
+| 登出 | 删 token 时超时，回 503 | 前端照样清掉本地的 token；服务端的 token 没删，最多还能用 30 分钟 |
 - 202 那条日志补上分段耗时。这次 49 个 202 是 REG-1 设计里的行为，但「其余 43 条耗时花在哪一段」答不上来。`BrokerConfirmPublisher` 在回 202（过了确认时限）时记一行 info：
-  - `queueWaitMs`：受理到发送线程开始；
-  - `channelMs`：拿连接和通道；
-  - `publishMs`：发出；
-  - `confirmWaitMs`：发出到截止；
-  - 截止时卡在哪一段。
+  - 记在哪：确认超时是在 `completeOnTimeout` 的线程上触发的，那一刻发送线程可能停在任何一段。所以各段的时间戳放在一个两边都能读的对象里（受理时建，发送任务和 `completeOnTimeout` 的回调都拿着它，`GuardedCorrelationData` 也可以拿着它；字段用 `volatile`），日志在 `completeOnTimeout` 的回调里记；
+  - 边界：受理（交给发送线程池之前）、发送线程开始、拿到通道（发送前检查 `abortReason` 那一刻）、`basicPublish` 返回、截止；
+  - 字段：`queueWaitMs`（受理到发送线程开始）、`channelMs`（到拿到通道）、`publishMs`（到 `basicPublish` 返回）、`confirmWaitMs`（发出到截止），没走到的段写 `-`；再写截止时卡在哪一段；
+  - 带上 `dropId`、`userId`、`messageId`，好和「最后有没有落库」对上。
 
 ## 5. 登录：不能自动重试
 
-`AuthService.login` 先用 `verify_login_code.lua` 核对验证码，再 `TokenStore.issue` 发 token。核对通过、发 token 时超时，回 503；可这时验证码可能已经用掉了，用同一个验证码重试会被拒。这次不改登录的流程，只约定：
+`AuthService.login` 先用 `verify_login_code.lua` 核对验证码（核对通过就删掉），再 `TokenStore.issue` 发 token。发 token 时超时，回 503；这时验证码多半已经删了。这次不改登录的流程，只约定：
 
-- 登录接口的 503 **不能自动重试**；
-- 前端登录页遇到 503，提示「服务繁忙，请稍后重新获取验证码再登录」，不自动重发登录请求。
+- 登录接口的 503 **不自动重试**。不是安全问题：自动重试多半拿到 400 `CODE_EXPIRED`，让人以为自己输错了；
+- 前端登录页遇到 503，提示「服务繁忙，请稍后再点登录；提示验证码失效的话，再重新获取验证码」，登录按钮保持可点。核对脚本没执行就超时的（比如连不上），原来的验证码还能用；这时马上去重新获取，会撞上第一次发送留下的 60 秒冷却，拿到 429。
 
-发验证码（`sendCode`）超时回 503，重试最坏是 429 `CODE_SEND_TOO_FREQUENT`（冷却已经记上了），可以接受。
+发验证码（`sendCode`）超时回 503：`SET NX` 执行了、后面的命令超时的话，用户没收到短信，却要等发送冷却过了（最多 60 秒）才能再发，这期间重试拿到 429 `CODE_SEND_TOO_FREQUENT`。可以接受，前端照 429 现有的文案显示。
 
 ## 6. 前端（Claude 做）
 
@@ -123,14 +140,21 @@
 
 | 接口 | 遇到 503 |
 |---|---|
-| 登记提交 | 按钮倒计时 `Retry-After` 秒，写「人太多，正在重试」，到点自动再提交一次；只自动一次，再 503 就让用户自己点。自动重试拿到 202，照现有的 202 流程（第 4.3 节） |
-| 先到先得的抢购（fcfs 合了以后） | 同上，`build/fcfs.md` 第 24 节；`SALE_NOT_READY` 也一样 |
+| 登记提交 | 按钮倒计时 `Retry-After` 秒（上限 10 秒），写「人太多，正在重试」，到点自动再交一次。用第一次提交的款式，不读倒计时期间单选框的值；倒计时期间锁住款式选择和按钮，离开页面就取消。只自动一次，按用户的每次点击算，再 503 就让用户自己点。自动重试拿到 202：照现有的 202 流程轮询，过了冷却（3 秒）还是「处理中」，马上显示重交提示（第 4.3 节）。自动重试拿到 409 `REGISTRATION_CLOSED`：写「刚才那次没有确认成功，登记已截止」 |
+| 202 之后轮询「我的登记」 | `/registrations/me` 回 503：照常接着轮询，不把错误盖在「处理中」上 |
+| 先到先得的抢购（fcfs 合了以后） | 同登记提交，`build/fcfs.md` 第 24 节（以 #28 合并后的为准）；`SALE_NOT_READY` 也一样 |
 | 登录 | 不自动重试，见第 5 节 |
-| 启动时取当前用户（`/api/users/me`） | 不当成没登录，不清 token；显示「服务繁忙，稍后再试」和「重试」按钮 |
-| 查询类页面（我的登记、我的订单、发售页等） | 显示「服务繁忙，稍后再试」，带一个「重试」按钮，用户点了再请求；不清登录态 |
-| 别的写操作 | 显示同一句话，不自动重试 |
+| 启动时取当前用户（`/api/users/me`） | 不当成没登录，不清 token。`useSession` 把 `/me` 的错误暴露出来：`RequireAdmin`、`UserLayout`、`RealNamePage` 在 `/me` 出错时显示「服务繁忙，稍后再试」和「重试」按钮，不当成「不是管理员」（不显示「需要管理员权限」），不当成「没实名」（不显示「去实名」和绑定表单） |
+| 查询类页面（我的登记、我的订单、发售页等） | 用现有的 `ErrorState`（`components/PageStates.tsx`，带 `onRetry`，显示服务端的 `detail`），不另写；不清登录态 |
+| 别的写操作 | 显示服务端的原话，不自动重试；手动再点可能拿到 409（第 4.4 节） |
 
 401 的处理不变：只有 401 才清登录态。
+
+另外几处：
+
+- react-query 的自动重试（`web/src/queryClient.ts`）现在对所有非 4xx 的查询重试两次，退避不看 `Retry-After`，500 和不带头的 503 也重试，和第 2 节「只认 503 加 `Retry-After`」不一致。改成：「503 加 `Retry-After`」和网络错误（没收到响应）才重试，最多两次；间隔用 `Retry-After`（上限 10 秒），网络错误照现在的退避；500、不带 `Retry-After` 的 503 不重试。
+- `web/src/lib/registration.ts` 加一个 `BUSY` 结果类型和文案。
+- Vitest 至少这几条：带 `Retry-After` 的 503，登记倒计时以后自动重试一次，用的是第一次的款式；不带 `Retry-After` 的 503 不重试；503 不清 token，401 清 token；`/me` 出错时 `RequireAdmin` 不显示「需要管理员权限」；登录页遇到 503 不自动重发；自动重试拿到 202 以后，过了冷却显示重交提示；202 之后轮询遇到 503 接着轮询。
 
 ## 7. 测试
 
@@ -144,12 +168,15 @@
 
 **集成测试**（用 `@MockitoSpyBean` 之类让依赖抛异常，不加新依赖）：
 
-1. 要登录的接口，`TokenStore.findAndRefresh` 抛 Redis 超时：回 503，`code = SERVICE_BUSY`，`Retry-After: 1`；不是 401。管理接口也是 503。
+1. 鉴权（现有的 `TokenRefreshInterceptorTest` 跟着改）：
+   - 要登录的接口，`TokenStore.findAndRefresh` 抛 Redis 超时：回 503，`code = SERVICE_BUSY`，`Retry-After: 1`；不是 401。管理接口也是 503。抛的是 Spring 翻译以后的样子（`QueryTimeoutException` 包着 `RedisCommandTimeoutException`），不直接抛 Lettuce 的类；
+   - `findAndRefresh` 抛不是依赖超时的异常（`RedisSystemException` 包着 `WRONGTYPE`）：照旧 500。降级不吞真 bug；
+   - Redis 超时期间，不带 token 访问要登录的接口：照旧 401（不碰 Redis，request 上没有那个属性）。
 2. 公开接口，同样的情况：照常 200，按匿名返回。
 3. `findAndRefresh` 读到了、续期超时：这次请求照常认出用户。
 4. 登记：
    - `gate.tryAccept` 抛 Redis 超时、脚本没执行：503；再交一次照常 200；
-   - 脚本执行了、返回时超时：spy 先调真的 `tryAccept`，再抛 Redis 超时，回 503。同一个人马上再交（冷却内）：202，库里没有行；过了冷却再交：200 `REGISTERED`，落库后库里一行，受理时间是第一次脚本记下的那个。fcfs 说明（#28）第 21 节第 9 条是同样的写法。
+   - 脚本执行了、返回时超时：spy 先调真的 `tryAccept`，再抛 Redis 超时，回 503。同一个人马上再交（冷却内）：202，库里没有行；过了冷却再交：200 `REGISTERED`，落库后库里一行，受理时间是第一次脚本记下的那个。fcfs 说明第 21 节第 9 条（以 #28 合并后的为准）是同样的写法。
 5. 服务层抛 `CannotGetJdbcConnectionException`：503。抛 `CannotAcquireLockException` 或别的运行时异常：照旧 500。
 6. 异步：
    - 用 `@MockitoBean` 让 `BrokerConfirmPublisher.publish` 返回一个以 Redis 超时异常结束的 future：503 `SERVICE_BUSY`（`publishAndAwait` 只用 `thenApply`，异常会原样传出来）；
@@ -212,7 +239,7 @@
 | `bench` | 第 8 节：`LoadGen` 的 `passSummary`、`summary.json`、`timeline.csv`；`summarize.py` 的表；`check-run.py` 的两条 invariant；`drill.sh` 的日志模式 |
 | 测试 | 第 7 节；压力测试的重试客户端（`RegistrationTestBase`）和断言 |
 
-别的模块以后遇到依赖超时，什么都不用写：异常往上抛，全局处理会接住。要注意的只有一条：回 503 的接口，要保证同样的请求重试是安全的（`_architecture.md` 第四节）。
+别的模块以后遇到依赖超时，HTTP 请求链路上什么都不用写：异常往上抛，全局处理会接住。后台消费者、定时任务要分辨依赖超时的（比如 fcfs 的消费者碰到 Redis 出错放回队列），调 `DependencyFailures.classify`。要前端自动重试的接口，说明里写明为什么重试安全（`_architecture.md` 第四节）。
 
 ## 11. 用到的模式
 
@@ -228,7 +255,7 @@
 
 ## 12. 要改的文档
 
-- `docs/api.md`：错误码表加 `SERVICE_BUSY`，写明 `Retry-After` 和「可以重试」的意思，以及登录不能自动重试。
+- `docs/api.md`：错误码表加 `SERVICE_BUSY`、`ASYNC_TIMEOUT`，写明 `Retry-After` 和「可以再试」的意思：默认不保证重试安全，登记可以自动重试，登录不自动重试。
 - `docs/design.md`：依赖超时为什么回 503、不回 500；为什么鉴权超时不能回 401。
 - `docs/testing.md`：压力测试的新断言和 503 的统计。
 - `docs/benchmark.md`：第 8 节的口径。
@@ -241,4 +268,4 @@
 - 第 7 节第 8–10 条的真故障测试过；只读节点的异常样子写进 `changes/dep-timeouts.md`。
 - 第 7 节每一条都有测试。
 - 要登录的接口在 Redis 超时时回 503，不回 401。
-- 除了 `TokenRefreshInterceptor`，没有哪个模块自己 catch 依赖异常（`git grep` 查 `RedisConnectionFailureException`、`QueryTimeoutException`、`CannotGetJdbcConnectionException`，只在 `common` 和测试里出现）。
+- 除了 `TokenRefreshInterceptor` 和 `TokenStore`（续期失败），HTTP 请求链路上没有哪处为了翻成 503 去 catch；这两处也是调 `DependencyFailures.classify`，不按类名判断（`git grep` 查 `RedisConnectionFailureException`、`QueryTimeoutException`、`CannotGetJdbcConnectionException`、`RedisReadOnlyException`，只在 `common` 和测试里出现）。
