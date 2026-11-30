@@ -296,6 +296,7 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
     await shot(admin, '12-admin-store-form');
     await dialog.getByRole('button', { name: /^新\s?建$/ }).click();
     await expect(admin.getByText(`已新建「${storeName}」`)).toBeVisible();
+    await expect(admin.getByLabel('门店名称')).toHaveCount(0);
     await admin.getByLabel('按门店名搜索').fill(storeName);
     await admin.getByRole('button', { name: /搜\s?索/ }).click();
     await expect(admin.locator('tr', { hasText: storeName })).toBeVisible();
@@ -303,7 +304,7 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
     await admin.locator('tr', { hasText: storeName }).getByRole('button', { name: /编\s?辑/ }).click();
     await expect(admin.getByRole('dialog').getByLabel('门店名称')).toHaveValue(storeName);
     await admin.getByRole('dialog').getByRole('button', { name: /^取\s?消$/ }).click();
-    await expect(admin.getByRole('dialog')).toBeHidden();
+    await expect(admin.getByLabel('门店名称')).toHaveCount(0);
     await admin.getByRole('button', { name: '新建门店' }).click();
     await expect(admin.getByRole('dialog').getByLabel('门店名称')).toHaveValue('');
     await admin.getByRole('dialog').getByRole('button', { name: /^取\s?消$/ }).click();

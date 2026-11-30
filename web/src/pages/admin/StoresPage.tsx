@@ -293,7 +293,7 @@ function StoreModal({
       confirmLoading={mutation.isPending}
       destroyOnHidden
       // 关上以后再清：要是在打开动画结束时清，手快的人已经填的字会被清掉。
-      // 表单本身 destroyOnHidden + preserve={false}，下次打开会按 initialValues 重建。
+      // 弹窗销毁表单时清空外层 useForm 的缓存，下次编辑从目标门店初始化。
       afterOpenChange={(open) => {
         if (!open) mutation.reset();
       }}
@@ -305,6 +305,7 @@ function StoreModal({
         requiredMark={false}
         initialValues={initial}
         onFinish={(v) => mutation.mutate(v)}
+        clearOnDestroy
         preserve={false}
       >
         <Form.Item
