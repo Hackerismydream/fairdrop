@@ -65,3 +65,84 @@ for (const terminal of ['PAID', 'CLOSED'] as const) {
     expect(writes).toEqual(['1 /api/orders/OD1/payments', '1 /api/orders/OD1/payments', '1 /api/mock-channel/payments/PY1/succeed']);
   });
 }
+
+test('真实结果卡按快照版本、本人身份和订单状态选择入口', async ({ page }) => {
+  let version = 1;
+  let outcome = 'WON';
+  let issued = false;
+  const listReads: number[] = [];
+  const route = '/drops/7';
+  const result = page.getByRole('region', { name: '我的结果' });
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('fairdrop.token')) sessionStorage.setItem('fairdrop.token', 'fixture-A');
+  });
+  await page.route(url => url.pathname.startsWith('/api/'), async request => {
+    const url = new URL(request.request().url());
+    const path = url.pathname;
+    const owner = request.request().headers().authorization === 'Bearer fixture-A' ? 1 : 2;
+    const entry = { orderNo: 'OD' + owner, dropId: 7, dropTitle: '星夜发售', skuId: 1, skuName: '星夜',
+      source: owner === 1 ? 'DRAW' : 'BACKFILL', slotRound: owner === 1 ? 0 : 1, amountCents: 230,
+      status: 'PENDING_PAYMENT', serverTime: new Date().toISOString(), expireAt: new Date(Date.now() + 3600_000).toISOString() };
+    if (path === '/api/skin') return request.fulfill({ json: { skin: 'trendy-toy' } });
+    if (path === '/api/users/me') return request.fulfill({ json: { id: owner, role: 'USER', nickname: '用户' + owner } });
+    if (path === '/api/drops') return request.fulfill({ json: { serverTime: new Date().toISOString(), drops: [] } });
+    if (path === '/api/drops/7/draw') return request.fulfill({ json: {
+      status: 'PUBLISHED', winnersByBucket: { 'sku:1': 1, 'sku:2': 0 },
+      configSnapshot: JSON.stringify({ dropId: 7, schemaVersion: version, skus: [
+        { id: 1, name: '星夜', quota: 1, priceCents: version === 2 ? 230 : undefined },
+        { id: 2, name: '晨光', quota: 1, priceCents: version === 2 ? 0 : undefined },
+      ], beacon: { round: 10, chain: { genesis: 1700000000, period: 3, source: 'fixed' } } }),
+    } });
+    if (path === '/api/draws/log') return request.fulfill({ contentType: 'application/x-ndjson', body: '' });
+    if (path === '/api/drops/7/draw/me') return request.fulfill({ json: {
+      drawStatus: 'PUBLISHED', entry: 'ENTERED', skuId: 1, skuName: '星夜', quota: 1,
+      entryRef: 'entry-' + owner, drawResult: { outcome, bucketRank: owner, waitlistPosition: 1 },
+    } });
+    if (path === '/api/orders/me') {
+      expect(url.searchParams.get('dropId')).toBe('7');
+      listReads.push(owner);
+      return request.fulfill({ json: { pending: [], page: { items: issued ? [entry] : [], total: issued ? 1 : 0, page: 1, size: 10 } } });
+    }
+    if (path === '/api/orders/OD' + owner) return request.fulfill({ json: entry });
+    return request.fulfill({ status: 404, json: { detail: '没有这张订单' } });
+  });
+  await page.goto(route);
+  await expect(result).toContainText('中签');
+  await expect(result).not.toContainText(/¥|免费|订单生成中/);
+  await expect(result.getByRole('link')).toHaveCount(0);
+  expect(listReads).toEqual([]);
+  version = 2;
+  await page.reload();
+  await expect(result).toContainText('¥2.30');
+  await expect.poll(() => listReads.length).toBeGreaterThan(0);
+  expect(listReads.every(owner => owner === 1)).toBe(true);
+  await expect(result.getByRole('link')).toHaveCount(0);
+  issued = true;
+  const go = result.getByRole('link', { name: '去付款' });
+  await expect(go).toHaveAttribute('href', '/orders/OD1');
+  await go.click();
+  await expect(page.getByRole('heading', { name: '订单详情' })).toBeVisible();
+  await page.getByRole('link', { name: '查看抽签结果' }).click();
+  await expect(result).toContainText('entry-1');
+  await page.goto(route + '/draw');
+  const summary = page.getByRole('region', { name: '抽签公示' });
+  await expect(summary).toContainText('星夜 · 1 人 · ¥2.30');
+  await expect(summary).toContainText('晨光 · 0 人 · 免费');
+  await expect(result).toHaveCount(0);
+
+  await page.evaluate(() => sessionStorage.setItem('fairdrop.token', 'fixture-B'));
+  outcome = 'WAITLIST';
+  await page.goto(route);
+  await expect(result).toContainText('entry-2');
+  await expect(result).not.toContainText('entry-1');
+  await expect(result).toContainText('你从候补递补上来，第 1 轮');
+  await expect(go).toHaveAttribute('href', '/orders/OD2');
+
+  const readsBeforeLost = listReads.length;
+  outcome = 'LOST';
+  await page.reload();
+  await expect(result).toContainText('候补没有轮到');
+  await expect(result).toContainText('名额已转先到先得');
+  await expect(result.getByRole('link')).toHaveCount(0);
+  expect(listReads).toHaveLength(readsBeforeLost);
+});

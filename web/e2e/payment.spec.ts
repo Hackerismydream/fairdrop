@@ -75,7 +75,15 @@ test('真实中签付款、放弃后递补、空名额区间和管理端流水',
   await expect(card).toContainText('待付款');
   await expect(card).toContainText('¥19.99');
   await shot(buyer, 'orders');
-  await card.getByRole('link', { name: '去付款' }).click();
+  await expect(card.getByRole('link', { name: '去付款' })).toHaveAttribute('href', '/orders/' + paying.order.orderNo);
+  await buyer.goto('/drops/' + id);
+  const winningCard = buyer.getByRole('region', { name: '我的结果' });
+  await expect(winningCard).toContainText('中签');
+  await expect(winningCard).toContainText('¥19.99');
+  await expect(winningCard).toContainText('待付款');
+  await winningCard.scrollIntoViewIfNeeded();
+  await shot(buyer, 'draw-winner');
+  await winningCard.getByRole('link', { name: '去付款' }).click();
   await expect(buyer).toHaveURL(new RegExp('/orders/' + paying.order.orderNo + '$'));
   await shot(buyer, 'pending-mobile', 375);
   await buyer.getByRole('button', { name: '去付款' }).click();
@@ -89,7 +97,14 @@ test('真实中签付款、放弃后递补、空名额区间和管理端流水',
   await expect(buyer.getByRole('button', { name: '去付款' })).toHaveCount(0);
   const paid = await mine(paying.token);
   expect(paid?.status).toBe('PAID');
+  await buyer.getByRole('link', { name: '查看抽签结果' }).click();
+  await expect(winningCard).toContainText('已付款');
+  await expect(winningCard.getByRole('link', { name: '查看订单' })).toHaveAttribute('href', '/orders/' + paying.order.orderNo);
   await buyer.close();
+  const waiter = await visit(browser, candidate.token, '/drops/' + id);
+  const waitingCard = waiter.getByRole('region', { name: '我的结果' });
+  await expect(waitingCard).toContainText('候补第 1 位');
+  await expect(waitingCard.getByRole('link')).toHaveCount(0);
 
   const giving = winners[1];
   const owner = await visit(browser, giving.token, '/orders/' + giving.order.orderNo);
@@ -106,7 +121,11 @@ test('真实中签付款、放弃后递补、空名额区间和管理端流水',
   await owner.close();
   await expect.poll(async () => (await mine(candidate.token))?.source, { timeout: 30_000 }).toBe('BACKFILL');
   const replacement = (await mine(candidate.token))!;
-  const waiter = await visit(browser, candidate.token, '/orders/' + replacement.orderNo);
+  await expect(waitingCard).toContainText('你从候补递补上来，第 1 轮', { timeout: 25_000 });
+  await waitingCard.scrollIntoViewIfNeeded();
+  await shot(waiter, 'draw-backfill');
+  await waitingCard.getByRole('link', { name: '去付款' }).click();
+  await expect(waiter).toHaveURL(new RegExp('/orders/' + replacement.orderNo + '$'));
   await expect(waiter.getByText('你从候补递补上来，第 1 轮')).toBeVisible();
   await expect(waiter.getByRole('button', { name: '去付款' })).toBeEnabled();
   await shot(waiter, 'backfill-order');
@@ -130,14 +149,21 @@ test('真实中签付款、放弃后递补、空名额区间和管理端流水',
   await shot(adminPage, 'release-range');
   await adminPage.close();
   const free = (await mine(users[0], sparseId))!;
-  const freePage = await visit(browser, users[0], '/orders/' + free.orderNo);
+  const freePage = await visit(browser, users[0], '/drops/' + sparseId);
+  const freeCard = freePage.getByRole('region', { name: '我的结果' });
+  await expect(freeCard).toContainText('免费');
+  await expect(freeCard).toContainText('已付款');
+  await freeCard.scrollIntoViewIfNeeded();
+  await shot(freePage, 'draw-free');
+  await freeCard.getByRole('link', { name: '查看订单' }).click();
+  await expect(freePage).toHaveURL(new RegExp('/orders/' + free.orderNo + '$'));
   await expect(freePage.getByText('免费', { exact: true })).toBeVisible();
   await expect(freePage.getByText('已付款', { exact: true })).toBeVisible();
   await expect(freePage.getByRole('button', { name: '去付款' })).toHaveCount(0);
   await freePage.close();
   console.log(JSON.stringify({
     dropId: id, paid: paid?.status, closed: closed?.closeReason, backfillRound: replacement.slotRound,
-    freeDropId: sparseId, freeAmount: free.amountCents, freeStatus: free.status, releasedSlots: range,
+    drawResultReturn: 'PAID', waitlistBeforeForfeit: true, freeDropId: sparseId, freeAmount: free.amountCents, freeStatus: free.status, releasedSlots: range,
   }));
 });
 
@@ -160,7 +186,7 @@ test('编辑草稿以元录入，保存并重新进入得到 230 和 1999 分', 
   await page.goto(path);
   await expect(prices.nth(0)).toHaveValue('2.30');
   await expect(prices.nth(1)).toHaveValue('19.99');
-  await prices.first().scrollIntoViewIfNeeded();
+  await prices.nth(1).evaluate(input => input.scrollIntoView({ block: 'center' }));
   await shot(page, 'edit-prices');
   await page.getByRole('textbox', { name: '标题' }).fill('星夜收藏 · 改名保留价格');
   await page.getByRole('button', { name: '保存草稿' }).click();

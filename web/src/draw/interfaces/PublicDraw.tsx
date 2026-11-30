@@ -39,7 +39,7 @@ export function DrawSection({ query, full = false }: { query: UseQueryResult<Dra
   const draw = query.data;
   const ann = draw.announcement;
   return <>
-    {!full && me && !meError && draw.status !== 'CANCELLED' && <PersonalDraw id={draw.config.dropId} userId={me.id} status={draw.status} />}
+    {!full && me && !meError && draw.status !== 'CANCELLED' && <PersonalDraw config={draw.config} userId={me.id} status={draw.status} />}
     <DrawSummary draw={draw} detailLink={!full} />
     {full && <>
       <DrawTimeline draw={draw} />

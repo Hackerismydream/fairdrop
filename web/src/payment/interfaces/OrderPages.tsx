@@ -122,6 +122,7 @@ export function OrderPage() {
         <Button disabled={write.pending || !payable(o, now)} onClick={() => { write.reset(); setConfirm(true); }}>{c.forfeit}</Button>
       </div>}
       {write.error && <Alert type="error" showIcon title={errorMessage(write.error)} />}
+      {o.source !== 'FCFS' && <Link to={'/drops/' + o.dropId}>{c.drawResult}</Link>}
     </section>
     <Modal open={confirm && pending && !accepted} title={c.forfeit} okText={c.confirm} cancelText={c.cancel}
       okButtonProps={{ danger: true, disabled: !payable(o, now) }} onCancel={() => setConfirm(false)}

@@ -15,7 +15,7 @@ interface DrawOrderProps {
 
 /** 抽签卡保留原始结果，本组件只展示已经发出的中签或递补订单。 */
 export function DrawOrder({ dropId, outcome, schemaVersion }: DrawOrderProps) {
-  if (schemaVersion === 1 || (outcome !== 'WON' && outcome !== 'WAITLIST')) return null;
+  if (schemaVersion !== 2 || (outcome !== 'WON' && outcome !== 'WAITLIST')) return null;
   // v1 永远不会发单；v2 公布和发单之间有一次扫描的间隔。
   const pollEmptyMs = outcome === 'WON' ? 3000 : 15000;
   return <IssuedOrder dropId={dropId} pollEmptyMs={pollEmptyMs} />;

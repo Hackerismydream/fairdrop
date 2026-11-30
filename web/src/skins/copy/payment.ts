@@ -7,7 +7,7 @@ export const paymentCopy = {
   refundReason: { DUPLICATE_PAYMENT: '重复付款', PAID_AFTER_CLOSE: '关单后到账', PAID_AFTER_EXPIRE: '到期后到账' } as Record<string, string>,
   free: '免费', price: '价格（元）', priceRequired: '请填写价格，免费填写 0', amount: '订单金额',
   expire: '付款截止', expired: '付款已到期', remaining: '剩余付款时间', paidAt: '付款时间', closedAt: '关单时间',
-  go: '去付款', view: '查看订单', forfeit: '放弃这个名额', confirm: '确认放弃', cancel: '保留订单',
+  drawResult: '查看抽签结果', go: '去付款', view: '查看订单', forfeit: '放弃这个名额', confirm: '确认放弃', cancel: '保留订单',
   forfeitWarning: '放弃以后名额马上给下一位候补，不能撤回。',
   fcfsWarning: '放弃以后名额将退回先到先得库存，不能撤回。',
   backfillRound: (n: number) => `你从候补递补上来，第 ${n} 轮`,
