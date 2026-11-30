@@ -29,7 +29,7 @@ public class RegistrationGate {
     /** 按库重建时每批写多少人（一批一个 pipeline）。 */
     private static final int RESTORE_CHUNK = 1000;
 
-    /** 用户 id 直接当 BitMap 偏移量。SETBIT 的偏移量上限是 2^32-1；以后换成雪花 id，要另发一个稠密的用户编号。 */
+    /** 用户 id（稠密的自增编号）直接当 BitMap 偏移量，SETBIT 的偏移量上限是 2^32-1。项目不换分布式 ID，不需要另发稠密编号。 */
     static final long MAX_BIT_OFFSET = (1L << 32) - 1;
 
     @SuppressWarnings("rawtypes")
