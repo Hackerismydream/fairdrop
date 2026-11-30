@@ -50,7 +50,7 @@ it('落库前链接到我的订单，落库后链到本人的付款详情', asyn
         ? empty
         : stage === 1
           ? { body: { pending: [{ orderNo: 'F1' }], page: { items: [] } } }
-          : { body: { pending: [], page: { items: [{ orderNo: 'F1' }] } } },
+          : { body: { pending: [], page: { items: [{ orderNo: 'F1', status: 'PENDING_PAYMENT' }] } } },
   });
   show();
   await userEvent.click(await screen.findByRole('button', { name: '立即购买' }));
@@ -80,4 +80,14 @@ it('新预留存在时隐藏旧补偿，售罄的款式禁用购买', async () =
   expect(await screen.findByRole('link', { name: '我的订单' })).toBeVisible();
   expect(screen.queryByText(/OLD/)).toBeNull();
   expect(screen.getByRole('button', { name: '已售罄' })).toBeDisabled();
+});
+
+it('零元订单直接已付款时可查看订单', async () => {
+  mockFetch({
+    ...base,
+    'GET /api/orders/me': { body: { pending: [], page: { items: [{ orderNo: 'PAID1', status: 'PAID' }] } } },
+  });
+  show();
+  expect(await screen.findByRole('link', { name: '查看订单' })).toHaveAttribute('href', '/orders/PAID1');
+  expect(screen.queryByRole('link', { name: '查看订单并去付款' })).toBeNull();
 });

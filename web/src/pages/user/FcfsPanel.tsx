@@ -134,7 +134,9 @@ function BuyerPanel({ id, session }: { id: number; session: ReturnType<typeof us
       {order && (
         <p>
           {result?.orderNo === order.orderNo ? copy.purchased : '你在这场已经有订单'} ·{' '}
-          <Link to={`/orders/${order.orderNo}`}>查看订单并去付款</Link>
+          <Link to={`/orders/${order.orderNo}`}>
+            {order.status === 'PENDING_PAYMENT' ? '查看订单并去付款' : '查看订单'}
+          </Link>
         </p>
       )}
       {pending && (

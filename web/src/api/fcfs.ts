@@ -29,9 +29,10 @@ export interface Purchase {
 }
 export interface Order {
   orderNo: string;
+  status: 'PENDING_PAYMENT' | 'PAID' | 'CLOSED';
 }
 export interface Orders {
-  pending: Order[];
+  pending: { orderNo: string; status: 'CREATING' }[];
   page: { items: Order[] };
 }
 export interface AdminSku {
