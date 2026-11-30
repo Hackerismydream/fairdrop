@@ -5,6 +5,36 @@ import json
 from pathlib import Path
 
 
+# Common result metadata can change when the same prediction is made by another call.
+CALL_FIELDS = {
+    "itemId",
+    "attempt",
+    "callId",
+    "gatewayStatus",
+    "attempts",
+    "latencyMs",
+    "costMicroYuan",
+    "reused",
+    "reusedCalls",
+    "promptVersion",
+    "firstSendStatus",
+    "skipped",
+    "label",
+    "tags",
+    "source",
+    "expectedContacts",
+}
+
+
+def numeric_metrics(values, prefix=""):
+    for name, value in values.items():
+        path = f"{prefix}.{name}" if prefix else name
+        if isinstance(value, dict):
+            yield from numeric_metrics(value, path)
+        elif type(value) in (int, float):
+            yield path, value
+
+
 def load(folder):
     score = json.loads((folder / "score.json").read_text())
     if (
@@ -35,12 +65,13 @@ def compare(old, new):
         "## 指标差值",
         "",
     ]
-    for k, v in after.items():
-        if type(v) in (int, float) and type(before.get(k)) in (int, float):
-            lines.append(f"- {k}　{v - before[k]:+.5g}")
+    baseline = dict(numeric_metrics(before))
+    for key, value in numeric_metrics(after):
+        if key in baseline and ("." not in key or value != baseline[key]):
+            lines.append(f"- {key}　{value - baseline[key]:+.5g}")
     lines.extend(["", "## 结论变化", ""])
     for key in a:
-        for field in ("full", "ruleOnly", "verdict", "outcome", "decision", "answer"):
+        for field in sorted((a[key].keys() | b[key].keys()) - CALL_FIELDS):
             left, right = a[key].get(field), b[key].get(field)
             if left != right:
                 lines.append(
