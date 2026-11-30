@@ -8,7 +8,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
  * 每一步截 1280 和 375 两种宽度，几步再截深色。截图存到 docs/screenshots/。
  *
  * 前提：compose 和后端（dev profile）都起好了，Vite 在 5173（没起的话 Playwright 会自己起）。
- * 会往开发库里写数据：一个 170 开头的演示用户、一家示例门店、一场几分钟后截止的示例发售。
+ * 会往开发库里写数据：一个 170 开头的演示用户、一家示例门店、两场几分钟后截止的示例发售。
  *
  * 两处为了截图做了安排，接口本身没有改：
  * - 「处理中」一闪就过去了（消费端收到消息就凑批写库，见配置项 consumer.receive-timeout、batch-max-wait），截不到。脚本在那一步用
@@ -449,7 +449,7 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
     await admin.getByRole('button', { name: '确认冻结' }).click();
     await expect(admin.getByText(/等第 .*轮随机数/)).toBeVisible();
     await admin.getByRole('link', { name: '发售管理', exact: true }).click();
-    await admin.locator('tr', { hasText: cancelTitle }).getByRole('button', { name: /^取\s?消$/ }).click();
+    await admin.locator('tr', { hasText: cancelTitle }).getByRole('button', { name: /取\s?消/ }).click();
     const dialog = admin.getByRole('dialog');
     await expect(dialog.getByRole('button', { name: '确认取消' })).toBeDisabled();
     await dialog.getByLabel(/取消原因/).fill('门店临时停业');
