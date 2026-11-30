@@ -19,7 +19,7 @@ async function expectValues(dialog: Locator, store?: typeof stores[number]) {
 
 test('初次编辑、放弃修改再打开、新建、换店均显示当次的六个字段', async ({ page }) => {
   await page.addInitScript(() => sessionStorage.setItem('fairdrop.token', 'store-fixture'));
-  await page.route('**/api/**', route => {
+  await page.route(url => url.pathname.startsWith('/api/'), route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/skin') return route.fulfill({ json: { skin: 'trendy-toy' } });
     if (path === '/api/users/me') return route.fulfill({ json: { id: 7, nickname: '店长', role: 'ADMIN' } });
@@ -51,7 +51,7 @@ for (const width of [375, 1280]) {
   test(`${width}px 公示卡内可读全部 20 款的名称和人数`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     const skus = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, name: `款式 ${i + 1}`, quota: i + 1 }));
-    await page.route('**/api/**', route => {
+    await page.route(url => url.pathname.startsWith('/api/'), route => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/api/skin') return route.fulfill({ json: { skin: 'trendy-toy' } });
       if (path === '/api/drops') return route.fulfill({ json: { serverTime: '2026-12-01T08:00:00', drops: [] } });
