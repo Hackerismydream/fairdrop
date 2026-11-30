@@ -59,8 +59,8 @@ public class CommitLog {
                     && List.of("INCONSISTENT", "UNDETERMINED").contains(verdict))) {
             throw new IllegalArgumentException("公告结论和放行记录不符");
         }
-        var pinned = db.sql("SELECT config_hash FROM fd_drop WHERE id=? AND config_hash IS NOT NULL")
-                .param(dropId).query(String.class).optional();
+        var pinned = db.sql("SELECT config_hash FROM fd_drop WHERE id=? AND skin=? AND config_hash IS NOT NULL")
+                .params(dropId, skin).query(String.class).optional();
         if (pinned.isEmpty() || !pinned.get().equals(a.path("configHash").textValue()))
             throw new IllegalArgumentException("公告的配置哈希不符");
         append(skin, lock(skin), dropId, 0, anchorJson, local(at));

@@ -50,6 +50,9 @@ class DrawAnchorIntegrationTest extends DrawApiTestBase {
         assertThatThrownBy(() -> log.appendAnchor(SKIN, id, raw, at))
                 .isInstanceOf(IllegalTransactionStateException.class);
         var before = log.after(SKIN, 0);
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> log.appendAnchor("other", id, raw, at)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(log.after("other", 0)).isEmpty();
         for (var bad :
                 List.of(
                         anchor.deepCopy().put("dropId", id + 1),
