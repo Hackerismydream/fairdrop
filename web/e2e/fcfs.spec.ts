@@ -70,6 +70,10 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
           .items[0]?.status,
     )
     .toBe('PAID');
+  await expect(buyer.getByText('已付款', { exact: true })).toBeVisible();
+  await buyer.getByRole('link', { name: '返回订单' }).click();
+  await expect(buyer).toHaveURL(/\/orders\/[^/]+$/);
+  await expect(buyer.getByText('已付款', { exact: true })).toBeVisible();
   const later = await visit(users[2], `/drops/${id}`);
   await expect(later.getByRole('button', { name: '已售罄' })).toBeDisabled();
   await later.close();
