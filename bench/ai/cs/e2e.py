@@ -246,8 +246,10 @@ def scenario(app, server, aliases, orders, drop_id):
     check(orders["backfill_3"] not in first["answer"], "other account order in reply")
     calls, stats = runner.bills(app, session)
     check(
-        len(calls) == 2 and len(stats) == 1 and len(server.cs.calls) == 2,
-        "unexpected model calls",
+        [c["callKey"] for c in calls] == [f"CS:{session}:1:1", f"CS:{session}:1:2"]
+        and len(stats) == 1
+        and len(server.cs.calls) == 2,
+        "unexpected model steps or turn statistics",
     )
     check(
         app.request("/internal/fixture/status")["modelRequests"] == 2,
@@ -279,10 +281,18 @@ def scenario(app, server, aliases, orders, drop_id):
         "resumed history missing",
     )
     calls, stats = runner.bills(app, session)
+    steps = [c["callKey"].removeprefix(f"CS:{session}:") for c in calls]
     check(
-        len(set(c["callKey"] for c in calls)) == len(calls) and app.counters() == 0,
-        "replayed model request",
+        steps == [f"{turn}:{step}" for turn in (1, 2, 3) for step in (1, 2)]
+        and len(stats) == 3
+        and app.counters() == 0,
+        "replayed or misattributed model request",
     )
+    check(
+        next(r for r in slots() if r["sessions"])["pid"] != old_slot["pid"],
+        "session stayed on the terminated worker",
+    )
+    print("gateway turn:step", ", ".join(steps), "reused 0", flush=True)
     inventories = list(app.work.glob("agent/slots/*/home/active-plugins.json"))
     check(bool(inventories), "plugin inventory missing")
     for file in [*inventories, *app.work.glob("agent/slots/*/home/ready-plugins.json")]:
