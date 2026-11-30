@@ -1,5 +1,6 @@
 package com.fairdrop.moderation.interfaces;
 
+import com.fairdrop.common.DependencyFailures;
 import com.fairdrop.moderation.application.*;
 import com.fairdrop.moderation.domain.RateGate;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -8,9 +9,7 @@ import com.rabbitmq.client.Channel;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.listener.api.ChannelAwareMessageListener;
-import org.springframework.dao.*;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.CannotCreateTransactionException;
 
 import java.io.IOException;
 
@@ -57,7 +56,11 @@ public class PostModerationListener implements ChannelAwareMessageListener {
                     channel.basicAck(tag, false);
                     return;
                 } catch (RuntimeException failure) {
-                    if (!databaseUnavailable(failure)) {
+                    var cause =
+                            DependencyFailures.classify(
+                                    failure, DependencyFailures.Operation.BACKGROUND_MYSQL_WRITE);
+                    if (cause.isEmpty()
+                            || cause.get().dependency() != DependencyFailures.Dependency.MYSQL) {
                         LoggerFactory.getLogger(getClass())
                                 .error("帖子 {} 审核失败：{}", id, failure.getClass().getSimpleName());
                         channel.basicNack(tag, false, false);
@@ -70,20 +73,5 @@ public class PostModerationListener implements ChannelAwareMessageListener {
         } catch (InterruptedException closing) {
             Thread.currentThread().interrupt();
         }
-    }
-
-    private static boolean databaseUnavailable(Throwable error) {
-        for (Throwable e = error; e != null; e = e.getCause()) {
-            if (e instanceof CannotCreateTransactionException
-                    || e instanceof TransientDataAccessException
-                    || e instanceof DataAccessResourceFailureException
-                    || e instanceof java.sql.SQLTransientException) return true;
-            if (e instanceof java.sql.SQLException s
-                    && (s.getErrorCode() == 1290
-                            || s.getErrorCode() == 1836
-                            || (s.getSQLState() != null && s.getSQLState().startsWith("08"))))
-                return true;
-        }
-        return false;
     }
 }

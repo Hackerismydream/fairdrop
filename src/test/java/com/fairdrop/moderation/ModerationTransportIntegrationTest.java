@@ -1,11 +1,15 @@
 package com.fairdrop.moderation;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 import com.fairdrop.moderation.application.*;
 import com.fairdrop.moderation.domain.*;
+import com.fairdrop.moderation.interfaces.PostModerationListener;
 import com.fairdrop.support.*;
 import com.fairdrop.user.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.rabbitmq.client.Channel;
 
 import org.junit.jupiter.api.*;
 import org.springframework.amqp.core.*;
@@ -14,6 +18,7 @@ import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.beans.factory.annotation.*;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.*;
+import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.AbstractDataSource;
 import org.springframework.test.annotation.DirtiesContext;
@@ -143,6 +148,28 @@ VALUES(1,'POST',1,'代抽 私我',SHA2('代抽 私我',256),UUID(),'PRE','QUEUED
         control.apply(4, 20);
         Await.until(
                 Duration.ofSeconds(10), "恢复四个消费者", container::getActiveConsumerCount, n -> n == 4);
+    }
+
+    @Test
+    void readOnlyWriteIsRetriedBeforeAcknowledgement() throws Exception {
+        var service = mock(ModerationService.class);
+        var channel = mock(Channel.class);
+        when(channel.isOpen()).thenReturn(true);
+        var readOnly =
+                new UncategorizedSQLException(
+                        "write", "UPDATE", new SQLException("read only", "HY000", 1290));
+        when(service.moderate(7))
+                .thenThrow(readOnly)
+                .thenReturn(ModerationService.Result.CONCLUDED);
+        var listener =
+                new PostModerationListener(
+                        new ObjectMapper(), mock(RateGate.class), service, config);
+        var msg = new Message("{\"postId\":7}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        msg.getMessageProperties().setDeliveryTag(23);
+        listener.onMessage(msg, channel);
+        verify(service, times(2)).moderate(7);
+        verify(channel).basicAck(23, false);
+        verify(channel, never()).basicNack(anyLong(), anyBoolean(), anyBoolean());
     }
 
     @Test

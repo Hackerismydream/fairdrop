@@ -25,6 +25,8 @@
 | 本地消息表 | fd_post.next_dispatch_at、PostDispatchService | 创建帖子和创建派发意图同事务。broker 确认失败延后再试 |
 | 提交后事件 | ScalperEvidenceChanged、LeadSyncService | 审核事务提交后，专用线程读取新证据，再锁发售行更新线索。定时补扫覆盖事件未执行的情况 |
 
+审核消费者调用 common 的 DependencyFailures.classify，并指定后台 MySQL 写入。库只读、语句超时、临时连接和锁冲突都会退避，恢复后再确认同一条消息。HTTP 调用方继续按 dep-timeouts 的请求口径分类。
+
 ## 给课程的改动
 
 第 20 章“AI：黄牛帖识别与线索关联”可沿一条黄牛帖讲归一化、先发或先审、消息确认、租约和人审回流。电话变体由程序还原。模型只提供结构化结论。人审改判正常会撤销证据。冻结前的只读检查采用实时证据，能挡住复核剔除后证据已失效的账号。
