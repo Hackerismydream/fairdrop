@@ -179,6 +179,7 @@ Redis 切过主以后（核对模式），202 不带 `skuId` 和 `acceptedAt`。
 - `SEEDED` 起含 `randomness,seed,seededAt`，信标提供签名时有 `signature`。`DRAWN` 增加 `drawnAt`。`PUBLISHED` 增加 `publishedAt,winnersByBucket`，例如 `{"sku:1":2,"sku:2":0}`，同时开放结果 CSV。
 - 开抽前检查沿用 `GET /api/admin/drops/{id}/draw-readiness` 的 `ready,reasons,settleAfterCloseMillis`。编辑页建议抽签时间至少为「截止 + 静置期 + 承诺提前量 + 自动冻结余量」。`freezeAt` 是原轮次最晚承诺时间；自动冻结可以提前一个余量开始，倒计时可标「原轮次承诺截止」。复算脚本的 `--check-drand` 选项核对 drand 链和实际出数。
 - 名单承诺后取消的场次返回 `CANCELLED`，附 `commitment` 与 `cancellation.record` 原文，`waitingForRandomness=false`。两份名单继续开放，结果文件回 409 `DRAW_FILE_UNAVAILABLE`。承诺前取消的场次公示回 404。
+- 公示页按发售取 NDJSON 日志，空正文表示没有记录。页面只在公布、承诺后取消或已有公告时给出复算命令。drand 链还需已有随机数和签名才追加 `--check-drand`。
 - `/draw/me` 的 `entry` 在冻结前为 `NOT_FROZEN`，冻结后缺席为 `NOT_ENTERED`。`ENTERED` 附匿名编号及快照中的款式和名额。`EXCLUDED` 附编号与 `drawResult:{outcome:"EXCLUDED",reasonCode}`。公布后入围者得到 `WON` 或 `WAITLIST` 和 `bucketRank`，候补另有 `waitlistPosition=bucketRank-quota`。私有备注始终省略。`LOST` 保留桶内名次，省略候补位次。v2 快照含价格，v1 的原文与哈希保持有效。
 - `POST /api/admin/drops/{id}/cancel` 的原因首尾空白去除，全空按缺省处理。非法原因回 400 `INVALID_REQUEST`，承诺后缺少原因回 400 `CANCEL_REASON_REQUIRED`，达到取消截止回 409 `DRAW_CANCEL_CLOSED`。
 

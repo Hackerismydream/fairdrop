@@ -6,11 +6,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchDrops, queryKeys } from '../../api/endpoints';
 import { Countdown } from '../../components/Countdown';
 import { DropCover } from '../../components/DropCover';
-import { EmptyState, ErrorState } from '../../components/PageStates';
+import { ErrorState } from '../../components/PageStates';
 import { PhaseBadge } from '../../components/PhaseBadge';
 import { ServerTimeChip } from '../../components/ServerTimeChip';
+import { drawDocument } from '../../draw/queries';
+import { ApiError } from '../../api/client';
+import { DrawSection } from '../../draw/interfaces/PublicDraw';
+import { useSession } from '../../auth/useSession';
 import { RegisterPanel } from './RegisterPanel';
-import { LinkButton } from '../../components/LinkButton';
 import { useServerNow } from '../../lib/serverClock';
 import { formatBusinessTime, phaseAt } from '../../lib/time';
 import { useSkin } from '../../theme/SkinContext';
@@ -18,11 +21,13 @@ import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 /** 发售详情：时间线、款式、登记。数据取自公开的发售列表（后端没有单独的公开详情接口）。 */
 export function DropDetailPage() {
+  const { loggedIn } = useSession();
   const { dropId } = useParams();
   const id = Number(dropId);
   const { skin } = useSkin();
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: queryKeys.drops, queryFn: ({ signal }) => fetchDrops(signal) });
+  const draw = useQuery(drawDocument(id));
   const now = useServerNow();
   const drop = query.data?.drops.find((d) => d.id === id);
   useDocumentTitle(drop?.title ?? `${skin.copy.dropNoun}详情`);
@@ -46,18 +51,11 @@ export function DropDetailPage() {
       </div>
     );
   }
-  if (!drop) {
+  if (!drop || draw.data?.status === 'CANCELLED' || (draw.error instanceof ApiError && draw.error.code === 'DROP_NOT_FOUND')) {
     return (
       <div className="fd-page">
-        <EmptyState
-          title={`这场${skin.copy.dropNoun}不存在或已取消`}
-          description="可能还没发布，或者已经被取消。"
-          extra={
-            <LinkButton to="/" type="primary">
-              回到发售列表
-            </LinkButton>
-          }
-        />
+        <Link to="/">全部发售</Link>
+        <DrawSection query={draw} />
       </div>
     );
   }
@@ -115,8 +113,9 @@ export function DropDetailPage() {
           </section>
         </div>
         <aside className="fd-detail-side" aria-label="登记">
-          <RegisterPanel key={drop.id} drop={drop} phase={phase} />
+          <RegisterPanel key={`${drop.id}:${loggedIn}`} drop={drop} phase={phase} />
         </aside>
+        <div className="fd-detail-main"><DrawSection query={draw} /></div>
       </div>
     </div>
   );

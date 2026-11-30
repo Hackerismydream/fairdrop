@@ -108,7 +108,9 @@ slow 测试会改变 Redis 的 uptime，重启以后开发库里开着的发售�
 | `npm test` | Vitest + Testing Library，单元测试和组件测试，不需要后端 |
 | `npm run e2e` | Playwright 在真浏览器里走一遍用户端和管理端，同时截图。要先起 compose 和后端，见 [frontend.md 的「走查和截图」](frontend.md#走查和截图) |
 
-根目录的 `make web-test` 依次跑前三个。
+`draw-display.spec.ts` 在浏览器检查编辑、重开、新建和换店时的六个表单值。在 375px 和 1280px 公示卡上，它逐项检查 20 个款式的名称和人数是否落在卡片边界内。
+
+根目录的 `make web-test` 依次跑前三个。抽签组件用例覆盖按状态开放文件和复算命令、取消时间差、本人结果、NDJSON 及停止轮询。走查用 `make run-e2e` 启动后端，核对新发售快照使用固定信标，再从登记、冻结一直走到公布，检查本人编号出现在结果 CSV 中。
 
 ## 测试怎么模拟故障
 

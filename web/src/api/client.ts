@@ -9,6 +9,7 @@ import { clearToken, getToken } from './session';
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
+  readonly reasons: string[];
   readonly fieldErrors: FieldError[];
   readonly retryAfterSeconds: number | undefined;
   readonly orderNo: string | undefined;
@@ -19,6 +20,7 @@ export class ApiError extends Error {
     status: number;
     code?: string;
     message: string;
+    reasons?: string[];
     fieldErrors?: FieldError[];
     retryAfterSeconds?: number;
     orderNo?: string;
@@ -29,6 +31,7 @@ export class ApiError extends Error {
     this.name = 'ApiError';
     this.status = init.status;
     this.code = init.code;
+    this.reasons = init.reasons ?? [];
     this.fieldErrors = init.fieldErrors ?? [];
     this.retryAfterSeconds = init.retryAfterSeconds;
     this.orderNo = init.orderNo;
@@ -54,10 +57,11 @@ interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   body?: unknown;
   signal?: AbortSignal;
+  acceptText?: string;
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<ApiResult<T>> {
-  const headers: Record<string, string> = { Accept: 'application/json, application/problem+json' };
+  const headers: Record<string, string> = { Accept: `${options.acceptText ?? 'application/json'}, application/problem+json` };
   const token = getToken();
   if (token) {
     headers.Authorization = `Bearer ${token}`;
@@ -85,7 +89,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     });
   }
 
-  const body = await readBody(response);
+  const body = response.ok && options.acceptText ? await response.text() : await readBody(response);
   if (response.ok) {
     return { status: response.status, data: body as T };
   }
@@ -96,13 +100,14 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     code: problem?.code,
     message: problem?.detail ?? defaultMessage(response.status),
     fieldErrors: problem?.errors,
+    reasons: problem?.reasons,
     retryAfterSeconds: parseRetryAfter(response.headers.get('Retry-After')),
     orderNo: problem?.orderNo,
     skuId: problem?.skuId,
     skuName: problem?.skuName,
   });
-  if (response.status === 401) {
-    clearToken();
+  if (response.status === 401 && getToken() === token) {
+    clearToken('expired');
     unauthorizedHandler?.();
   }
   throw error;
@@ -137,6 +142,7 @@ interface Problem {
   code?: string;
   detail?: string;
   errors?: FieldError[];
+  reasons?: string[];
   skuId?: number;
   skuName?: string;
 }
@@ -150,6 +156,7 @@ function asProblem(body: unknown): Problem | undefined {
     orderNo: typeof b.orderNo === 'string' ? b.orderNo : undefined,
     code: typeof b.code === 'string' ? b.code : undefined,
     detail: typeof b.detail === 'string' ? b.detail : undefined,
+    reasons: Array.isArray(b.reasons) ? b.reasons.filter((v): v is string => typeof v === 'string') : undefined,
     errors: Array.isArray(b.errors) ? (b.errors as FieldError[]) : undefined,
     skuId: typeof b.skuId === 'number' ? b.skuId : undefined,
     skuName: typeof b.skuName === 'string' ? b.skuName : undefined,
