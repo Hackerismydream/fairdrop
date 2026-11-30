@@ -5,6 +5,10 @@ import static com.fairdrop.ai.domain.LlmFeature.POST_MODERATION;
 import static com.fairdrop.ai.domain.LlmStatus.*;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -19,6 +23,7 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -27,6 +32,7 @@ import java.math.BigDecimal;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
+import java.sql.SQLException;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -307,6 +313,32 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                                 .slots()
                                 .availablePermits())
                 .isEqualTo(2);
+    }
+
+    @Test
+    void warnsOnceForEachDeadlockRetry(
+            org.springframework.boot.test.system.CapturedOutput logs) {
+        var deadlock = new PessimisticLockingFailureException(
+                "插入事务已回滚", new SQLException("deadlock", "40001", 1213));
+        var callRows = mock(AiCallRepository.class, delegatesTo(calls));
+        doThrow(deadlock).doAnswer(delegatesTo(calls)).when(callRows).insert(any(AiCall.class));
+        var budgetRows = mock(BudgetRepository.class);
+        doThrow(deadlock).when(budgetRows).ensureDay(ANNOUNCEMENT_CHECK, day);
+        var service = new GuardService(config, guards, callRows, budgetRows, json, clock, transactions);
+
+        try (var call = service.open(meta("retry-log\ncase"))) {
+            assertThatThrownBy(() -> call.beginAttempt()).isSameAs(deadlock);
+        }
+        String marker = "MySQL 1213 插入重试 ";
+        var warnings = logs.getAll().lines()
+                .filter(line -> line.contains(" WARN ") && line.contains(marker))
+                .map(line -> line.substring(line.indexOf(marker) + marker.length()))
+                .toList();
+        String key = " callKey=\"retry-log\\ncase\"";
+        assertThat(warnings).containsExactly(
+                "target=调用行 feature=ANNOUNCEMENT_CHECK retry=1" + key,
+                "target=预算行 feature=ANNOUNCEMENT_CHECK retry=1" + key,
+                "target=预算行 feature=ANNOUNCEMENT_CHECK retry=2" + key);
     }
 
     @Test
