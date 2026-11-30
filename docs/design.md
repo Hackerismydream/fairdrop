@@ -40,6 +40,10 @@
 
 加一个外壳的做法：新建 `skin/<外壳>/` 包，为三个接口各写一个 `@Component` 实现，然后改配置 `fairdrop.skin=<外壳 id>`。
 
+### 依赖暂时不可用
+
+Redis 命令超时、连不上、只读和加载中，以及 MySQL 取连接失败，统一由 `DependencyFailures` 从异常链识别。全局异常处理器回 503 `SERVICE_BUSY`，让客户端按 `Retry-After` 等待后重试。WARN 记录路由模板、匹配的异常、底层原因和第一个业务栈帧，供压测后分辨故障位置。死锁、语句超时、脚本出错等仍走 500 和完整堆栈。登记等待 broker 确认到期仍回 202，日志按排队、取通道、发送、等确认记录各段耗时。如果 MVC 异步请求本身超时，单独回 503 `ASYNC_TIMEOUT` 并记 ERROR。
+
 ### 登录和鉴权
 
 - **验证码**：
@@ -52,11 +56,11 @@
   - 32 字节随机数，base64url 编码。
   - 在 Redis 里存成 Hash，记录用户 id、昵称、角色。
   - HSET 和 EXPIRE 放在同一个 MULTI 里，不会留下没有过期时间的 token。
-  - 有效期 30 分钟，每次带 token 访问都会续满。
+  - 有效期 30 分钟。读到身份后尝试续期，续期命令遇到暂时故障时仍使用已读到的身份。如果只是 EXPIRE 的回复晚到，Redis 可能已经续期。
 - **双拦截器**：
   - 第一层 `TokenRefreshInterceptor` 拦所有请求，从不拦截。带了有效 token 就续期，并把用户放进 ThreadLocal；`afterCompletion` 里清理 ThreadLocal。
   - 登记接口是异步的（返回 `CompletableFuture`）。请求线程交出去时 `afterCompletion` 不会被调用，所以在 `afterConcurrentHandlingStarted` 里也清一次。异步结果回来后的二次分派（ASYNC）不再查 token、不再判登录：第一次分派已经判过了。
-  - 第二层 `LoginRequiredInterceptor` 默认要求登录，只有标了 `@PublicApi` 的接口放行。
+  - 读取 token 遇到暂时故障时，第一层给当前请求标记 `AUTH_UNAVAILABLE`。公开页照常按匿名返回，第二层对受保护和管理接口回 503。401 会让客户端清理登录态，只有能确定未登录时才适用。
 - **管理接口**：
   - 路由在 `/api/admin` 下的接口一律要求 ADMIN，不看 `@PublicApi`。
   - 判断依据是 Spring 匹配上的路由模板，不是原始 URL。`/api;x=1/admin/drops`、`/api//admin/drops` 这类写法照样会路由到管理接口，按字符串前缀判断就会被绕过；测试里专门覆盖了这几种写法。
@@ -521,13 +525,19 @@ RabbitMQ（启动时自动声明，都是 classic 持久化）：
 
 发布事务保存规范 JSON 原文、SHA-256 和预计冻结时间。v1 使用 UTF-8、按键名排序、无缩进或分隔空白的 JSON。款式按数值 id 排序，时间固定为带毫秒的 +08:00。链的第 r 轮产生时间为 genesis + (r − 1) × period，原轮次 R 取第一个产生时间达到 drawAt 的轮次。提前量也进入快照，默认 10 分钟，test 和 bench 为 5 秒。bench 提前截止调用 draw 的 `closeForBench`，在一个事务里锁发售行、检查名单是否冻结、调 drop 缩短截止时间，成功后置空 `config_hash`。下次读取快照时按新截止时间、原链参数和原提前量补算。常规发布后不可改时间。
 
-`freezeAt` 是按原轮次 R 承诺的最晚时刻，等于 R 的产生时间减去承诺提前量。每秒扫描的 runner 从 `freezeAt − fairdrop.draw.freeze-margin` 起尝试自动冻结，且必须已截止、readiness 通过。余量默认 2 分钟，test 和 bench 为 2 秒，只影响扫描开始时间。排期时建议抽签时间至少为「截止 + 静置期 + 承诺提前量 + 自动冻结余量」。管理员可以在 ready 后提前冻结。冻结锁发售行，在 READ COMMITTED 隔离级别读取剔除名单和登记游标。入围名单排序后每批插入 1000 行。最后锁本外壳日志链头，记录承诺时间，以原轮次和“承诺时间加提前量所需的最早轮次”中较大的一个为实际轮次。实际承诺超过 `freezeAt` 就按原规则顺延轮次。取种、排名完成和公布时间使用与信标相同的应用时钟，租约仍由数据库计时。日志与两份名单在同一事务提交。
+`freezeAt` 是按原轮次 R 承诺的最晚时刻，等于 R 的产生时间减去承诺提前量。每秒扫描的 runner 从 `freezeAt − fairdrop.draw.freeze-margin` 起尝试自动冻结，且必须已截止、readiness 通过。余量必须为正，只影响扫描开始时间，可独立于承诺提前量设置。默认与 bench 使用 2 分钟，test 使用 2 秒。排期时建议抽签时间至少为「截止 + 静置期 + 承诺提前量 + 自动冻结余量」。管理员可以在 ready 后提前冻结。冻结锁发售行，在 READ COMMITTED 隔离级别读取剔除名单和登记游标。入围名单排序后每批插入 1000 行。最后锁本外壳日志链头，记录承诺时间，以原轮次和“承诺时间加提前量所需的最早轮次”中较大的一个为实际轮次。实际承诺超过 `freezeAt` 就按原规则顺延轮次。取种、排名完成和公布时间使用与信标相同的应用时钟，租约仍由数据库计时。日志与两份名单在同一事务提交。
 
 v1 匿名编号是 UTF-8 的十进制 `drop_id:user_id` 用 entry-pepper 计算 HMAC-SHA256 后的前 16 个小写十六进制字符。编号冲突则整次回滚。dev 使用演示值，其他部署从 FAIRDROP_DRAW_ENTRY_PEPPER 注入。entries.csv 包含 entry_ref,bucket_key,seats，exclusions.csv 包含 entry_ref,reason_code。两份文件分别按 entry_ref 升序， UTF-8 编码，无表头，每行以 LF 结尾，空名单为零字节。两个哈希分别取文件原始字节的 SHA-256。
 
 FixedBeacon 的 randomness 是 UTF-8 字符串 `fixed:<种子>:<轮次>` 的 SHA-256。它到约定时间才供 runner 读取。快照内的链身份同时绑定固定种子、genesis 和周期，运行中改配置的实例无法替换先前承诺的源。seed 等于 randomness，HMAC 密钥是十六进制解码后的 32 个字节，消息为 UTF-8 的 `drop_id:entry_ref`。每桶按小写十六进制分数、匿名编号升序排名，前 K 名中签，保留全部候补。每批 1000 条的结果与 DRAWN 状态同一个事务提交。下一事务同时写 PUBLISHED 与发售 DRAWN，提交后触发 drawn 通知，送达后记 notified_at。提交后宕机或通知失败时，后续扫描按 dropId 补送，接收方要能重复处理。
 
-公示日志绑定 draw.json 里不可变的 commitment 对象。drawJsonSha256 是该对象规范 JSON 的 SHA-256。每个外壳一条链，seq 从 1 开始，首个 prevHash 为 64 个 0。entryHash 输入按顺序为 prevHash、skin、seq、dropId、roundNo、drawJsonSha256、createdAt，各字段之间为 LF，最后无 LF。日志仅追加。外部提前保存快照、承诺和日志后，可以核对轮次并发现历史改写。无人留档时，控制整库的平台仍能重写整条链。复算只验证给定名单和种子产生的顺序，验证不了账号是否代表不同真人。FixedBeacon 仅演示时间门槛和复算，种子可预测，外部随机数核对留给后续 drand 接入。
+公示日志绑定 draw.json 里不可变的 commitment 对象。drawJsonSha256 是该对象规范 JSON 的 SHA-256。每个外壳一条链，seq 从 1 开始，首个 prevHash 为 64 个 0。entryHash 输入按顺序为 prevHash、skin、seq、dropId、roundNo、drawJsonSha256、createdAt，各字段之间为 LF，最后无 LF。日志仅追加。外部提前保存快照、承诺和日志后，可以核对轮次并发现历史改写。无人留档时，控制整库的平台仍能重写整条链。复算只验证给定名单和种子产生的顺序，验证不了账号是否代表不同真人。FixedBeacon 仅演示时间门槛和复算，种子可预测。
+
+dev 默认发布到 drand quicknet。runner 按快照里完整的链身份选择适配器，事务外向中继取实际轮次，核对轮次、签名的 SHA-256 和随机数，成功后短事务先锁发售再按状态、租约和认领者写入。服务与脚本均未验 BLS 签名。四个中继依次尝试。全部失败时按轮次和整条链退避（默认从 2 秒翻倍到 60 秒），等待原轮次；更改 fixed 的种子、起点或周期后旧快照需要原链参数才能继续。
+
+同一条链上，公告在发布事务内追加轮号 0 的行，摘要取公告锚定 JSON 原文，绑定标题加换行加正文的哈希、配置哈希、校验结论及可选的放行记录哈希。已存档的链前缀可发现重写，改过又恢复的内容需要改动期间的证据。
+
+取消事务依次锁发售、抽签、日志头，然后读取时钟。实际轮次产生时间减取消余量是截止，达到时拒绝。允许取消时把原因和承诺摘要写入取消记录，追加轮号 −1 的行并一并提交发售状态。公示与两份名单继续开放。记录时间由平台填写，事后补写一行可以通过前缀检查；要发现这种补写，需要可信的先前存档时间，且该时间已过记录上写的取消时间。
 
 ## 模型请求的并发、熔断与预算
 

@@ -2,13 +2,19 @@
 
 登记链路的压测和 Redis 切主演练：测试条件、结果、怎么复现。脚本和原始结果在 [`bench/`](../bench/)，完整的过程记录见 [bench/REPORT.md](../bench/REPORT.md)。下面的数字都是照抄原始结果，带着原来的测试条件。
 
+## 登记压测的 HTTP 错误口径
+
+每轮的 `http503`、`rate503` 单列 503 次数和占比。`http5xxOther` 只计其他 5xx，500 留给未处理的错误。`errorRateExcl503` 是全部请求中除 503 之外的非 2xx 占比，包含 4xx 和客户端异常。原 `errorRate` 仍含 503。报告同时列主轮 503 和补登结束仍为 503 的人数（`still503AfterRetries`），历史结果按各轮 `byStatus` 回算。时间线的 `http5xx` 列从本版起排除单列的 `http503`。
+
+`SERVICE_BUSY` 表示依赖暂时不可用，也可由业务主动返回，例如后续先到先得模块等调拨锁到期。MVC 到期另记 `503:ASYNC_TIMEOUT`。模式压测要求主轮和所有补登轮中的其他 5xx、异步超时分别为零。切主演练另外计入换款式轮。出现任一项就写入 FAILED 的 invariant，不能发布本次结果。
+
 ## 压测和切主演练的结果
 
 2026-11-28 在作者机器上测。条件：
 
 - 宿主机 Apple M1 Pro 10 核 16GB；
 - 中间件在 Colima 虚拟机里，4 vCPU、6GiB；
-- 应用和压测客户端都跑在宿主机上（JDK 21，`-Xms2g -Xmx2g`），应用配置全部用默认值；
+- 应用和压测客户端都跑在宿主机上（JDK 21）。表中历史数据的应用堆为 2 GB，可见 CPU 为 10 核。现行登记压测固定 2 GB 堆、4 个可见 CPU，关闭自动抽签；每轮的 `build.txt` 从应用启动日志记录 JVM 参数。两档结果分开比较。
 - 每轮 10 万个不同用户各登记一次。
 
 原始结果在 `bench/results/<结果目录>/summary.json`，`python3 -I bench/summarize.py` 把它们打成表。
@@ -129,7 +135,21 @@ docker compose up -d --wait --force-recreate toxiproxy redis-replica
 
 ## 抽签用时
 
-正式指标记录十万条登记的 seeded_at 到 published_at，不含等信标的时间。冻结、打分排序和写结果单独计时，三种固定种子分别复算。逐行一致、篡改能检出、承诺早于实际轮次是记录用时的前提。本次交付验证功能。抽签后端合入后，独立 PR 接入统一窗口并跑一万条冒烟。
+`bench/window.sh --window w1 --only draw` 在第二段按 s1、s2、s3 各启动一次 FixedBeacon 应用，每次十万条登记。先按仓库说明运行 `make package`，让窗口记录当前提交和 jar 摘要。单次一万条冒烟用：
+
+```sh
+bench/window.sh --window local-draw-smoke --only draw --smoke --users 10000 --rounds 1 --cooldown 0
+```
+
+每个种子启动前，脚本持锁检查 `fairdrop_bench` 里属于本次 JVM 外壳（`trendy-toy`）、可能在预计结束前自动冻结的已发布发售。单个种子给 JVM 启动和两场发售的固定等待留 10 分钟，再给每万条登记留 2 分钟（向上取整）。一万条冒烟检查未来 12 分钟，十万条检查 30 分钟。判断同时考虑登记截止、最晚承诺时刻前 120 秒的冻结余量，以及本场是否已有第一轮抽签记录。旧发售缺失最晚承诺时刻时，按登记截止保守列入。遇到遗留发售，脚本列出编号和时间，在创建种子结果目录前退出。核对共享压测数据可清理后，可手动运行 `bench/prepare.sh`，再重跑同一窗口。该命令重建压测库、清 Redis db 2 和压测队列。运行中的意外干扰仍由计时日志检出。
+
+结果在 `bench/results/<窗口>/draw/seed-<序号>/`。脚本在 `fairdrop_bench` 复用实名压测用户，两个款式交替分配。名单由调度器自动冻结。客户端在轮次产生前从公示接口读出承诺和日志，保存到 `commit-observation.json` 和 `log.ndjson`。公布后可在仓库根目录执行 `python3 -I tools/draw-verify/verify_draw.py <结果目录> --log` 核对四个文件和当时的日志。`tamper.json` 记录分别改结果、名单、种子和日志后复算器的退出码与错误。另一场两人发售让十个管理员请求同时开抽，核对只有一场抽签、一条日志和两条名单记录。
+
+`summary.json` 的 `seededToPublishedSeconds` 取自 `fd_draw.seeded_at` 至 `published_at`，含两次 1 秒扫描间隔和中间的事务提交，排除等待随机数。冻结、打分排序和写结果分别用单调时钟计时，均在事务提交前结束。冻结从开抽前检查通过计到写入承诺日志。DEBUG 行 `roster-read` 记录从冻结开始到读完游标的耗时，`roster-written` 记录此后排序、计算名单哈希和写完名单的耗时。打分排序计 `DrawAlgorithm.rank`，写结果计结果批次及 DRAWN 状态更新。
+
+登记压测和抽签压测共用 2 GB 堆、4 个可见 CPU。登记压测关闭自动抽签。抽签压测的承诺提前量保留 5 秒，自动冻结余量为 120 秒，与正式环境的余量一致。造数截止时间为建场后 30 秒加每万条 5 秒（不足一万向上取整）。两场发售等待公布的超时均为 240 秒加运行时冻结余量。
+
+每个种子都须逐行复算一致、检出四种篡改、在实际轮次产生前读到公开承诺，并命中发布时定的原轮次。摘要记录实际配置 `freezeMarginMillis`、`hitOriginalRound = !lateCommit` 及 `originalRoundSlackMillis = R 的产生时间 − 承诺提前量 − committedAt`。等于截止毫秒时业务仍可使用原轮次，指标要求余裕严格大于零。十个并发请求的两人场也须对账成功。JVM 停止后检查整份计时日志，出现这两场以外的发售，或计时缺失，就在 `FAILED.validity` 写下原因。顺延、零余裕及受干扰的跑次保留诊断，不写用时。INDEX 对已完成的每个种子复查四项前提，正式窗口取三个合格样本的最小到最大。一万条的运行标「冒烟，不上简历」。
 
 ## 统一窗口怎么跑
 
@@ -218,10 +238,11 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 
 | 归档现场 | 同一窗口续跑成功后，INDEX 如何处理 |
 |---|---|
-| 演练既无 `failover.json`，也无对账清单或汇总 | 列出现场，标记「切主前中断，不作证据」。普通模式等不切主的块在对账前中断，同样只留记录。 |
-| 已有 `failover.json`，尚无 `summary.json` | 隔离尝试已开始，最终名单尚无法确认。对应断言及整窗索引失败。只有已写出的清单均可读取且没有数据行，才允许按现场和原因豁免这个缺口。 |
+| 演练在切主前中断，尚未写出 HTTP 结果、`failover.json` 或对账证据 | 列出现场，标记「切主前中断，不作证据」。普通模式等不切主的块在对账前中断，同样只留记录。 |
+| 已有 `failover.json`，尚无 `summary.json` | 隔离尝试已开始，最终名单尚无法确认。对应断言及整窗索引失败。已写出的清单须均可读取且没有数据行，已落盘的 HTTP 计数也须通过，才允许按现场和原因豁免这个缺口。 |
 | 普通模式或演练已写出对账清单，还没有 `summary.json` | INDEX 逐份链接 `lost-users.csv`、`switch-lost-users.csv`、`sku-mismatch.csv` 并列出数据行数。任一清单有数据行或无法核对，都会阻止豁免，包括 REDIS_STREAM 演练。若进程在创建清单到写出表头的几毫秒内中断，留下的 0 字节文件也会阻止豁免。只有表头完整且无数据行的清单才计为零条明细。 |
 | 已写 `summary.json` | 直接从 `reconcile` 核对丢人、换款式缺席、款式不符及确认入库人数，即使来不及写 `drill-summary.json` 或 `FAILED` 也能追到原值。核对的项目取决于该模式的指标约定。 |
+| 主轮、补登或换款式已记录其他 5xx 或 `503:ASYNC_TIMEOUT` | 对账前先写主轮 `timeline.csv`，再写各轮 `requests.csv`。单轮检查和 INDEX 都从这两份 CSV、`failover.json` 和 `summary.json` 核对已知次数。同一轮的同类错误取已知最大次数，再跨轮相加。旧时间线的 `http5xx` 含 503，只有分列了 `http503` 的时间线才能证明其他 5xx。即使对账前中断、成功重跑，已记录的 HTTP 失败仍使窗口失败。 |
 | 仅因切主时机、零丢位或环境问题被淘汰，实际对账通过 | 列出失败原因。实际丢位等有效性门槛由最终纳入的每次运行重新满足。索引保留 FAILED 和原始汇总中已记录的不变量失败。 |
 
 从本版起，LoadGen 在发出第一条隔离请求前先将 `isolationStartedAtMsSinceMainStart` 写入 `failover.json`。若请求失败或进程中断，这份记录仍在。完整演练结束后再原子替换文件，保留开始时刻并补上应用代理确认隔离的时刻、快照和换款式结果。主轮 202 的分段仍使用隔离请求成功后的 `isolatedAtMsSinceMainStart`。旧版本在演练后段才写文件，历史现场缺文件时，仍须结合当时日志判断隔离是否开始。
@@ -238,7 +259,7 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 
 ### 后面的模块怎么加块
 
-以新增 `draw` 为例：
+接入新块时可参考 `draw`：
 
 1. 在 `bench/schedule.py` 的 `SEGMENTS` 将块名加入对应段。块名同时是窗口下的目录名。在 `BLOCKS` 注册生成配对的 `plan(options)` 和生成子命令参数的 `command(run, options)`。plan 每次 yield 时间上必须相邻的一组 Run，命名包含场景、并发及轮次；command 返回脚本名和位置参数组成的列表。调度器会在脚本名后插入可选的第一个参数 `--smoke`。
 2. 块脚本 source `bench/lib.sh`，先处理 `bench_smoke_option`，持共享 compose 锁，使用调度器传入的 `BENCH_RUN_NAME` 调用 `bench_begin draw <运行名> [--smoke]`。已有 DONE 时跳过。bench_begin 自动消费 `BENCH_HOST_BEFORE`，`BENCH_WARMUP_USERS` 是当次预热人数。使用函数设置的 `dir` 写数据，处理 HUP、INT、TERM 并在退出时恢复资源。检查失败时在 checks.txt 记明原因，并将各项原因按 `{"invariant":[],"validity":[]}` 写入 FAILED，保留 .partial、返回非零。检查和恢复全部成功后才调用 `bench_end`。

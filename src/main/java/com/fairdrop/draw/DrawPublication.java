@@ -43,7 +43,9 @@ public class DrawPublication {
             String seededAt,
             String drawnAt,
             String publishedAt,
-            Map<String, Long> winnersByBucket) {}
+            Map<String, Long> winnersByBucket, Cancellation cancellation) {}
+
+    public record Cancellation(String record) {}
 
     record State(
             String status,
@@ -66,7 +68,7 @@ public class DrawPublication {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Document document(long id) {
-        drops.requireVisible(id);
+        var cancellation = visibleCancellation(id);
         // 老发售第一次访问时也要定下配置。多个读者或 runner 同时来时只固定一次。
         var snapshot =
                 configurations
@@ -88,7 +90,7 @@ public class DrawPublication {
         if (found.isEmpty()) {
             return new Document(
                     "PENDING", json, hash, freezeAt, null, false, null, null, null, null, null,
-                    null, null);
+                    null, null, null);
         }
         State s = found.get();
         var commitment =
@@ -106,6 +108,10 @@ public class DrawPublication {
                         s.lateCommit,
                         time(s.frozenAt),
                         time(s.committedAt));
+        if (cancellation != null) {
+            return new Document("CANCELLED", json, hash, freezeAt, commitment, false, null, null, null,
+                    null, null, null, null, cancellation);
+        }
         Map<String, Long> winners = null;
         if (s.status.equals("PUBLISHED")) {
             var counts = new TreeMap<String, Long>();
@@ -131,15 +137,26 @@ public class DrawPublication {
                 time(s.seededAt),
                 time(s.drawnAt),
                 time(s.publishedAt),
-                winners);
+                winners, null);
     }
 
     private static String time(LocalDateTime t) {
         return t == null ? null : DropConfigSnapshot.time(t);
     }
 
+    private Cancellation visibleCancellation(long id) {
+        var drop = drops.requireInActiveSkin(id);
+        return switch (drop.getStatus()) {
+            case DRAFT -> throw BizException.notFound("DROP_NOT_FOUND", "发售不存在");
+            case CANCELLED -> db.sql("SELECT record_json FROM fd_draw_cancellation WHERE drop_id=?")
+                    .param(id).query(String.class).optional().map(Cancellation::new)
+                    .orElseThrow(() -> BizException.notFound("DROP_NOT_FOUND", "发售不存在"));
+            default -> null;
+        };
+    }
+
     private void requireFile(long id, boolean results) {
-        drops.requireVisible(id);
+        visibleCancellation(id);
         var status =
                 db.sql("SELECT status FROM fd_draw WHERE drop_id=? AND round_no=1")
                         .param(id)

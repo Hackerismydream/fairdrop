@@ -85,6 +85,10 @@ lock-shell: ## 打开一个拿着 compose 锁的子 shell，exit 后放锁。起
 db-migrate: ## 按文件名顺序对 fairdrop、fairdrop_bench 两个库执行 db/migrations/ 下的全部迁移（可重复执行，库不在就跳过）
 	db/migrate.sh
 
+.PHONY: run-e2e
+run-e2e: ## 用固定信标和短窗口启动走查后端
+	FAIRDROP_DRAW_BEACON=fixed FAIRDROP_DRAW_COMMIT_LEAD=5s FAIRDROP_DRAW_FREEZE_MARGIN=2s FAIRDROP_DRAW_CANCEL_GUARD=1s $(MAKE) run
+
 run: up ## 在宿主机上启动后端（dev profile，8080），会先起中间件：mvn spring-boot:run
 	FAIRDROP_REAL_NAME_PEPPER="$(FAIRDROP_REAL_NAME_PEPPER)" $(MVN) $(MVN_ARGS) spring-boot:run
 

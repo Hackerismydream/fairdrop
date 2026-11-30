@@ -13,7 +13,7 @@ make test MVN_ARGS="-s <settings 文件>"
 
 > `~/.m2/settings.xml` 配了内网镜像、下载很慢或卡住的话，换一份只连 Maven Central 的 settings 跑，写法见 [faq.md](faq.md#maven-下载卡住或者走了内网镜像)。下面的命令都一样，加上 `-s <settings 文件>` 就行。
 
-默认运行 283 项，其中 212 项是集成测试，71 项是单元和架构测试。参数化测试按每组参数计数。另有 4 项 stress 测试和 2 项 slow 测试单独运行（见[登记压力测试](#登记压力测试)和 [slow 测试](#slow-测试)）。
+默认运行 349 项，包含单元、架构和集成测试。参数化测试按每组参数计数。另有 4 项 stress 测试和 3 项 slow 测试单独运行（见[登记压力测试](#登记压力测试)和 [slow 测试](#slow-测试)）。
 
 门店和发售管理用例包括 `AdminStoreIntegrationTest` 30 项、`AdminDropIntegrationTest` 36 项和 `PublishRulesTest` 7 项。`SkinApiIntegrationTest` 的 24 项中有 8 项通过真实 HTTP 发送原始路径，覆盖 Tomcat 的路径处理。`MyRegistrationVerifyingIntegrationTest` 的 2 项覆盖 `/me` 的 `verifying` 字段。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
 
@@ -51,10 +51,14 @@ make unit-test
 
 | 场景 | 默认套件（请求数 / 并发数） | stress（请求数 / 并发数） |
 | --- | ---: | ---: |
-| BROKER_CONFIRM，不同用户登记，全部 200 REGISTERED | 50 / 16 | 1000 / 200 |
+| BROKER_CONFIRM，不同用户登记，最终每人 200 并入库 | 50 / 16 | 1000 / 200 |
 | BROKER_CONFIRM，同一用户重复登记，最终只有一行 | 16 / 16 | 200 / 200 |
 | 消费者暂停时，同一用户重试受重发冷却限制 | 16 / 16 | 200 / 200 |
-| SYNC_DB，不同用户登记，全部 200 REGISTERED | 50 / 16 | 200 / 50 |
+| SYNC_DB，不同用户登记，最终每人 200 并入库 | 50 / 16 | 200 / 50 |
+
+输出列出各场景首次 200、202、503 数，以及重试轮数、人数。从首次 503 起，客户端在 15 秒预算内按 `Retry-After` 重交；重交拿到 202 时等确认时限加 500ms 再交。孤立的首次 202 沿用原断言。不同用户最终各得 200，每人的受理时间与数据库行一致，BROKER_CONFIRM 同时核对位数。同一用户的请求保留一行和一个位。冷却窗口数为最早请求发出到最晚响应收齐的耗时除以冷却期，向下取整后加一。消费者开启时检查本场发售的发布数，消费者暂停时检查队列增量，两者均须落在 1 到窗口数之间。所有场景要求 500、`ASYNC_TIMEOUT` 为零。不同用户首次 503 超过 5% 时压力测试报错；正式数字取空闲窗口，忙机冒烟超限记入 D16。
+
+常规套件对 `redis-app` 注入 2500ms 下行延迟，覆盖鉴权读超时和登记脚本已经执行但回复丢失。同一场景把冷却从测试默认的 1.5 秒延到 4 秒，可观察 503、202、200 三次响应，最终落库时间取自第一次执行脚本。
 
 ```bash
 make stress-test MVN_ARGS="-s <settings 文件>"
@@ -68,12 +72,13 @@ make stress-test MVN_ARGS="-s <settings 文件>"
 make test-slow MVN_ARGS="-s <settings 文件>"   # 拿锁，mvn test -Dgroups=slow -DexcludedGroups=
 ```
 
-现在有 `RestartExemptionRealRedisSlowTest` 的 2 个：
+`RestartExemptionRealRedisSlowTest` 和 `ReadOnlyRegistrationSlowTest` 覆盖三种情况。
 
 | 测试 | 做法 | 断言 |
 |---|---|---|
 | 真的重启主节点 | 三场发售：已截止、开放时间早于 Redis 启动、30 秒后才开放，重启前都预热；`docker restart fairdrop-redis-master-1`，等应用重连、AOF 读完 | 窗口还记着旧进程；已截止的 409 截止、不进核对模式；早于启动的 202、进核对模式；重启后才开放的（开关打开）200、不进核对模式、窗口认下新进程；最后等从节点重新连上 |
 | 真的提升从节点 | 3 秒后开放的发售预热，等窗口复制到从节点、到了开放时间；从节点 `REPLICAOF NO ONE`，Toxiproxy 把 `redis-app` 指到它 | 新用户 202、进核对模式（开放时间晚于两个进程的启动，靠复制信息认出来）；最后 `bench/restore-redis.sh` 恢复，`redis-app` 指回主节点 |
+| 从节点保持只读 | 等 token、窗口均复制，按 run_id 确认应用连到了副本后登记 | EXPIRE 失败仍认出身份；登记 WARN 命中 RedisReadOnlyException，回 503；恢复代理并按 run_id 确认连回主节点 |
 
 slow 测试会改变 Redis 的 uptime，重启以后开发库里开着的发售下一次有人登记时会进核对模式，所以不和普通测试一起跑。跑完以后 Redis 主从和 Toxiproxy 是原样，主节点仍然是「重启出来、没当过从节点」的，普通测试里的 `assertRedisIsAFreshMaster` 照样能过。
 
@@ -111,8 +116,8 @@ slow 测试会改变 Redis 的 uptime，重启以后开发库里开着的发售�
 
 | 测试 | 做法 | 断言 |
 |---|---|---|
-| 同一用户并发 200 次（stress） | 200 个线程一起放行 | 响应是 200（成功或已登记）或冷却期内的 202，库里正好 1 行，BITCOUNT 是 1 |
-| 1000 个用户登记（stress） | 200 个线程跑 1000 个请求 | 全部 200，库里正好 1000 行；抽一行看，`accepted_at` 就是接口返回的受理时间 |
+| 同一用户并发 200 次（stress） | 200 个线程一起放行 | 响应是 200（成功或已登记）或冷却期内的 202，库里正好 1 行，BITCOUNT 是 1，本场发售的发布数在冷却窗口上限内 |
+| 1000 个用户登记（stress） | 200 个线程跑 1000 个请求 | 补交后每人 200，库里正好 1000 行、1000 个去重位，每行 `accepted_at` 与对应用户的响应一致 |
 | 截止后 | 发售 3 秒后截止，等 Redis 时钟过了截止时间 | 新用户和已登记的人都是 409 |
 | broker 确认失败 | 临时解绑主队列，消息不可路由被退回 | 202 和「处理中，请稍后查看」，`/me` 是 PROCESSING；恢复绑定、等过重发冷却后同一用户重试是 200，随后落库 |
 | broker 断开 | Toxiproxy 禁用 `rabbitmq-app` | 202，库里没有；恢复、消费者重连、等过重发冷却后同一用户重试是 200，随后落库 |
@@ -120,7 +125,7 @@ slow 测试会改变 Redis 的 uptime，重启以后开发库里开着的发售�
 | 开抽前检查 | 停掉消费者再登记 20 人，等过了截止和静置期 | 没排空时 `ready=false`；启动消费者、排空后 `ready=true`，库里 20 行 |
 | 死信 | 往主队列直接塞格式不对的消息 | 进死信队列，开抽前检查是 false |
 | 对照组 | `ack-mode=REDIS_STREAM` 单独一个上下文 | 50 人并发立刻成功、经 Stream 落库；停掉 Stream 消费者时开抽前检查看到未投递数 |
-| 同步写库 | `ack-mode=SYNC_DB` 单独一个上下文 | 只注册同步的 Controller，登记不走 Servlet 异步；同一个人并发 50 次：1 个 REGISTERED、49 个 ALREADY_REGISTERED，库里 1 行，没有去重位；200 人以 50 并发登记全部 200（stress）；登记、`/me`、开抽前检查的字段和前端用的一样；换款式 409，库里还是第一个款式；按应用时钟截止后，新用户和已登记的人都是 409；开抽前检查截止前、静置期内是 false，静置期一过就 true |
+| 同步写库 | `ack-mode=SYNC_DB` 单独一个上下文 | 只注册同步的 Controller，登记不走 Servlet 异步；同一个人并发 50 次：1 个 REGISTERED、49 个 ALREADY_REGISTERED，库里 1 行，没有去重位；200 人以 50 并发登记，补交后每人 200 且受理时间逐行相符（stress）；登记、`/me`、开抽前检查的字段和前端用的一样；换款式 409，库里还是第一个款式；按应用时钟截止后，新用户和已登记的人都是 409；开抽前检查截止前、静置期内是 false，静置期一过就 true |
 | 排队时换款式 | 停掉消费者，先登记 A 款，再提交 B 款 | 409 `REGISTRATION_SKU_LOCKED`；启动消费者后库里是 A 款、首次受理的时间 |
 | 202 之后换款式 | 解绑主队列让 A 款被退回（202），恢复后提交 B 款，再提交 A 款 | B 款 409；A 款 200，落库的受理时间是第一次的 |
 | 丢位后换款式（第一条还在排队） | 停掉消费者登记 A 款（200）；删掉这个人的去重位、首次受理记录、重发冷却，窗口的 `runId` 改成另一个（模拟切主）；提交 B 款，过了冷却再提交一次 B 款，再启动消费者 | 两次 B 都是 202、不带款式（改之前第一次 B 就回了 200「登记成功 B」）；库里是 A；之后 B 款 409、提示里是 A，A 款 200「已登记」 |
@@ -129,7 +134,7 @@ slow 测试会改变 Redis 的 uptime，重启以后开发库里开着的发售�
 | 退出核对模式 | 停掉消费者，丢位后换款式，过了 7 秒静置期再检查；启动消费者、排空后再检查 | 没排空时不退出，首次受理记录还是 B；排空后退出，记录按库改回 A，窗口认下当前进程；之后 B 款 409、提示里是 A，新用户 200 |
 | 核对模式下没落库就换款式 | 窗口的 `runId` 改成另一个，停掉消费者登记 A 款（202），再提交 B 款 | 409、不点名款式、不带 `skuId` 和 `skuName`；落库以后再提交 B 款，409 点名 A |
 | 重启豁免（开关开、关） | 三场发售：已截止、开放时间早于当前 Redis 进程启动（`openedBeforeRedisStart()`）、晚于启动（`openedAfterRedisStart()`），预热后把窗口的 `runId` 改成另一个 | 已截止的 409 截止、不进核对模式；早于启动的 202、进核对模式；晚于启动的开关打开时 200、不进，关掉时 202、进 |
-| 我的登记列表 | 直接往库里插几行，`created_at` 依次错开；一场取消、一场改成别的外壳；用 MyBatis 拦截器（`SqlRecorder`）记下请求线程发出的 SQL | 新的在前；别的外壳不列、取消的列出来（`phase` 是 `UNAVAILABLE`）；`hasMore` 和翻页对得上；同一毫秒落库的按 id 倒序、翻页不重叠；固定 3 条 SQL、没有 COUNT，空页 2 条；`size=51`、`size=0`、`page=0` 是 400，不登录 401 |
+| 我的登记列表 | 直接往库里插几行，`created_at` 依次错开；一场取消、一场改成别的外壳；用 MyBatis 拦截器（`SqlRecorder`）记下请求线程发出的 SQL | 新的在前；别的外壳不列、取消的列出来（`phase` 是 `UNAVAILABLE`）；`hasMore` 和翻页对得上；同一毫秒落库的按 id 倒序、翻页不重叠；非空页 4 条 SQL、没有 COUNT，空页 2 条，外壳没有发售时 1 条；`size=51`、`size=0`、`page=0` 是 400，不登录 401 |
 | 窗口不在、库里有登记 | 登记一人落库后删掉登记窗口，再来一个新用户 | 预热直接进核对模式，新用户 202；落过库的人再提交 200「已登记」 |
 | 退出脚本的核对 | 进核对模式后把窗口的 `runId` 再改成另一个进程 | 拿当前进程退出被拒；下一次登记把 `verifySince` 重记成更晚的时间；拿旧的 `verifySince`、或者换了进程都退不出 |
 | 冷却期内重试 | 停掉消费者登记一次，冷却期内再提交 | 202，主队列只有 1 条（改之前回 200，又发了一条）；冷却过后再提交重发 1 条，200 |
@@ -195,8 +200,14 @@ Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带
 
 后端测试用 FixedBeacon 和真实时间，按两秒周期等待下一轮。DrawIntegrationTest 通过数据库约束让冻结、取种、写结果和公布各失败一次，然后检查整笔回滚和重试。它用十个并发调用冻结同一场次，检查 lease 竞争，并用 Python 复算 HTTP 导出的文件。ScheduledDrawIntegrationTest 验证到期才 ready 的发售顺延，还验证扫描提前进入余量后自动使用原轮次，按信标时钟记录取种和公布。独立算法测试在 Java 和 Python 共用四条已知结果。单独运行 Python 向量检查可执行 `python3 -m unittest discover -s tools/draw-verify`。
 
+一万条登记的窗口冒烟包含冻结前后的公开观察、逐条复算、四项独立篡改和另一场的十请求竞争。运行方法和证据目录见 [抽签用时](benchmark.md#抽签用时)。
+
+`python3 -BI bench/test_draw_bench.py` 用手写公示文件和计时日志覆盖原轮次命中、顺延、零余裕、计时缺失和其他发售干扰。`DrawBenchFixturesIntegrationTest` 在 dev、bench、test 三个 profile 下通过管理员接口请求造数，检查用户不足时草稿、款式和已插入的登记一起回滚。
+
 `PublishHookIntegrationTest` 验证后续钩子能在发布事务内读到固定哈希，拒绝发布会连同快照一起回滚。`DrawLayeringArchitectureTest` 用 ArchUnit 检查 draw 的七个直接或间接依赖包。快照金样分别从实体和乱序发布视图构造。`DrawIntegrationTest` 直接检查扫描的候选集合、跨模块入口对事务的要求、种子重复固定和 bench 截止失败时的状态。`ScheduledDrawIntegrationTest` 使用可控时钟检查余量起点前 1 毫秒与起点的候选差异。
 
 ## 模型网关
 
 `make test` 包含 AiArchitectureTest、DeepSeekModelClientTest 和 GatewayIntegrationTest。HTTP 适配器用本机 HttpServer 核对报文、鉴权头、usage 和超时；守卫测试使用真实 MySQL、可控 Clock 和进程内桩，检查并发同键、预算竞争、熔断探测、逐请求结账、跨天和调用方回滚。test profile 选择 stub，各功能启用。六段端到端演练另见 [benchmark.md](benchmark.md)。
+
+draw-api 的 Java 与 Python 测试使用本地 HTTP 中继和录制的 quicknet 数据。MyDrawIntegrationTest 对照结果 CSV、本人接口与混合登记页，并记录四条 SQL。取消测试覆盖关窗前后 1 毫秒、日志头锁等待、原文与时间核对和跨事务回滚。公告及取消文件由 Python 脚本复算。真实中继只用于手动冒烟，可对持锁运行的短窗口 dev 后端执行 `python3 tools/draw-verify/smoke_drand.py`。

@@ -13,19 +13,19 @@ import java.time.LocalDateTime;
 public class DrawConfiguration {
     private final JdbcClient db;
     private final DropQueryService drops;
-    private final BeaconSource source;
+    private final Beacons sources;
     private final DrawProperties properties;
 
     public DrawConfiguration(
-            JdbcClient db, DropQueryService drops, BeaconSource source, DrawProperties properties) {
+            JdbcClient db, DropQueryService drops, Beacons sources, DrawProperties properties) {
         this.db = db;
         this.drops = drops;
-        this.source = source;
+        this.sources = sources;
         this.properties = properties;
     }
 
     public DropConfigSnapshot preview(PublishingDrop drop) {
-        return DropConfigSnapshot.of(drop, source.chain(), properties.commitLead().toMillis());
+        return DropConfigSnapshot.of(drop, sources.current(), properties.commitLead().toMillis());
     }
 
     /** 按当前配置计算现在发布会得到的快照。 */

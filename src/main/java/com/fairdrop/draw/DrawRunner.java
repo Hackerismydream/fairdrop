@@ -17,11 +17,15 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.HashSet;
 import java.util.UUID;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class DrawRunner {
     private static final Logger log = LoggerFactory.getLogger(DrawRunner.class);
+    private static final Logger timing = LoggerFactory.getLogger("com.fairdrop.draw.timing");
     private final DropQueryService drops;
     private final DropStateService dropState;
     private final Clock clock;
@@ -30,16 +34,22 @@ public class DrawRunner {
     private final DrawBatchMapper batches;
     private final TransactionTemplate tx;
     private final DrawRoster roster;
-    private final BeaconSource beacon;
+    private final Beacons beacons;
     private final SkinRegistry skins;
     private final DropChangeNotifier notifier;
+
+    // 每次从上一轮扫描中首次耗尽中继的信标轮次之后开始，到末尾再从头扫描。
+    // 只有真实失败才移动游标，退避期内空转多少个 tick 都不影响下一轮的机会。
+    private volatile long resumeAfterRound;
+
+    private final Set<Long> unknownChains = ConcurrentHashMap.newKeySet();
 
     DrawRunner(
             JdbcClient db,
             DrawBatchMapper batches,
             TransactionTemplate tx,
             DrawRoster roster,
-            BeaconSource beacon,
+            Beacons beacons,
             SkinRegistry skins,
             DropChangeNotifier notifier,
             DropQueryService drops,
@@ -52,7 +62,7 @@ public class DrawRunner {
         this.batches = batches;
         this.tx = tx;
         this.roster = roster;
-        this.beacon = beacon;
+        this.beacons = beacons;
         this.skins = skins;
         this.notifier = notifier;
         this.drops = drops;
@@ -88,7 +98,9 @@ public class DrawRunner {
                 SELECT id,drop_id,round_no,status FROM fd_draw
                 WHERE (status IN ('COMMITTED','SEEDED','DRAWN') OR (status='PUBLISHED' AND notified_at IS NULL))
                 AND (lease_until IS NULL OR lease_until<NOW(3))
+                ORDER BY (beacon_round <= :afterRound), beacon_round, id
                 """)
+                .param("afterRound", resumeAfterRound)
                 .query(Work.class).list();
         var statuses = drops.statusesInActiveSkin(candidates.stream().map(Work::dropId).distinct().toList());
         return candidates.stream().filter(work -> {
@@ -105,9 +117,10 @@ public class DrawRunner {
                 log.warn("冻结失败，稍后重试 dropId={}", id, e);
             }
         }
+        Set<BeaconSource.Chain> unavailable = new HashSet<>();
         for (Work row : pending()) {
             try {
-                advance(row);
+                advance(row, unavailable);
             } catch (RuntimeException e) {
                 log.warn("推进抽签失败，稍后重试 drawId={} status={}", row.id, row.status, e);
             }
@@ -125,9 +138,17 @@ public class DrawRunner {
     }
 
     void advance(Work row) {
+        advance(row, new HashSet<>());
+    }
+
+    private void advance(Work row, Set<BeaconSource.Chain> unavailable) {
         String owner = UUID.randomUUID().toString();
         if (!claim(row, owner)) return;
         try {
+            if (row.status.equals("COMMITTED")) {
+                seed(row, owner, unavailable);
+                return;
+            }
             boolean published =
                     row.status.equals("PUBLISHED")
                             || Boolean.TRUE.equals(tx.execute(s -> step(row, owner)));
@@ -147,6 +168,40 @@ public class DrawRunner {
         }
     }
 
+    private void seed(Work row, String owner, Set<BeaconSource.Chain> unavailable) {
+        var input = db.sql("""
+                SELECT d.config_snapshot,x.beacon_round,x.seed FROM fd_draw x JOIN fd_drop d ON d.id=x.drop_id
+                WHERE x.id=? AND x.status='COMMITTED' AND x.runner_id=? AND x.lease_until>=NOW(3)
+                """).params(row.id, owner).query(Input.class).optional();
+        if (input.isEmpty()) return;
+        var chain = DropConfigSnapshot.parse(input.get().configSnapshot()).beacon().chain();
+        long round = input.get().beaconRound();
+        if (unavailable.contains(chain)) return;
+        var source = beacons.forChain(chain);
+        if (source.isEmpty()) {
+            if (unknownChains.add(row.dropId)) log.error("找不到已承诺的信标 dropId={} chain={}", row.dropId, chain);
+            return;
+        }
+        if (clock.instant().isBefore(chain.time(round))) return;
+        var attempt = source.get().attempt(chain, round);
+        if (attempt.relaysExhausted()) {
+            if (unavailable.isEmpty()) resumeAfterRound = round;
+            unavailable.add(chain);
+        }
+        if (attempt.value().isEmpty()) return;
+        var seed = attempt.value().get();
+        if (!seed.randomness().matches("[0-9a-f]{64}")) throw new IllegalStateException("随机数格式不符");
+        tx.executeWithoutResult(s -> {
+            if (roster.lock(row.dropId).getStatus() != DropStatus.PUBLISHED) return;
+            // 条件 UPDATE 同时锁抽签行并重新核对认领者与租约。
+            db.sql("""
+                    UPDATE fd_draw SET status='SEEDED',beacon_value=?,seed=?,beacon_signature=?,seeded_at=?
+                    WHERE id=? AND status='COMMITTED' AND runner_id=? AND lease_until>=NOW(3)
+                    """).param(seed.randomness()).param(seed.randomness()).param(seed.signature())
+                    .param(drawTime()).param(row.id).param(owner).update();
+        });
+    }
+
     private boolean step(Work w, String owner) {
         // 先锁发售，再锁抽签，与取消和冻结的顺序相同。认领者暂停后回来也必须重新核对租约。
         var drop = roster.lock(w.dropId);
@@ -162,23 +217,6 @@ public class DrawRunner {
         if (input.isEmpty()) return false;
         var snapshot = DropConfigSnapshot.parse(input.get().configSnapshot);
         switch (w.status) {
-            case "COMMITTED" ->
-                    beacon.read(snapshot.beacon().chain(), input.get().beaconRound)
-                            .ifPresent(
-                                    value -> {
-                                        if (!value.randomness().matches("[0-9a-f]{64}"))
-                                            throw new IllegalStateException("随机数格式不符");
-                                        db.sql("""
-                                                UPDATE fd_draw SET status='SEEDED',beacon_value=?,seed=?,beacon_signature=?,seeded_at=?
-                                                WHERE id=? AND status='COMMITTED'
-                                                """)
-                                                .param(value.randomness())
-                                                .param(value.randomness())
-                                                .param(value.signature())
-                                                .param(drawTime())
-                                                .param(w.id)
-                                                .update();
-                                    });
             case "SEEDED" -> {
                 var entries =
                         db.sql(
@@ -188,12 +226,14 @@ public class DrawRunner {
                                 .query(DrawAlgorithm.Entry.class)
                                 .list();
                 var quotas = snapshot.skus().stream().map(s -> new SkuQuota(s.id(), s.quota())).toList();
+                long started = System.nanoTime();
                 var results =
                         DrawAlgorithm.rank(
                                 w.dropId,
                                 input.get().seed,
                                 entries,
                                 key -> skins.quotaBucketing().quotaOf(quotas, key));
+                long ranked = System.nanoTime();
                 for (int i = 0; i < results.size(); i += DrawBatchMapper.BATCH_SIZE) {
                     var batch =
                             results.subList(
@@ -205,6 +245,8 @@ public class DrawRunner {
                                     + " status='SEEDED'")
                         .params(drawTime(), w.id)
                         .update();
+                timing.debug("results drop={} rankNanos={} writeNanos={}", w.dropId, ranked - started,
+                        System.nanoTime() - ranked);
             }
             case "DRAWN" -> {
                 db.sql(
