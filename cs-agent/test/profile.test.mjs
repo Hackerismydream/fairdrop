@@ -162,7 +162,7 @@ test('真实 ACP 入口只请求一次 500，关闭遥测，并在 Java 退出�
     assert.equal(dump.status, 0, '无法读取组合后的 ACP 配置');
     assert.ok(
       ['mysql-persistence', 'position', 'budget', 'audit'].every((id) =>
-        dump.stdout.includes('./dist/' + id + '.mjs'),
+        dump.stdout.split('\n').some((line) => line.trim() === '- id: ' + id || line.trim() === 'id: ' + id),
       ),
       '组合配置缺少客服插件',
     );
