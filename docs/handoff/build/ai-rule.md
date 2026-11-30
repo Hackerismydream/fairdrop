@@ -83,6 +83,35 @@
 - 海报图片识别；自动改写公告。
 - 发布以后再发新一版公告。发售发布后整场不能改（DROP-4），公告也一样。
 
+## 四、失败路径和降级
+
+网关不替调用方降级，只返回明确的状态；降级由调用方做。下表是每种故障在两部分里的结果，细节在 1.3、1.7、1.8、2.4。
+
+| 故障 | 网关怎么做 | `status`（`error_code`） | 预算 | 熔断算失败吗 | 规则检查的结果 |
+|---|---|---|---|---|---|
+| 没有 key，或功能关闭 | 不发请求 | `DISABLED`（`NO_API_KEY`、`FEATURE_DISABLED`） | 不动 | 不算 | `UNDETERMINED`（`MODEL_DISABLED`） |
+| 单次请求超时 | 退避重试，到 `deadline` 为止 | `TIMEOUT`（`ATTEMPT_TIMEOUT`、`DEADLINE`） | 每次按预留额记 | 算 | `UNDETERMINED`（`MODEL_TIMEOUT`） |
+| 429 | 按 `Retry-After` 重试 | `ERROR`（`HTTP_429`） | 退回 | 算 | `UNDETERMINED`（`MODEL_ERROR`） |
+| 5xx | 重试 | `ERROR`（`HTTP_5XX`） | 按预留额记 | 算 | 同上 |
+| 连接失败 | 重试 | `ERROR`（`CONNECT`） | 退回 | 算 | 同上 |
+| 401、403（key 不对） | 不重试 | `ERROR`（`HTTP_401` 等） | 退回 | 算，连续出现会熔断 | 同上 |
+| 400、422 | 不重试 | `ERROR`（`HTTP_400` 等） | 退回 | 不算 | 同上 |
+| 输出不是 JSON 或不符合 Schema | 再问一次 | `PARSE_FAILED`（`JSON_INVALID`、`SCHEMA_INVALID`） | 按 usage | 不算 | `UNDETERMINED`（`MODEL_OUTPUT_INVALID`） |
+| 熔断打开 | 不发请求 | `CIRCUIT_OPEN` | 不动 | — | `UNDETERMINED`（`MODEL_CIRCUIT_OPEN`） |
+| 并发满，等不到 | 不发请求 | `CONCURRENCY_LIMITED` | 不动 | — | `UNDETERMINED`（`MODEL_BUSY`） |
+| 当天次数或成本用完 | 不发请求（或不再重试） | `BUDGET_EXCEEDED`（`DAILY_CALLS`、`DAILY_COST`） | — | — | `UNDETERMINED`（`MODEL_BUDGET_EXCEEDED`） |
+| 模型给的原文片段在正文里找不到 | 网关不管 | `OK` | 按 usage | 不算 | `UNDETERMINED`（`QUOTE_NOT_FOUND`） |
+| 进程死在调用中途 | 清理任务把 `PENDING` 改成 `ABANDONED` | `ABANDONED`（`STALE_PENDING`） | 预留不退 | — | 校验停在 `RUNNING`，下一次校验请求把它改成 `ABORTED`；管理员重新校验 |
+| `fd_ai_call` 写不进去（MySQL 故障） | 不发请求，抛异常 | 无记录 | 不动 | — | 接口回 500；没有花钱 |
+| 同一个 callKey 又来一次（消息重投） | 不发请求，返回已有的结果 | 不新增 | 不动 | — | 不会发生：每次校验的 callKey 都是新的 |
+
+不管哪种 `UNDETERMINED`，都不能直接发布，只能重新校验，或者走两人放行（2.7）。
+
+后面两个调用方按同样的状态降级，细节在各自的说明里定：
+
+- 黄牛帖识别：网关不是 `OK`（`PARSE_FAILED` 也算）就降级到关键词匹配，命中的转人审；
+- 客服：回固定话术，告诉粉丝可以转人工，不执行写操作。
+
 ---
 
 # 第一部分：ai-gateway
@@ -134,7 +163,12 @@ public record LlmResult(
 
 按顺序。任何一步失败，都释放前面拿到的东西（信号量、预算预留），并把 `fd_ai_call` 这一行写成终态。
 
-1. **登记**：`INSERT fd_ai_call (call_key, status='PENDING', …)`。
+1. **渲染提示词**：
+   - 按配置取这个功能的提示词版本，把 `variables` 填进模板（见 1.5）；
+   - 算出 `prompt_sha256`、`input_sha256`。
+
+   这一步只在内存里做，不碰库。功能没配置或提示词不存在，属于代码 bug，直接抛异常。
+2. **登记**：`INSERT fd_ai_call (call_key, status='PENDING', prompt_*, input_sha256, …)`。
    - 撞唯一键时读出已有那一行：
      - 已经是 `OK`：直接返回它的 `output_summary`，`reused=true`，不花钱；
      - 是 `PENDING`、还没过期：返回 `IN_FLIGHT`；
@@ -142,10 +176,9 @@ public record LlmResult(
      - 是别的终态：原样返回（`reused=true`）。
    - 要重试的调用方换下一个 attempt 的 callKey。
    - **规矩：先有记录，再发请求。** 写不进记录就不调模型，不会有没记账的花费。
-2. **可用性**：没有 key，或者这个功能 `enabled=false`，写 `DISABLED`，不发请求。
-3. **熔断**：这个功能的熔断器是 OPEN，或者是 HALF_OPEN 且探测名额已被占，写 `CIRCUIT_OPEN`。
-4. **并发**：这个功能的信号量 `tryAcquire(acquire-timeout)`，拿不到写 `CONCURRENCY_LIMITED`。
-5. **渲染提示词**：按配置取这个功能的提示词版本，把 `variables` 填进模板，见 1.5。
+3. **可用性**：没有 key，或者这个功能 `enabled=false`，写 `DISABLED`，不发请求。
+4. **熔断**：这个功能的熔断器是 OPEN，或者是 HALF_OPEN 且探测名额已被占，写 `CIRCUIT_OPEN`。
+5. **并发**：这个功能的信号量 `tryAcquire(acquire-timeout)`，拿不到写 `CONCURRENCY_LIMITED`。
 6. **发请求，可能重试**。每一次 HTTP 请求之前：
    - 先预留预算（见 1.8），预留失败写 `BUDGET_EXCEEDED`；
    - 每次请求有自己的超时 `attempt-timeout`，整个调用还有总期限 `deadline`；
@@ -158,11 +191,16 @@ public record LlmResult(
    - 不合格时最多再问 `schema-reask` 次：在消息末尾追加一条说明，写明不合格在哪（只写 Schema 校验器给的路径和原因，不回显模型输出），要求只输出 JSON；
    - 再问也走第 6 步的预算和超时；
    - 最后还不合格，写 `PARSE_FAILED`。
-8. **结账**：
-   - 按 usage 和单价算出实际成本，把预留改成实际（见 1.8）；
-   - 超时的那次拿不到 usage，按预留额记成本，并把 `cost_estimated` 置为 true；
-   - 条件更新 `fd_ai_call`：`WHERE id = ? AND status = 'PENDING'`，写终态、token、成本、耗时、`output_summary`。
+8. **结账**：每次 HTTP 请求各自结一次（见 1.8「结账」），然后条件更新 `fd_ai_call`：`WHERE id = ? AND status = 'PENDING'`，写终态、token、成本、耗时、`output_summary`。
 9. **收尾**：释放信号量；把每次 HTTP 请求的结果报给熔断器。
+
+**事务边界**（审查会专门看）：
+
+- 网关自己的每次写库都是独立的短事务，提交了才往下走：第 2 步的插入、每次预算预留、每次结账、第 8 步的终态更新，以及 1.8 的清理任务。
+  - 用 `TransactionTemplate` 配 `PROPAGATION_REQUIRES_NEW`，或者干脆不在事务里调；
+  - 不能加入调用方的事务。调用方回滚时，花钱的记录不能跟着没了。
+- **任何数据库事务都不能跨过模型调用。** 调用方也一样：先提交自己的事务，再调网关，拿到结果后再开新事务写结论。规则检查的写法见 2.4。
+- 网关被一个已经开着的事务调用时，记一条 WARN 日志。测试里断言规则检查调网关时没有活动事务：用 `TransactionSynchronizationManager.isActualTransactionActive()`。
 
 ## 1.4 DeepSeek 客户端
 
@@ -258,7 +296,16 @@ public record LlmResult(
 
   影响 1 行才算预留成功。上限从配置传进来，不存在表里，改配置当天就生效。
 - `:reserve` 是配置的 `reserve-per-attempt-yuan`，换算成百万分之一元。它要按这个功能单次请求的最大 token 数和单价估，偏大不偏小。
-- 结账：`UPDATE … SET cost_micro_yuan = cost_micro_yuan - :reserve + :actual WHERE feature = :f AND day = :d`。日期用预留时的那一天。
+- 结账：`UPDATE … SET cost_micro_yuan = cost_micro_yuan - :reserve + :actual WHERE feature = :f AND day = :d`。日期用预留时的那一天。`:actual` 按这次请求的结果定：
+
+  | 这次请求 | `:actual` | `cost_estimated` |
+  |---|---|---|
+  | 2xx，带 usage | 按 usage 和单价算 | false |
+  | 2xx，没有 usage | 等于预留额 | true |
+  | 连接失败、429、400、401、403、422 | 0（请求没被处理） | false |
+  | 超时、5xx | 等于预留额（可能已经计费，宁可多记） | true |
+
+  `calls_used` 不退：它数的是发出去的请求，不管成没成。
 - 每次 HTTP 请求预留一次，重试和再问一次都算。`calls_used` 数的是 HTTP 请求数。
 - 进程死在预留和结账之间，预留的钱留着不退，宁可少用不超支。
 - MySQL 出错时异常往上抛，这次调用失败，不在没有预算检查的情况下发请求。
@@ -491,6 +538,11 @@ fairdrop:
 **演练 `bench/ai/gateway-drill.sh`**：
 
 - 拿 compose 锁；起 `stub_llm.py`；用 dev,bench profile 起应用，DeepSeek 的 base-url 指向桩，key 给一个明显是假的值。
+- 开始前删掉 `fairdrop_bench` 里当天的 `fd_ai_budget` 行（只动压测库）。启动参数：
+  - `announcement-check` 的 `daily-call-cap` 设成 10000，`attempt-timeout` 1 秒、`deadline` 3 秒、`acquire-timeout` 200 毫秒、熔断的 `open-for` 10 秒（不然第 3 段要等很久）；前 4 段和第 6 段用它；
+  - `post-moderation` 打开，`prompt` 用 `gateway-probe@v1`，`daily-call-cap` 设成 30，只有第 5 段用它。
+
+  这样第 5 段的额度不会被前面几段用掉。
 - 依次跑 6 段：
 
   | 段 | 设置 | 看什么 |
@@ -499,7 +551,7 @@ fairdrop:
   | 2 一半 500 | `--error-rate 0.5`，50 次 | 有重试；最终 OK 和 ERROR 的比例 |
   | 3 全部超时 | `--timeout-rate 1`，30 次 | 熔断打开以后桩收到的请求不再增加，后面的调用都是 `CIRCUIT_OPEN` |
   | 4 恢复 | 恢复正常，等 `open-for`，再 10 次 | HALF_OPEN 只放 1 个请求，之后回到 CLOSED |
-  | 5 预算 | 启动参数把当天次数上限设成 30，打 60 次 | 正好 30 次 HTTP 请求，其余 `BUDGET_EXCEEDED` |
+  | 5 预算 | 用 `POST_MODERATION` 打 60 次（当天上限 30） | 正好 30 次 HTTP 请求，其余 `BUDGET_EXCEEDED` |
   | 6 并发 | 桩延迟 2 秒，`max-concurrency` 2，同时打 20 次 | 桩看到同时在处理的请求最多 2 个，其余 `CONCURRENCY_LIMITED` |
 
 - 输出 `drill-summary.json`，四个不变量都要成立：
@@ -668,9 +720,13 @@ fairdrop:
 `POST /api/admin/drops/{dropId}/announcements/{version}/checks` 同步执行，最长约为 `announcement-check.deadline`（60 秒）。
 
 1. 发售必须是 DRAFT，否则 409 `DROP_NOT_DRAFT`。`{version}` 必须是这场发售最新的一版，否则 409 `ANNOUNCEMENT_NOT_LATEST`。
-2. 把这一版公告 `RUNNING` 且 `started_at` 早于 `now − (deadline + 30s)` 的校验条件更新成 `ABORTED`。
-3. 插入一行 `RUNNING`，`attempt` = 这一版已有的最大值 + 1。撞 `uk_ann_check_running` 回 409 `CHECK_IN_PROGRESS`。
-4. 按当前草稿和款式算配置快照、`config_hash`，写进这一行。
+2. 按当前草稿和款式算配置快照、`config_hash`。
+3. 一个短事务，提交后才往下走：
+   - 把这一版公告 `RUNNING` 且 `started_at` 早于 `now − (deadline + 30s)` 的校验条件更新成 `ABORTED`；
+   - 插入一行 `RUNNING`：`attempt` 是这一版已有的最大值 + 1，`config_hash`、`config_snapshot` 是第 2 步算的。
+
+   撞 `uk_ann_check_running` 回 409 `CHECK_IN_PROGRESS`；撞 `uk_ann_check_attempt`（两个请求算出同一个 attempt）也回 `CHECK_IN_PROGRESS`。
+4. 这时没有任何打开的事务。第二个同时来的请求在第 3 步就拿到 409，不用等模型。
 5. 调网关：
    - feature 是 `ANNOUNCEMENT_CHECK`，callKey 是 `ANN:<checkId>`，`refType` 是 `ANNOUNCEMENT`，`refKey` 是公告 id，提示词是 `announcement-extract`；
    - 变量：`title`、`body`、`today`（应用 Clock 的日期，`YYYY-MM-DD`）。
@@ -689,7 +745,7 @@ fairdrop:
 
 7. 核对原文片段：每个抽取出来的值都带 `quote`。`quote` 归一化以后（见 2.5）必须是归一化后正文的子串，不是的这一项标 `UNVERIFIED`。
 8. 逐项比对，得出 `fields` 和 verdict（见 2.5）。
-9. `UPDATE … SET status='DONE', verdict=?, reason_code=?, fields=?, ai_call_id=?, prompt_version=?, finished_at=? WHERE id=? AND status='RUNNING'`。
+9. 另一个短事务：`UPDATE … SET status='DONE', verdict=?, reason_code=?, fields=?, ai_call_id=?, prompt_version=?, finished_at=? WHERE id=? AND status='RUNNING'`。
    - 影响 0 行，说明这一行已被第 2 步当成过期改成了 `ABORTED`：回 409 `CHECK_ABORTED`，前端提示重试。
 10. 回 200，响应体是这次校验（2.8 的 `AnnouncementCheckView`）。
 
@@ -728,7 +784,7 @@ fairdrop:
 1. Unicode NFKC，全角转半角；
 2. 拉丁字母转小写；
 3. 去掉空白；
-4. 去掉 `·•-_—~()（）[]【】「」『』"'“”‘’:：,，.。!！?？`。
+4. 去掉 `·•-_—~|()（）[]【】「」『』"'“”‘’:：,，.。!！?？`（含 `|`，这样表格一行里的单元格会连起来，片段跨单元格也能找到）。
 
 **逐项比对**，每项一行，`status` 取下面的值：
 
@@ -802,7 +858,7 @@ fairdrop:
    - 不需要撤销接口。
 4. dev 的种子数据多建一个管理员（手机号走配置 `fairdrop.dev.second-admin-phone`），用于演示两人放行。
 
-这是「拿不准的转人审」那一步。是否保留两人确认，是待主人确认的设计问题之一（见报告），默认按这里做。
+这是「拿不准的转人审」那一步。两件事待主人确认，确认之前按这里做：是否保留两人确认；`INCONSISTENT`（模型明确读出了不一致）是否也允许放行。只允许放行 `UNDETERMINED` 的话，2.7 第 1 步多一个 409 `CHECK_INCONSISTENT`，其余不变。
 
 ## 2.8 接口
 
@@ -1037,10 +1093,19 @@ fairdrop:
   - 比对这一层的输入要抽成一个类（比如 `RuleConfig`），从配置快照和从评测条目都能建出来。
 - **`bench/ai/eval.sh announcements`**：
   - 参数：`--split dev|frozen`、`--runs N`、`--concurrency 4`、`--max-calls 140`、`--prompt <id@version>`、`--stub`、`--run-id`；
-  - 拿 compose 锁，用 dev,bench profile 起应用；
-  - `--max-calls` 作为 `announcement-check` 当天次数上限传给应用，到了就停；
+  - 拿 compose 锁，用 dev,bench profile 起应用。启动参数覆盖 `announcement-check` 的几项，不然网关的守卫会把评测结果弄脏：
+    - `max-concurrency` 等于 `--concurrency`，`acquire-timeout` 设成 120 秒，不出现 `CONCURRENCY_LIMITED`；
+    - `daily-call-cap` 设成整个统一压测窗口的硬上限（默认 2000），`daily-cost-cap-yuan` 按单价和 2000 次估，偏大；
+  - `--max-calls` 是这一次运行的上限，由 eval.sh 自己数：
+    - 每条结果的 `aiCall.attempts` 累加；
+    - 剩余额度不够一条的最大请求数（`(1 + max-retries) × (1 + schema-reask)`）时停止发新条目；
+    - 没发的条目记成 `skipped`。frozen 默认 `--max-calls 200`（120 条加重试余量）；
   - `--stub` 时起 `stub_llm.py --oracle` 并把 base-url 指过去，不需要 key；
   - 不带 `--stub` 时只检查 `DEEPSEEK_API_KEY` 在不在，不打印，只传给应用进程；
+  - 网关状态是 `TIMEOUT`、`ERROR`、`ABANDONED`、`CIRCUIT_OPEN`、`CONCURRENCY_LIMITED`、`BUDGET_EXCEEDED`、`DISABLED` 的条目，是环境问题，不是模型的判断：
+    - 在同一次运行里换下一个 attempt 重发，最多 2 次；
+    - 还不行记成 `skipped`。
+    - `PARSE_FAILED` 是模型自己的输出问题，算正常结论（`UNDETERMINED`），不重发；
   - 每条结果写一行 `results.jsonl`，再调 `score.py`；
   - 结果目录：bench-scaffold 合进 main 后用 `bench_begin ai announcements-<split>-<n>`，没合就写 `bench/results/local-ai-announcements-<时间>/`。
 - **`bench/ai/score.py`**（只用标准库，`python3 -I` 能跑）输出 `score.json`：
@@ -1052,7 +1117,7 @@ fairdrop:
   - 按注入种类的拦截率；按字段的抽取准确率（和 `truth` 比，时间补年以后比）；
   - 每次校验的平均成本（元）；耗时 P50、P95；
   - `reusedCalls`：必须是 0，不是 0 时退出码非 0；
-  - `skipped`：网络或接口原因失败的条数，单独列出，不算进分母。
+  - `skipped`：上面说的环境问题和没发出去的条目，单独列出，不算进任何比例的分母。`skipped > 0` 时 `score.json` 的 `valid` 是 false，退出码非 0，这一次不能用。
 - **`bench/ai/compare.py <旧结果目录> <新结果目录>`**：
   - 逐条列出 verdict 变了的条目；
   - 各指标的差；
@@ -1200,12 +1265,12 @@ fairdrop:
 | 数 | 口径 | 怎么测 |
 |---|---|---|
 | 【120】 | `frozen.jsonl` 的条数，以 `MANIFEST.json` 为准 | — |
-| 【d】 | `score.json` 的 `interceptRate`：60 条不一致公告里，被判 `INCONSISTENT` 或 `UNDETERMINED` 的比例 | 统一压测的 ai 块：`bench/ai/eval.sh announcements --split frozen --runs 3 --concurrency 4 --max-calls 140`，真调 DeepSeek，每次 runId 不同。简历写 3 次的最小到最大 |
+| 【d】 | `score.json` 的 `interceptRate`：60 条不一致公告里，被判 `INCONSISTENT` 或 `UNDETERMINED` 的比例 | 统一压测的 ai 块：`bench/ai/eval.sh announcements --split frozen --runs 3 --concurrency 4 --max-calls 200`，真调 DeepSeek，每次 runId 不同。简历写 3 次的最小到最大 |
 | 【e】 | `falseBlockRate`：60 条一致公告里，被判 `INCONSISTENT` 或 `UNDETERMINED` 的比例 | 同上 |
 
 - 有效性：
-  - 三次都要 `reusedCalls = 0`；
-  - `skipped` 不为 0 的那次，在同一段里补跑；
+  - 三次都要 `reusedCalls = 0`、`valid = true`；
+  - `valid` 是 false 的那次（有 `skipped`），在同一段里补跑；
   - 模型名、提示词版本和哈希、单价核对日期写进结果目录的 `build.txt`；
   - 在 `RUNS.md` 记一行。
 - d 把「无法判定」也算作拦住了。这是发布规则本来的样子：无法判定也不能直接发布。但它会把数字往好看的方向推，所以：
