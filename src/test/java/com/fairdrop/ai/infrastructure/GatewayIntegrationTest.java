@@ -9,7 +9,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fairdrop.ai.application.*;
 import com.fairdrop.ai.domain.*;
+import com.fairdrop.ai.interfaces.AiAdminController;
 import com.fairdrop.support.AdminApiTestBase;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.*;
@@ -126,6 +128,12 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                 "1".repeat(64),
                 "2".repeat(64),
                 null);
+    }
+
+    // 用当前用例的功能守卫序列化管理接口，使半开和不可用状态不污染共享上下文。
+    private JsonNode adminFeatures() {
+        var query = new AiCallQueryService(calls, budgets, guards, config, clock, catalog);
+        return json.valueToTree(new AiAdminController(query, json).features());
     }
 
     ModelClient.Reply reply(AttemptOutcome outcome, String content) {
@@ -360,6 +368,15 @@ class GatewayIntegrationTest extends AdminApiTestBase {
         assertThat(stopped.errorCode()).isEqualTo("HTTP_5XX");
         assertThat(stopped.attempts()).isOne();
         assertThat(gateway.call(request("denied")).status()).isEqualTo(CIRCUIT_OPEN);
+        var open = adminFeatures().at("/features/0/breaker");
+        assertThat(open.path("state").asText()).isEqualTo("OPEN");
+        assertThat(open.path("openUntil").asText())
+                .isEqualTo(
+                        breaker()
+                                .snapshot()
+                                .openUntil()
+                                .atOffset(ZoneOffset.ofHours(8))
+                                .format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME));
         time.updateAndGet(i -> i.plusSeconds(4));
         stub.enqueue(
                 () -> {
@@ -411,6 +428,8 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                         config.features()));
         var denied = gateway.call(request("disabled"));
         assertThat(denied.errorCode()).isEqualTo("NO_API_KEY");
+        assertThat(adminFeatures().at("/features/0/unavailableReason").asText())
+                .isEqualTo("NO_API_KEY");
         assertThat(denied.attempts()).isZero();
         assertThat(
                         jdbc.queryForMap("SELECT * FROM fd_ai_call WHERE call_key=?", "disabled")
@@ -532,7 +551,7 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                         fields(
                                 "/features/0",
                                 "feature enabled available provider model maxConcurrency inFlight"
-                                    + " breaker today"))
+                                        + " breaker today"))
                 .andExpect(fields("/features/0/breaker", "state windowCalls failureRate"))
                 .andExpect(fields("/features/0/today", "day calls callCap costYuan costCapYuan"))
                 .andExpect(fields("/prompts/0", "promptId version sha256"))
@@ -549,9 +568,9 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                         fields(
                                 "/items/0",
                                 "id callKey feature refType refKey evalRunId model promptId"
-                                    + " promptVersion status attempts uncachedInputTokens"
-                                    + " cacheReadTokens cacheWriteTokens outputTokens costYuan"
-                                    + " costEstimated latencyMs startedAt finishedAt"))
+                                        + " promptVersion status attempts uncachedInputTokens"
+                                        + " cacheReadTokens cacheWriteTokens outputTokens costYuan"
+                                        + " costEstimated latencyMs startedAt finishedAt"))
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].attempts").value(1))
                 .andExpect(jsonPath("$.items[0].outputSummary").doesNotExist());
@@ -571,7 +590,7 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                         fields(
                                 "",
                                 "from to calls byStatus degradedRate latencyMs costYuan tokens"
-                                    + " byPromptVersion"))
+                                        + " byPromptVersion"))
                 .andExpect(fields("/latencyMs", "p50 p95"))
                 .andExpect(fields("/tokens", "uncachedInput cacheRead cacheWrite output"))
                 .andExpect(
@@ -589,6 +608,12 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                                 admin))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+
+        stub.enqueue(() -> reply(AttemptOutcome.HTTP_402, null));
+        var failure = gateway.call(request("unfunded"));
+        mvc.perform(bearer(get("/api/admin/ai/calls/" + failure.callId()), admin))
+                .andExpect(jsonPath("$.errorCode").value("HTTP_402"))
+                .andExpect(jsonPath("$.costYuan").value("0.0000"));
     }
 
     private org.springframework.test.web.servlet.ResultMatcher fields(
