@@ -135,7 +135,7 @@ docker compose up -d --wait --force-recreate toxiproxy redis-replica
 bench/window.sh --window local-draw-smoke --only draw --smoke --users 10000 --rounds 1 --cooldown 0
 ```
 
-结果在 `bench/results/<窗口>/draw/seed-<序号>/`。脚本在 `fairdrop_bench` 复用实名压测用户，两个款式交替分配。名单由调度器自动冻结。客户端在轮次产生前从公示接口读出承诺和日志，保存到 `commit-observation.json` 和 `log.ndjson`。公布后可在结果目录执行 `python3 -I tools/draw-verify/verify_draw.py <结果目录> --log` 核对四个文件和当时的日志。`tamper.json` 记录分别改结果、名单、种子和日志后复算器的退出码与错误。另一场两人发售让十个管理员请求同时开抽，核对只有一场抽签、一条日志和两条名单记录。
+结果在 `bench/results/<窗口>/draw/seed-<序号>/`。脚本在 `fairdrop_bench` 复用实名压测用户，两个款式交替分配。名单由调度器自动冻结。客户端在轮次产生前从公示接口读出承诺和日志，保存到 `commit-observation.json` 和 `log.ndjson`。公布后可在仓库根目录执行 `python3 -I tools/draw-verify/verify_draw.py <结果目录> --log` 核对四个文件和当时的日志。`tamper.json` 记录分别改结果、名单、种子和日志后复算器的退出码与错误。另一场两人发售让十个管理员请求同时开抽，核对只有一场抽签、一条日志和两条名单记录。
 
 `summary.json` 的 `seededToPublishedSeconds` 取自 `fd_draw.seeded_at` 至 `published_at`，跨越调度与事务提交，排除等待随机数。三个分段来自同一进程的单调时钟。冻结从开抽前检查通过计到写入承诺日志；打分排序计 `DrawAlgorithm.rank`；写结果计结果批次及 DRAWN 状态更新。分段均在事务提交前停止计时。逐行复算、四类篡改、提前观察承诺及并发检查全部通过后才写入用时。正式窗口在 INDEX 中取三次的最小到最大。一万条的运行标「冒烟，不上简历」。
 

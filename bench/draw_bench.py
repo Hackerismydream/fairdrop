@@ -56,7 +56,8 @@ class Api:
         path = f"/api/admin/drops/{drop}/draw-readiness"
         initial = json.loads(self.get(path))
         if not initial["ready"]:
-            wait = (dt.datetime.fromisoformat(initial["closesAt"]) - dt.datetime.fromisoformat(initial["redisTime"])
+            # 只估算第一次重查的时间，最终以服务端 ready 为准。
+            wait = (dt.datetime.fromisoformat(initial["closesAt"][:19]) - dt.datetime.fromisoformat(initial["redisTime"][:19])
                     + dt.timedelta(milliseconds=initial["settleAfterCloseMillis"])).total_seconds()
             time.sleep(min(120, max(0, wait)))
         state = poll(lambda: json.loads(self.get(path)), lambda doc: doc["ready"], "发售可冻结")
