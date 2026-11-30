@@ -47,7 +47,7 @@
 | Redis | `io.lettuce.core.RedisCommandTimeoutException` | 命令超时（`spring.data.redis.timeout`，现在 2 秒）。Spring Data Redis 把它包成 `org.springframework.dao.QueryTimeoutException`，cause 链里还在 |
 | Redis | `QueryTimeoutException`，并且它的直接 cause 是 `java.util.concurrent.TimeoutException` | Lettuce 等结果超时的另一种样子。`LettuceExceptionConverter` 也把它翻成 `QueryTimeoutException`，cause 链里没有 Lettuce 的类。只认直接 cause 是 `TimeoutException` 的：JDBC 的语句超时也翻成 `QueryTimeoutException`，cause 是 `SQLException`，不能算进来 |
 | Redis | `org.springframework.data.redis.RedisConnectionFailureException`、`io.lettuce.core.RedisConnectionException` | 连不上、建连超时 |
-| Redis | `io.lettuce.core.RedisReadOnlyException`、`io.lettuce.core.RedisLoadingException`；或者 `io.lettuce.core.RedisCommandExecutionException` 的 message 里有 `READONLY`、以 `LOADING` 开头 | `READONLY`：切主时写到了降成从节点的旧主上。`LOADING`：Redis 重启、新主还在加载数据。Lua 脚本里的写命令碰上只读节点，Redis 可能把错误包成 `ERR Error running script …` 返回，这时 Lettuce 不抛专门的类，所以也按 message 认。真实的样子由第 7 节第 10 条的真节点测试记下来 |
+| Redis | `io.lettuce.core.RedisReadOnlyException`、`io.lettuce.core.RedisLoadingException`；或者 `io.lettuce.core.RedisCommandExecutionException` 的 message 里有 `READONLY You can't write`、以 `LOADING` 开头 | `READONLY`：切主时写到了降成从节点的旧主上。`LOADING`：Redis 重启、新主还在加载数据。Redis 7.4 碰上只读节点直接回 `READONLY` 开头的错误，Lua 脚本里的写命令也一样（审查者用 `redis:7.4.12` 的从节点实测：`EVAL`、`EVALSHA` 执行带 `SET` 的脚本，回 `READONLY You can't write against a read only replica. script: …`），Lettuce 抛 `RedisReadOnlyException`。按 message 认是给旧版本留的后路：旧版本可能把它包成 `ERR Error running script …` 返回，Lettuce 就不抛专门的类。只认 `READONLY You can't write` 这一句，不认单独一个 `READONLY` 词。第 7 节第 10 条的真节点测试再记一遍真实的样子 |
 | MySQL | `org.springframework.jdbc.CannotGetJdbcConnectionException`、`java.sql.SQLTransientConnectionException` | 连接池等不到连接（Hikari 的 `connection-timeout`）。在 `@Transactional` 里会被包成 `CannotCreateTransactionException`；经过 MyBatis 大概是 `MyBatisSystemException → PersistenceException → CannotGetJdbcConnectionException → SQLTransientConnectionException`（没实测，第 7 节的单元测试照这个样子造） |
 
 不算的，照旧走现在的 500：
@@ -108,6 +108,11 @@
   - 和现在截止前拿到 202、没来得及重交是同一类，这次不补。
   - 前端在「503 之后的自动重试拿到 409 `REGISTRATION_CLOSED`」时换一句话：「刚才那次没有确认成功，登记已截止」，不用普通的「已截止，不能补交」（第 6 节）。
 - `register` 在调 `gate` 之前还查了发售和用户（MySQL）。那里连不上库，也由 4.1 回 503，重试同样安全。
+- 202 那条日志补上分段耗时。这次 49 个 202 是 REG-1 设计里的行为，但「其余 43 条耗时花在哪一段」答不上来。`BrokerConfirmPublisher` 在回 202（过了确认时限）时记一行 info：
+  - 记在哪：确认超时是在 `completeOnTimeout` 的线程上触发的，那一刻发送线程可能停在任何一段。所以各段的时间戳放在一个两边都能读的对象里（受理时建，发送任务和 `completeOnTimeout` 的回调都拿着它，`GuardedCorrelationData` 也可以拿着它；字段用 `volatile`），日志在 `completeOnTimeout` 的回调里记；
+  - 边界：受理（交给发送线程池之前）、发送线程开始、拿到通道（发送前检查 `abortReason` 那一刻）、`basicPublish` 返回、截止；
+  - 字段：`queueWaitMs`（受理到发送线程开始）、`channelMs`（到拿到通道）、`publishMs`（到 `basicPublish` 返回）、`confirmWaitMs`（发出到截止），没走到的段写 `-`；再写截止时卡在哪一段；
+  - 带上 `dropId`、`userId`、`messageId`，好和「最后有没有落库」对上。
 
 ### 4.4 别的接口
 
@@ -119,11 +124,6 @@
 | `AdminDropService.cancel` | 先 `UPDATE` 再调 `detail()` | 409 `DROP_NOT_CANCELLABLE` |
 | `UserController.bindRealName` | 绑定以后调 `require()` | 409 `REAL_NAME_ALREADY_VERIFIED` |
 | 登出 | 删 token 时超时，回 503 | 前端照样清掉本地的 token；服务端的 token 没删，最多还能用 30 分钟 |
-- 202 那条日志补上分段耗时。这次 49 个 202 是 REG-1 设计里的行为，但「其余 43 条耗时花在哪一段」答不上来。`BrokerConfirmPublisher` 在回 202（过了确认时限）时记一行 info：
-  - 记在哪：确认超时是在 `completeOnTimeout` 的线程上触发的，那一刻发送线程可能停在任何一段。所以各段的时间戳放在一个两边都能读的对象里（受理时建，发送任务和 `completeOnTimeout` 的回调都拿着它，`GuardedCorrelationData` 也可以拿着它；字段用 `volatile`），日志在 `completeOnTimeout` 的回调里记；
-  - 边界：受理（交给发送线程池之前）、发送线程开始、拿到通道（发送前检查 `abortReason` 那一刻）、`basicPublish` 返回、截止；
-  - 字段：`queueWaitMs`（受理到发送线程开始）、`channelMs`（到拿到通道）、`publishMs`（到 `basicPublish` 返回）、`confirmWaitMs`（发出到截止），没走到的段写 `-`；再写截止时卡在哪一段；
-  - 带上 `dropId`、`userId`、`messageId`，好和「最后有没有落库」对上。
 
 ## 5. 登录：不能自动重试
 
@@ -162,7 +162,7 @@
 - 第 3 节表里的每一种都照翻译以后的样子包一两层（比如 `QueryTimeoutException` 包着 `RedisCommandTimeoutException`），能认出来；
 - `QueryTimeoutException(new TimeoutException())` 认成 Redis；`QueryTimeoutException` 包着 `SQLTimeoutException` 认不出来；
 - MyBatis 那条四层链（`MyBatisSystemException → PersistenceException → CannotGetJdbcConnectionException → SQLTransientConnectionException`）认成 MySQL；
-- `RedisReadOnlyException`、`RedisLoadingException`，message 是 `ERR Error running script … READONLY You can't write against a read only replica.` 的 `RedisCommandExecutionException`，都认成 Redis；`RedisBusyException`、`UncategorizedSQLException` 认不出来；
+- `RedisReadOnlyException`、`RedisLoadingException`，message 是 `ERR Error running script … READONLY You can't write against a read only replica.` 的 `RedisCommandExecutionException`，都认成 Redis；`RedisBusyException`、`UncategorizedSQLException` 认不出来；message 里只有 `READONLY` 一个词、没有 `You can't write` 的 `RedisCommandExecutionException`（比如 `ERR user_script:1: READONLY …`）认不出来；
 - `CannotAcquireLockException`、`DataIntegrityViolationException`、`IllegalStateException` 认不出来；
 - `describe` 拼出的那一行里有认出来的类名、最内层的类名和 message、第一个 `com.fairdrop` 栈帧。
 
@@ -176,7 +176,7 @@
 3. `findAndRefresh` 读到了、续期超时：这次请求照常认出用户。
 4. 登记：
    - `gate.tryAccept` 抛 Redis 超时、脚本没执行：503；再交一次照常 200；
-   - 脚本执行了、返回时超时：spy 先调真的 `tryAccept`，再抛 Redis 超时，回 503。同一个人马上再交（冷却内）：202，库里没有行；过了冷却再交：200 `REGISTERED`，落库后库里一行，受理时间是第一次脚本记下的那个。fcfs 说明第 21 节第 9 条（以 #28 合并后的为准）是同样的写法。
+   - 脚本执行了、返回时超时：spy 只在第一次调用时先调真的 `tryAccept`、再抛 Redis 超时，之后照常调真的方法。用重试客户端（下面压力测试的那个）交，它记下每次拿到的状态。断言依次是：503；202（等 `Retry-After` 1 秒重交，还在测试的冷却 1.5 秒里，这时库里没有行）；200 `REGISTERED`（重试客户端等过冷却再交）。落库后库里一行，受理时间是第一次脚本记下的那个。这样 503 → 202 → 等冷却 → 200 这条路至少在 spy 下走过一遍。fcfs 说明第 21 节第 9 条是同样的写法。
 5. 服务层抛 `CannotGetJdbcConnectionException`：503。抛 `CannotAcquireLockException` 或别的运行时异常：照旧 500。
 6. 异步：
    - 用 `@MockitoBean` 让 `BrokerConfirmPublisher.publish` 返回一个以 Redis 超时异常结束的 future：503 `SERVICE_BUSY`（`publishAndAwait` 只用 `thenApply`，异常会原样传出来）；
@@ -187,10 +187,19 @@
 
 8. 鉴权：`redis-app` 加下行（Redis → 应用）2500 毫秒的 `latency` 毒性（`Toxiproxy.addDownstreamLatency`，大于 2 秒的命令超时），包住整个请求：要登录的接口回 503 `SERVICE_BUSY`，带 `Retry-After: 1`，不是 401；公开接口照常 200。
 9. 登记，脚本执行了、回复晚到（第 4 条第二项的真实版本）：
-   - 毒性不能包住整个请求，不然拦截器的 `HGETALL` 先超时，请求走不到 `register.lua`。用 `@MockitoSpyBean` 包 `RegistrationGate`：`tryAccept` 先加毒性，再调真的方法，`finally` 去掉毒性；
+   - 毒性不能包住整个请求，不然拦截器的 `HGETALL` 先超时，请求走不到 `register.lua`。用 `@MockitoSpyBean` 包 `RegistrationGate`：`tryAccept` 第一次调用时先加毒性，再调真的方法，`finally` 去掉毒性；之后的调用不加毒性，直接调真的方法，不然重交时又是 503；
    - 断言：回 503；去重位是 1，库里没有行；
-   - 这时离脚本执行已经过了 2 秒，比测试的冷却（1.5 秒）长，马上再交（用下面压力测试的重试客户端）：200 `REGISTERED`，落库后库里一行，受理时间是第一次脚本记下的那个。冷却内回 202 的那一支真故障造不出来，留在第 4 条用 spy 测。
-10. 只读节点：`Toxiproxy.pointTo(REDIS_APP_PROXY, REDIS_REPLICA_UPSTREAM)`，让 `redis-app` 指到从节点，交一次登记（`register.lua` 要写），`finally` 里 `Toxiproxy.restoreRedisApp()`。断言回 503 `SERVICE_BUSY`。测试把 cause 链的样子打印出来（各层的类名、最内层 message 的开头），写进 `changes/dep-timeouts.md`：第 3 节按 message 认 `READONLY` 的那一条用不用得上，以这次看到的为准。
+   - 用重试客户端交：503 以后等 `Retry-After`（1 秒）重交，这时离脚本执行已经过了 3 秒，比测试的冷却（1.5 秒）长，拿到 200 `REGISTERED`；落库后库里一行，受理时间是第一次脚本记下的那个。
+   - **变体：冷却内回 202 那一支也走一遍真故障。** 只加下行延迟时，冷却从脚本执行（t0）算，1.5 秒就过了，重交在 t0+3 秒，碰不到冷却；把冷却调长就碰得到。单放一个测试类，`fairdrop.registration.confirm-timeout` 调成 4 秒（冷却等于它；它要小于 `spring.mvc.async.request-timeout`，main 上是 10 秒，测试 profile 没改），其余同上。重试客户端拿到的依次是：503（约 t0+2 秒）；202（约 t0+3 秒重交，还在冷却里，库里没有行，也没有消息在路上）；200 `REGISTERED`（等过冷却，`confirm-timeout` 加 500 毫秒，约 t0+7.5 秒）。断言这串状态、库里一行、受理时间是第一次的、去重位是 1。重试客户端的冷却时长从当前上下文的配置读，不写死。代价是多起一个 Spring 上下文。
+10. 只读节点：让 `redis-app` 指到从节点，交一次登记（`register.lua` 要写）。照 main 上 `RestartExemptionRealRedisSlowTest` 的做法（那个类的第 30、90、99、111 行）：
+    - 标 `@Tag("slow")`，用 `make test-slow` 跑（拿着 compose 锁）：它改的是 compose 共用的 `redis-app` 的指向；
+    - 开始前等从节点连着主节点（那个类的 `awaitReplicaLinked`）。`pointTo` 之前，等这个用户的 token key 和这场的登记窗口 key 都复制到从节点（`docker exec` 从节点跑 `redis-cli EXISTS`，等到 1，最多 30 秒）。没复制过去的话，拦截器读不到 token 回 401，`register.lua` 读不到窗口回 409，测试不稳；
+    - `Toxiproxy.pointTo(REDIS_APP_PROXY, REDIS_REPLICA_UPSTREAM)` 以后，按 run_id 等应用连上从节点（应用这边读到的 `run_id` 等于从节点的），再交登记。`pointTo` 会断开代理上已有的连接（`support/Toxiproxy.java` 的注释），不等的话 Lettuce 还在重连，命令超时或者连不上，同样回 503；
+    - 拦截器那边：`HGETALL` 在从节点上照常读到；续期的 `EXPIRE` 碰上只读，`TokenStore` 照第 4 节接住、记一条 warn，这次请求照样认出用户；
+    - 断言回 503 `SERVICE_BUSY`，**并且认出来的是只读那一行**：抓 4.1 那条 warn（登记路由的那一条，不是 `TokenStore` 续期的那一条），里面认出来的类名是 `RedisReadOnlyException`；或者在测试里直接对 cause 链断言。只看 503 不够：连接异常、命令超时也回 503；
+    - `finally` 里 `Toxiproxy.restoreRedisApp()`，再按 run_id 等应用连回主节点，免得影响后面的测试；
+    - `runIdOrNull`、`runIdOf`、`awaitReplicaLinked` 现在是那个类的私有方法，挪到 `RegistrationTestBase` 共用；
+    - 测试把 cause 链的样子打印出来（各层的类名、最内层 message 的开头），写进 `changes/dep-timeouts.md`。
 
 **登记的压力测试**（`make stress-test`，`docs/testing.md`「登记压力测试」的四个场景）：
 
@@ -204,6 +213,7 @@
   - 每个人最后都是 200，最终 503 的人数是 0；
   - 库里行数等于人数，每一行的受理时间和这个人拿到的对得上；BROKER_CONFIRM 的去重位数等于行数；
   - 第一次提交就是 503 的人不超过 5%。超过就失败，失败信息提示去看 D16：Redis 慢到这个程度多半是真问题（比如 D16 里的 `MULTI` 每次新建连接、慢脚本、连接泄漏），不能让重试盖过去。
+  - 这道 5% 的门槛在正式的空闲窗口里看（拿着 compose 锁，机器上没有别的压测）。超了算 D16 的已知问题，单独跟，**不挡 dep-timeouts 的验收**：dep-timeouts 的验收看第 7 节的功能测试（协调人定的，第 13 节）。引出这份说明的那次压测，第一次就 503 的是 18.5%，D16 修好以前这一条多半是红的。
 - 两个「同一用户」的场景：503 重试以后，原来的断言照做：库里一行，BITCOUNT 是 1；发出的消息数不超过「这一波用了几个冷却期」。用时从第一个请求发出算到最后一个重试回来，重试拉长了用时，上限跟着变大。
 - 测试输出里打印每个场景第一次提交的 200、202、503 各多少，以及重试了几轮、多少人。
 - 造用户阶段的 Redis 超时不经过 HTTP，不在这个模块里，见计划待定 D16。
@@ -216,10 +226,10 @@
 - `summary.json` 加 `still503AfterRetries`：补登轮结束以后，`latest[]` 里还是 503 的人数；加 `asyncTimeouts`：主轮和补登里 `503:ASYNC_TIMEOUT` 的次数。
 - `timeline.csv` 现在只有一列 `http5xx`。改成 `second,http200,http202,http4xx,http503,http5xx,exception`，`http5xx` 只算 503 以外的。现在没有脚本读这个文件，改列不影响别处。
 - `summarize.py` 的 `load_table` 把「错误率」拆成「500 等」和「503」两列。旧结果没有新字段，从 `byStatus` 算（键的开头是状态码）。
-- `check-run.py` 的 `mode_checks` 和 `drill_checks` 都加两条 invariant：主轮加补登，503 以外的 5xx 是 0；`asyncTimeouts` 是 0。已提交的 13 次演练，主轮和补登都没有 500；切主时的 `READONLY`、`LOADING` 这次算成 503（第 3 节），所以演练也加。
+- `check-run.py` 的 `mode_checks` 和 `drill_checks` 都加两条 invariant：503 以外的 5xx 是 0；`asyncTimeouts` 是 0。`mode_checks` 算主轮加补登。`drill_checks` 还要算上切主演练里换款式的那一轮（LoadGen 的 `switchSkuForLostUsers`）：它就在切主前后，最可能碰上 `READONLY`，它的 `byStatus` 记在 `failover.json` 的 `skuSwitch` 里，不在 `summary.json` 的主轮和补登里。`byStatus` 的键开头是状态码，后面可能带 `:code`，`ASYNC_TIMEOUT` 按 `503:ASYNC_TIMEOUT` 数；没开换款式的演练没有这一段，只算主轮加补登。已提交的 13 次演练，主轮和补登都没有 500；切主时的 `READONLY`、`LOADING` 这次算成 503（第 3 节），所以演练也加。
 - `bench/drill.sh` 的日志模式表加 4.1 那条 warn 的固定前缀「依赖暂时不可用」。原来按类名数的 `RedisCommandTimeoutException`、`RedisConnectionFailureException` 照样能数：warn 里带着认出来的那一层的类名。
 - 重试不改：LoadGen 的补登轮本来就让没拿到 200 的人等 `retry-wait-ms`（3.5 秒，比 `Retry-After` 和冷却都长）再交，最多 3 轮，503 的人和 503 之后拿到 202 的人都在里面。
-- `docs/benchmark.md` 写明：报告里的 500 只算真 bug；503 是依赖超时，单列主轮的 503 数和 `still503AfterRetries`。
+- `docs/benchmark.md` 写明：报告里的 500 只算真 bug；503 是 `SERVICE_BUSY`：依赖暂时不可用，或者模块主动回的暂时忙（比如 fcfs 等调拨锁等满，`fcfs.md` 第 11 节）；单列主轮的 503 数和 `still503AfterRetries`。以后 fcfs 压测里的 503 不全是依赖超时。
 
 ## 9. 不做
 
@@ -264,8 +274,8 @@
 
 ## 13. 验收
 
-- `make test`、`make web-test` 全过；`make stress-test` 跑一次，两个不同用户的场景人人登记上，输出里有每个场景第一次提交的 200、202、503 条数和重试的轮数、人数，500 和 `ASYNC_TIMEOUT` 都是 0。
-- 第 7 节第 8–10 条的真故障测试过；只读节点的异常样子写进 `changes/dep-timeouts.md`。
+- `make test`、`make web-test` 全过；`make stress-test` 跑一次，两个不同用户的场景人人登记上，输出里有每个场景第一次提交的 200、202、503 条数和重试的轮数、人数，500 和 `ASYNC_TIMEOUT` 都是 0。「第一次就 503 不超过 5%」那条不算进验收（协调人定的）：超了记进 `changes/dep-timeouts.md`，算 D16 的已知问题单独跟（第 7 节）。
+- 第 7 节第 8–10 条的真故障测试过（第 10 条用 `make test-slow`）；只读节点的异常样子写进 `changes/dep-timeouts.md`。
 - 第 7 节每一条都有测试。
 - 要登录的接口在 Redis 超时时回 503，不回 401。
 - 除了 `TokenRefreshInterceptor` 和 `TokenStore`（续期失败），HTTP 请求链路上没有哪处为了翻成 503 去 catch；这两处也是调 `DependencyFailures.classify`，不按类名判断（`git grep` 查 `RedisConnectionFailureException`、`QueryTimeoutException`、`CannotGetJdbcConnectionException`、`RedisReadOnlyException`，只在 `common` 和测试里出现）。
