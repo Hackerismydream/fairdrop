@@ -10,7 +10,7 @@
   - **D9**：放弃中签和超时关单都先递补，递补结束剩下的才进先到先得。
   - **REG-6 不做**：名额只按款式算，不按门店分。
   - payment 第 26 节七条（主人 11-30 定）：一人一场最多一张订单，关过单、放弃了的人这场不能再买。
-- 对照的版本：payment 的说明是 #26 的 `3037965`（这份依赖它第 17.2 节给的接口）；draw-core 是 #11 的 `a131628`。payment 的说明合进 main 以后以 main 为准。
+- 对照的版本：payment 的说明是 #26 的 `8d3b685`（这份依赖它第 17.2 节给的接口）；draw-core 是 #11 的 `a131628`。payment 的说明合进 main 以后以 main 为准。
 - 流程照 `docs/handoff/build/_process.md`；分层和模块之间怎么调用照 `docs/handoff/build/_architecture.md`。本模块是新模块，分四层，带 ArchUnit 测试。
 
 ## 先读
@@ -89,7 +89,7 @@ com.fairdrop.fcfs
 ├── interfaces/
 │   ├── FcfsController            GET /api/drops/{id}/fcfs、POST /api/drops/{id}/fcfs/purchases
 │   ├── AdminFcfsController       场次的建、查、取消、手动对账
-│   ├── FcfsSchedules             @Scheduled：刷新场次缓存、预热、对账、退库存、结算
+│   ├── FcfsSchedules             @Scheduled：刷新场次缓存、预热、对账、退库存、结算，交给本模块的线程池跑（第 20 节）
 │   ├── FcfsOrderListener         @RabbitListener，收下单消息
 │   └── dto/
 ├── application/
@@ -116,8 +116,7 @@ com.fairdrop.fcfs
 └── infrastructure/
     ├── *Mapper、*RepositoryImpl
     ├── RedisStockStore           调第 10 节的脚本；脚本放 src/main/resources/lua/fcfs_*.lua
-    ├── RabbitOrderMessages、FcfsQueueConfig
-    └── FcfsSchedulerConfig       本模块自己的调度线程池
+    └── RabbitOrderMessages、FcfsQueueConfig
 ```
 
 类名可以改，分层和职责不能改。
@@ -155,7 +154,7 @@ com.fairdrop.fcfs
 **建场次的条件**（`SaleService.create`，一个事务，先 `DropStateService.lockForUpdate(dropId)` 锁发售行）：
 
 1. 发售存在、是当前外壳、状态是 `DRAWN`（抽签结果已公布）。否则 404 `DROP_NOT_FOUND` 或 409 `DROP_NOT_DRAWN`。
-2. `fcfsOrders.backfillFinished(dropId)` 是 true。否则 409 `BACKFILL_NOT_FINISHED`，带上递补截止时间。理由见 payment 17.2：递补还没结束时开卖，抢到的人可能又被递补发了订单，他的先到先得订单落库时撞一人一单，被告诉抢到了却没有订单。
+2. `fcfsOrders.backfillFinished(dropId)` 是 true。否则 409 `BACKFILL_NOT_FINISHED`，带上递补截止时间。理由见 payment 17.2：递补还没结束时开卖，抢到的人可能又被递补发了订单，他的先到先得订单落库时撞一人一单，被告诉抢到了却没有订单。`backfillFinished` 返回 true 以前，会等正在进行的递补事务提交（payment 17.2），递补截止那一刻也没有空隙。
 3. 这场没有 `ACTIVE` 的场次（库里有唯一约束，第 9 节）。否则 409 `SALE_ALREADY_ACTIVE`。
 4. `opensAt >= NOW + min-lead`（默认 2 分钟，留给预热），`closesAt - opensAt` 在 1 分钟到 24 小时之间。否则 400 `INVALID_REQUEST`。
 5. 补货数量：每个款式 `0 ≤ restock ≤ 1_000_000`，款式属于这场发售。
@@ -179,7 +178,7 @@ com.fairdrop.fcfs
 
 `fd_fcfs_sale_sku` 记 `restock_qty`（管理员填的）和 `quantity`（这次实际放进 Redis 的）。`quantity >= restock_qty`：活订单只能来自以前放出去的数量。
 
-**取消**（`POST /api/admin/fcfs-sales/{id}/cancel`）：写 `cancelled_at`，给每个桶的窗口写上取消标记（第 10.1 节），之后的抢购回 409 `SALE_CANCELLED`。已经预留的照常落库、照常结算。没开售就取消的，结算以后库存全部回到可卖数量里。
+**取消**（`POST /api/admin/fcfs-sales/{id}/cancel`）：先提交 `cancelled_at`，再给每个桶的窗口写上取消标记（第 10.1 节），之后的抢购回 409 `SALE_CANCELLED`。写 Redis 出错照样回 200：以库里的 `cancelled_at` 为准，对账每一轮给取消了的场次重写一遍标记（第 15 节），最多晚一轮生效。已经预留的照常落库、照常结算。没开售就取消的，结算以后库存全部回到可卖数量里。
 
 ## 8. 库存桶
 
@@ -309,6 +308,7 @@ key 前缀 `fcfs:`，加进 `TestStateReset.REDIS_PREFIXES`。
 | `fcfs:{S:n}:xfer` | Hash | 调拨号 → 这个桶在这次调拨里取出或加入的数量（12 节的幂等标记） |
 | `fcfs:{S:n}:xseq` | String | 调拨序号 |
 | `fcfs:{S:n}:xlock:<skuId>` | String | 调拨锁，带过期 |
+| `fcfs:{S}:soldout:<skuId>` | String | 售罄标记，`PX 1000`（第 12 节）。不在哪个桶的 hash tag 里，只用 `GET`、`SET`，不进 Lua |
 
 总池的 hash tag 是 `{S:pool}`，只有 `stock`、`xfer` 两个 key。所有 key 在预热时设 `EXPIREAT 停售 + 7 天`。
 
@@ -339,7 +339,7 @@ Redis 里这个式子一直成立（每个款式）：
 
 `SaleWarmer`，每 5 秒找 `ACTIVE`、`warmed_at` 是 NULL 的场次：
 
-1. `users = fcfsOrders.usersWithOrders(dropId)`：这场有订单的所有人（中签、递补、以前场次的先到先得，不论状态）。门槛保证预热以后不会再有新的中签、递补订单（payment 17.2），以前的场次都已结算，所以这份名单是全的。
+1. `users = fcfsOrders.usersWithOrders(dropId)`：这场有订单的所有人（中签、递补、以前场次的先到先得，不论状态）。门槛保证预热以后不会再有新的中签、递补订单（payment 17.2：`backfillFinished` 返回 true 以前等进行中的递补提交，`usersWithOrders` 读最新提交的数据），以前的场次都已结算，所以这份名单是全的。
 2. 每个桶：`fcfs_warm.lua` 写 `win`（不写 `ready`）、`stock`；再分批（每批 1000 个用户）`fcfs_warm_dedupe.lua` 把落在这个桶的用户的去重位置 1；最后写 `ready = 1`。
 3. 总池：写 `stock`。
 4. 都做完了写 `warmed_at`。
@@ -358,12 +358,13 @@ Redis 里这个式子一直成立（每个款式）：
    5. 这个款式不在 `stock` 里：回「不卖这个款」；剩余 <= 0：回「桶空了」；
    6. 剩余减 1，去重位置 1，写预留 `单号|款式|R|现在`，回「新预留」带上受理时间。
 2. **`fcfs_confirm.lua`**（`resv`；用户 id、单号）：预留的单号对得上、状态是 `R`，改成 `C`；已经是 `C`、`P` 也算成功；预留没了或单号不对，回失败。
-3. **`fcfs_claim.lua`**（`resv`；用户 id、单号）：单号对得上，状态改成 `P`，回成功；预留没了，回失败。
+3. **`fcfs_claim.lua`**（`resv`；用户 id、单号）：单号对得上，状态改成 `P`，回成功；预留没了，或者单号对不上（这个人的旧预留被补偿以后又抢了一次，现在的预留是新单号），回失败，消费者丢掉这条旧消息。
 4. **`fcfs_compensate.lua`**（`stock`、`dedupe`、`resv`；用户 id、单号、最小时长毫秒）：单号对得上、状态是 `R`、受理超过最小时长：删预留，这个款式剩余加 1，去重位置 0（这个人可以再抢），回成功；否则回失败。
 5. **`fcfs_return.lua`**（`stock`、`resv`；用户 id、单号）：单号对得上、状态是 `P`：删预留，剩余加 1，回成功。去重位不动：关过单的人这场不能再买（payment 第 26 节第 6 条）。否则回失败（已经退过）。
 6. **`fcfs_take.lua`**（来源的 `stock`、`xfer`；调拨号、款式、想要的数量、来源是不是总池）：`xfer` 里有这个调拨号，直接回记下的数；否则总池取 `min(想要, 剩余)`，库存桶取 `min(想要, ceil(剩余 / 2))`，扣掉，记进 `xfer`，回取到的数。
 7. **`fcfs_give.lua`**（目标的 `stock`、`xfer`；调拨号、款式、数量）：`xfer` 里有这个调拨号，什么都不做；否则剩余加上数量，记进 `xfer`。
 8. **`fcfs_cancel.lua`**：写 `cancelled = 1`。
+9. **`fcfs_snapshot.lua`**（本桶或总池的 `stock`、`resv`、`xfer`）：一次读出各款式的剩余、各款式各状态的预留条数、`xfer` 的全部记录。一个桶内是原子的，对账第 3 步用。
 
 ## 11. 抢购
 
@@ -379,7 +380,7 @@ Redis 里这个式子一直成立（每个款式）：
    - **已预留**，状态 `C` 或 `P`：200 `PURCHASED`，带已有的单号和款式，`"repeated": true`。这次请求的款式和预留的不一样时，以预留的为准。
    - **已预留**，状态 `R`（上次超时、上次应用挂了）：用预留里的单号和款式重发同一条消息，之后和「新预留」一样。
    - **这场已有订单**：409 `ALREADY_HAS_ORDER`，带 `fcfsOrders.orderOf(userId, dropId)` 的单号。中签的人、关过单的人、放弃了的人都在这里。
-   - **桶空了**：调拨（第 12 节），然后重新执行脚本，最多 3 轮。所有来源都是 0：409 `SOLD_OUT`。等调拨锁超时：503 `SERVICE_BUSY`，`Retry-After: 1`。
+   - **桶空了**：先看售罄标记（第 12 节），有就直接 409 `SOLD_OUT`，不调拨。没有就调拨，然后重新执行脚本，最多 3 轮。所有来源都是 0：409 `SOLD_OUT`。等调拨锁的时候看到售罄标记：409 `SOLD_OUT`；等满了还是空、也没有标记：503 `SERVICE_BUSY`，`Retry-After: 1`。
    - **没开售**：409 `SALE_NOT_OPEN`，带 `opensAt`；**已停售**：409 `SALE_CLOSED`；**已取消**：409 `SALE_CANCELLED`；**不卖这个款**：409 `SKU_NOT_ON_SALE`；**没预热**：503 `SALE_NOT_READY`，`Retry-After: 1`。
 5. 依赖超时一律回 503 加 `Retry-After`，不回 500。前端照提示重试（第 24 节）。
 
@@ -389,22 +390,24 @@ Redis 里这个式子一直成立（每个款式）：
 
 `StockTransferService.refill(S, n, skuId)`，在抢购请求里调用：
 
-1. 拿锁：`SET fcfs:{S:n}:xlock:<skuId> <随机值> NX PX 2000`。没拿到：每 20 毫秒重新执行一次抢购脚本（别人的调拨可能已经补上了），最多 10 次，还是空就回 503 `SERVICE_BUSY`。
+1. 拿锁：`SET fcfs:{S:n}:xlock:<skuId> <随机值> NX PX 2000`。没拿到：每 20 毫秒先看一次售罄标记，有就回 `SOLD_OUT`；没有就重新执行一次抢购脚本（别人的调拨可能已经补上了）。最多 10 次，还是空、也没有标记，回 503 `SERVICE_BUSY`。
 2. 拿到了：按 `TransferPlan` 的顺序找来源：先总池，再 `n+1`、`n+2`…（模 N，跳过自己）。对每个来源：
-   1. `seq = INCR fcfs:{S:n}:xseq`，`transferNo = S:skuId:n:seq`；
-   2. 插 `fd_stock_transfer`（`STARTED`，`requested = transfer-batch`，默认 50），单独一个短事务提交；
-   3. `fcfs_take.lua` 从来源取，得到 `taken`；
-   4. `taken > 0`：`fcfs_give.lua` 加到本桶；
-   5. 改 `DONE`、记 `taken`；
-   6. `taken > 0` 就停，不再找下一个来源。
+   1. 先读来源这个款式的剩余（`HGET`）。是 0 就跳过这个来源，不记库、不调拨。读到的数只用来跳过，取多少以第 4 步的 Lua 为准（读完到取之间可能被别人取走）；
+   2. `seq = INCR fcfs:{S:n}:xseq`，`transferNo = S:skuId:n:seq`；
+   3. 插 `fd_stock_transfer`（`STARTED`，`requested = transfer-batch`，默认 50），单独一个短事务提交；
+   4. `fcfs_take.lua` 从来源取，得到 `taken`；
+   5. `taken > 0`：`fcfs_give.lua` 加到本桶；
+   6. 改 `DONE`、记 `taken`；
+   7. `taken > 0` 就停，不再找下一个来源。
 3. 放锁（值对得上才删）。
-4. 所有来源都取到 0：这个款式卖完了，抢购回 409 `SOLD_OUT`。
+4. 所有来源都是 0（读到 0 跳过的，或者取到 0 的）：这个款式卖完了。写售罄标记 `SET fcfs:{S}:soldout:<skuId> 1 PX 1000`，抢购回 409 `SOLD_OUT`。
 
 - **先记库再动 Redis**：Redis 里每次调拨在库里都有一行，挂在哪一步都找得到。
 - **两步各自幂等**：取和加都按调拨号在各自的 `xfer` 里记一次，重做不会多取多加。挂在第 3、4 步之间，对账把它做完（第 15 节第 1 步）。
 - **锁只是为了少做重复的调拨。** 锁过期了两个请求同时调拨，各自的调拨号不同，各取各的，库存只是挪了位置，式子照样成立。
 - **从别的库存桶最多取一半**：避免两个都快空的桶来回调。
-- **少卖**：回 `SOLD_OUT` 的时候所有来源都是 0；之后补偿、退库存加回来的，后来的请求还能买到。停售时还剩的，结算以后算进下个场次（第 7 节）。
+- **卖完以后不打数据库。** 卖完以后每个请求都落到「桶空了」。读到 0 的来源不记库，所以卖完以后不再插调拨行；售罄标记让 1 秒内的请求连锁都不拿，直接回卖完。没有标记的话，等锁的请求要空转 200 毫秒再回 503，前端看到的是「人太多」，不是「卖完了」。
+- **少卖**：回 `SOLD_OUT` 的时候所有来源都是 0；之后补偿、退库存加回来的，后来的请求还能买到：落在那个桶的人重新执行脚本就买到，不看标记；别的桶的人最多晚 1 秒（标记过期）。停售时还剩的，结算以后算进下个场次（第 7 节）。
 
 ## 13. 下单消息和落库
 
@@ -431,7 +434,7 @@ Redis 里这个式子一直成立（每个款式）：
 
 1. 取 `ActiveSales` 里所有 `ACTIVE` 场次（全系统一般只有几个）。
 2. 每个场次，用户落在 `floorMod(userId, N)` 号桶，`HGET fcfs:{S:n}:resv <userId>`，用 pipeline 一次发完。
-3. 有预留的（`R`、`C`、`P` 都算）返回一条 `PendingOrderView`：单号、发售、款式、`CREATING`、受理时间。
+3. 有预留的（`R`、`C`、`P` 都算）返回一条 `PendingOrder`（payment application 的 record：单号、发售 id、款式 id、受理时间）。payment 的接口层把它转成 `PendingOrderView`，补上发售名、款式名，状态写 `CREATING`（payment 17.2）。
 4. payment 把单号已经在 `fd_order` 里的去掉（`P` 刚落库的那一瞬间两边都有），再放进 `GET /api/orders/me` 的 `pending`。
 
 所以抢到以后马上查「我的订单」，要么在 `pending` 里看到「订单生成中」，要么在订单列表里看到待付款的订单。被补偿掉的预留两边都没有，前端显示「没有抢到」。
@@ -446,9 +449,13 @@ Redis 出错时 `pending` 返回空列表并记 warn，不让「我的订单」�
 2. **补偿没变成订单的预留**：`HSCAN` 每个桶的 `resv`，状态 `R`、受理超过 `reserve-grace`（60 秒）的，执行 `fcfs_compensate.lua`。这些预留的用户没被告诉成功（`R` 没改成 `C`），消息要么没发出去，要么没确认，要么应用在中间挂了。补偿以后这个人可以再抢。
    - 补偿的那条消息万一后来到了：消费者认领失败，丢掉，不建订单。
    - 60 秒远大于确认时限（3 秒）。消息确认了、应用没来得及改 `C` 就挂了的预留，消费者通常在 60 秒内认领；没赶上的被补偿，用户没被告诉成功，看到的是「没有抢到」，库存和订单仍然对得上。
-3. **核对 Redis 里的式子**（10.2）：每个款式，各桶剩余、总池剩余、预留条数、`STARTED` 调拨里取出没加进去的（从 `xfer` 标记算），加起来和 `quantity` 比。差额不为 0：记 `MANUAL`。脚本都是原子的，差额不为 0 说明有 bug，或者 Redis 丢了数据（第 18 节），不自动改。
+3. **核对 Redis 里的式子**（10.2），只在两个时刻做：预热完、开售以前的那一轮；结算前那一次（停售 `settle-after` 以后）。每个桶和总池用 `fcfs_snapshot.lua` 一次读出剩余、预留条数、`xfer` 记录，算出 `STARTED` 调拨里取出没加进去的，加起来和 `quantity` 比。差额不为 0：记 `MANUAL`。脚本都是原子的，差额不为 0 说明有 bug，或者 Redis 丢了数据（第 18 节），不自动改。
+   - 在卖的时候不核对：调拨在两个桶之间挪库存，逐个桶读，读到的不是同一时刻。先读了目标桶、调拨做完、再读来源桶，就少算一批，报出假的差额。开售以前没有调拨（脚本在判库存以前就回「没开售」）；停售 `settle-after` 以后也没有（调拨只由抢购触发，卡住的由第 1 步做完）。这两个时刻逐桶读就是准的。
 4. **核对预留和订单**：`P` 状态、受理超过 5 分钟、库里没有对应 `fd_fcfs_purchase` 的，记 `MANUAL`（多半是消息进了死信）。
-5. **记录**：这一轮有补偿的款式记一行 `COMPENSATED`（`detail` 里列补偿的单号）；有差额的记 `MANUAL`；什么都没发生的不记，免得每 10 秒一行。结算时每个款式记一行最终结果（第 17 节）。
+5. **记录**：这一轮有补偿的款式记一行 `COMPENSATED`（`detail` 里列补偿的单号）；有问题的记 `MANUAL`；什么都没发生的不记，免得每 10 秒一行。结算时每个款式记一行最终结果（第 17 节）。
+   - `MANUAL` 按（场次, 款式, 原因）只记一行，原因写在 `detail.reason`：`STOCK_DIFF`（第 3 步）、`PERSIST_MISSING`（第 4 步）、`SETTLE_BLOCKED`（第 17 节）。已经有同一原因的就不再写；管理端场次页一直显示它，直到人处理。
+
+每一轮开头还给取消了的场次（`cancelled_at` 不是 NULL、还是 `ACTIVE`）每个桶重新执行一次 `fcfs_cancel.lua`：取消时写 Redis 出错，最多晚一轮生效（第 7 节）。
 
 简历里「对账任务按订单补偿名额」就是第 2 步：对着订单找出「扣了库存、一直没成为订单」的预留，把名额补回去。
 
@@ -616,7 +623,7 @@ interface ReconcileResult {
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `schedules.enabled` | true；test 是 false | 五个定时任务的总开关。测试直接调 `warmOnce`、`reconcileOnce`、`settleOnce`、`returnOnce` |
-| `schedules.pool-size` | 4 | 本模块自己的调度线程池 `fcfsScheduler`（线程名前缀 `fcfs-`）。Spring 默认的调度器只有一个线程，draw、payment 的任务也在用 |
+| `schedules.threads` | 5 | 本模块自己的线程池的线程数，一个任务一个线程，见表下 |
 | `min-lead` | 2m；bench 是 5s | 建场次时开售至少在多久以后 |
 | `default-stock-buckets` | 8 | |
 | `default-pool-percent` | 20 | |
@@ -629,6 +636,8 @@ interface ReconcileResult {
 | `settle-timeout` | 30m | |
 | `rabbit.queue` | `fairdrop.fcfs-order`；bench 加 `.bench`，test 加 `.test` | |
 | `listener.concurrency` | 4 | |
+
+**定时任务照 `_architecture.md` 第二节「定时任务和线程池」，写法和 payment 第 19 节一样。** 五个任务在 `FcfsSchedules` 里写 `@Scheduled`，不写 `scheduler = …`；`FcfsSchedules` 自己建一个私有的 `ThreadPoolExecutor`（线程名前缀 `fcfs-`，`@PreDestroy` 里关），`@Scheduled` 方法把这一轮交给它就返回，同一个任务上一轮没跑完就跳过；不建 `TaskScheduler`、`Executor` 类型的 bean。要隔离是因为预热要写十万个去重位、对账要扫所有预留，都可能跑几秒；场次缓存每秒刷新，抢购靠它，不能被这些拖住，也不能拖住 draw 的 `DrawSchedule`。
 
 ## 21. 测试
 
@@ -656,18 +665,24 @@ interface ReconcileResult {
    - 本桶空了从总池调，继续卖；总池空了从别的桶调；
    - 所有用户都落在同一个桶（用户 id 都是 N 的倍数）：照样全部卖完，没有少卖；
    - 取了、还没加的时候抛异常：对账以后式子成立、库存全部还能卖出去；
-   - 锁过期、两个请求同时调拨：式子成立。
+   - 锁过期、两个请求同时调拨：式子成立；
+   - 卖完：所有来源读到 0 时不插 `fd_stock_transfer`；写了售罄标记，1 秒内同一款式的「桶空了」直接回 `SOLD_OUT`、不拿锁；等锁的请求看到标记回 `SOLD_OUT`，不回 503；标记过期以后，别的桶退回来的库存能被买到。
 8. **回了 200 一定有订单**：
    - 收到 200 以后停掉消费者，等 `reserve-grace` 过去（测试里把它调成 1 秒）再跑对账，再启动消费者：订单照样建出来，没被补偿；
    - broker 不确认（故障注入让确认超时）：回 202，预留停在 `R`；过了宽限期对账补偿，库存回来，这个人可以再抢；
-   - 补偿以后那条消息才到：消费者认领失败，不建订单，式子成立。
+   - 补偿以后那条消息才到：消费者认领失败，不建订单，式子成立；
+   - 补偿以后这个人又抢到（新单号），旧消息这时才到：认领失败（单号对不上），只有新单号的一张订单，式子成立。
 9. Redis 超时（故障注入）：回 503 带 `Retry-After`，不是 500；超时那次脚本其实执行了的，重试拿到同一个单号。
 10. 落库：同一条消息投递 3 次只有一张订单；`UserHasOtherOrder` 进死信；暂时的数据库错误重试以后成功。
 11. 订单生成中：消费者停着的时候，`GET /api/orders/me` 的 `pending` 里有这一条；消费者跑完以后它在订单列表里，`pending` 里没有；Redis 出错时 `pending` 是空的，接口照样 200。
 12. 关单退库存：先到先得的订单超时关单、放弃，库存回到原来的桶，只回一次（`OrderClosed` 来两次也一样）；关单的事务回滚时 `fd_fcfs_return` 也没有；场次结算以后关单的标 `SKIPPED`。
 13. 结算：条件都满足时结算，每个款式一行记录；有 `R` 预留、有死信、有 `STARTED` 调拨时不结算；结算以后能建下一个场次。
-14. 取消：取消以后抢购 409 `SALE_CANCELLED`；已经预留的照常落库。
-15. 测试 profile 里定时任务都不跑；`fcfs:` 前缀和 `.test` 队列由 `TestStateReset` 清；另有一个打开定时任务的测试类断言任务跑在 `fcfs-` 开头的线程上。
+    - 式子的核对：在卖的时候一边调拨一边对账 100 次，不记 `MANUAL`；停售以后测试里改掉一个桶的剩余，结算前那一次记 `STOCK_DIFF`，再跑一轮不多记一行，场次不结算。
+14. 取消：取消以后抢购 409 `SALE_CANCELLED`；已经预留的照常落库；取消时写 Redis 出错（故障注入），接口照样 200，下一轮对账写上标记，之后抢购 409 `SALE_CANCELLED`。
+15. 定时任务（第 20 节）：
+    - 测试 profile 里定时任务都不跑；`fcfs:` 前缀和 `.test` 队列由 `TestStateReset` 清；
+    - 另有一个打开定时任务的测试类（`@DirtiesContext`）：本模块的任务跑在 `fcfs-` 开头的线程上，`DrawSchedule` 的任务仍在 `scheduling-` 开头的线程上；容器里的 `TaskScheduler` 只有 Spring Boot 的 `taskScheduler` 一个；
+    - 上一轮没跑完，下一次触发跳过。
 16. 架构测试 `FcfsArchitectureTest`：`_architecture.md` 第二节的两条。
 
 ## 22. kill -9 演练
@@ -679,13 +694,14 @@ interface ReconcileResult {
 1. **造发售**：一个款式，名额 10，价格 599 元。用 bench 的压测用户登记 3 人，bench 提前截止，等 FixedBeacon 抽签公布、payment 发订单。3 人都中签、没有候补，所以发订单时游标就标上，递补结束（payment 第 9 节），另有 7 个名额释放。登记人数故意不为 0：draw-core 的代码对空名单没有特别处理，能不能走完抽签没有核实过，演练不依赖它。
 2. **建场次**：补货 10000 件（加上释放的 7 件，`quantity = 10007`），8 个库存桶，总池 20%，10 秒后开售，开售 3 分钟后停售（bench 的 `min-lead` 是 5 秒）。
 3. **主轮**：`LoadGen` 加 fcfs 模式，10 万个压测用户每人抢一次，并发 200；其中 30% 的用户 id 取成 8 的倍数，都落在 0 号桶，保证会调拨。每个请求记下用户、HTTP 状态、`result`、单号、开始和结束时间；每个 200 之后马上查一次 `GET /api/orders/me`，单号在订单列表或 `pending` 里才算「查得到」。
-4. **杀应用**：开售后第 20 秒 `kill -9` 应用，5 秒后用 `bench/app.sh` 拉起来。`LoadGen` 不停，期间的失败照常记下。
+   - 连接出错或 503：用同一个用户重试，等 `Retry-After`（没有就 1 秒），最多 10 次，盖得住应用拉起的时间。重启前扣了库存、没收到回复的人，重试时走「已预留」那条路（第 11 节），这正是演练要考的。`requests.csv` 记每一次尝试，`summary.json` 按用户算最终结果。
+4. **杀应用**：按进度杀，不按时间。脚本每 200 毫秒用 `redis-cli` 读各桶和总池这个款式的剩余，加起来；卖出 40%（剩余 ≤ `quantity` 的 60%）时 `kill -9` 应用，5 秒后用 `bench/app.sh` 拉起来。按时间杀的话机器快慢不同，可能杀在开售以前或者卖完以后，测不到卖到一半的状态。`LoadGen` 不停，期间的失败照常记下、照常重试。
 5. **收尾**：主轮结束以后等场次结算（最多 10 分钟，超时判失败）。
 6. **算数**（`bench/fcfs_audit.py`，直接查库和 Redis）：
    - **守恒差** = `quantity` − 各桶和总池的 Redis 剩余 − 这个场次活着的先到先得订单数（`fd_fcfs_purchase` 连 `fd_order`，状态待付款或已付款）。演练里没人付款，付款窗口 30 分钟，结算时订单都还是待付款。等于 0 才对；负数是超卖，正数是丢了库存；
    - **提示抢到却没订单** = 回过 200 的单号里，`fd_order` 里没有的个数；
    - 另外输出：200、202、409 `SOLD_OUT`、503 各多少；补偿条数；调拨次数；200 之后查不到的次数（应该是 0）；死信条数。
-7. **有效性**：杀之前和拉起以后都有 200；杀的那一刻有请求失败（连接断开）；调拨至少 1 次；卖完了（最后有 409 `SOLD_OUT`）。都满足才算一次有效，输出 `valid: true/false`。
+7. **有效性**：杀之前和拉起以后都有 200；杀的那一刻有请求失败（连接断开）；连接断开以后重试拿到 200 的用户至少 1 个；调拨至少 1 次；卖完了（最后有 409 `SOLD_OUT`）。都满足才算一次有效，输出 `valid: true/false`。
 8. 跑 3 次，结果在 `bench/results/<窗口>/fcfs/run-<n>/`：`summary.json`、`requests.csv`、`audit.json`。
 
 ### 22.2 接进统一压测
@@ -722,7 +738,7 @@ interface ReconcileResult {
 ## 25. 要改的文档
 
 - `docs/requirements.md`：DROP-5、FCFS-1 到 FCFS-6 的状态；4.7 节按这份说明改（场次、库存桶、确认点、补偿、503）；第 8 节待定 6 写成定了（说明的 PR 里已经标了）。
-- `docs/database.md`：4.6 节按第 9 节写全（说明的 PR 里只改了 `fd_stock_bucket` 和第 3 节的 `mode` 一行）；4.3 节 `fd_order` 的说明里 FCFS-3、FCFS-4 怎么落；5.3 节 ER 图加新表；第 6 节对照表。
+- `docs/database.md`：4.6 节按第 9 节写全（说明的 PR 里改了五处：第 3 节 `fd_drop` 的 `mode` 一行；`fd_drop_quota.store_id` 的说明；4.6 节的引言和 `fd_stock_bucket`；5.3 节 ER 图加 `fd_fcfs_sale`、改 `fd_stock_bucket` 的列；第 6 节 DROP-5 一行。`fd_stock_transfer` 还是旧的列，实现时照第 9 节改，ER 图里它的那条线跟着改）；4.3 节 `fd_order` 的说明里 FCFS-3、FCFS-4 怎么落；5.3 节 ER 图加新表；第 6 节对照表。
 - `docs/design.md`：确认点、预留的三个状态、补偿和落库为什么不会撞、分桶的理由和本机测不出收益、调拨的两步、可卖数量的式子、为什么要等递补结束。
 - `docs/architecture.md`：fcfs 模块，实现 payment 扩展点这条边。
 - `docs/api.md`、`docs/testing.md`、`docs/benchmark.md`（演练）、`docs/frontend.md`、`CHANGELOG.md`。
@@ -749,10 +765,11 @@ interface ReconcileResult {
 - 一人一单怎么判？多个款式呢？——用户固定落一个桶，去重位在这个桶里，一个人不管买哪个款都查同一位。中签的、关过单的人在预热时写进去。
 - 为什么先到先得要等递补结束？——递补还在进行时，抢到的人订单还没落库，递补读库看不到，可能又给他发了递补订单；他的先到先得订单就建不出来了。等递补结束，这种交错就不存在；也合「候补优先」。
 - 订单关了库存回哪？——场次还在，回原来的桶；场次已经结算，就不回旧场次，下个场次按式子算回来。
+- 卖完以后还有大量请求，会不会打到数据库？——不会。调拨前先读来源的剩余，是 0 就不记调拨；卖完写一个 1 秒的售罄标记，之后的请求连锁都不拿，直接回卖完。
 
 ## 27. 默认做法和待主人定
 
-1. **补货也要等递补结束才能开卖**（第 7 节）。建议照这个定：否则要让递补看到 Redis 里的预留，payment 就要依赖本模块；也合 D9 的「候补优先」。代价是补货最长等一个递补窗口（72 小时）。
+1. **补货也要等递补结束才能开卖**（第 7 节）。建议照这个定：否则要让递补看到 Redis 里的预留，payment 就要依赖本模块；也合 D9 的「候补优先」。代价是补货最长等一个递补窗口（72 小时）。登记人数不超过名额的发售（每个款式都没有候补）不用等：payment 发订单时就把游标标上了，递补当场结束，可以马上建场次。
 2. **payment 第 26 节第 7 条（候补已有订单就跳过）现在正常走不到了。** 有了门槛，候补的人不会先有先到先得的订单。payment 的说明里已经改成「留作防御」，告知一下。
 3. **待定 6 定成异步落库**：简历第 4 条写的就是「下单消息经 broker 确认才回抢到了」。说明的 PR 把 requirements 第 8 节第 6 条标成定了。
 4. **一场发售同时最多一个场次**，没卖完的和后来释放、后来关单的，都按第 7 节的式子算进下个场次。建议照这个定，不然要按场次记账。

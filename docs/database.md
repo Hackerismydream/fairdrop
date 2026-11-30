@@ -955,7 +955,7 @@ erDiagram
 erDiagram
     fd_drop ||--o{ fd_fcfs_sale : "先到先得场次"
     fd_fcfs_sale ||--o{ fd_stock_bucket : "库存桶"
-    fd_fcfs_sale ||--o{ fd_stock_transfer : "调拨"
+    fd_drop ||--o{ fd_stock_transfer : "调拨"
     fd_drop ||--o{ fd_order : "先到先得订单"
     fd_user ||--o{ fd_post : "发帖"
     fd_post ||--o{ fd_post : "评论"
