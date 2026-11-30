@@ -779,7 +779,7 @@ python3 tools/draw-verify/verify_draw.py --base-url {站点地址} --drop {id} -
 | `anchorVersion` | 固定 1。以后要改字段，加一，复算脚本认新旧两种 |
 | `dropId` | 发售 id |
 | `announcementId`、`version` | 发布的那一版公告 |
-| `bodySha256` | SHA-256（UTF-8（`title + "\n" + body`）），和 ai-rule 的 `fd_announcement.body_sha256` 一样 |
+| `bodySha256` | SHA-256（UTF-8（`title + "\n" + body`）），和 ai-rule 的 `fd_drop_announcement.body_sha256` 一样 |
 | `configHash` | 发布时的配置哈希。等于 draw 固定快照写进 `fd_drop.config_hash` 的值，也等于冻结时承诺里的 `configHash` |
 | `checkId`、`verdict` | 发布凭的那次校验：`CONSISTENT`、`INCONSISTENT`、`UNDETERMINED` 之一 |
 | `overrideSha256` | 没有人工放行是 `null`；有放行是放行记录规范 JSON 的 SHA-256 |
