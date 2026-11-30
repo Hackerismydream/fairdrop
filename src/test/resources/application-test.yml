@@ -22,6 +22,15 @@ spring:
     password: fairdrop
 
 fairdrop:
+  moderation:
+    rabbit:
+      exchange: fairdrop.moderation.test
+      queue: fairdrop.moderation.test
+      dead-letter-exchange: fairdrop.moderation.dlx.test
+      dead-letter-queue: fairdrop.moderation.dlq.test
+    throttle: { enabled: false }
+    relay: { interval: 100ms }
+    lead: { sync-interval: 1h }
   draw:
     entry-pepper: test-only-draw-entry-pepper
     commit-lead: 5s
