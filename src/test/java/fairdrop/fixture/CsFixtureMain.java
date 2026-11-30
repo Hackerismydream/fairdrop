@@ -137,6 +137,15 @@ public class CsFixtureMain {
             probe.release.countDown();
         }
 
+        @org.springframework.beans.factory.annotation.Autowired
+        com.fairdrop.cs.domain.AgentGateway pool;
+
+        @PostMapping("/internal/fixture/detach-idle")
+        void detachIdle(@RequestHeader("x-api-key") String token) {
+            auth.require(token);
+            pool.detachIdle();
+        }
+
         @GetMapping("/internal/fixture/status")
         Map<String, Object> status(@RequestHeader("x-api-key") String token) {
             auth.require(token);

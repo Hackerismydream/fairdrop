@@ -1,9 +1,9 @@
-DROP TABLE IF EXISTS fd_cs_session;
-DROP TABLE IF EXISTS fd_cs_message;
-DROP TABLE IF EXISTS fd_cs_action;
-DROP TABLE IF EXISTS fd_cs_dsh_session;
-DROP TABLE IF EXISTS fd_cs_dsh_event;
 DROP TABLE IF EXISTS fd_cs_turn_stat;
+DROP TABLE IF EXISTS fd_cs_dsh_event;
+DROP TABLE IF EXISTS fd_cs_dsh_session;
+DROP TABLE IF EXISTS fd_cs_action;
+DROP TABLE IF EXISTS fd_cs_message;
+DROP TABLE IF EXISTS fd_cs_session;
 DROP TABLE IF EXISTS fd_slot_release;
 DROP TABLE IF EXISTS fd_backfill_cursor;
 DROP TABLE IF EXISTS fd_order_issue;

@@ -38,7 +38,7 @@ public class JdbcCsRepository implements CsRepository {
         return db
                 .query(
                         "SELECT * FROM fd_cs_session WHERE dsh_session_id=? AND status='ACTIVE' AND"
-                            + " turn_state='RUNNING'",
+                                + " turn_state='RUNNING'",
                         SESSION,
                         id)
                 .stream()
@@ -86,7 +86,7 @@ public class JdbcCsRepository implements CsRepository {
     public List<CsSession> mine(long user) {
         return db.query(
                 "SELECT * FROM fd_cs_session WHERE user_id=? ORDER BY status='CLOSED',"
-                    + " last_active_at DESC,id DESC LIMIT 20",
+                        + " last_active_at DESC,id DESC LIMIT 20",
                 SESSION,
                 user);
     }
@@ -95,7 +95,7 @@ public class JdbcCsRepository implements CsRepository {
         if (status == null)
             return db.query(
                     "SELECT * FROM fd_cs_session ORDER BY last_active_at DESC,id DESC LIMIT ?"
-                        + " OFFSET ?",
+                            + " OFFSET ?",
                     SESSION,
                     size,
                     offset);
@@ -139,8 +139,8 @@ public class JdbcCsRepository implements CsRepository {
     public boolean claim(long id, int limit) {
         return db.update(
                         "UPDATE fd_cs_session SET"
-                            + " turns=turns+1,turn_state='RUNNING',turn_started_at=NOW(3) WHERE"
-                            + " id=? AND turn_state='IDLE' AND status='ACTIVE' AND turns<?",
+                                + " turns=turns+1,turn_state='RUNNING',turn_started_at=NOW(3) WHERE"
+                                + " id=? AND turn_state='IDLE' AND status='ACTIVE' AND turns<?",
                         id,
                         limit)
                 == 1;
@@ -149,7 +149,7 @@ public class JdbcCsRepository implements CsRepository {
     public boolean finish(long id, int turn) {
         return db.update(
                         "UPDATE fd_cs_session SET turn_state='IDLE',last_active_at=NOW(3) WHERE"
-                            + " id=? AND turns=? AND turn_state='RUNNING'",
+                                + " id=? AND turns=? AND turn_state='RUNNING'",
                         id,
                         turn)
                 == 1;
@@ -193,8 +193,8 @@ public class JdbcCsRepository implements CsRepository {
     public String blocked(long id) {
         return db.queryForObject(
                 "SELECT MAX(t.blocked_reason) FROM fd_cs_turn_stat t JOIN fd_cs_session s ON"
-                    + " s.dsh_session_id=t.dsh_session_id WHERE s.id=? AND t.kind='BLOCK' AND"
-                    + " t.created_at>=s.turn_started_at",
+                        + " s.dsh_session_id=t.dsh_session_id WHERE s.id=? AND t.kind='BLOCK' AND"
+                        + " t.created_at>=s.turn_started_at",
                 String.class,
                 id);
     }
@@ -202,7 +202,7 @@ public class JdbcCsRepository implements CsRepository {
     public List<CsSession> interrupted(Duration age) {
         return db.query(
                 "SELECT * FROM fd_cs_session WHERE turn_state='RUNNING' AND"
-                    + " turn_started_at<=TIMESTAMPADD(SECOND,-?,NOW(3))",
+                        + " turn_started_at<=TIMESTAMPADD(SECOND,-?,NOW(3))",
                 SESSION,
                 age.toSeconds());
     }
@@ -214,7 +214,7 @@ public class JdbcCsRepository implements CsRepository {
     public List<CsSession> stale(Duration age, boolean all) {
         return db.query(
                 "SELECT * FROM fd_cs_session WHERE turn_state='IDLE' AND"
-                    + " last_active_at<TIMESTAMPADD(SECOND,-?,NOW(3))"
+                        + " last_active_at<TIMESTAMPADD(SECOND,-?,NOW(3))"
                         + (all ? "" : " AND status='ACTIVE'"),
                 SESSION,
                 age.toSeconds());
@@ -273,19 +273,34 @@ public class JdbcCsRepository implements CsRepository {
                 .findFirst();
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public CsAction request(CsSession s, String orderNo, String no, Duration ttl) {
+        var active =
+                db.queryForList(
+                        "SELECT id FROM fd_cs_session WHERE id=? AND status='ACTIVE' AND"
+                            + " turn_state='RUNNING' AND turns=? FOR UPDATE",
+                        Long.class,
+                        s.id(),
+                        s.turns());
+        if (active.isEmpty())
+            throw com.fairdrop.common.BizException.conflict("CS_NO_RUNNING_TURN", "当前没有提问");
+        db.update(
+                "UPDATE fd_cs_action SET status='EXPIRED' WHERE pending_key=CONCAT(?,':',?) AND"
+                    + " status='PENDING' AND expires_at<=NOW(3)",
+                s.id(),
+                orderNo);
         db.update(
                 """
                 INSERT INTO fd_cs_action(action_no,session_id,user_id,turn_no,order_no,expires_at)
-                SELECT ?,id,user_id,turns,?,TIMESTAMPADD(SECOND,?,NOW(3)) FROM fd_cs_session
-                WHERE id=? AND status='ACTIVE' AND turn_state='RUNNING' AND turns=?
+                VALUES(?,?,?,?,?,TIMESTAMPADD(SECOND,?,NOW(3)))
                 ON DUPLICATE KEY UPDATE action_no=fd_cs_action.action_no
                 """,
                 no,
-                orderNo,
-                ttl.toSeconds(),
                 s.id(),
-                s.turns());
+                s.userId(),
+                s.turns(),
+                orderNo,
+                ttl.toSeconds());
         return db.queryForObject(
                 "SELECT * FROM fd_cs_action WHERE pending_key=CONCAT(?,':',?)",
                 ACTION,
@@ -296,7 +311,7 @@ public class JdbcCsRepository implements CsRepository {
     public boolean claimAction(CsAction a) {
         return db.update(
                         "UPDATE fd_cs_action SET status='CONFIRMING' WHERE action_no=? AND"
-                            + " user_id=? AND status='PENDING' AND expires_at>NOW(3)",
+                                + " user_id=? AND status='PENDING' AND expires_at>NOW(3)",
                         a.actionNo(),
                         a.userId())
                 == 1;
@@ -305,20 +320,20 @@ public class JdbcCsRepository implements CsRepository {
     public void expire() {
         db.update(
                 "UPDATE fd_cs_action SET status='EXPIRED' WHERE status='PENDING' AND"
-                    + " expires_at<=NOW(3)");
+                        + " expires_at<=NOW(3)");
     }
 
     public void expire(String no) {
         db.update(
                 "UPDATE fd_cs_action SET status='EXPIRED' WHERE action_no=? AND status='PENDING'"
-                    + " AND expires_at<=NOW(3)",
+                        + " AND expires_at<=NOW(3)",
                 no);
     }
 
     public boolean update(String no, String from, String to, String error) {
         return db.update(
                         "UPDATE fd_cs_action SET status=?,error_code=? WHERE action_no=? AND"
-                            + " status=?",
+                                + " status=?",
                         to,
                         error,
                         no,
@@ -329,7 +344,7 @@ public class JdbcCsRepository implements CsRepository {
     public List<CsAction> stuckActions() {
         return db.query(
                 "SELECT * FROM fd_cs_action WHERE status='CONFIRMING' AND"
-                    + " updated_at<TIMESTAMPADD(MINUTE,-1,NOW(3))",
+                        + " updated_at<TIMESTAMPADD(MINUTE,-1,NOW(3))",
                 ACTION);
     }
 }

@@ -15,6 +15,7 @@ import java.util.*;
 
 @Service
 public class CsTools {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(CsTools.class);
     public static final Map<String, String> LABELS =
             Map.of(
                     "list_drops",
@@ -66,109 +67,184 @@ public class CsTools {
         CsSession s = repo.byToken(hash).orElseThrow(() -> BizException.unauthorized("会话令牌已失效"));
         if (!s.turnState().equals("RUNNING"))
             throw BizException.conflict("CS_NO_RUNNING_TURN", "当前没有提问");
-        long u = s.userId();
-        if (!args.keySet().equals(parameter(name) == null ? Set.of() : Set.of(parameter(name))))
-            throw invalid();
-        long drop = 0;
-        if ("dropId".equals(parameter(name))) {
-            if (!(args.get("dropId") instanceof Integer || args.get("dropId") instanceof Long))
+        long started = System.nanoTime();
+        String result = "OK";
+        try {
+            String parameter = parameter(name);
+            if (!args.keySet().equals(parameter == null ? Set.of() : Set.of(parameter)))
                 throw invalid();
-            drop = ((Number) args.get("dropId")).longValue();
-            if (drop <= 0) throw invalid();
-        }
-        return switch (name) {
-            case "list_drops" ->
-                    drops.listVisible().stream()
-                            .map(
-                                    d ->
-                                            Map.of(
-                                                    "dropId",
-                                                    d.id(),
-                                                    "title",
-                                                    d.title(),
-                                                    "status",
-                                                    d.status(),
-                                                    "phase",
-                                                    d.phase(),
-                                                    "opensAt",
-                                                    time(d.opensAt()),
-                                                    "closesAt",
-                                                    time(d.closesAt()),
-                                                    "drawAt",
-                                                    time(d.drawAt())))
-                            .toList();
-            case "get_drop_rules" -> {
-                var d = drops.viewVisible(drop);
-                yield Map.of(
-                        "title",
-                        d.title(),
-                        "opensAt",
-                        time(d.opensAt()),
-                        "closesAt",
-                        time(d.closesAt()),
-                        "drawAt",
-                        time(d.drawAt()),
-                        "paymentWindowMinutes",
-                        d.paymentWindowMinutes(),
-                        "skus",
-                        d.skus().stream()
-                                .map(x -> Map.of("name", x.name(), "totalQuota", x.totalQuota()))
-                                .toList(),
-                        "stores",
-                        stores.listEnabled().stream()
-                                .map(
-                                        x ->
-                                                Map.of(
-                                                        "name",
-                                                        x.name(),
-                                                        "address",
-                                                        x.address(),
-                                                        "opensAt",
-                                                        x.openTime(),
-                                                        "closesAt",
-                                                        x.closeTime()))
-                                .toList(),
-                        "rules",
-                        "一人一次，按款式分开抽，公开可验证，没中自动候补");
-            }
-            case "get_my_registration" -> registration.findMine(u, drop);
-            case "list_my_registrations" -> history.list(u, 1, 20).items();
-            case "get_my_draw" -> {
-                var d = draws.find(u, drop);
-                if (d.drawResult() != null && "WAITLIST".equals(d.drawResult().outcome())) {
-                    long id = drop;
-                    yield Map.of(
-                            "draw",
-                            d,
-                            "orders",
-                            orders.myOrders(u).stream()
-                                    .filter(o -> o.dropId() == id)
-                                    .map(CsTools::order)
-                                    .toList());
-                }
-                if (d.drawResult() != null && d.drawResult().reasonCode() != null) {
-                    String reason =
-                            switch (d.drawResult().reasonCode()) {
-                                case "MULTI_ACCOUNT" -> "多账号";
-                                case "RATE_ABUSE" -> "异常频繁请求";
-                                case "MANUAL" -> "人工审核";
-                                case "SCALPER_LEAD" -> "关联到黄牛帖、经人工复核";
-                                default -> "请转人工核对";
-                            };
-                    yield Map.of("draw", d, "reason", reason);
-                }
-                yield d;
-            }
-            case "get_my_orders" -> orders.myOrders(u).stream().map(CsTools::order).toList();
-            case "request_forfeit" -> {
-                if (!(args.get("orderNo") instanceof String no) || !no.matches("FD[a-z2-7]{16}"))
+            long dropId = 0;
+            if ("dropId".equals(parameter)) {
+                if (!(args.get("dropId") instanceof Integer || args.get("dropId") instanceof Long))
                     throw invalid();
-                var card = actions.request(s, no);
-                turns.confirm(s, card);
-                yield Map.of("action", card, "message", "请在对话里的卡片上确认");
+                dropId = ((Number) args.get("dropId")).longValue();
+                if (dropId <= 0) throw invalid();
             }
-            default -> throw invalid();
-        };
+            return switch (name) {
+                case "list_drops" -> listDrops();
+                case "get_drop_rules" -> rules(dropId);
+                case "get_my_registration" -> registration(s.userId(), dropId);
+                case "list_my_registrations" -> registrations(s.userId());
+                case "get_my_draw" -> draw(s.userId(), dropId);
+                case "get_my_orders" ->
+                        orders.myOrders(s.userId()).stream().map(CsTools::order).toList();
+                case "request_forfeit" -> requestForfeit(s, args.get("orderNo"));
+                default -> throw invalid();
+            };
+        } catch (RuntimeException failure) {
+            result = failure instanceof BizException business ? business.code() : "QUERY_ERROR";
+            throw failure;
+        } finally {
+            LOG.info(
+                    "客服工具 session={} turn={} tool={} result={} elapsedMs={}",
+                    s.sessionNo(),
+                    s.turns(),
+                    LABELS.containsKey(name) ? name : "unknown",
+                    result,
+                    (System.nanoTime() - started) / 1_000_000);
+        }
+    }
+
+    private Object listDrops() {
+        return drops.listVisible().stream()
+                .map(
+                        d ->
+                                Map.of(
+                                        "dropId",
+                                        d.id(),
+                                        "title",
+                                        d.title(),
+                                        "status",
+                                        d.status(),
+                                        "phase",
+                                        d.phase(),
+                                        "opensAt",
+                                        time(d.opensAt()),
+                                        "closesAt",
+                                        time(d.closesAt()),
+                                        "drawAt",
+                                        time(d.drawAt())))
+                .toList();
+    }
+
+    private Object rules(long id) {
+        var d = drops.viewVisible(id);
+        return Map.of(
+                "title",
+                d.title(),
+                "opensAt",
+                time(d.opensAt()),
+                "closesAt",
+                time(d.closesAt()),
+                "drawAt",
+                time(d.drawAt()),
+                "paymentWindowMinutes",
+                d.paymentWindowMinutes(),
+                "skus",
+                d.skus().stream()
+                        .map(
+                                x ->
+                                        Map.of(
+                                                "skuId",
+                                                x.id(),
+                                                "name",
+                                                x.name(),
+                                                "totalQuota",
+                                                x.totalQuota()))
+                        .toList(),
+                "stores",
+                stores.listEnabled().stream()
+                        .map(
+                                x ->
+                                        Map.of(
+                                                "name",
+                                                x.name(),
+                                                "address",
+                                                x.address(),
+                                                "opensAt",
+                                                x.openTime(),
+                                                "closesAt",
+                                                x.closeTime()))
+                        .toList(),
+                "rules",
+                "一人一次，按款式分开抽，公开可验证，没中自动候补");
+    }
+
+    private record RegistrationView(
+            long dropId, Object status, Long skuId, OffsetDateTime acceptedAt, boolean verifying) {}
+
+    private Object registration(long user, long drop) {
+        var r = registration.findMine(user, drop);
+        return new RegistrationView(
+                drop, r.status(), r.skuId(), time(r.acceptedAt()), r.verifying());
+    }
+
+    private record HistoryView(
+            long dropId,
+            String dropTitle,
+            long skuId,
+            String skuName,
+            OffsetDateTime acceptedAt,
+            Object drawResult) {}
+
+    private Object registrations(long user) {
+        return history.list(user, 1, 20).items().stream()
+                .map(
+                        r ->
+                                new HistoryView(
+                                        r.dropId(),
+                                        r.dropTitle(),
+                                        r.skuId(),
+                                        r.skuName(),
+                                        time(r.acceptedAt()),
+                                        r.drawResult()))
+                .toList();
+    }
+
+    private record DrawView(
+            String drawStatus,
+            String entry,
+            Long skuId,
+            String skuName,
+            MyDrawQuery.DrawResult drawResult,
+            String reason,
+            List<OrderView> orders) {}
+
+    private Object draw(long user, long id) {
+        var draw = draws.find(user, id);
+        var result = draw.drawResult();
+        var related =
+                result != null && "WAITLIST".equals(result.outcome())
+                        ? orders.myOrders(user).stream()
+                                .filter(o -> o.dropId() == id)
+                                .map(CsTools::order)
+                                .toList()
+                        : List.<OrderView>of();
+        String reason =
+                result == null || result.reasonCode() == null
+                        ? null
+                        : switch (result.reasonCode()) {
+                            case "MULTI_ACCOUNT" -> "多账号";
+                            case "RATE_ABUSE" -> "异常频繁请求";
+                            case "MANUAL" -> "人工审核";
+                            case "SCALPER_LEAD" -> "关联到黄牛帖、经人工复核";
+                            default -> "请转人工核对";
+                        };
+        return new DrawView(
+                draw.drawStatus(),
+                draw.entry(),
+                draw.skuId(),
+                draw.skuName(),
+                result,
+                reason,
+                related);
+    }
+
+    private Object requestForfeit(CsSession s, Object orderNo) {
+        if (!(orderNo instanceof String no) || !no.matches("FD[a-z2-7]{16}")) throw invalid();
+        var card = actions.request(s, no);
+        turns.confirm(s, card);
+        return Map.of("action", card, "message", "请在对话里的卡片上确认");
     }
 
     public static String parameter(String name) {
@@ -179,8 +255,8 @@ public class CsTools {
         };
     }
 
-    private static Object time(LocalDateTime t) {
-        return t.atOffset(ZoneOffset.ofHours(8));
+    private static OffsetDateTime time(LocalDateTime t) {
+        return t == null ? null : t.atOffset(ZoneOffset.ofHours(8));
     }
 
     private static BizException invalid() {

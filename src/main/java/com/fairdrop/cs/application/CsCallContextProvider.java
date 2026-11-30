@@ -8,6 +8,9 @@ import org.springframework.stereotype.Service;
 import java.util.Optional;
 
 @Service
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+        name = "fairdrop.cs.enabled",
+        havingValue = "true")
 class CsCallContextProvider implements CsCallContextResolver {
     private final CsRepository repo;
     private final AgentGateway agent;

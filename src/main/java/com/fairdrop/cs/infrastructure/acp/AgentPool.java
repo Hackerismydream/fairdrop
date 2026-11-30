@@ -220,13 +220,13 @@ public class AgentPool implements AgentGateway {
                             .replace("FAIRDROP_PERSONA", json.writeValueAsString(prompt));
             Files.writeString(home.resolve("cordis.patch.yml"), patch);
         }
-        Path node = node();
+        Path executable = fake ? Path.of(config.command().get(0)).toAbsolutePath() : node();
         var pb =
                 new ProcessBuilder(
                         fake
                                 ? config.command()
                                 : List.of(
-                                        node.toString(),
+                                        executable.toString(),
                                         home.resolve("node_modules/@deepseek-ai/dsh/lib/bin.js")
                                                 .toString(),
                                         "--profile",
@@ -235,7 +235,7 @@ public class AgentPool implements AgentGateway {
         var env = pb.environment();
         env.clear();
         env.put("TZ", "Asia/Shanghai");
-        env.put("PATH", node.getParent().toString());
+        env.put("PATH", executable.getParent().toString());
         env.put("HOME", home.toString());
         env.put("DSH_HOME", home.toString());
         env.put("DSH_TELEMETRY_DISABLED", "1");

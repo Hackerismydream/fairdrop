@@ -15,6 +15,8 @@ import java.util.Optional;
 
 @RestController
 class InternalMessagesController {
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(InternalMessagesController.class);
     private final InternalPort port;
     private final InternalCredential credential;
     private final Optional<CsCallContextResolver> resolver;
@@ -56,15 +58,26 @@ class InternalMessagesController {
                 || !pos.path("step").isIntegralNumber()
                 || !pos.path("step").canConvertToInt()
                 || pos.path("step").asInt() <= 0
-                || !pos.path("promptVersion").asText("").matches("[a-zA-Z0-9._-]{1,32}"))
+                || !pos.path("promptVersion").asText("").matches("[a-zA-Z0-9._-]{1,32}")) {
+            LOG.warn("客服模型请求缺少合法轮次");
             throw BizException.badRequest("MISSING_POSITION", "缺少轮次信息");
+        }
         for (var tool : body.path("tools"))
-            if (!tool.path("name").asText().startsWith("mcp__fairdrop__"))
+            if (!tool.path("name").asText().startsWith("mcp__fairdrop__")) {
+                String name = tool.path("name").asText();
+                LOG.error(
+                        "客服模型请求包含未开放工具 name={}",
+                        name.matches("[A-Za-z0-9_-]{1,64}") ? name : "[invalid]");
                 throw BizException.badRequest("TOOL_NOT_ALLOWED", "工具未开放");
+            }
         var context =
                 resolver.get()
                         .resolve(session)
-                        .orElseThrow(() -> BizException.badRequest("CS_NO_RUNNING_TURN", "当前没有提问"));
+                        .orElseThrow(
+                                () -> {
+                                    LOG.error("客服模型请求缺少运行中的会话");
+                                    return BizException.badRequest("CS_NO_RUNNING_TURN", "当前没有提问");
+                                });
         String version = req.getHeader("anthropic-version");
         resolver.get().observeTurn(context, pos.get("turn").intValue());
         return relay.relay(body, context, version == null ? "2023-06-01" : version);

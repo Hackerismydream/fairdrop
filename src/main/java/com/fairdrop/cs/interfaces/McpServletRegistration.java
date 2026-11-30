@@ -21,6 +21,17 @@ import java.util.*;
 @ConditionalOnProperty(name = "fairdrop.cs.enabled", havingValue = "true")
 class McpServletRegistration {
     private static final String PATH = "/internal/cs/mcp";
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(McpServletRegistration.class);
+    private static final Map<String, String> DESCRIPTIONS =
+            Map.of(
+                    "list_drops", "查询粉丝可见的发售与登记时间，以获取发售编号。",
+                    "get_drop_rules", "按发售编号查询公开的登记时间、抽签、款式名额和取货门店。",
+                    "get_my_registration", "查询本账号在指定发售是否登记、登记款式与受理时间。",
+                    "list_my_registrations", "列出本账号最近二十条登记与已公布的抽签结果。",
+                    "get_my_draw", "查询本账号抽签结果、原候补位次和该场递补订单。",
+                    "get_my_orders", "查询本账号的订单号、来源、金额、付款截止和实际状态。",
+                    "request_forfeit", "粉丝明确要放弃本人待付款订单时生成确认单，由粉丝二次确认后执行。");
 
     @Bean
     HttpServletStreamableServerTransportProvider csTransport() {
@@ -68,7 +79,7 @@ class McpServletRegistration {
             var tool =
                     McpSchema.Tool.builder()
                             .name(name)
-                            .description(entry.getValue())
+                            .description(DESCRIPTIONS.get(name))
                             .inputSchema(
                                     McpJsonDefaults.getMapper(), json.writeValueAsString(schema))
                             .build();
@@ -87,12 +98,21 @@ class McpServletRegistration {
                                     .addTextContent(json.writeValueAsString(value))
                                     .build();
                         } catch (Exception e) {
-                            String msg =
-                                    e instanceof BizException b
-                                            ? b.getMessage()
-                                            : DependencyFailures.classify(e).isPresent()
-                                                    ? "系统暂时忙，请稍后再问"
-                                                    : "查询出错了";
+                            String msg;
+                            if (e instanceof BizException b) msg = b.getMessage();
+                            else if (DependencyFailures.classify(e).isPresent()) {
+                                LOG.warn(
+                                        "客服工具依赖暂时不可用 tool={} type={}",
+                                        name,
+                                        e.getClass().getSimpleName());
+                                msg = "系统暂时忙，请稍后再问";
+                            } else {
+                                LOG.error(
+                                        "客服工具查询失败 tool={} type={}",
+                                        name,
+                                        e.getClass().getSimpleName());
+                                msg = "查询出错了";
+                            }
                             return McpSchema.CallToolResult.builder()
                                     .isError(true)
                                     .addTextContent(msg)

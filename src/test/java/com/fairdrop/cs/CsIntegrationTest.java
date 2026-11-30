@@ -3,10 +3,12 @@ package com.fairdrop.cs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import com.fairdrop.common.InternalCredential;
 import com.fairdrop.common.InternalPort;
 import com.fairdrop.cs.domain.AgentGateway;
 import com.fairdrop.support.IntegrationTestBase;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,15 +20,62 @@ import org.springframework.test.context.DynamicPropertySource;
 
 import java.net.*;
 import java.net.http.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class CsIntegrationTest extends IntegrationTestBase {
+    static final AtomicReference<byte[]> forwarded = new AtomicReference<>();
+    static HttpServer upstream;
+
     @DynamicPropertySource
     static void config(DynamicPropertyRegistry registry) {
+        try {
+            upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+        upstream.createContext(
+                "/v1/messages",
+                exchange -> {
+                    forwarded.set(exchange.getRequestBody().readAllBytes());
+                    exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+                    String data =
+                            """
+data: {"type":"message_start","message":{"id":"test","type":"message","role":"assistant","model":"stub","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}
+
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"收到"}}
+
+data: {"type":"content_block_stop","index":0}
+
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}
+
+data: {"type":"message_stop"}
+
+""";
+                    var bytes = data.getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, bytes.length);
+                    try (var stream = exchange.getResponseBody()) {
+                        stream.write(bytes);
+                    }
+                });
+        upstream.start();
+        registry.add("fairdrop.ai.provider", () -> "deepseek");
+        registry.add("fairdrop.ai.internal-token", () -> "fixture-internal");
+        registry.add("fairdrop.ai.deepseek.api-key", () -> "synthetic-upstream");
+        registry.add(
+                "fairdrop.ai.deepseek.messages-base-url",
+                () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
+        registry.add(
+                "fairdrop.ai.deepseek.base-url",
+                () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
+        registry.add("fairdrop.ai.features.cs-agent.enabled", () -> true);
         registry.add("fairdrop.cs.enabled", () -> true);
         registry.add("fairdrop.internal.enabled", () -> true);
         registry.add("fairdrop.internal.port", () -> 0);
@@ -47,7 +96,125 @@ class CsIntegrationTest extends IntegrationTestBase {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate db;
     @Autowired AgentGateway agents;
+    @Autowired InternalCredential credential;
     private final HttpClient http = HttpClient.newHttpClient();
+
+    @AfterAll
+    static void stopUpstream() {
+        if (upstream != null) upstream.stop(0);
+    }
+
+    Reply model(String id, String key, Object payload) throws Exception {
+        var req =
+                HttpRequest.newBuilder(
+                                URI.create(
+                                        "http://127.0.0.1:"
+                                                + internal.port()
+                                                + "/internal/ai/v1/messages"))
+                        .timeout(Duration.ofSeconds(12))
+                        .header("Content-Type", "application/json")
+                        .header("x-api-key", key)
+                        .header("x-deepseek-harness-session-id", id)
+                        .POST(
+                                HttpRequest.BodyPublishers.ofByteArray(
+                                        json.writeValueAsBytes(payload)))
+                        .build();
+        var response = http.send(req, HttpResponse.BodyHandlers.ofString());
+        return new Reply(response.statusCode(), response.body());
+    }
+
+    @Test
+    void relayValidatesTheRunningSessionBeforeSpendingAndBillsItsCappedRequestOnce()
+            throws Exception {
+        forwarded.set(null);
+        String user = login("139" + randomDigits());
+        String path = create(user);
+        String no = path.substring(path.lastIndexOf('/') + 1);
+        var future =
+                CompletableFuture.supplyAsync(
+                        () -> {
+                            try {
+                                return call(
+                                        path + "/messages",
+                                        user,
+                                        Map.of("clientMessageId", "relay-test", "text", "等待取消"));
+                            } catch (Exception e) {
+                                throw new CompletionException(e);
+                            }
+                        });
+        try {
+            await().atMost(Duration.ofSeconds(10))
+                    .until(
+                            () ->
+                                    json.readTree(call(path, user, null).body)
+                                            .path("turnState")
+                                            .asText()
+                                            .equals("RUNNING"));
+            String dsh =
+                    db.queryForObject(
+                            "SELECT dsh_session_id FROM fd_cs_session WHERE session_no=?",
+                            String.class,
+                            no);
+            var payload =
+                    json.createObjectNode()
+                            .put("model", "unselected")
+                            .put("max_tokens", 256000)
+                            .put("dsh_metadata", "fixture");
+            payload.putArray("messages").addObject().put("role", "user").put("content", "测试");
+            var pos =
+                    payload.putObject("fairdrop_position")
+                            .put("turn", 77)
+                            .put("step", 1)
+                            .put("promptVersion", "v1");
+            assertThat(model(dsh, "unrecognized-test-credential", payload).status).isEqualTo(401);
+            assertThat(model(dsh, credential.childToken(), Map.of()).body)
+                    .contains("MISSING_POSITION");
+            payload.putArray("tools").addObject().put("name", "unregistered_tool");
+            assertThat(model(dsh, credential.childToken(), payload).body)
+                    .contains("TOOL_NOT_ALLOWED");
+            payload.remove("tools");
+            assertThat(model("unknown-session", credential.childToken(), payload).body)
+                    .contains("CS_NO_RUNNING_TURN");
+            assertThat(forwarded.get()).isNull();
+            assertThat(
+                            db.queryForObject(
+                                    "SELECT COUNT(*) FROM fd_ai_call WHERE ref_key=?",
+                                    Integer.class,
+                                    no))
+                    .isZero();
+            assertThat(model(dsh, credential.childToken(), payload).body)
+                    .contains("收到", "message_stop");
+            var sent = json.readTree(forwarded.get());
+            assertThat(sent.get("model").asText()).isEqualTo("deepseek-flash");
+            assertThat(sent.get("max_tokens").intValue()).isEqualTo(8000);
+            assertThat(sent.has("fairdrop_position") || sent.has("dsh_metadata")).isFalse();
+            var bill =
+                    db.queryForMap(
+                            "SELECT * FROM fd_ai_call WHERE call_key=?", "CS:" + no + ":1:1");
+            assertThat(bill)
+                    .containsEntry("uncached_input_tokens", 5)
+                    .containsEntry("output_tokens", 3)
+                    .containsEntry("cache_read_tokens", null)
+                    .containsEntry("ref_key", no)
+                    .containsEntry("attempts", 1);
+            var original = forwarded.get();
+            assertThat(model(dsh, credential.childToken(), payload).body).contains("message_stop");
+            assertThat(forwarded.get()).isSameAs(original);
+            pos.put("step", 2);
+            payload.put("system", "长".repeat(65000));
+            assertThat(model(dsh, credential.childToken(), payload).body).contains("请开一个新对话");
+            assertThat(forwarded.get()).isSameAs(original);
+            assertThat(
+                            db.queryForObject(
+                                    "SELECT error_code FROM fd_ai_call WHERE call_key=?",
+                                    String.class,
+                                    "CS:" + no + ":1:2"))
+                    .isEqualTo("INPUT_TOO_LONG");
+        } finally {
+            call(path + "/handoff", user, Map.of("reason", "测试完成"));
+            future.get(12, TimeUnit.SECONDS);
+        }
+    }
 
     record Reply(int status, String body) {}
 
@@ -165,6 +332,47 @@ class CsIntegrationTest extends IntegrationTestBase {
 
     private static Map<String, String> bodyWithId(String id) {
         return Map.of("clientMessageId", id, "text", "查询");
+    }
+
+    @Test
+    void sizeTurnAndDayLimitsAreEnforcedBeforeAnyNewWrite() throws Exception {
+        String user = login("139" + randomDigits());
+        String path = create(user);
+        assertThat(
+                        call(
+                                        path + "/messages",
+                                        user,
+                                        Map.of(
+                                                "text",
+                                                "问".repeat(501),
+                                                "clientMessageId",
+                                                "too-long"))
+                                .status)
+                .isEqualTo(400);
+        for (int n = 1; n <= 20; n++) {
+            assertThat(
+                            call(
+                                            path + "/messages",
+                                            user,
+                                            Map.of(
+                                                    "text",
+                                                    n == 1 ? "提前结束" : "回执",
+                                                    "clientMessageId",
+                                                    "limit-msg-" + n))
+                                    .body)
+                    .contains(n == 1 ? "AGENT_STOPPED" : "回执");
+        }
+        assertThat(call(path + "/messages", user, bodyWithId("limit-excess")).body)
+                .contains("CS_TURN_LIMIT");
+        var history = json.readTree(call(path, user, null).body);
+        assertThat(history.get("messages").size()).isEqualTo(40);
+        assertThat(history.get("turns").asInt()).isEqualTo(20);
+        assertThat(call(path + "/close", user, Map.of()).status).isEqualTo(200);
+        for (int n = 2; n <= 20; n++) {
+            assertThat(call(create(user) + "/close", user, Map.of()).status).isEqualTo(200);
+        }
+        assertThat(call("/api/cs/sessions", user, Map.of()).status).isEqualTo(429);
+        assertThat(json.readTree(call("/api/cs/sessions", user, null).body).size()).isEqualTo(20);
     }
 
     private static String randomDigits() {

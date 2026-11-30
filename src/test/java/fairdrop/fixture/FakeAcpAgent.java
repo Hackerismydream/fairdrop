@@ -177,7 +177,6 @@ public class FakeAcpAgent {
                 } else if (text.equals("检查运行环境")) {
                     var allowed =
                             Set.of(
-                                    "LC_CTYPE",
                                     "PATH",
                                     "HOME",
                                     "DSH_HOME",
@@ -198,11 +197,17 @@ public class FakeAcpAgent {
                                     "FAIRDROP_CS_MAX_SESSION_TOKENS",
                                     "FAIRDROP_CS_CACHE_READ_WEIGHT",
                                     "FAIRDROP_CS_PROMPT_VERSION");
+                    var actual = new TreeSet<>(System.getenv().keySet());
+                    // macOS sets this even for `env -i java`; it is absent in
+                    // ProcessBuilder.environment().
+                    if (System.getProperty("os.name").startsWith("Mac"))
+                        actual.remove("__CF_USER_TEXT_ENCODING");
                     boolean ok =
-                            allowed.containsAll(System.getenv().keySet())
+                            allowed.equals(actual)
                                     && ProcessHandle.current().parent().orElseThrow().pid()
                                             == Long.parseLong(System.getenv("FAIRDROP_CS_JAVA_PID"))
-                                    && "1".equals(System.getenv("DSH_TELEMETRY_DISABLED"));
+                                    && "1".equals(System.getenv("DSH_TELEMETRY_DISABLED"))
+                                    && "fixture-internal".equals(System.getenv("DEEPSEEK_API_KEY"));
                     answer(request, ok ? "隔离正确" : "环境不符", "end_turn");
                 } else answer(request, text, text.equals("提前结束") ? "max_tokens" : "end_turn");
             }

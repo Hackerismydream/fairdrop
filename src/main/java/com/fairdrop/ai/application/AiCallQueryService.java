@@ -153,10 +153,8 @@ public class AiCallQueryService {
         return calls.stream().map(bucket).filter(Objects::nonNull).map(Integer::longValue).reduce(Long::sum).orElse(null);
     }
     public boolean csMustClose(String no,int turn) {
-        var filter=new AiCallRepository.Filter(LlmFeature.CS_AGENT,null,"CS_SESSION",no,null,null,null,null);
-        String prefix="CS:"+no+":"+turn+":";
-        return calls.page(filter,0,Integer.MAX_VALUE).stream().anyMatch(c->c.callKey.startsWith(prefix) && c.status.terminal()
-                && c.errorCode!=null && Set.of("HTTP_400","HTTP_422","INPUT_TOO_LONG").contains(c.errorCode));
+        return calls.hasTerminalError("CS:" + no + ":" + turn + ":",
+                List.of("HTTP_400", "HTTP_422", "INPUT_TOO_LONG"));
     }
 
     public AiCall detail(long id) {

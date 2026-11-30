@@ -219,7 +219,10 @@ class GatewayIntegrationTest extends AdminApiTestBase {
                         (feature, policy) ->
                                 assertThat(defaults.deepseek().connectTimeout())
                                         .as("%s 建连超时", feature)
-                                        .isLessThan(policy.attemptTimeout()));
+                                        .isLessThan(
+                                                feature == LlmFeature.CS_AGENT
+                                                        ? policy.firstByteTimeout()
+                                                        : policy.attemptTimeout()));
     }
 
     private AiProperties deepSeekConfig(URI endpoint, Duration connectTimeout) {
@@ -250,7 +253,7 @@ class GatewayIntegrationTest extends AdminApiTestBase {
         assertThat(warnings)
                 .contains(
                         "POST_MODERATION 的 connect-timeout=PT20S 不小于 attempt-timeout=PT3S",
-                        "CS_AGENT 的 connect-timeout=PT20S 不小于 attempt-timeout=PT20S")
+                        "CS_AGENT 的 connect-timeout=PT20S 不小于 first-byte-timeout=PT15S")
                 .doesNotContain("ANNOUNCEMENT_CHECK 的 connect-timeout=PT20S");
     }
 
@@ -316,29 +319,33 @@ class GatewayIntegrationTest extends AdminApiTestBase {
     }
 
     @Test
-    void warnsOnceForEachDeadlockRetry(
-            org.springframework.boot.test.system.CapturedOutput logs) {
-        var deadlock = new PessimisticLockingFailureException(
-                "插入事务已回滚", new SQLException("deadlock", "40001", 1213));
+    void warnsOnceForEachDeadlockRetry(org.springframework.boot.test.system.CapturedOutput logs) {
+        var deadlock =
+                new PessimisticLockingFailureException(
+                        "插入事务已回滚", new SQLException("deadlock", "40001", 1213));
         var callRows = mock(AiCallRepository.class, delegatesTo(calls));
         doThrow(deadlock).doAnswer(delegatesTo(calls)).when(callRows).insert(any(AiCall.class));
         var budgetRows = mock(BudgetRepository.class);
         doThrow(deadlock).when(budgetRows).ensureDay(ANNOUNCEMENT_CHECK, day);
-        var service = new GuardService(config, guards, callRows, budgetRows, json, clock, transactions);
+        var service =
+                new GuardService(config, guards, callRows, budgetRows, json, clock, transactions);
 
         try (var call = service.open(meta("retry-log\ncase"))) {
             assertThatThrownBy(() -> call.beginAttempt()).isSameAs(deadlock);
         }
         String marker = "MySQL 1213 插入重试 ";
-        var warnings = logs.getAll().lines()
-                .filter(line -> line.contains(" WARN ") && line.contains(marker))
-                .map(line -> line.substring(line.indexOf(marker) + marker.length()))
-                .toList();
+        var warnings =
+                logs.getAll()
+                        .lines()
+                        .filter(line -> line.contains(" WARN ") && line.contains(marker))
+                        .map(line -> line.substring(line.indexOf(marker) + marker.length()))
+                        .toList();
         String key = " callKey=\"retry-log\\ncase\"";
-        assertThat(warnings).containsExactly(
-                "target=调用行 feature=ANNOUNCEMENT_CHECK retry=1" + key,
-                "target=预算行 feature=ANNOUNCEMENT_CHECK retry=1" + key,
-                "target=预算行 feature=ANNOUNCEMENT_CHECK retry=2" + key);
+        assertThat(warnings)
+                .containsExactly(
+                        "target=调用行 feature=ANNOUNCEMENT_CHECK retry=1" + key,
+                        "target=预算行 feature=ANNOUNCEMENT_CHECK retry=1" + key,
+                        "target=预算行 feature=ANNOUNCEMENT_CHECK retry=2" + key);
     }
 
     @Test
@@ -349,27 +356,40 @@ class GatewayIntegrationTest extends AdminApiTestBase {
         var reserved = new CountDownLatch(1);
         var releaseOwner = new CountDownLatch(1);
         // 暂停在真实 UPDATE 与生产代码的期限检查之间，保留该笔预留的事务和行锁。
-        var ownerBudgets = new MybatisBudgetRepository(budgetMapper) {
-            @Override
-            public String tryReserve(LlmFeature feature, LocalDate day, long amount, int callCap, long costCap) {
-                String reason = super.tryReserve(feature, day, amount, callCap, costCap);
-                reserved.countDown();
-                await(releaseOwner);
-                return reason;
-            }
-        };
-        var firstGuard = new GuardService(config, guards, calls, ownerBudgets, json, clock, transactions);
-        var firstGateway = new StructuredCallService(catalog, firstGuard, stub, config, json, clock);
+        var ownerBudgets =
+                new MybatisBudgetRepository(budgetMapper) {
+                    @Override
+                    public String tryReserve(
+                            LlmFeature feature,
+                            LocalDate day,
+                            long amount,
+                            int callCap,
+                            long costCap) {
+                        String reason = super.tryReserve(feature, day, amount, callCap, costCap);
+                        reserved.countDown();
+                        await(releaseOwner);
+                        return reason;
+                    }
+                };
+        var firstGuard =
+                new GuardService(config, guards, calls, ownerBudgets, json, clock, transactions);
+        var firstGateway =
+                new StructuredCallService(catalog, firstGuard, stub, config, json, clock);
         stub.enqueue(() -> reply(AttemptOutcome.OK, valid));
         stub.enqueue(() -> reply(AttemptOutcome.OK, valid));
         var pool = Executors.newFixedThreadPool(3);
         try {
             var owner = pool.submit(() -> firstGateway.call(request("first-budget-owner")));
             await(reserved);
-            int committedEmptyRows = jdbc.queryForObject("""
-                    SELECT COUNT(*) FROM fd_ai_budget
-                    WHERE feature=? AND day=? AND calls_used=0 AND cost_micro_yuan=0
-                    """, Integer.class, ANNOUNCEMENT_CHECK.name(), budgetDay);
+            int committedEmptyRows =
+                    jdbc.queryForObject(
+                            """
+                            SELECT COUNT(*) FROM fd_ai_budget
+                            WHERE feature=? AND day=? AND calls_used=0 AND cost_micro_yuan=0
+                            """,
+                            Integer.class,
+                            ANNOUNCEMENT_CHECK.name(),
+                            budgetDay);
             time.updateAndGet(t -> t.plusSeconds(4));
             var one = pool.submit(() -> gateway.call(request("first-budget-one")));
             var two = pool.submit(() -> gateway.call(request("first-budget-two")));
@@ -401,14 +421,17 @@ class GatewayIntegrationTest extends AdminApiTestBase {
         var pool = Executors.newFixedThreadPool(2);
         try {
             var waiting = new ArrayList<Future<LlmResult>>();
-            new TransactionTemplate(transactions).executeWithoutResult(owner -> {
-                budgetMapper.ensure(ANNOUNCEMENT_CHECK, budgetDay);
-                for (String key : List.of("budget-waiter-one", "budget-waiter-two")) {
-                    waiting.add(pool.submit(() -> gateway.call(request(key))));
-                }
-                awaitTwoBudgetWriters();
-                owner.setRollbackOnly();
-            });
+            new TransactionTemplate(transactions)
+                    .executeWithoutResult(
+                            owner -> {
+                                budgetMapper.ensure(ANNOUNCEMENT_CHECK, budgetDay);
+                                for (String key :
+                                        List.of("budget-waiter-one", "budget-waiter-two")) {
+                                    waiting.add(pool.submit(() -> gateway.call(request(key))));
+                                }
+                                awaitTwoBudgetWriters();
+                                owner.setRollbackOnly();
+                            });
             for (var future : waiting) {
                 var result = future.get(10, TimeUnit.SECONDS);
                 assertThat(tuple(result.status(), result.attempts())).isEqualTo(tuple(OK, 1));
@@ -420,12 +443,18 @@ class GatewayIntegrationTest extends AdminApiTestBase {
     }
 
     private void awaitTwoBudgetWriters() {
-        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(6)).until(() ->
-                jdbc.queryForObject("""
-                        SELECT COUNT(*) FROM information_schema.PROCESSLIST
-                        WHERE DB=DATABASE() AND (INFO LIKE 'INSERT INTO fd_ai_budget%'
-                                           OR INFO LIKE 'UPDATE fd_ai_budget%')
-                        """, Integer.class) == 2);
+        org.awaitility.Awaitility.await()
+                .atMost(Duration.ofSeconds(6))
+                .until(
+                        () ->
+                                jdbc.queryForObject(
+                                                """
+SELECT COUNT(*) FROM information_schema.PROCESSLIST
+WHERE DB=DATABASE() AND (INFO LIKE 'INSERT INTO fd_ai_budget%'
+                   OR INFO LIKE 'UPDATE fd_ai_budget%')
+""",
+                                                Integer.class)
+                                        == 2);
     }
 
     @ParameterizedTest
@@ -439,43 +468,56 @@ class GatewayIntegrationTest extends AdminApiTestBase {
         var pool = Executors.newFixedThreadPool(2);
         try {
             var waiting = new ArrayList<Future<LlmResult>>();
-            new TransactionTemplate(transactions).executeWithoutResult(owner -> {
-                distinctKeys.forEach(this::insertPendingFixture);
-                for (String key : keys) {
-                    waiting.add(pool.submit(() -> gateway.call(request(key))));
-                }
-                // 业务账号可查看自己的语句，等两个真实 INSERT 都到达 MySQL 后才回滚。
-                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(8))
-                        .until(() -> pendingInserts(prefix) == 2);
-                owner.setRollbackOnly();
-            });
-            var results = List.of(waiting.get(0).get(10, TimeUnit.SECONDS),
-                                  waiting.get(1).get(10, TimeUnit.SECONDS));
-            assertThat(results).filteredOn(r -> !r.reused()).hasSize(distinctKeys.size())
+            new TransactionTemplate(transactions)
+                    .executeWithoutResult(
+                            owner -> {
+                                distinctKeys.forEach(this::insertPendingFixture);
+                                for (String key : keys) {
+                                    waiting.add(pool.submit(() -> gateway.call(request(key))));
+                                }
+                                // 业务账号可查看自己的语句，等两个真实 INSERT 都到达 MySQL 后才回滚。
+                                org.awaitility.Awaitility.await()
+                                        .atMost(Duration.ofSeconds(8))
+                                        .until(() -> pendingInserts(prefix) == 2);
+                                owner.setRollbackOnly();
+                            });
+            var results =
+                    List.of(
+                            waiting.get(0).get(10, TimeUnit.SECONDS),
+                            waiting.get(1).get(10, TimeUnit.SECONDS));
+            assertThat(results)
+                    .filteredOn(r -> !r.reused())
+                    .hasSize(distinctKeys.size())
                     .allMatch(r -> r.status() == OK);
-            assertThat(results.stream().map(LlmResult::callId).distinct()).hasSize(distinctKeys.size());
+            assertThat(results.stream().map(LlmResult::callId).distinct())
+                    .hasSize(distinctKeys.size());
             distinctKeys.forEach(key -> assertThat(calls.byKey(key).attempts).isOne());
-            assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day).callsUsed()).isEqualTo(distinctKeys.size());
+            assertThat(budgets.balance(ANNOUNCEMENT_CHECK, day).callsUsed())
+                    .isEqualTo(distinctKeys.size());
         } finally {
             pool.shutdownNow();
         }
     }
 
     private void insertPendingFixture(String key) {
-        jdbc.update("""
-                INSERT INTO fd_ai_call
-                  (call_key, feature, ref_type, ref_key, provider, model, prompt_id, prompt_version,
-                   prompt_sha256, input_sha256, status, started_at)
-                VALUES (?, 'ANNOUNCEMENT_CHECK', 'PROBE', 'scope', 'stub', 'stub', 'probe', 'v1',
-                        REPEAT('1',64), REPEAT('2',64), 'PENDING', NOW(3))
-                """, key);
+        jdbc.update(
+                """
+INSERT INTO fd_ai_call
+  (call_key, feature, ref_type, ref_key, provider, model, prompt_id, prompt_version,
+   prompt_sha256, input_sha256, status, started_at)
+VALUES (?, 'ANNOUNCEMENT_CHECK', 'PROBE', 'scope', 'stub', 'stub', 'probe', 'v1',
+        REPEAT('1',64), REPEAT('2',64), 'PENDING', NOW(3))
+""",
+                key);
     }
 
     private int pendingInserts(String prefix) {
-        return jdbc.queryForObject("""
+        return jdbc.queryForObject(
+                """
                 SELECT COUNT(*) FROM information_schema.PROCESSLIST
                 WHERE DB=DATABASE() AND INFO LIKE 'INSERT INTO fd_ai_call%' AND INFO LIKE ?
-                """, Integer.class, "%" + prefix + "%");
+                """,
+                Integer.class, "%" + prefix + "%");
     }
 
     @Test
