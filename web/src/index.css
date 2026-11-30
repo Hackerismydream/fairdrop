@@ -663,6 +663,39 @@ a:focus-visible,
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
+.fd-draw-page, .fd-draw {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+.fd-draw, .fd-draw-page > *, .fd-draw .ant-descriptions-item-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fd-draw-page > .fd-section + .fd-section,
+.fd-detail-main > .fd-section + .fd-section {
+  margin-top: 0;
+}
+.fd-draw a, .fd-draw-page > a {
+  color: var(--fd-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.fd-winners {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.fd-draw-command, .fd-announcement {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fd-draw-command {
+  padding: 12px;
+  border: 1px solid var(--fd-border);
+  border-radius: 8px;
+}
 .fd-detail-main {
   display: flex;
   flex-direction: column;

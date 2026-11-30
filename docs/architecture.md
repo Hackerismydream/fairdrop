@@ -388,6 +388,8 @@ sequenceDiagram
 
 ### 7.2 抽签
 
+前端 `web/src/draw` 通过公示、本人结果和管理接口读取同一场抽签。页面用发布快照定位信标轮次，由状态决定何时刷新、开放哪些文件。排名、候补位次和取消记录均由后端提供。
+
 `AdminDropService.publish` 在发售行锁内检查发布条件，按顺序调用 `PublishHook`。draw 的 `DrawPinHook` 固定配置快照与原轮次，后续钩子若拒绝发布，快照与发售状态一起回滚。提交后用户可下载快照。
 
 `DrawRunner` 每秒扫描到期发售，管理员也可提前请求冻结。`DrawRoster` 先锁发售行，检查 readiness 和剔除名单，再通过 `EntrySource` 调用 `RegistrationScanService`，在同一事务里流式读取登记、写入 `fd_draw_entry` 并追加承诺日志。其他管理员修改剔除名单时须取得相同的锁。

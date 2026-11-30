@@ -3,6 +3,12 @@
 
 const TOKEN_KEY = 'fairdrop.token';
 
+// 路由守卫和 401 回调可能同时跳转，两者都需要知道这次退出的原因。
+let expired = false;
+export function sessionExpired(): boolean {
+  return expired;
+}
+
 type Listener = () => void;
 const listeners = new Set<Listener>();
 
@@ -15,6 +21,7 @@ export function getToken(): string | null {
 }
 
 export function setToken(token: string): void {
+  expired = false;
   try {
     window.sessionStorage.setItem(TOKEN_KEY, token);
   } catch {
@@ -23,7 +30,8 @@ export function setToken(token: string): void {
   emit();
 }
 
-export function clearToken(): void {
+export function clearToken(reason?: 'expired'): void {
+  expired = reason === 'expired';
   try {
     window.sessionStorage.removeItem(TOKEN_KEY);
   } catch {
