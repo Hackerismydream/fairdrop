@@ -59,9 +59,30 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
   const buyer = await visit(users[1], `/drops/${id}`);
   const buy = buyer.getByRole('button', { name: '立即购买' });
   await expect(buy).toBeEnabled({ timeout: 90000 });
+  const purchased = buyer.waitForResponse((r) => r.url().endsWith(`/api/drops/${id}/fcfs/purchases`) && r.request().method() === 'POST');
   await buy.click();
+  const result = await purchased;
+  expect(result.status()).toBe(200);
+  const { orderNo } = await result.json() as { orderNo: string };
+  expect(orderNo).toBeTruthy();
+  const mine = () => api<{ pending: { orderNo: string; status: string }[]; page: { items: { orderNo: string; status: string }[] } }>(
+    `/api/orders/me?dropId=${id}`, users[1]);
+  expect((await mine()).pending).toContainEqual(expect.objectContaining({ orderNo, status: 'CREATING' }));
+  const pendingLink = buyer.getByRole('region', { name: '先到先得' }).getByRole('link', { name: '我的订单', exact: true });
+  await expect(pendingLink).toHaveAttribute('href', '/me/orders');
+  await pendingLink.click();
+  const card = buyer.locator('article').filter({ hasText: orderNo });
+  await expect(card.getByText('订单生成中', { exact: true })).toBeVisible();
+  console.log('FCFS browser', id, orderNo, 'CREATING');
+  await api('/api/admin/bench/fcfs-consumer/start', admin, 'POST');
+  await expect(card.getByText('待付款', { exact: true })).toBeVisible();
+  const persisted = await mine();
+  expect(persisted.pending.map(o => o.orderNo)).not.toContain(orderNo);
+  expect(persisted.page.items).toContainEqual(expect.objectContaining({ orderNo, status: 'PENDING_PAYMENT' }));
+  console.log('FCFS browser', id, orderNo, 'PENDING_PAYMENT');
+  await buyer.goto(`/drops/${id}`);
   const orderLink = buyer.getByRole('link', { name: '查看订单并去付款' });
-  await expect(orderLink).toBeVisible();
+  await expect(orderLink).toHaveAttribute('href', `/orders/${orderNo}`);
   await buyer.screenshot({ path: path.resolve(import.meta.dirname, '../../docs/screenshots/fcfs-purchase.png') });
   await orderLink.click();
   await buyer.getByRole('button', { name: '去付款' }).click();
@@ -70,13 +91,13 @@ test('管理员开放剩余名额，粉丝买到、在支付详情付款，售�
   await expect
     .poll(
       async () =>
-        (await api<{ page: { items: { status: string }[] } }>(`/api/orders/me?dropId=${id}`, users[1])).page
-          .items[0]?.status,
+        (await mine()).page.items.find(o => o.orderNo === orderNo)?.status,
     )
     .toBe('PAID');
   await expect(buyer.getByText('已付款', { exact: true })).toBeVisible();
   await buyer.getByRole('link', { name: '返回订单' }).click();
-  await expect(buyer).toHaveURL(/\/orders\/[^/]+$/);
+  await expect(buyer).toHaveURL(new URL(`/orders/${orderNo}`, process.env.FAIRDROP_WEB).href);
+  console.log('FCFS browser', id, orderNo, 'PAID returned');
   await expect(buyer.getByText('已付款', { exact: true })).toBeVisible();
   const later = await visit(users[2], `/drops/${id}`);
   await expect(later.getByRole('button', { name: '已售罄' })).toBeDisabled();

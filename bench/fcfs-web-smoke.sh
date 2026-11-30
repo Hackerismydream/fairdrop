@@ -24,6 +24,7 @@ export FAIRDROP_REAL_NAME_PEPPER="$(sed -n 's/^FAIRDROP_REAL_NAME_PEPPER=//p' .e
 export FAIRDROP_API=http://127.0.0.1:18224 FAIRDROP_WEB=http://127.0.0.1:15224 FAIRDROP_FCFS_ACCOUNTS="$work"
 java -jar "$JAR" --spring.profiles.active=dev,bench --server.address=127.0.0.1 --server.port=18224 \
   --fairdrop.ai.deepseek.base-url=http://127.0.0.1:9 --fairdrop.registration.ack-mode=SYNC_DB \
+  --fairdrop.fcfs.listener.enabled=false --fairdrop.bench.fcfs-web-gate=true \
   --fairdrop.bench.seed-users=3 --fairdrop.bench.token-file="$work/users.csv" --fairdrop.bench.admin-token-file="$work/admin.token" >"$OUT_DIR/fcfs-web-app.log" 2>&1 &
 app=$!
 cd "$web"
