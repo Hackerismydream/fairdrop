@@ -23,7 +23,7 @@ export const queryKeys = {
   skin: ['skin'] as const,
   me: ['me'] as const,
   drops: ['drops'] as const,
-  eligibility: (dropId: number) => ['eligibility', dropId] as const,
+  eligibility: (dropId: number, userId: number | undefined) => ['eligibility', dropId, userId] as const,
   myRegistration: (dropId: number) => ['my-registration', dropId] as const,
   /** 所有「我的登记」：每场发售的 /me 和列表都在这个前缀下，登记以后一起失效 */
   myRegistrations: ['my-registration'] as const,
@@ -105,6 +105,6 @@ export const fetchAdminDrop = (id: number, signal?: AbortSignal) => api.get<Drop
 export const createDraft = (form: DropForm) => api.post<Drop>('/api/admin/drops', form);
 export const updateDraft = (id: number, form: DropForm) => api.put<Drop>(`/api/admin/drops/${id}`, form);
 export const publishDrop = (id: number) => api.post<Drop>(`/api/admin/drops/${id}/publish`);
-export const cancelDrop = (id: number) => api.post<Drop>(`/api/admin/drops/${id}/cancel`);
+export const cancelDrop = (id: number, reason?: string) => api.post<Drop>(`/api/admin/drops/${id}/cancel`, reason ? { reason } : undefined);
 export const fetchReadiness = (id: number, signal?: AbortSignal) =>
   api.get<DrawReadiness>(`/api/admin/drops/${id}/draw-readiness`, signal);

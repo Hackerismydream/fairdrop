@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router';
 import { Button, Result, Spin } from 'antd';
 import { useSession } from './useSession';
+import { sessionExpired } from '../api/session';
 import { loginPath } from '../lib/redirect';
 import { ErrorState } from '../components/PageStates';
 
@@ -10,7 +11,7 @@ export function RequireLogin({ children }: { children: ReactNode }) {
   const { loggedIn } = useSession();
   const location = useLocation();
   if (!loggedIn) {
-    return <Navigate to={loginPath(location.pathname + location.search)} replace />;
+    return <Navigate to={loginPath(location.pathname + location.search, sessionExpired())} replace />;
   }
   return children;
 }
@@ -20,7 +21,7 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
   const session = useSession();
   const location = useLocation();
   if (!session.loggedIn) {
-    return <Navigate to={loginPath(location.pathname + location.search)} replace />;
+    return <Navigate to={loginPath(location.pathname + location.search, sessionExpired())} replace />;
   }
   if (session.meLoading) {
     return (

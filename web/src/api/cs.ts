@@ -48,8 +48,8 @@ export interface Detail extends SessionView {
   modelCalls?: Record<string, number | null>;
 }
 export const base = '/api/cs/sessions';
-export const getDetail = (no: string, admin = false) =>
-  api.get<Detail>((admin ? '/api/admin/cs/sessions' : base) + '/' + no);
+export const getDetail = (no: string, admin = false, signal?: AbortSignal) =>
+  api.get<Detail>((admin ? '/api/admin/cs/sessions' : base) + '/' + no, signal);
 
 export type StreamEvent =
   | { event: 'turn'; data: { turnNo: number } }
@@ -103,21 +103,29 @@ export async function sendMessage(
   onRetry: () => void,
   signal: AbortSignal,
 ) {
+  const token = getToken();
+  const ensureOwner = () => {
+    signal.throwIfAborted();
+    if (getToken() !== token) throw new DOMException('Aborted', 'AbortError');
+  };
   const body = JSON.stringify({ text, clientMessageId: id });
   for (let attempt = 0; ; attempt++) {
+    ensureOwner();
     const res = await fetch(base + '/' + no + '/messages', {
       method: 'POST',
       signal,
       body,
       headers: {
-        Authorization: 'Bearer ' + (getToken() ?? ''),
+        Authorization: 'Bearer ' + (token ?? ''),
         'Content-Type': 'application/json',
         Accept: 'text/event-stream, application/problem+json',
       },
     });
+    ensureOwner();
     if (res.ok && res.headers.get('Content-Type')?.includes('text/event-stream') && res.body) {
       let ended = false;
       await readEvents(res.body, (e) => {
+        ensureOwner();
         if (e.event === 'done') ended = true;
         onEvent(e);
       });
@@ -128,7 +136,8 @@ export async function sendMessage(
       detail?: string;
       message?: string;
     };
-    if (res.status === 401) handleUnauthorized();
+    ensureOwner();
+    if (res.status === 401) handleUnauthorized(token);
     const failure = new ApiError({
       status: res.status,
       code: error.code,

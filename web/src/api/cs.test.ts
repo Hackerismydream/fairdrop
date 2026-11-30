@@ -1,7 +1,13 @@
+import { QueryClient } from '@tanstack/react-query';
+import { clearPrivateQueries } from '../auth/useSession';
 import { afterEach, expect, it, vi } from 'vitest';
-import { readEvents, sendMessage, type StreamEvent } from './cs';
+import { clearToken, getToken, sessionExpired, setToken } from './session';
+import { setUnauthorizedHandler } from './client';
+import { getDetail, readEvents, sendMessage, type StreamEvent } from './cs';
 
 afterEach(() => {
+  clearToken();
+  setUnauthorizedHandler(null);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -64,4 +70,98 @@ it('distinguishes a disconnected stream and a terminal error before streaming', 
   expect(await send()).toBe(false);
   await expect(send()).rejects.toMatchObject({ code: 'CS_SESSION_HANDOFF', message: '已转人工' });
   expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('a 401 expires only the account that sent the message', async () => {
+  const redirect = vi.fn();
+  setUnauthorizedHandler(redirect);
+  setToken('fan-a');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({}, { status: 401 })),
+  );
+  const send = () =>
+    sendMessage('CS', '查订单', 'session-guard', vi.fn(), vi.fn(), new AbortController().signal);
+  const late = send();
+  setToken('fan-b');
+  await expect(late).rejects.toMatchObject({ name: 'AbortError' });
+  expect(getToken()).toBe('fan-b');
+  expect(redirect).not.toHaveBeenCalled();
+  await expect(send()).rejects.toMatchObject({ status: 401 });
+  expect(getToken()).toBeNull();
+  expect(sessionExpired()).toBe(true);
+  expect(redirect).toHaveBeenCalledTimes(1);
+});
+
+it('does not deliver a delayed SSE chunk after switching accounts', async () => {
+  let writer!: ReadableStreamDefaultController<Uint8Array>;
+  const encode = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      writer = controller;
+    },
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })),
+  );
+  setToken('fan-a');
+  let began!: () => void;
+  const started = new Promise<void>((resolve) => {
+    began = resolve;
+  });
+  const accept = vi.fn(() => began());
+  const pending = sendMessage('CS', '查询', 'switch-accounts', accept, vi.fn(), new AbortController().signal);
+  writer.enqueue(encode.encode('event: turn\ndata: {"turnNo":1}\n\n'));
+  await started;
+  setToken('fan-b');
+  writer.enqueue(encode.encode('event: delta\ndata: {"text":"本人回执"}\n\n'));
+  writer.close();
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  expect(accept).toHaveBeenCalledTimes(1);
+});
+
+it('stops a queued 503 retry when the original account signs out', async () => {
+  vi.useFakeTimers();
+  setToken('fan-a');
+  const request = vi.fn(async () => Response.json({}, { status: 503, headers: { 'Retry-After': '1' } }));
+  vi.stubGlobal('fetch', request);
+  const retry = vi.fn();
+  const pending = sendMessage('CS', '查询', 'retry-account', vi.fn(), retry, new AbortController().signal);
+  const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(retry).toHaveBeenCalledTimes(1);
+  clearToken();
+  setToken('fan-b');
+  await vi.advanceTimersByTimeAsync(1000);
+  await rejected;
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('evicts private helpdesk data and cancels a late conversation read on account change', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let finish!: (value: Response) => void;
+  const request = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const fetcher = vi.fn((_url: string, _options: RequestInit) => request);
+  vi.stubGlobal('fetch', fetcher);
+  setToken('fan-a');
+  const old = ['cs', 1, false, 'CS-old'];
+  client.setQueryData(['cs', 1, 'list'], ['old session']);
+  client.setQueryData(['admin', 'cs-list'], ['old handoff']);
+  client.setQueryData(['cs-status'], { enabled: true });
+  const pending = client
+    .fetchQuery({ queryKey: old, queryFn: ({ signal }) => getDetail('CS-old', false, signal) })
+    .catch(() => undefined);
+  clearPrivateQueries(client);
+  setToken('fan-b');
+  expect(fetcher.mock.calls[0][1].signal?.aborted).toBe(true);
+  finish(Response.json({ sessionNo: 'CS-old' }));
+  await pending;
+  expect(client.getQueryData(old)).toBeUndefined();
+  expect(client.getQueryData(['cs', 1, 'list'])).toBeUndefined();
+  expect(client.getQueryData(['admin', 'cs-list'])).toBeUndefined();
+  expect(client.getQueryData(['cs-status'])).toEqual({ enabled: true });
+  client.clear();
 });

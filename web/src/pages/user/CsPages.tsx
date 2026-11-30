@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Alert, Button, Card, Input, Modal, Select, Space, Tag } from 'antd';
 import { CustomerServiceOutlined } from '@ant-design/icons';
+import { ErrorState } from '../../components/PageStates';
+import { getToken } from '../../api/session';
 import { api, ApiError } from '../../api/client';
 import { useSession } from '../../auth/useSession';
 import {
@@ -35,7 +37,9 @@ function useCreate() {
   const navigate = useNavigate();
   return useMutation({
     mutationFn: () => api.post<SessionView>(base),
-    onSuccess: (s) => {
+    onMutate: () => getToken(),
+    onSuccess: (s, _variables, token) => {
+      if (getToken() !== token) return;
       void navigate('/cs/' + s.sessionNo);
     },
   });
@@ -46,17 +50,21 @@ function displayError(e: unknown) {
 const label = (s: SessionView) =>
   s.status === 'ACTIVE' ? t.active : s.status === 'HANDOFF' ? t.handoff : t.closed;
 export function CsList() {
-  const { me } = useSession();
+  const { me, meError, retryMe } = useSession();
   const q = useQuery({
     queryKey: ['cs', me?.id, 'list'],
-    enabled: !!me,
-    queryFn: () => api.get<SessionView[]>(base),
+    enabled: !!me && !meError,
+    queryFn: ({ signal }) => api.get<SessionView[]>(base, signal),
   });
   const create = useCreate();
   const close = useMutation({
     mutationFn: (no: string) => api.post(base + '/' + no + '/close'),
-    onSuccess: () => q.refetch(),
+    onMutate: () => getToken(),
+    onSuccess: (_result, _variables, token) => {
+      if (getToken() === token) return q.refetch();
+    },
   });
+  if (meError) return <ErrorState error={meError} onRetry={retryMe} />;
   return (
     <section className="fd-page fd-cs">
       <h1>{t.list}</h1>
@@ -119,7 +127,10 @@ export function ActionCard({
   }, [action.expiresAt, serverTime]);
   const mutation = useMutation({
     mutationFn: (op: string) => api.post<Action>('/api/cs/actions/' + action.actionNo + '/' + op),
-    onSettled: update,
+    onMutate: () => getToken(),
+    onSettled: (_result, _error, _variables, token) => {
+      if (getToken() === token) update();
+    },
   });
   const a = action.status === 'PENDING' && mutation.data ? mutation.data : action;
   return (
@@ -181,9 +192,19 @@ function History({ messages, admin }: { messages: Message[]; admin: boolean }) {
 }
 export function CsDetail({ admin = false }: { admin?: boolean }) {
   const { sessionNo = '' } = useParams();
-  return <Conversation key={sessionNo + String(admin)} no={sessionNo} admin={admin} />;
+  const { me, meError, retryMe } = useSession();
+  if (meError) return <ErrorState error={meError} onRetry={retryMe} />;
+  if (!me) return <p>{t.loading}</p>;
+  return (
+    <Conversation
+      key={JSON.stringify([me.id, sessionNo, admin])}
+      no={sessionNo}
+      admin={admin}
+      userId={me.id}
+    />
+  );
 }
-function Conversation({ no, admin }: { no: string; admin: boolean }) {
+function Conversation({ no, admin, userId }: { no: string; admin: boolean; userId: number }) {
   const [text, setText] = useState(''),
     [answer, setAnswer] = useState(''),
     [sent, setSent] = useState('');
@@ -196,11 +217,9 @@ function Conversation({ no, admin }: { no: string; admin: boolean }) {
     [reason, setReason] = useState<string>(t.reasons[0]),
     [note, setNote] = useState('');
   const controller = useRef<AbortController | null>(null);
-  const { me } = useSession();
   const query = useQuery({
-    queryKey: ['cs', me?.id, admin, no],
-    enabled: !!me,
-    queryFn: () => getDetail(no, admin),
+    queryKey: ['cs', userId, admin, no],
+    queryFn: ({ signal }) => getDetail(no, admin, signal),
     refetchInterval: (q) =>
       q.state.data?.turnState === 'RUNNING' || (recover && q.state.status === 'error') ? 2000 : false,
   });
@@ -212,7 +231,9 @@ function Conversation({ no, admin }: { no: string; admin: boolean }) {
         (admin ? '/api/admin/cs/sessions' : base) + '/' + no + '/' + op,
         op === 'handoff' ? { reason: (reason + ' ' + note).trim().slice(0, 200) } : undefined,
       ),
-    onSuccess: () => {
+    onMutate: () => getToken(),
+    onSuccess: (_result, _variables, token) => {
+      if (getToken() !== token) return;
       setModal(false);
       return query.refetch();
     },
@@ -220,6 +241,7 @@ function Conversation({ no, admin }: { no: string; admin: boolean }) {
   useEffect(() => () => controller.current?.abort(), []);
   async function send() {
     if (busy || !text.trim()) return;
+    const token = getToken();
     const ac = new AbortController();
     controller.current = ac;
     setBusy(true);
@@ -250,7 +272,7 @@ function Conversation({ no, admin }: { no: string; admin: boolean }) {
       );
       if (!done) setRecover(true);
     } catch (e) {
-      if (ac.signal.aborted) return;
+      if (ac.signal.aborted || getToken() !== token) return;
       if (e instanceof ApiError) {
         setHint(e.status === 503 ? t.unavailable : e.message);
         setText(draft);
@@ -259,7 +281,7 @@ function Conversation({ no, admin }: { no: string; admin: boolean }) {
         setRecover(true);
       }
     } finally {
-      if (!ac.signal.aborted) {
+      if (!ac.signal.aborted && getToken() === token) {
         await query.refetch();
         setBusy(false);
       }

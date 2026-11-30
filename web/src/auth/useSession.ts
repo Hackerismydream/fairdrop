@@ -1,8 +1,15 @@
 import { useSyncExternalStore } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchMe, logout as logoutApi, queryKeys } from '../api/endpoints';
 import { clearToken, getToken, subscribeToken } from '../api/session';
 import type { Me } from '../api/types';
+
+/** removeQueries 同时取消在途读取，避免旧请求在下一次登录后回填。 */
+export function clearPrivateQueries(client: QueryClient) {
+  for (const queryKey of [queryKeys.me, queryKeys.myRegistrations, ['eligibility'], ['admin'], ['cs']]) {
+    client.removeQueries({ queryKey });
+  }
+}
 
 export interface Session {
   token: string | null;
@@ -43,12 +50,11 @@ export function useSession(): Session {
     } catch {
       // 登出失败（比如 token 已经过期）也照样清掉本地的
     }
-    clearToken();
-    queryClient.removeQueries({ queryKey: queryKeys.me });
-    queryClient.removeQueries({ queryKey: queryKeys.myRegistrations });
-    queryClient.removeQueries({ queryKey: ['eligibility'] });
-    queryClient.removeQueries({ queryKey: ['admin'] });
-    queryClient.removeQueries({ queryKey: ['cs'] });
+    const current = getToken();
+    if (current === null || current === token) {
+      clearPrivateQueries(queryClient);
+      clearToken();
+    }
   };
 
   return {

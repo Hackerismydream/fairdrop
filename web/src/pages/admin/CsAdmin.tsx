@@ -11,9 +11,10 @@ export function CsAdmin() {
     [page, setPage] = useState(1);
   const q = useQuery({
     queryKey: ['admin', 'cs-list', status, page],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.get<{ items: SessionView[]; total: number }>(
         '/api/admin/cs/sessions?status=' + status + '&page=' + page,
+        signal,
       ),
   });
   return (
@@ -57,7 +58,7 @@ interface Slot {
 export function CsAgents() {
   const q = useQuery({
     queryKey: ['admin', 'cs-agents'],
-    queryFn: () => api.get<Slot[]>('/api/admin/cs/agents'),
+    queryFn: ({ signal }) => api.get<Slot[]>('/api/admin/cs/agents', signal),
     refetchInterval: 5000,
   });
   return (
@@ -76,10 +77,16 @@ export function CsAgents() {
           dataIndex: key,
           title:
             (
-              { slot: t.slot, status: t.slotStatus, pid: t.pid, lastExitAt: t.lastExitAt, exitCode: t.exitCode, sessions: t.sessions, running: t.running, restarts: t.restarts } as Record<
-                string,
-                string
-              >
+              {
+                slot: t.slot,
+                status: t.slotStatus,
+                pid: t.pid,
+                lastExitAt: t.lastExitAt,
+                exitCode: t.exitCode,
+                sessions: t.sessions,
+                running: t.running,
+                restarts: t.restarts,
+              } as Record<string, string>
             )[key] ?? key,
         }))}
       />
