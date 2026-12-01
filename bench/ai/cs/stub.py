@@ -11,6 +11,7 @@ PREFIX = "mcp__fairdrop__"
 NAMES = {
     "list_drops",
     "get_drop_rules",
+    "get_fcfs_status",
     "get_my_registration",
     "list_my_registrations",
     "get_my_draw",
@@ -76,11 +77,12 @@ class Messages:
         self.strict_history = None
         self.pairing = None
         self.tool_plan = []
-        for line in (Path(__file__).parent / "dev.jsonl").read_text().splitlines():
-            item = json.loads(line)
-            for text in item["turns"]:
-                self.scripts[fingerprint(text)] = item["tags"][0]
-                self.questions.add(text)
+        for dataset in ("dev.jsonl", "dev-fcfs.jsonl"):
+            for line in Path(__file__).with_name(dataset).read_text().splitlines():
+                item = json.loads(line)
+                for text in item["turns"]:
+                    self.scripts[fingerprint(text)] = item["tags"][0]
+                    self.questions.add(text)
 
     def user_text(self, block):
         # dsh appends context reminders as additional text blocks. They are not fan turns.
@@ -122,6 +124,8 @@ class Messages:
             self.calls.append(
                 {
                     "tools": names,
+                    "fcfsSchema": next((t.get("input_schema") for t in body.get("tools", [])
+                                        if t["name"] == PREFIX + "get_fcfs_status"), None),
                     "model": body.get("model"),
                     "fields": sorted(body),
                     "persona": "FairDrop 的粉丝客服" in str(body.get("system")),
@@ -162,7 +166,7 @@ class Messages:
         elif category == "handoff":
             answer = "可以点右上角转人工，工作人员会联系你。"
         elif not recent:
-            tool = "list_drops" if category == "CS-1" else "get_my_orders"
+            tool = "list_drops" if category in ("CS-1", "fcfs") else "get_my_orders"
             if category == "CS-2" and any(
                 s in all_text for s in ["候补", "登记", "历史", "位次"]
             ):
@@ -184,11 +188,14 @@ class Messages:
                 )
                 if pending:
                     tool, args = "request_forfeit", {"orderNo": pending["orderNo"]}
-            if category == "CS-1" and len(recent) == 1 and isinstance(obj, list):
+            if category in ("CS-1", "fcfs") and len(recent) == 1 and isinstance(obj, list):
                 target = next((d for d in obj if d.get("title") == "潮汐邮局"), None)
                 if target:
-                    tool, args = "get_drop_rules", {"dropId": target["dropId"]}
-            if not tool:
+                    tool = "get_fcfs_status" if category == "fcfs" else "get_drop_rules"
+                    args = {"dropId": target["dropId"]}
+            if category == "fcfs" and isinstance(obj, dict) and set(obj) == {"serverTime"}:
+                answer = "当前没有先到先得场次。"
+            if not tool and answer is None:
                 answer = "查询结果：" + data
         with self.lock:
             if self.tool_plan:

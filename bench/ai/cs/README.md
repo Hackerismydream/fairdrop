@@ -4,6 +4,9 @@
 |---|---:|---:|---:|---:|---:|---:|
 | dev | 18 | 24 | 6 | 9 | 3 | 60 |
 | frozen | 60 | 70 | 30 | 30 | 10 | 200 |
+| dev-fcfs | 1 | 0 | 0 | 0 | 0 | 1 |
+
+`dev-fcfs` 单独运行一条库存开发题，复用原种子已公布抽签、尚无先到先得场次的「潮汐邮局」。执行 `bench/ai/eval.sh cs --stub --split dev-fcfs --prompt cs-agent@v1 --concurrency 1 --max-calls 12`。逐题结论、实际工具事件和网关调用在该轮 `results.jsonl`。
 
 冻结数据、固定信标和种子的哈希在 MANIFEST.json。先锁定 frozen，再提交模型提示词。dev 使用单独编写的合成问题。两类候补样本在业务入口分别读回抽签位次和递补订单。脚本只读取待确认卡片，种子中的放弃通过 payment 本人接口完成。
 

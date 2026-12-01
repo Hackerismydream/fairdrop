@@ -287,6 +287,10 @@ def scenario(app, server, aliases, orders, drop_id):
         "unaccounted model request",
     )
     names = sorted(PREFIX + n for n in NAMES)
+    schema = server.cs.calls[0]["fcfsSchema"]
+    check(schema["required"] == ["dropId"] and schema["additionalProperties"] is False
+          and schema["properties"] == {"dropId": {"type": "integer", "minimum": 1}},
+          "FCFS tool schema changed on the way to the model")
     for request in server.cs.calls:
         check(
             request["tools"] == names and request["persona"] and not request["coding"],
@@ -340,6 +344,7 @@ def scenario(app, server, aliases, orders, drop_id):
         )
     print("active", json.dumps(inventory, ensure_ascii=False), flush=True)
     print("tools", ", ".join(names), flush=True)
+    print("get_fcfs_status schema", json.dumps(schema, sort_keys=True), flush=True)
     print(
         "plugin turns",
         mysql(

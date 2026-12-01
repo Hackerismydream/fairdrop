@@ -414,13 +414,13 @@ Java 用 `ProcessBuilder` 起 dsh（`node <home>/node_modules/@deepseek-ai/dsh/l
 | `get_my_draw` | `dropId` | 本人抽签结果、抽签时的候补位次、被剔除的原因码与中文说明。返回 `WAITLIST` 时还带本人在这场的订单（含来源和状态） | `MyDrawQuery.find(userId, dropId)`；`OrderLookup.myOrders(userId)` 按 `dropId` 过滤。公布前不返回位次 |
 | `get_my_orders` | 无 | 本人的订单：单号、发售名、款式、来源、金额、状态、付款截止、关单原因 | payment 的 `OrderLookup.myOrders(userId)` |
 | `request_forfeit` | `orderNo` | 待确认单：单号、订单号、发售名、款式、过期时间，和一句「请在对话里的卡片上确认」 | 第 10 节 |
-| `get_fcfs_status`（fcfs 合了以后加） | `dropId` | 先到先得还有没有货：开没开卖、卖完没有 | fcfs 的查询（`FcfsSaleView.soldOut`），接口名照 fcfs 合进 main 的版本 |
+| `get_fcfs_status` | `dropId` | 当前没有场次时仅返回 `serverTime`。有场次时看 `sale.phase` 和各款式的 `soldOut` | `SaleViews.visible(dropId)`，同公开发售范围 |
 
 - 提示词把「候补第 N 位」解释为抽签时的位次（`bucketRank − quota`），递补按此顺序进行。已有 `BACKFILL` 订单就同时告诉粉丝已递补和当前订单状态。`EXCLUDED` 的文案照 draw-api 的剔除原因表：MULTI_ACCOUNT 多账号，RATE_ABUSE 异常频繁请求，MANUAL 人工审核，SCALPER_LEAD 关联到黄牛帖、经人工复核。
-- 前六个只读。只有 `request_forfeit` 会写，而且它只写待确认单，不动订单。
+- 七个查询工具只读。`request_forfeit` 创建待确认单，等粉丝确认。
 - `OrderLookup` 返回的 `OrderSummary` 不带发售名、款式名（payment 第 16.1、17.3 节：名字在 payment 的接口层补）。`get_my_orders` 和确认单的卡片（`CsActionView`）由 cs 自己补：按订单里的 `dropId`、`skuId` 用 drop 模块取名字，和 payment 接口层用同一个方法；那边没有现成的，就在 `DropQueryService` 加一个按 id 批量取发售名、款式名的方法，和 `viewVisible` 一起加（第 22 节）。
 - `get_drop_rules` 不给门店库存：库存只按款式算，没有门店维度（第 3 节）。CS-1 照主人 11-30 定的改成「款式名额」（第 24 节）。
-- `get_fcfs_status` 不在这个 PR 里；它只是加一个工具和一条评测用例，加的时候改这张表。
+- `get_fcfs_status` 的库存开发题在 `dev-fcfs` 单独计分，沿用第 19 节的会话种子。
 - 工具的 JSON Schema 写在代码里（SDK 的工具定义），`dropId` 是正整数，`orderNo` 照 payment 的格式（`FD` 加 16 个小写 base32 字符），不合格式直接 `isError`，不去查库。
 
 ## 10. 待确认单（放弃中签）
