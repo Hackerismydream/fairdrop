@@ -37,6 +37,8 @@ def numeric_metrics(values, prefix=""):
 
 def load(folder):
     score = json.loads((folder / "score.json").read_text())
+    if not score.get("datasetSha256"):
+        raise ValueError("对比缺少标注来源 datasetSha256")
     if (
         not score["valid"]
         or score["split"] == "human"

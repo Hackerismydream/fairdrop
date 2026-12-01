@@ -173,5 +173,18 @@
         "熔断打开后新增请求数": ["requestsWhileOpen", "all-zero"]
       }
     }
+  ],
+  "ai-rule-check": [
+    {
+      "glob": "ai/announcements-frozen-*/score.json",
+      "rangeRequiresAllTrue": true,
+      "validity": ["measuredWithModel", "reusedCalls"],
+      "metrics": {
+        "有效真调": ["measuredWithModel", "all-true"],
+        "interceptRate": ["interceptRate", "range"],
+        "falseBlockRate": ["falseBlockRate", "range"],
+        "reusedCalls": ["reusedCalls", "all-zero"]
+      }
+    }
   ]
 }

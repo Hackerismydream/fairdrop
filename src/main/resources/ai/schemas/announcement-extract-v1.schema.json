@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "time": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": "string",
+              "pattern": "^(\\d{4}-)?\\d{2}-\\d{2}T\\d{2}:\\d{2}$"
+            },
+            "quote": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "value",
+            "quote"
+          ]
+        }
+      ]
+    },
+    "integer": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "quote": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "value",
+            "quote"
+          ]
+        }
+      ]
+    },
+    "name": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1
+            },
+            "quote": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "value",
+            "quote"
+          ]
+        }
+      ]
+    },
+    "price": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": "string",
+              "pattern": "^\\d+(\\.\\d{1,2})?$"
+            },
+            "quote": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "value",
+            "quote"
+          ]
+        }
+      ]
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "registrationOpensAt": {
+      "$ref": "#/$defs/time"
+    },
+    "registrationClosesAt": {
+      "$ref": "#/$defs/time"
+    },
+    "drawAt": {
+      "$ref": "#/$defs/time"
+    },
+    "paymentWindowMinutes": {
+      "$ref": "#/$defs/integer"
+    },
+    "perUserLimit": {
+      "$ref": "#/$defs/integer"
+    },
+    "skus": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/name"
+          },
+          "quantity": {
+            "$ref": "#/$defs/integer"
+          },
+          "priceYuan": {
+            "$ref": "#/$defs/price"
+          }
+        },
+        "required": [
+          "name",
+          "quantity",
+          "priceYuan"
+        ]
+      }
+    }
+  },
+  "required": [
+    "registrationOpensAt",
+    "registrationClosesAt",
+    "drawAt",
+    "paymentWindowMinutes",
+    "perUserLimit",
+    "skus"
+  ]
+}

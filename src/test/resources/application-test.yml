@@ -22,6 +22,8 @@ spring:
     password: fairdrop
 
 fairdrop:
+  announcement:
+    required: false
   moderation:
     rabbit:
       exchange: fairdrop.moderation.test

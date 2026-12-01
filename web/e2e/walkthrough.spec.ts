@@ -298,6 +298,7 @@ test('浏览器走查：用户端和管理端', async ({ browser, request }) => 
     await dialog.getByRole('button', { name: /^新\s?建$/ }).click();
     await expect(admin.getByText(`已新建「${storeName}」`)).toBeVisible();
     await expect(admin.getByLabel('门店名称')).toHaveCount(0);
+    // 多次走查会留下历史门店，用本次名称的一部分查询，确保新店在第一页。
     await admin.getByLabel('按门店名搜索').fill(`示例 ${suffix}`);
     await admin.getByRole('button', { name: /搜\s?索/ }).click();
     const createdRow = admin.getByRole('row').filter({ hasText: storeName });

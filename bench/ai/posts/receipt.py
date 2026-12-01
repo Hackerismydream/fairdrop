@@ -42,7 +42,7 @@ def identity(dataset, jar, split, prompt, profile, model, stub, timeout_rate, ca
                 lockedBeforeFrozen=locked, priceChecked="2026-11-30")
 
 
-def prepare(folder, request, explicit_id):
+def prepare(folder, request, explicit_id, *, archive_invalid=True):
     """Called under the compose lock. Never replace a successful or unverifiable receipt."""
     # .partial 有时只写出了 metadata，旧版归档有时只留下 score。
     records = (p for pattern in ("**/metadata.json", "**/score.json")
@@ -59,14 +59,6 @@ def prepare(folder, request, explicit_id):
     if not (folder / "DONE").is_file():
         return
     old = json.loads((folder / "score.json").read_text())
-    if old.get("valid") is False and request["timeouts"]["profile"] == "eval":
-        if not old.get("runId") or old["runId"] == request["runId"]:
-            raise ValueError("无效轮需用新 runId 补跑")
-        archive = folder.parent / ".failed"
-        archive.mkdir(exist_ok=True)
-        dest = Path(tempfile.mkdtemp(dir=archive))
-        folder.rename(dest / folder.name)
-        return
     try:
         done = json.loads((folder / "DONE").read_text())
         meta = json.loads((folder / "metadata.json").read_text())
@@ -77,10 +69,20 @@ def prepare(folder, request, explicit_id):
             or old.get("runId") != meta["runId"]
             or (old["valid"] and (old.get("skipped") != [] or old.get("reusedCalls") != 0))):
         raise ValueError("既有回执不完整，请换窗口")
-    mismatched = [k for k, v in request.items() if (k != "runId" or explicit_id)
+    retry = not old["valid"] and request["timeouts"]["profile"] == "eval"
+    mismatched = [k for k, v in request.items() if (k != "runId" or (explicit_id and not retry))
                   and (meta.get(k) != v or k not in meta or old.get(k) != v or k not in old)]
     if mismatched:
         raise ValueError("既有回执不同，请换窗口：" + ", ".join(mismatched))
+    if retry:
+        if not old.get("runId") or old["runId"] == request["runId"]:
+            raise ValueError("无效轮需用新 runId 补跑")
+        if not archive_invalid:
+            return True
+        archive = folder.parent / ".failed"
+        archive.mkdir(exist_ok=True)
+        dest = Path(tempfile.mkdtemp(dir=archive))
+        folder.rename(dest / folder.name)
 
 
 if __name__ == "__main__":
@@ -88,8 +90,10 @@ if __name__ == "__main__":
     if action == "identity":
         data, jar, *settings = args
         print(json.dumps(identity(Path(data), Path(jar), *settings)))
-    elif action == "prepare":
+    elif action in ("check", "prepare"):
         folder, base, run_id, explicit, target = args
         request = dict(json.loads(Path(base).read_text()), runId=run_id)
-        prepare(Path(folder), request, explicit)
+        retry = prepare(Path(folder), request, explicit, archive_invalid=action == "prepare")
         Path(target).write_text(json.dumps(request))
+        if retry:
+            sys.exit(4)  # 唯一可补跑的回执：身份吻合、常规轮成绩无效。

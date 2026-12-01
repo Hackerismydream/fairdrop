@@ -217,6 +217,8 @@ bench/window.sh --window local-drill --only drill --smoke --users 10000 --concur
 
 `BENCH_WINDOW` 把每项放在 `bench/results/<窗口>/<块>/<名字>/`，单独跑老入口时仍可用扁平目录。写入期间名字以 `.partial` 结尾。结束后将 DONE 与结果目录一同发布。DONE 记录开始、结束 epoch 秒、用时、运行中其他 CPU 平均值和时钟是否超限。续跑时，原有 .partial 整目录移到该块的 `.failed/<尝试编号>/<运行名>/`；已有 DONE 的完整配对跳过。遇到只有一部分完成的配对，或运行前被判忙、运行中其他 CPU 平均值过高，整组重新测；被替换的数据归档在块下的 `.rejected/`。每组最多尝试三次；连续受干扰就退出，等空闲后用同一窗口续跑。旧版无 DONE 的历史目录保留，请另取名字。改变构建或测量条件也请另取窗口名。
 
+posts 和 announcements 的每组只有一轮。如果 DONE 已发布而组回执尚未完成，窗口先无模型凭据核验套件身份，再查原轮 DONE 的时钟和 CPU。符合条件即补写组回执，保留原成绩、runId 和调用数。身份冲突或原主机证据缺失时，保留现场并报错。常规 posts 失效轮同样先核原主机证据。正式轮时钟超限时，原件移入 `.rejected` 并退出 3；原轮 CPU 超限的补跑沿用干扰归档。只有原测量符合条件且能够启动补跑时，才将失效成绩移入 `.failed`。
+
 | 文件 | 记录内容 |
 |---|---|
 | window.json | 窗口构建、机器规格、阈值、计划和起止时间 |
@@ -287,6 +289,14 @@ python3 -I bench/summarize.py --window local-ai
 
 结果在 `bench/results/local-ai/ai/gateway-drill-1/`。每轮的 `drill-summary.json` 保存六段状态、桩请求数和原始对账值。窗口的 INDEX 按 all-zero 核对请求与入账尝试之差、超出并发上限数、预算段请求与额度之差、熔断打开后新增请求数。并发登记值 `excessInFlight` 取 `max(0, maxInFlightOverLimit)`，原始差值可以为负。超时段没有观测到开路时，`firstOpenRequestCount` 为空，`requestsWhileOpen` 记 0，该轮因有效性检查失败而无法发布 DONE。旧版失败归档中两者均为 null 且 `valid=false` 时，INDEX 也按 0 核对这一项；已经观测到开路却缺少计数仍会报错。只跑 ai 时，INDEX 会列出其他块缺少的指标并返回非零。直接运行 `bench/ai/gateway-drill.sh --smoke` 会创建独立的本地冒烟窗口。统一测量时运行三轮，模块冒烟不上简历。
 
+## 公告评测
+
+dev 30 条用于调提示词，frozen 120 条包含 60 条一致和 60 条不一致公告。评测用与生产相同的网关、引文校验和字段规则，每条取自己的参考日期与含价格配置。按模板分开生成，冻结文件 SHA-256 和抽查编号见 bench/ai/announcements/MANIFEST.json。
+
+桩冒烟用 `bench/ai/eval.sh announcements --stub --split dev`。统一窗口运行 `bench/ai/eval.sh announcements --split frozen --runs 3 --concurrency 4 --max-calls 200`，从每轮 score.json 读取 interceptRate、falseBlockRate、interceptRateStrict、undeterminedRate。前两项都把无法判定计入拦截。skipped 或调用复用会使该轮无效。模型名、提示词版本、哈希和单价核对日期保存在 build.txt。真模型结果待统一评测。
+
+统一窗口的 ai 块运行网关桩、审核演练、帖子和公告评测。公告正式窗口执行三轮 frozen，每轮 120 条，并发 4，最多 200 次模型请求。local 窗口带 `--smoke` 时，公告改用 dev 和本机桩，每轮 30 条。窗口通过匿名管道读入模型凭据，只在实际发起正式评测时交给对应的应用。两个评测应用均关闭帖子后台消费者。
+
 ## 帖子评测与审核演练
 
 先从本分支打包。开发集 120 条，用于编写规则和提示词。独立作者在规则提交之后制作冻结集 350 条。评测前校验变体拆分、近似样本、模板分布和 git 提交顺序。运行环境、调用明细和口径都保存在窗口结果目录。
@@ -295,6 +305,8 @@ python3 -I bench/summarize.py --window local-ai
 bench/ai/eval.sh posts --stub --smoke --split dev --runs 1 --concurrency 4 --max-calls 300
 bench/ai/moderation-drill.sh --smoke
 ```
+
+帖子正式窗口在 frozen 上跑三轮 eval（每轮最多 800 次）及一轮 prod 超时对照（最多 1500 次）。窗口里的 posts 桩模式沿用其冻结分组，直接 dev 命令使用 120 条开发集。共享桩按提示词区分 gateway-probe、post-moderation 与 announcement-extract。相同正文也会从各自的标注取答案。
 
 脚本自行持有 compose 锁，启动 bench 应用和本地桩。审核演练的五段分别核对正常、故障、重投、开售窗口内 2000 人登记、证据复核到冻结并独立复算。每轮输出 drill-summary.json。开发机记录为「冒烟，不上简历」。真实模型评测的入口和口径见 [帖子评测说明](../bench/ai/posts/README.md)。
 

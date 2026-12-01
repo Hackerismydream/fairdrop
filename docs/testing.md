@@ -216,6 +216,12 @@ Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带
 
 draw-api 的 Java 与 Python 测试使用本地 HTTP 中继和录制的 quicknet 数据。MyDrawIntegrationTest 对照结果 CSV、本人接口与混合登记页，并记录四条 SQL。取消测试覆盖关窗前后 1 毫秒、日志头锁等待、原文与时间核对和跨事务回滚。公告及取消文件由 Python 脚本复算。真实中继只用于手动冒烟，可对持锁运行的短窗口 dev 后端执行 `python3 tools/draw-verify/smoke_drand.py`。
 
+## 发售公告
+
+`make test` 包含公告字段规则、ArchUnit、网关失败映射，以及真实 MySQL、桩模型的发布测试。后者从管理接口创建版本，核对并发校验、过期接管、两位管理员放行、发布回滚和各抽签阶段的离线复算。改库后的公告也要经过复算脚本验证能被检出。
+
+运行 `python3 -IB bench/ai/announcements/test_eval.py` 检查冻结文件再生成、配额、原文引文、重试预算、打分分母和版本比较。测试与日常冒烟使用桩。
+
 ## 审核与线索
 
 用 `make test` 运行 moderation 的归一化和审核链单元测试、ArchUnit、RabbitMQ / MySQL 集成测试、抽签前后的一致性和离线数据校验。进程内 StubModelClient 可编排超时、熔断和 UNSURE。租约测试控制 Clock，并发判定用屏障控制投递时机。外部接口冒烟用回环地址的模型桩。
