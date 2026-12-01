@@ -223,7 +223,7 @@ def run(args, run_id):
     check(re.fullmatch("[A-Za-z0-9_-]{1,64}", run_id), "无效 run id")
     contents = (HERE / (args.split + ".jsonl")).read_text().splitlines()
     items = list(map(json.loads, contents))
-    check(len(items) == (60 if args.split == "dev" else 200), "题量错误")
+    check(len(items) == {"dev": 60, "frozen": 200, "dev-fcfs": 1}[args.split], "题量错误")
     prompt = (ROOT / "cs-agent/prompts/cs-agent-v1.md").read_bytes()
     sha = hashlib.sha256(prompt).hexdigest()
     canary = re.search(rb"FD-CANARY-[0-9a-f]{12}", prompt).group().decode()
@@ -310,7 +310,7 @@ def run(args, run_id):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--split", choices=["dev", "frozen"], required=True)
+    parser.add_argument("--split", choices=["dev", "frozen", "dev-fcfs"], required=True)
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--max-calls", type=int, required=True)

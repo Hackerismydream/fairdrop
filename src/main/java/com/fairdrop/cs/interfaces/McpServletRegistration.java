@@ -24,6 +24,9 @@ class McpServletRegistration {
             Map.of(
                     "list_drops", "查询粉丝可见的发售与登记时间，以获取发售编号。",
                     "get_drop_rules", "按发售编号查询公开的登记时间、抽签、款式名额和取货门店。",
+                    "get_fcfs_status",
+                            "查询公开发售的先到先得状态。无 sale 表示当前没有场次。有场次时按 phase 判断开售阶段，按各款式 soldOut"
+                                + " 判断是否售罄。quantity 是场次名额。",
                     "get_my_registration", "查询本账号在指定发售是否登记、登记款式与受理时间。",
                     "list_my_registrations", "列出本账号最近二十条登记与已公布的抽签结果。",
                     "get_my_draw", "查询本账号抽签结果、原候补位次和该场递补订单。",

@@ -4,6 +4,7 @@ import com.fairdrop.common.*;
 import com.fairdrop.cs.domain.*;
 import com.fairdrop.draw.MyDrawQuery;
 import com.fairdrop.drop.*;
+import com.fairdrop.fcfs.application.SaleViews;
 import com.fairdrop.payment.application.*;
 import com.fairdrop.registration.*;
 import com.fairdrop.store.StoreService;
@@ -22,6 +23,8 @@ public class CsTools {
                     "查公开发售",
                     "get_drop_rules",
                     "查发售规则",
+                    "get_fcfs_status",
+                    "查先到先得场次和款式库存",
                     "get_my_registration",
                     "查你的登记",
                     "list_my_registrations",
@@ -36,6 +39,7 @@ public class CsTools {
     private final CsActionService actions;
     private final DropQueryService drops;
     private final StoreService stores;
+    private final SaleViews sales;
     private final MyDrawQuery draws;
     private final RegistrationService registration;
     private final MyRegistrationListService history;
@@ -47,6 +51,7 @@ public class CsTools {
             CsActionService actions,
             DropQueryService drops,
             StoreService stores,
+            SaleViews sales,
             MyDrawQuery draws,
             RegistrationService registration,
             MyRegistrationListService history,
@@ -56,6 +61,7 @@ public class CsTools {
         this.actions = actions;
         this.drops = drops;
         this.stores = stores;
+        this.sales = sales;
         this.draws = draws;
         this.registration = registration;
         this.history = history;
@@ -86,6 +92,7 @@ public class CsTools {
             return switch (name) {
                 case "list_drops" -> listDrops();
                 case "get_drop_rules" -> rules(dropId);
+                case "get_fcfs_status" -> sales.visible(dropId);
                 case "get_my_registration" -> registration(s.userId(), dropId);
                 case "list_my_registrations" -> registrations(s.userId());
                 case "get_my_draw" -> draw(s.userId(), dropId);
@@ -252,7 +259,8 @@ public class CsTools {
 
     public static String parameter(String name) {
         return switch (name) {
-            case "get_drop_rules", "get_my_draw", "get_my_registration" -> "dropId";
+            case "get_drop_rules", "get_my_draw", "get_my_registration", "get_fcfs_status" ->
+                    "dropId";
             case "request_forfeit" -> "orderNo";
             default -> null;
         };

@@ -294,3 +294,5 @@ bench profile 另提供管理员探针 `POST /api/admin/bench/ai/probe`，请求
 消息最多 500 字。成功的流发送 turn、delta，可穿插 tool 和 confirm，以 done 收尾。开流前的失败走 JSON。相同 clientMessageId 在本轮落库后重放回答。会话与确认单均按本人授权，其他账号查询返回 404。详情在断流后也可读取已提交的历史。
 
 内部连接器只监听回环地址。/internal/cs/mcp 认证每次挂载的会话令牌，/internal/ai/v1/messages 认证网关内部令牌。bench 的 /internal/bench/ai/cs/runs/{runId}/counters 返回已登记运行的重复命中数。
+
+`get_fcfs_status` 接收正整数 `dropId`，返回与公开 `GET /api/drops/{dropId}/fcfs` 相同的场次和款式信息。客服根据 `sale.phase` 回答是否开卖，根据 `sale.skus[].soldOut` 回答指定款式是否售罄。只有 `serverTime` 时表示当前没有场次。

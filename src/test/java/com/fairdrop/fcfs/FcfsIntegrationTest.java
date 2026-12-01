@@ -5,11 +5,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.fairdrop.common.BizException;
+import com.fairdrop.cs.application.CsIds;
+import com.fairdrop.cs.application.CsTools;
+import com.fairdrop.cs.domain.CsRepository;
 import com.fairdrop.drop.*;
 import com.fairdrop.fcfs.application.*;
 import com.fairdrop.fcfs.domain.*;
 import com.fairdrop.payment.application.*;
 import com.fairdrop.support.AdminApiTestBase;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.*;
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
@@ -51,6 +56,9 @@ class FcfsIntegrationTest extends AdminApiTestBase {
     @Autowired OrderIssuingService issuer;
     @Autowired Reconciliation reconcile;
     @Autowired SaleViews views;
+    @Autowired CsTools csTools;
+    @Autowired CsRepository csSessions;
+    @Autowired ObjectMapper json;
     @Autowired OrderQueryService query;
     @Autowired TransactionTemplate tx;
     @Autowired RabbitListenerEndpointRegistry registry;
@@ -309,6 +317,75 @@ VALUES (?,'PUBLISHED',0,0,'a','b','c','fixed','test',0,1,1,0,'a',NOW(3),NOW(3))
         assertThat(query.myPage(u, f.sale.dropId(), 2, 1).pending()).isEmpty();
         assertThat(payment.orderOf(u, f.sale.dropId()).orElseThrow().orderNo())
                 .isEqualTo(result.orderNo());
+    }
+
+    @Test
+    void customerServiceReadsThePublicSaleAndPerStyleSellout() {
+        var drop =
+                drawn(
+                        List.of(
+                                new DropForm.SkuForm("白熊", 1, 5900),
+                                new DropForm.SkuForm("赤狐", 1, 7900)));
+        issuer.issueOnce();
+        long visitor = 2 * users.incrementAndGet();
+        String no = "CSabcdefghijklmnop", hash = CsIds.hash(CsIds.token());
+        csSessions.create(visitor, no, null);
+        var session = csSessions.session(no).orElseThrow();
+        try {
+            csSessions.token(session.id(), hash);
+            var args = Map.<String, Object>of("dropId", drop[0]);
+            String tool = "get_fcfs_status";
+            assertThatThrownBy(() -> csTools.call(hash, tool, args))
+                    .isInstanceOfSatisfying(
+                            BizException.class,
+                            e -> assertThat(e.code()).isEqualTo("CS_NO_RUNNING_TURN"));
+            csSessions.claim(session.id(), 20);
+            for (var invalid :
+                    List.<Map<String, Object>>of(
+                            Map.of(),
+                            Map.of("dropId", 0),
+                            Map.of("dropId", "1"),
+                            Map.of("dropId", 1.5),
+                            Map.of("dropId", drop[0], "userId", visitor))) {
+                assertThatThrownBy(() -> csTools.call(hash, tool, invalid))
+                        .isInstanceOfSatisfying(
+                                BizException.class,
+                                e -> assertThat(e.code()).isEqualTo("INVALID_REQUEST"));
+            }
+            java.util.function.Supplier<JsonNode> read =
+                    () -> json.valueToTree(csTools.call(hash, tool, args));
+            assertThat(read.get().has("sale")).isFalse();
+            long sale = create(drop[0], drop[1], 0);
+            assertThat(read.get().at("/sale/phase").asText()).isEqualTo("UPCOMING");
+            var f = openSale(sale, drop[1]);
+            var open = read.get().get("sale");
+            assertThat(open.get("phase").asText()).isEqualTo("OPEN");
+            assertThat(open.get("skus"))
+                    .allMatch(k -> k.get("soldOut").isBoolean() && !k.get("soldOut").asBoolean());
+            reserve(f, visitor);
+            active.refresh();
+            Map<String, Boolean> byStyle = new HashMap<>();
+            read.get()
+                    .at("/sale/skus")
+                    .forEach(
+                            k ->
+                                    byStyle.put(
+                                            k.get("skuName").asText(),
+                                            k.get("soldOut").booleanValue()));
+            assertThat(byStyle).containsExactlyInAnyOrderEntriesOf(Map.of("白熊", true, "赤狐", false));
+
+            var now = LocalDateTime.now(Sale.OFFSET);
+            var draft =
+                    drops.createDraft(
+                            new DropForm(
+                                    "未公开", now, now.plusHours(1), now.plusHours(2), 30, List.of()));
+            assertThatThrownBy(() -> csTools.call(hash, tool, Map.of("dropId", draft.id())))
+                    .isInstanceOfSatisfying(
+                            BizException.class,
+                            e -> assertThat(e.code()).isEqualTo("DROP_NOT_FOUND"));
+        } finally {
+            csSessions.purge(session);
+        }
     }
 
     @Test

@@ -20,6 +20,16 @@ class CsArchitectureTest {
                                     "com.fairdrop.cs.domain..", "com.fairdrop.common", "java.."));
 
     @ArchTest
+    static final ArchRule fcfsBoundary =
+            noClasses()
+                    .that()
+                    .resideInAPackage("com.fairdrop.cs..")
+                    .should()
+                    .dependOnClassesThat()
+                    .resideInAnyPackage(
+                            "..fcfs.domain..", "..fcfs.infrastructure..", "..fcfs.interfaces..");
+
+    @ArchTest
     static final ArchRule adapters =
             noClasses()
                     .that()
