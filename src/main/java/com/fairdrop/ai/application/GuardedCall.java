@@ -1,5 +1,7 @@
 package com.fairdrop.ai.application;
 
+import com.fairdrop.ai.domain.Usage;
+
 import com.fairdrop.ai.domain.AttemptOutcome;
 import com.fairdrop.ai.domain.LlmStatus;
 import com.fasterxml.jackson.databind.JsonNode;

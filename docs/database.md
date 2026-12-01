@@ -844,3 +844,18 @@ erDiagram
 | POST-2、POST-3、DRAW-1 | `fd_post_review`、`fd_scalper_link`、`fd_scalper_lead` | `uk_review_open`、`uk_link`、`uk_lead` | **已实现** |
 | ANN-1、ANN-2 | `fd_drop_announcement`、`fd_announcement_check`、`fd_announcement_override` | `uk_announcement_published`、`uk_ann_check_running`、`uk_override_check` | **后端已实现** |
 | AI-1 | `fd_ai_call`、`fd_ai_budget` | `uk_ai_call_key`、预算联合主键 | **已实现** |
+
+## 粉丝客服
+
+迁移 `0009-ai-cs.sql` 建六张表。
+
+| 表 | 写入者 | 记录 |
+|---|---|---|
+| fd_cs_session | Java | 本人、会话号、状态、轮次、挂载、会话令牌的 SHA-256 |
+| fd_cs_message | Java | 粉丝、助手与系统消息，同一会话内以 clientMessageId 去重 |
+| fd_cs_action | Java | 订单放弃确认单，生成列唯一约束包含 PENDING 和 CONFIRMING |
+| fd_cs_dsh_session | 插件 | 可恢复的会话头、下一事件序号、租约与 fence |
+| fd_cs_dsh_event | 插件 | 按会话和序号排列的原始事件，入库前移除 MCP 认证头 |
+| fd_cs_turn_stat | 插件 | TURN 的耗时与四个可空 token 桶，BLOCK 的拒绝原因 |
+
+内容按会话最近活跃时间保留 30 天。网关按步骤向 fd_ai_call 写哈希、token 与成本，客服调用的 output_summary 为空。

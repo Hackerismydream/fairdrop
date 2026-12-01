@@ -270,3 +270,21 @@ bench profile 另提供管理员探针 `POST /api/admin/bench/ai/probe`，请求
 | GET `/api/admin/drops/{id}/orders` | ADMIN，订单按状态计数，退款 pending/succeeded/stuck 计数，附支付及退款记录的分页列表。支持 status、page、size |
 | GET `/api/admin/drops/{id}/backfill` | ADMIN，发单与递补截止时间、死信数、各桶游标与名额轮次。slots 每项从 slotNo 起连续 slotCount 个名额，共用该项的轮次和状态。初始连续空位合为一项，released 是名额总数。尚未发单返回 404 ORDERS_NOT_ISSUED |
 | POST `/api/admin/outbox/{id}/replay` | ADMIN，重新发送递补消息并等待确认，成功返回 204 |
+
+## 粉丝客服
+
+| 方法 | 路径 | 行为 |
+|---|---|---|
+| GET | /api/cs/status | 公开的功能开关 |
+| POST、GET | /api/cs/sessions | 新建、列出本人会话 |
+| GET | /api/cs/sessions/{sessionNo} | 本人消息、卡片、状态与服务端时间 |
+| POST | /api/cs/sessions/{sessionNo}/messages | 传 clientMessageId 和 text。受理后返回 SSE |
+| POST | /api/cs/sessions/{sessionNo}/handoff、/close | 转人工可带 reason，关闭后可新建对话 |
+| POST | /api/cs/actions/{actionNo}/confirm、/cancel | 本人显式确认或取消待确认单 |
+| GET | /api/admin/cs/sessions、/api/admin/cs/sessions/{sessionNo} | 待人工列表及详情，详情包含注册手机号 |
+| POST | /api/admin/cs/sessions/{sessionNo}/resolve | 标为人工已处理 |
+| GET | /api/admin/cs/agents | 槽位、挂载数、运行轮次、重启情况 |
+
+消息最多 500 字。成功的流发送 turn、delta，可穿插 tool 和 confirm，以 done 收尾。开流前的失败走 JSON。相同 clientMessageId 在本轮落库后重放回答。会话与确认单均按本人授权，其他账号查询返回 404。详情在断流后也可读取已提交的历史。
+
+内部连接器只监听回环地址。/internal/cs/mcp 认证每次挂载的会话令牌，/internal/ai/v1/messages 认证网关内部令牌。bench 的 /internal/bench/ai/cs/runs/{runId}/counters 返回已登记运行的重复命中数。

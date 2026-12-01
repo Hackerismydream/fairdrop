@@ -524,10 +524,16 @@ sequenceDiagram
 
 ### 模型调用网关
 
-`LlmGateway.call` 渲染提示词、校验 JSON Schema 并处理重试，供公告校验和帖子审核接入。`LlmGuard.open` 单独暴露准入、每次请求的预留和结账、整次调用的终态，留给需要自己控制消息与响应的客服调用方。帖子审核已接入，公告校验和客服的接入由后续模块完成。网关通过 domain 端口使用 MyBatis 和 JDK HttpClient；接口层提供只读管理 API、bench 探针和过期清理任务。
+`LlmGateway.call` 渲染提示词、校验 JSON Schema 并处理重试，供公告校验和帖子审核接入。`LlmGuard.open` 单独暴露准入、每次请求的预留和结账、整次调用的终态，留给需要自己控制消息与响应的客服调用方。帖子审核和客服已接入，公告校验由后续模块完成。网关通过 domain 端口使用 MyBatis 和 JDK HttpClient；接口层提供只读管理 API、bench 探针和过期清理任务。
 
 ## 帖子审核和抽签复核
 
 `moderation.interfaces` 接收 HTTP、定时触发和 RabbitMQ 投递，application 协调短事务，domain 执行归一化、审核链和线索候选判定，infrastructure 实现 JDBC 仓储与网关适配。发帖事务只写 MySQL。私有转发线程在 broker 确认后更新帖子，消费者调用 AI 网关前先提交 attempt。
 
 生产队列 `fairdrop.moderation` 配独立死信队列 `fairdrop.moderation.dlq`。bench、test 使用带环境后缀的队列。登记服务通过 `DrawReadinessContributor` 取得审核阻塞原因。线索复核与冻结均先锁发售行。冻结前检查经只读 `DrawExclusionQuery` 访问剔除名单，证据变动提交后由审核模块自己的线程同步。
+
+## 粉丝客服
+
+浏览器带登录态向 Java 发消息。Java 认领一轮，从固定进程池选择 dsh，通过 ACP stdio 收到文本和工具状态并转成 SSE。模型请求走回环内部连接器上的 Messages 中继，中继持有供应商凭据并向网关申请调用和预算。dsh 持有单独的内部令牌。MCP 使用每次挂载新建的会话令牌，由服务端映射到本人。
+
+cs 的入口、用例、领域和适配器分别位于 interfaces、application、domain、infrastructure。模型网关通过 CsCallContextResolver 取得本轮上下文。会话最多有一轮在跑，多个会话可以共用同一个进程。进程更换后从 MySQL 恢复已持久化的事件。

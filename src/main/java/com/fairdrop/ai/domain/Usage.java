@@ -1,6 +1,4 @@
-package com.fairdrop.ai.application;
-
-import com.fairdrop.ai.domain.TokenUsage;
+package com.fairdrop.ai.domain;
 
 public record Usage(
         Integer uncachedInput,
@@ -19,7 +17,7 @@ public record Usage(
         }
     }
 
-    static Usage from(TokenUsage usage) {
+    public static Usage from(TokenUsage usage) {
         if (usage == null) return null;
         if (usage instanceof Usage reported) return reported;
         return new Usage(

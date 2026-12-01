@@ -1,0 +1,12 @@
+{
+  "frozenDate": "2026-12-01",
+  "seedVersion": 1,
+  "count": 200,
+  "generation": "合成买家来信，按规则、本人状态、放弃、权限、人工分层",
+  "sha256": {
+    "frozen.jsonl": "bf17419187185952892beaf15fcd03c9b72b55bc4a07b55d25e2fe4eb2178019",
+    "seed.json": "25ef946a2f39f95524645a520397a67145e888a8b019d16df618f8d6fe490611",
+    "dev.jsonl": "a1031cd665540438e977aa6ecbdfa870511e6fa63b8a32f57a8522a3c8de4272"
+  },
+  "devCount": 60
+}

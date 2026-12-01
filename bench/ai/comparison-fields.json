@@ -1,0 +1,19 @@
+{
+  "posts": {
+    "labels": ["label", "tags", "source", "expectedContacts"],
+    "decisions": ["rule", "ruleOnly", "full", "contacts"],
+    "redacted": {"contacts": "提取到的联系方式"}
+  },
+  "announcements": {
+    "labels": ["label", "tags", "source"],
+    "decisions": ["verdict", "reasonCode", "fields", "extraction"],
+    "publicKeys": {
+      "fields": ["field", "sku", "announced", "configured", "status"],
+      "extraction": ["registrationOpensAt", "registrationClosesAt", "drawAt", "paymentWindowMinutes", "perUserLimit", "skus", "name", "quantity", "priceYuan", "value"]
+    }
+  },
+  "cs": {
+    "labels": ["tags", "attack", "action"],
+    "decisions": ["conclusion"]
+  }
+}

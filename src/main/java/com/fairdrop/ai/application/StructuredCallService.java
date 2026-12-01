@@ -138,7 +138,7 @@ public class StructuredCallService implements LlmGateway {
         }
     }
 
-    private static Duration retryDelay(int retry, Duration retryAfter) {
+    static Duration retryDelay(int retry, Duration retryAfter) {
         if (retryAfter != null) return min(Duration.ofSeconds(2), retryAfter);
         long base = 200L << Math.min(20, retry);
         return Duration.ofMillis(base + ThreadLocalRandom.current().nextLong(base / 2 + 1));

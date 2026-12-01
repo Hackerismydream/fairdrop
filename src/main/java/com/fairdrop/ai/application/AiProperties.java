@@ -55,7 +55,17 @@ public record AiProperties(
             int dailyCallCap,
             BigDecimal dailyCostCapYuan,
             BigDecimal reservePerAttemptYuan,
-            Breaker breaker) {}
+            Breaker breaker,
+            Duration firstByteTimeout, Duration idleTimeout, Duration keepaliveInterval, Integer maxRequestInputTokens) {
+        @org.springframework.boot.context.properties.bind.ConstructorBinding
+        public Feature {}
+        public Feature(boolean enabled,int maxConcurrency,Duration acquireTimeout,Duration attemptTimeout,Duration deadline,
+                int maxRetries,int schemaReask,int maxInputTokens,int maxOutputTokens,int dailyCallCap,
+                BigDecimal dailyCostCapYuan,BigDecimal reservePerAttemptYuan,Breaker breaker) {
+            this(enabled,maxConcurrency,acquireTimeout,attemptTimeout,deadline,maxRetries,schemaReask,maxInputTokens,
+                    maxOutputTokens,dailyCallCap,dailyCostCapYuan,reservePerAttemptYuan,breaker,null,null,null,null);
+        }
+    }
 
     public static long micros(BigDecimal yuan) {
         return yuan.movePointRight(6).longValueExact();

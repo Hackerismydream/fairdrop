@@ -31,6 +31,7 @@ async function openDrop(page: Page) {
         json: { code: 'SERVICE_BUSY', detail: '服务繁忙，请稍后重试' },
       });
     }
+    if (path === '/api/cs/status') return route.fulfill({ json: { enabled: false } });
     if (path === '/api/skin') return route.fulfill({ json: { skin: 'trendy-toy' } });
     if (path === '/api/users/me') {
       return route.fulfill({ json: { id: 7, nickname: 'u', role: 'USER', realNameVerified: true } });

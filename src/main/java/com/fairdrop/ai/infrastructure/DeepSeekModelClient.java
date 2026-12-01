@@ -1,7 +1,7 @@
 package com.fairdrop.ai.infrastructure;
 
 import com.fairdrop.ai.application.AiProperties;
-import com.fairdrop.ai.application.Usage;
+import com.fairdrop.ai.domain.Usage;
 import com.fairdrop.ai.domain.*;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;

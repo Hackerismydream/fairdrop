@@ -1,3 +1,4 @@
+import { CsEntry } from "../pages/user/CsPages";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { Alert, Avatar, Button, Dropdown, type MenuProps, Tag } from 'antd';
 import {
@@ -97,6 +98,7 @@ export function UserLayout() {
         ) : null}
         <Outlet />
       </main>
+      <CsEntry />
       <footer className="fd-footer">
         <span>FairDrop 演示前端，只用于本地演示，数据都是示例。</span>
         <span>
