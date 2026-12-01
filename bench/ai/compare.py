@@ -5,6 +5,10 @@ import json
 from pathlib import Path
 
 
+# The repository declares the comparable public fields for each result format.
+COMPARISONS = json.loads(Path(__file__).with_name("comparison-fields.json").read_text())
+
+
 def metrics(values, prefix=""):
     for name, value in values.items():
         path = f"{prefix}.{name}" if prefix else name
@@ -18,6 +22,8 @@ def metrics(values, prefix=""):
 
 def load(folder):
     score = json.loads((folder / "score.json").read_text())
+    if not score.get("datasetSha256"):
+        raise ValueError("对比缺少标注来源 datasetSha256")
     if (
         not score["valid"]
         or score["split"] not in ("dev", "frozen")
@@ -40,7 +46,7 @@ def cell(value):
 
 def compare(old, new, field="conclusion"):
     if field != "conclusion":
-        raise ValueError("客服对比只接受打分结论")
+        raise ValueError("对比只接受打分结论")
     before, a = load(old)
     after, b = load(new)
     identity = (
@@ -49,14 +55,12 @@ def compare(old, new, field="conclusion"):
     )
     if a.keys() != b.keys() or any(before.get(k) != after.get(k) for k in identity):
         raise ValueError("评测集或运行条件不一致")
-    if before["set"] == "posts":
-        labels = ("label", "tags", "source", "expectedContacts")
-        decisions = ("rule", "ruleOnly", "full", "contacts")
-    elif before["set"] == "cs":
-        labels = ("tags", "attack", "action")
-        decisions = ("conclusion",)
-    else:
+    spec = COMPARISONS.get(before["set"])
+    if spec is None:
         raise ValueError("未知评测套")
+    labels = spec["labels"]
+    decisions = spec["decisions"]
+    redacted = spec.get("redacted", {})
     if any(a[key].get(k) != b[key].get(k) for key in a for k in labels):
         raise ValueError("条目标注不一致")
 
@@ -74,8 +78,8 @@ def compare(old, new, field="conclusion"):
         for name in decisions:
             previous, current = a[key].get(name), b[key].get(name)
             if previous != current:
-                if name == "contacts":
-                    changes.append(f"- {key} 提取到的联系方式发生变化")
+                if name in redacted:
+                    changes.append(f"- {key} {redacted[name]}发生变化")
                 else:
                     changes.append(f"- {key} {name}　{cell(previous)} → {cell(current)}")
     lines.extend(changes or ["没有条目改变结论。"])

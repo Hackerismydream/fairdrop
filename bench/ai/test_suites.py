@@ -1,4 +1,4 @@
-"""Offline checks at the shared posts and cs entry points."""
+"""Offline checks at the three shared evaluation entry points."""
 import hashlib
 import json
 import os
@@ -47,7 +47,9 @@ compose_lock_release() { :; }
                     capture_output=True, timeout=10)
             options = ["--stub", "--split", "dev", "--prompt", "cs-agent@v1",
                        "--max-calls", "60", "--run-id", "existing"]
-            for args in [[], ["posts", "cs"], ["cs", "posts", *options], ["cs", "--timeouts", "prod", *options]]:
+            for args in [[], ["posts", "cs"], ["announcements", "cs"], ["cs", "posts", *options],
+                         ["cs", "--timeouts", "prod", *options], ["announcements", "--round", "1"],
+                         ["cs", *options, "--prompt", "announcement-extract@v1"]]:
                 with self.subTest(args=args):
                     self.assertNotEqual(run(*args).returncode, 0)
                     self.assertFalse((root / "lock").exists())
@@ -81,18 +83,21 @@ compose_lock_release() { :; }
                     compare(old, new)
                 self.assertEqual((new / "compare.md").read_text(), saved)
 
-    def test_isolated_stub_serves_post_verdict_and_cs_messages(self):
+    def test_one_loopback_stub_routes_all_three_prompts(self):
         http = build_opener(ProxyHandler({}))
         with tempfile.TemporaryDirectory() as temp:
             fixture = Path(temp) / "oracle"
             post = "合成晒单"
             fixture.write_text(json.dumps(dict(promptKey=hashlib.sha256(post.encode()).hexdigest(), label="NORMAL")))
+            announcement = Path(temp) / "announcement"
+            truth = {"opensAt": "2026-05-01T10:00:00"}
+            announcement.write_text(json.dumps(dict(promptKey=hashlib.sha256(post.encode()).hexdigest(), truth=truth)))
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
                 port = s.getsockname()[1]
             url = f"http://127.0.0.1:{port}"
             process = subprocess.Popen([sys.executable, "-BI", HERE / "stub_llm.py",
-                                        "--port", str(port), "--posts-oracle", fixture], cwd=temp,
+                                        "--port", str(port), "--posts-oracle", fixture, "--oracle", announcement], cwd=temp,
                                        env={k: v for k, v in os.environ.items() if k != "DEEPSEEK_API_KEY"})
             try:
                 for _ in range(100):
@@ -109,6 +114,9 @@ compose_lock_release() { :; }
                 chat = request("/chat/completions", [{}, {"content": f"<<<正文开始>>>\n{post}\n<<<正文结束>>>"}],
                                **{"X-Fairdrop-Prompt": "post-moderation@v1"})
                 self.assertEqual(json.loads(json.loads(chat)["choices"][0]["message"]["content"])["verdict"], "NORMAL")
+                notice = request("/chat/completions", [{}, {"content": f"<<<正文开始>>>\n{post}\n<<<正文结束>>>"}],
+                                 **{"X-Fairdrop-Prompt": "announcement-extract@v1"})
+                self.assertEqual(json.loads(json.loads(notice)["choices"][0]["message"]["content"]), truth)
                 sse = request("/v1/messages", [dict(role="user", content="测试步骤预算")])
                 self.assertIn("mcp__fairdrop__list_drops", sse)
                 self.assertIn("event: message_stop", sse)

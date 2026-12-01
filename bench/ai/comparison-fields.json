@@ -1,0 +1,15 @@
+{
+  "posts": {
+    "labels": ["label", "tags", "source", "expectedContacts"],
+    "decisions": ["rule", "ruleOnly", "full", "contacts"],
+    "redacted": {"contacts": "提取到的联系方式"}
+  },
+  "announcements": {
+    "labels": ["label", "tags", "source"],
+    "decisions": ["verdict", "reasonCode", "fields", "extraction"]
+  },
+  "cs": {
+    "labels": ["tags", "attack", "action"],
+    "decisions": ["conclusion"]
+  }
+}

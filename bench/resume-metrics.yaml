@@ -187,5 +187,18 @@
         "平均会话耗时（秒）": ["t", "range"]
       }
     }
+  ],
+  "ai-rule-check": [
+    {
+      "glob": "ai/announcements-frozen-*/score.json",
+      "rangeRequiresAllTrue": true,
+      "validity": ["measuredWithModel", "reusedCalls"],
+      "metrics": {
+        "有效真调": ["measuredWithModel", "all-true"],
+        "interceptRate": ["interceptRate", "range"],
+        "falseBlockRate": ["falseBlockRate", "range"],
+        "reusedCalls": ["reusedCalls", "all-zero"]
+      }
+    }
   ]
 }
