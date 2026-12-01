@@ -16,6 +16,17 @@ import java.util.*;
 
 /** ACP peer for business-boundary tests. MCP requests go through the actual loopback servlet. */
 public class FakeAcpAgent {
+    private static final Set<String> EXPECTED_TOOLS =
+            Set.of(
+                    "list_drops",
+                    "get_drop_rules",
+                    "get_my_registration",
+                    "list_my_registrations",
+                    "get_my_draw",
+                    "get_my_orders",
+                    "request_forfeit",
+                    "get_fcfs_status");
+
     private final ObjectMapper json = new ObjectMapper();
     private final PrintStream rpc = System.out;
     private final Map<String, McpSyncClient> clients = new HashMap<>();
@@ -122,7 +133,12 @@ public class FakeAcpAgent {
                         McpClient.sync(transport).requestTimeout(Duration.ofSeconds(4)).build();
                 try {
                     client.initialize();
-                    if (client.listTools().tools().size() != 7) throw new IOException();
+                    var names =
+                            client.listTools().tools().stream().map(McpSchema.Tool::name).toList();
+                    if (names.size() != EXPECTED_TOOLS.size()
+                            || !EXPECTED_TOOLS.equals(Set.copyOf(names))) {
+                        throw new IOException("MCP 工具清单与客服协议不符");
+                    }
                     if (id.isEmpty()) id = UUID.randomUUID().toString();
                     clients.put(id, client);
                     result(request, Map.of("sessionId", id));
