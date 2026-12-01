@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess
@@ -14,10 +15,12 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
 SEED = json.loads((HERE / "seed.json").read_text())
+SEED_ZONE = ZoneInfo(SEED["timezone"])
 
 
 def check(condition, why):
@@ -239,13 +242,26 @@ def launch(run, out, stub, concurrency, max_calls, extra=()):
         mysql("DROP DATABASE " + app.db)
 
 
+def seed_time(value):
+    # LocalDateTime may trim fractional zeros. Only the public order view supplies an offset.
+    fmt = "%Y-%m-%dT%H:%M:%S"
+    if "." in value:
+        fmt += ".%f"
+    if re.search(r"(?:Z|[+-]\d{2}:\d{2})$", value):
+        return dt.datetime.strptime(value, fmt + "%z")
+    return dt.datetime.strptime(value, fmt).replace(tzinfo=SEED_ZONE)
+
+
+def verify_order_window(db_window, order):
+    created = seed_time(db_window["createdAt"])
+    expiry = seed_time(db_window["expireAt"])
+    check(expiry - created == dt.timedelta(minutes=1440), "数据库发单与到期必须恰好相差 1440 分钟")
+    check(expiry == seed_time(order["expireAt"]), "订单截止与建单记录不一致")
+
+
 def seed(app):
     def clock(local):
-        app.clock(
-            dt.datetime.fromisoformat(local + "+08:00")
-            .astimezone(dt.timezone.utc)
-            .isoformat()
-        )
+        app.clock(seed_time(local).astimezone(dt.timezone.utc).isoformat())
 
     clock("2026-04-30T08:00:00")
     skus = [
@@ -281,7 +297,7 @@ def seed(app):
     frozen = api(manage + "/draw", {}, app.admin)
     target = (
         1
-        + int(dt.datetime.fromisoformat(SEED["drawAt"] + "+08:00").timestamp())
+        + int(seed_time(SEED["drawAt"]).timestamp())
         // SEED["beacon"]["period"]
     )
     check(frozen["commitment"]["beaconRound"] == target, "信标轮次不同")
@@ -293,8 +309,7 @@ def seed(app):
     view = api(manage, token=app.admin)
     for field in ("opensAt", "closesAt", "drawAt"):
         check(
-            dt.datetime.fromisoformat(view[field]).replace(tzinfo=None)
-            == dt.datetime.fromisoformat(SEED[field]),
+            seed_time(view[field]) == seed_time(SEED[field]),
             "发售日期不一致",
         )
     check(view["paymentWindowMinutes"] == 1440, "付款时限不符")
@@ -338,16 +353,7 @@ def seed(app):
             "/api/admin/bench/order-windows?dropId=" + str(did), token=app.admin
         )
         db_window = next(row for row in times if row["orderNo"] == order["orderNo"])
-        created = dt.datetime.fromisoformat(db_window["createdAt"])
-        expiry = dt.datetime.fromisoformat(db_window["expireAt"])
-        check(
-            expiry - created == dt.timedelta(minutes=1440),
-            "数据库发单与到期相差不足 24 小时",
-        )
-        check(
-            expiry == dt.datetime.fromisoformat(order["expireAt"]).replace(tzinfo=None),
-            "订单截止与建单记录不一致",
-        )
+        verify_order_window(db_window, order)
         named[name] = order["orderNo"]
         checks.append([name, source, order["status"], order["amountCents"]])
     for name in ("waitlist_3", "backfill_3"):
