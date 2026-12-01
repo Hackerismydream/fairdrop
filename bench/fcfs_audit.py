@@ -5,6 +5,7 @@ import csv
 import subprocess
 
 from audit_payment import rows, scalar, save
+from fcfs_confirm_evidence import audit_confirmed_message
 
 
 def remaining(sale, sku):
@@ -131,7 +132,7 @@ def check_reads(attempts, reads):
 
 
 def audit(directory, sale, sku, quantity, attempts, kill_at, restart_at, skipped,
-          dropped, reclaimed, peak, dead, expected_users):
+          dropped, reclaimed, peak, dead, expected_users, boundary=None):
     owners = {
         no: int(user) for no, user in rows(f"""
             SELECT o.order_no,o.user_id FROM fd_fcfs_purchase p JOIN fd_order o ON o.id=p.order_id
@@ -203,6 +204,10 @@ def audit(directory, sale, sku, quantity, attempts, kill_at, restart_at, skipped
         noDeadLetters=dead == 0,
         conserved=result["stockDiff"] == 0,
     )
+    if boundary:
+        witness = audit_confirmed_message(directory, boundary, sale, sku, quantity, attempts, kill_at, restart_at)
+        checks["confirmedMessage"] = witness["valid"]
+        result["confirmedMessage"] = witness
     result.update(
         valid=all(checks.values()), missing=[k for k, v in checks.items() if not v]
     )

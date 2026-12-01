@@ -102,3 +102,9 @@ FCFS `6acbbb7899decaf082c817599a89f523d536cbd4` 已包含审核主线，配合�
 支付 PR #54 的头为 `3eb4d955871be5420ed5dac4b5ffe32087946943`，合入主线为 `26f140b2520a3ecd16ede635a90d29c2d77a8696`。FCFS 通过普通 merge 整合到 `820430ad6d878ab797de78eba71972dd6808fab4`。两个分支只在 README 和前端说明有文字冲突，双方内容均已保留。整合后的 web 源码树是 `c9795064308e2bf26e9a8864464da34f4bf7e509`，与之前三方临时组合逐字节一致。主线未改变本次受测的后端源码、数据库迁移及 FCFS 故障脚本。
 
 整合树前端全量 27 文件 167/167，类型检查、lint、生产构建和应用打包通过。直接以该树运行 `bench/with-compose-lock.sh bench/fcfs-web-smoke.sh`，Playwright 1/1（3.7m）。发售 24 的买家 3 从受理回执进入「我的订单」，同号 `FDkzg5taxdoaa5xlab` 显示 CREATING；消费者落库后，返回发售详情从「查看订单并去付款」进入该单，按返回的 cashierPath 打开模拟收银台。买家模拟付款后，订单接口和页面均为 PAID，点返回进入原单详情，另一名买家显示售罄。原件为 `bench/results/local-fcfs-web-20261201-081121-57890/fcfs-web/run-1/browser.json` 和同目录四幅截图。
+
+### 同号晚投的隔离时序
+
+`bench/with-compose-lock.sh bench/fcfs-kill-drill.sh --smoke --confirm-boundary` 使用 dev、bench 两个 profile，并仅为这一万人冒烟开启单号时序控制。普通冒烟与正式三轮保持原入口。第一位属于断连不重试组的买家通过实际发布器向原队列发持久消息，记录相关确认 ID、ACK 及路由退回结果。发布确认到达后，这一笔的 Redis 确认暂缓。如果原消费者已接到该投递，它也在认领前等待。本轮 JVM 仍按库存剩余 60% 的阈值退出，其他消息持续处理。
+
+重启等待和消费延时沿用 §22。该单在真实队列再次投递或首次投递后，夹具只读其补偿终态，再交给普通消费者。各等待均有超时。记录位于当轮 `confirm-boundary/`，包含杀进程前同桶 R、broker 相关确认、恢复后的实际 delivery、补偿终态与同桶 Redis 回执、实际丢弃时间、旧号订单数和同买家后续订单。控制夹具只安排时序，补偿、退库、消息 ACK 及业务订单均由既有流程产生。

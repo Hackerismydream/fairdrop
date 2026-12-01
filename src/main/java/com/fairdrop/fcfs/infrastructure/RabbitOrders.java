@@ -15,6 +15,7 @@ import java.util.concurrent.*;
 
 @Configuration
 public class RabbitOrders implements OrderMessages {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(RabbitOrders.class);
     private final ObjectMapper json;
     private final RabbitTemplate rabbit;
     private final AmqpAdmin admin;
@@ -81,13 +82,15 @@ public class RabbitOrders implements OrderMessages {
                                             .setDeliveryMode(MessageDeliveryMode.PERSISTENT)
                                             .build();
                             rabbit.send(exchange, "order", msg, cd);
-                            cd.getFuture()
-                                    .whenComplete(
-                                            (ack, e) ->
-                                                    confirmed.complete(
-                                                            e == null
-                                                                    && ack.isAck()
-                                                                    && cd.getReturned() == null));
+                            cd.getFuture().whenComplete((ack, error) -> {
+                                boolean accepted = error == null && ack.isAck();
+                                boolean returned = cd.getReturned() != null;
+                                if (log.isDebugEnabled()) {
+                                    log.debug("FCFS_BROKER_CONFIRM {} {} {} {} {} {} {}",
+                                            r.saleId(), r.userId(), r.orderNo(), cd.getId(), queue, accepted, returned);
+                                }
+                                confirmed.complete(accepted && !returned);
+                            });
                         } catch (Exception e) {
                             confirmed.completeExceptionally(e);
                         }

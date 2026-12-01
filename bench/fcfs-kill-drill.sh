@@ -5,7 +5,9 @@ unset DEEPSEEK_API_KEY
 export BENCH_WINDOW="${BENCH_WINDOW:-local-fcfs-$(date +%Y%m%d-%H%M%S)-$$}"
 users=100000
 if bench_smoke_option "${1:-}"; then users=10000; shift; fi
-[[ $# == 0 ]] || { log "用法：bench/fcfs-kill-drill.sh [--smoke]"; exit 2; }
+control=()
+if [[ $users == 10000 && "${1:-}" == --confirm-boundary ]]; then control+=(--confirm-boundary); shift; fi
+[[ $# == 0 ]] || { log "用法：bench/fcfs-kill-drill.sh [--smoke [--confirm-boundary]]"; exit 2; }
 compose_lock_hold "fcfs kill drill"
 trap 'bench_stop_monitor; compose_lock_release' EXIT
 bench_begin fcfs "${BENCH_RUN_NAME:-run-1}" ${smoke_args[@]+"${smoke_args[@]}"}
@@ -17,5 +19,5 @@ fi
 docker exec -i -e MYSQL_PWD=fairdrop "$MYSQL" mysql -ufairdrop --default-character-set=utf8mb4 fairdrop_bench < "$REPO_DIR/src/main/resources/db/schema.sql"
 "$REPO_DIR/db/migrate.sh" fairdrop_bench
 export FAIRDROP_REAL_NAME_PEPPER="${FAIRDROP_REAL_NAME_PEPPER:-$(sed -n 's/^FAIRDROP_REAL_NAME_PEPPER=//p' "$REPO_DIR/.env.example")}"
-python3 -B "$BENCH_DIR/fcfs_drill.py" "$JAR" "$dir" "$users"
+python3 -B "$BENCH_DIR/fcfs_drill.py" "$JAR" "$dir" "$users" ${control[@]+"${control[@]}"}
 bench_end

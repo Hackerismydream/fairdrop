@@ -1,4 +1,6 @@
+import copy
 import unittest
+from fcfs_confirm_evidence import assess
 from fcfs_audit import check_reads, check_requests
 
 
@@ -91,3 +93,44 @@ class ReadEvidenceTest(unittest.TestCase):
         self.assertEqual(report["visibleWithin30s"], 1)
         self.assertEqual(report["firstReadableResponseMissing"], ["FD8"])
         self.assertFalse(report["inconsistentOrderNos"])
+
+class ConfirmedMessageEvidenceTest(unittest.TestCase):
+    def setUp(self):
+        self.sample = dict(sale=7, sku=2, quantity=100, killMs=2000, restartMs=8000,
+            confirmed=dict(order=dict(orderNo="FDold", saleId=7, dropId=9, skuId=2,
+                userId=13, stockBucket="5", acceptedAtMs=1050), confirmedMs=1100),
+            brokerConfirms=[dict(user=13, ack=True, returned=False, queue="fairdrop.fcfs-order.bench",
+                                 correlationId="corr", ms=1099)],
+            beforeKill=dict(sale=7, user=13, bucket="5", reservation=["FDold", "2", "R", "1050"],
+                            remaining=59, checkedMs=1900),
+            delivery=dict(messageId="FDold", queue="fairdrop.fcfs-order.bench", compensated=True,
+                          receivedMs=15000, releasedMs=15100),
+            compensation=["13", "9", "2", "5", "DONE"], redisReceipt="COMPENSATED",
+            buyerAttempts=[dict(status=0, start=1, end=2.01, orderNo="")],
+            dropEventMs=[15102], oldPaymentCount=0, finalBuyerOrders=[])
+
+    def test_single_order_delivery_and_compensation(self):
+        self.assertTrue(all(assess(self.sample).values()))
+        self.sample["buyerAttempts"].append(dict(status=200, orderNo="FDnew", start=20, end=20.1))
+        self.assertFalse(assess(self.sample)["replacementOwnership"])
+        self.sample["finalBuyerOrders"] = [["FDnew","13","FDnew","13","2","2","9","9","FCFS","PAID"]]
+        self.assertTrue(all(assess(self.sample).values()))
+        self.sample["finalBuyerOrders"][0][3] = "30"
+        self.assertFalse(assess(self.sample)["replacementOwnership"])
+
+    def test_unrouted_or_different_delivery_cannot_certify_witness(self):
+        for section, field, value in [("brokerConfirms", "ack", False), ("brokerConfirms", "returned", True),
+                 ("brokerConfirms", "user", 23), ("delivery", "queue", "different"), ("delivery", "messageId", "FDother"),
+                 ("delivery", "compensated", False), ("delivery", "receivedMs", 1500), ("beforeKill", "reservation", ["FDold","2","C","1050"])]:
+            with self.subTest(section=section, field=field):
+                sample = copy.deepcopy(self.sample)
+                row = sample[section][0] if section == "brokerConfirms" else sample[section]
+                row[field] = value
+                self.assertFalse(all(assess(sample).values()))
+
+    def test_missing_or_early_drop_and_wrong_refund_fail(self):
+        for field, value in [("brokerConfirms", []), ("dropEventMs", []), ("dropEventMs", [15099]),
+                ("redisReceipt",""), ("compensation", ["13","9","2","6","DONE"]), ("oldPaymentCount", 1),
+                ("beforeKill", {}), ("buyerAttempts", [])]:
+            with self.subTest(field=field):
+                self.assertFalse(all(assess({**self.sample, field: value}).values()))

@@ -20,10 +20,15 @@ from audit_payment import rows, save
 from fcfs_audit import remaining, audit
 
 
-def run(jar, directory, count, work):
+def run(jar, directory, count, work, controlled=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
+    boundary = directory / "confirm-boundary" if controlled else None
+    if boundary:
+        if count != 10000:
+            raise ValueError("确认时序控制仅用于一万人的隔离冒烟")
+        boundary.mkdir()
     logfile = directory / "app.log"
     child = load = None
     monitor_stop = threading.Event()
@@ -55,6 +60,11 @@ def run(jar, directory, count, work):
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 
     def launch(seeds, delay):
+        options = []
+        if boundary:
+            options = [f"--fairdrop.bench.fcfs-confirm-directory={boundary.resolve()}",
+                       f"--fairdrop.bench.fcfs-recover-delivery={str(seeds == 0).lower()}",
+                       "--logging.level.com.fairdrop.fcfs.infrastructure.RabbitOrders=DEBUG"]
         with logfile.open("a") as out:
             return subprocess.Popen(
                 [
@@ -75,6 +85,7 @@ def run(jar, directory, count, work):
                     "--fairdrop.fcfs.reserve-grace=10s",
                     "--fairdrop.fcfs.reconcile-interval=2s",
                     f"--fairdrop.fcfs.listener.start-delay={delay}s",
+                    *options,
                     "--logging.level.com.fairdrop.fcfs.application.Reconciliation=DEBUG",
                     "--logging.level.com.fairdrop.fcfs.application.FcfsOrderWriter=DEBUG",
                 ],
@@ -206,7 +217,23 @@ def run(jar, directory, count, work):
             def threshold():
                 if load.poll() is not None:
                     raise RuntimeError("客户端在达到库存阈值以前退出")
-                return remaining(sid, sku) <= quantity * 0.6
+                stock = remaining(sid, sku)
+                if stock > quantity * 0.6:
+                    return False
+                if boundary:
+                    receipt = json.loads((boundary / "confirmed.json").read_text())
+                    order = receipt["order"]
+                    if (order["saleId"], order["skuId"], order["dropId"]) != (sid, sku, drop):
+                        raise ValueError("在途确认属于其他场次")
+                    key = f"fcfs:{{{sid}:{order['stockBucket']}}}:resv"
+                    value = subprocess.check_output(["docker", "exec", "fairdrop-redis-master-1", "redis-cli",
+                        "--raw", "-n", "2", "HGET", key, str(order["userId"])], text=True).strip()
+                    fields = value.split("|")
+                    if fields != [order["orderNo"], str(sku), "R", str(order["acceptedAtMs"])]:
+                        raise ValueError("杀进程前的确认单号、款式或预留状态不符")
+                    save(boundary / "before-kill.json", dict(remaining=stock, reservation=fields,
+                         user=order["userId"], sale=sid, bucket=order["stockBucket"], checkedMs=time.time_ns() // 1_000_000))
+                return True
 
             wait_until(threshold, 90, interval=0.2)
             kill_at = time.time()
@@ -275,6 +302,7 @@ def run(jar, directory, count, work):
             max(queue_depths),
             dead,
             count,
+            boundary,
         )
         print(
             json.dumps(
@@ -307,4 +335,4 @@ def run(jar, directory, count, work):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        run(Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]), Path(temp))
+        run(Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]), Path(temp), "--confirm-boundary" in sys.argv[4:])
