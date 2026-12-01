@@ -53,6 +53,7 @@ for (const width of [375, 1280]) {
     const skus = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, name: `款式 ${i + 1}`, quota: i + 1 }));
     await page.route(url => url.pathname.startsWith('/api/'), route => {
       const path = new URL(route.request().url()).pathname;
+      if (path === '/api/cs/status' && route.request().method() === 'GET') return route.fulfill({ json: { enabled: false } });
       if (path === '/api/skin') return route.fulfill({ json: { skin: 'trendy-toy' } });
       if (path === '/api/drops') return route.fulfill({ json: { serverTime: '2026-12-01T08:00:00', drops: [] } });
       if (path === '/api/draws/log') return route.fulfill({ body: '' });
