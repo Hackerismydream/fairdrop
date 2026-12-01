@@ -18,6 +18,7 @@ public class ActiveSales {
     private final DropQueryService drops;
     private final StockStore stock;
     private final FcfsOrders payment;
+    private final Object publication = new Object();
     private volatile Map<Long, Sale> byDrop;
     private volatile Map<Long, Set<Long>> availableBySale = Map.of();
 
@@ -32,9 +33,9 @@ public class ActiveSales {
     @org.springframework.context.event.EventListener(
             org.springframework.boot.context.event.ApplicationReadyEvent.class)
     public synchronized void refresh() {
-        byDrop = listedSales();
+        var current = loadSales(byDrop);
         var available = new HashMap<Long, Set<Long>>();
-        for (var sale : byDrop.values()) {
+        for (var sale : current.values()) {
             if (sale.warmedAt() == null) continue;
             try {
                 available.put(sale.id(), stock.availableSkus(sale));
@@ -56,10 +57,13 @@ public class ActiveSales {
                 .collect(Collectors.toUnmodifiableMap(Sale::dropId, s -> s));
     }
 
-    // HTTP 可能先于 ApplicationReadyEvent 到达。真实的已确认预留必须从在库场次查到。
-    private synchronized Map<Long, Sale> initialSales() {
-        if (byDrop == null) byDrop = listedSales();
-        return byDrop;
+    private Map<Long, Sale> loadSales(Map<Long, Sale> previous) {
+        // 冷读可能已持有订单事务的 JDBC 连接，不能等待正在借连接的刷新线程。
+        var loaded = listedSales();
+        synchronized (publication) {
+            if (byDrop == previous) byDrop = loaded;
+            return byDrop;
+        }
     }
 
     public boolean soldOut(Sale sale, long sku) {
@@ -69,7 +73,7 @@ public class ActiveSales {
 
     public Collection<Sale> all() {
         var current = byDrop;
-        return (current == null ? initialSales() : current).values();
+        return (current == null ? loadSales(null) : current).values();
     }
 
     public Sale get(long drop) {
