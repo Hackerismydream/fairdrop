@@ -24,7 +24,7 @@
 |---|---|
 | <img src="assets/demo/preview-detail-dark.png" alt="发售详情页的深色模式：倒计时、三个时间节点、款式选择和抽签公示" width="560"> | <img src="assets/demo/preview-draw-mobile.png" alt="手机宽度下的抽签公示页：随机数、名单哈希和可下载的公示文件" width="240"> |
 
-页面上的发售、门店和用户都是演示数据。完整的走查截图在 [docs/screenshots/](docs/screenshots/)（每张截的是什么见 [docs/frontend.md](docs/frontend.md#走查和截图)）。那一套是 2026-12-01 换新配色之前拍的，重拍前看到的还是旧的紫色界面。
+页面上的发售、门店和用户都是演示数据。完整的走查截图在 [docs/screenshots/](docs/screenshots/)（每张截的是什么见 [docs/frontend.md](docs/frontend.md#走查和截图)）。
 
 ## 亮点
 
