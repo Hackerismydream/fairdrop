@@ -22,7 +22,7 @@ sys.path.insert(0, str(HERE))
 from hostcheck import CONF, allowlist_digest
 
 MODES = ["SYNC_DB", "BROKER_CONFIRM", "REDIS_STREAM"]
-SEGMENTS = {1: ["modes", "drill"], 2: ["draw", "payment"], 3: ["ai"]}
+SEGMENTS = {1: ["modes", "drill"], 2: ["draw", "payment", "fcfs"], 3: ["ai"]}
 hung_up = False
 
 
@@ -88,6 +88,11 @@ def payment_runs(a):
         yield [Run("payment", "race", f"run-{i}", 4, 300 if a.smoke else 3000)]
 
 
+def fcfs_runs(a):
+    for i in range(1, (1 if a.smoke else 3) + 1):
+        yield [Run("fcfs", "kill", f"run-{i}", 200, 10000 if a.smoke else 100000)]
+
+
 def gateway_drills(a):
     for round_number in range(1, a.rounds + 1):
         yield [Run("ai", "gateway-drill", f"gateway-drill-{round_number}", 20, 225)]
@@ -137,6 +142,7 @@ BLOCKS = {
     "drill": Block(window_drills, drill_command),
     "modes": Block(window_modes, mode_command),
     "draw": Block(window_draws, lambda run, a: ["draw-bench.sh", "--seed", run.mode, "--users", str(run.users)]),
+    "fcfs": Block(fcfs_runs, lambda run, a: ["fcfs-kill-drill.sh"]),
     "payment": Block(payment_runs, lambda run, a: ["payment-race.sh"]),
     "ai": Block(ai_runs, ai_command),
 }

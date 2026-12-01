@@ -28,7 +28,9 @@ public interface OrderRepository {
 
     List<Long> users(long dropId);
 
-    Map<Long, Integer> liveFcfs(long dropId);
+    Map<Long, Long> liveFcfs(long dropId);
+
+    Set<String> liveFcfsNumbers(long dropId);
 
     List<Order> payable(long dropId, String orderNo);
 

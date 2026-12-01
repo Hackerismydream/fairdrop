@@ -236,6 +236,10 @@ draw-api 的 Java 与 Python 测试使用本地 HTTP 中继和录制的 quicknet
 
 `bench/test_audit_payment.py` 用独立的小账本跑同一组审计查询。定向反例包括已入账又退款、两本账都记了相同的部分退款、错退订单、同号额外流水、故障导出场次不符，以及补查先于回调。
 
+## 抢购回归
+
+FcfsIntegrationTest 在测试库和 Redis DB 1 上检查区间数量、建场准入、同人并发、热桶调拨、重复消费、超限事务回滚、关单和切主损失。测试队列与开发和演练隔离。FcfsArchitectureTest 检查领域依赖和适配器边界。
+
 ## 客服
 
 `make test` 默认运行 Java 用例，使用 ACP 测试进程和本地编排服务。`make cs-agent-test` 编译插件，在隔离 MySQL 库运行锁定版本的持久化与实时写入契约、租约和预算测试。`make cs-e2e` 启动真实 dsh 和回环模型桩，通过粉丝、管理员接口观察恢复、授权、工具及卡片。`make web-test web-build` 验证终端状态、重试、SSE 分片与历史恢复。所有共享中间件验证遵循 Compose 锁。

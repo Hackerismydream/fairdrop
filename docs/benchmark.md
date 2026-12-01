@@ -320,6 +320,10 @@ bench/ai/moderation-drill.sh --smoke
 
 正式 payment 块每场 2000 个名额、3000 人登记，共三场。构建阶段的数据只作冒烟，不上简历。
 
+## 抢购进程故障演练
+
+打包后运行 `bench/with-compose-lock.sh bench/fcfs-kill-drill.sh --smoke`。只启动和终止该脚本的 dev,bench 子进程，使用 bench 库和 Redis DB 2。记录每次请求，逐单核对 HTTP 200，独立计算 quantity 减剩余减有效订单。有效性条件和原始计数写入 fcfs/run-1/audit.json。冒烟，不上简历。正式窗口的 fcfs 块运行三轮。
+
 ## 客服评测
 
 先构建应用和插件，再运行 `bench/ai/eval.sh cs --split dev --stub --runs 1 --concurrency 4 --prompt cs-agent@v1 --max-calls 1200`。脚本在隔离库中经所属模块重建两个款式的抽签、待付款和候补样本，读取初始的重复计数，之后才派题。本地桩结果放在 `bench/results/local-ai-cs/ai/<runId>/`。单次调用按实际 HTTP attempts 核销预算。

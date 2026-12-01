@@ -1,0 +1,69 @@
+.fd-fcfs-box {
+  display: grid;
+  gap: 12px;
+}
+
+.fd-fcfs-box .fd-section-title {
+  margin: 0;
+}
+.fd-fcfs-box a,
+.fd-fcfs-admin > a {
+  color: var(--fd-primary);
+}
+.fd-fcfs-box [aria-live]:empty,
+.fd-fcfs-admin [role='status']:empty {
+  display: none;
+}
+.fd-fcfs-sku {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 8px;
+  border-top: 1px solid var(--fd-border);
+}
+
+.fd-fcfs-admin {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+.fd-fcfs-admin label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.fd-fcfs-admin input {
+  max-width: 100%;
+  padding: 7px 10px;
+  font: inherit;
+  color: var(--fd-text);
+  background: var(--fd-surface);
+  border: 1px solid var(--fd-border);
+  border-radius: var(--fd-radius);
+}
+.fd-fcfs-admin input[type='number'] {
+  width: 7em;
+}
+.fd-fcfs-admin button {
+  justify-self: start;
+}
+.fd-fcfs-admin summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.fd-fcfs-admin details > :not(summary) {
+  margin-top: 8px;
+}
+.fd-fcfs-admin table {
+  border-collapse: collapse;
+  width: min(100%, 460px);
+}
+.fd-fcfs-admin th,
+.fd-fcfs-admin td {
+  padding: 6px 8px;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid var(--fd-border);
+}

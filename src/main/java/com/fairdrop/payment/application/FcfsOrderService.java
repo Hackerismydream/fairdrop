@@ -41,6 +41,10 @@ public class FcfsOrderService implements FcfsOrders {
         return orders.users(dropId);
     }
 
+    public Optional<java.time.LocalDateTime> backfillDeadline(long dropId) {
+        return backfill.issue(dropId).map(Issue::backfillDeadline);
+    }
+
     public Map<Long, Integer> releasedBySku(long dropId) {
         var counts = new HashMap<Long, Integer>();
         for (var s : draw.pinnedSnapshot(dropId).skus())
@@ -48,9 +52,11 @@ public class FcfsOrderService implements FcfsOrders {
         return counts;
     }
 
-    public Map<Long, Integer> liveFcfsOrdersBySku(long dropId) {
+    public Map<Long, Long> liveFcfsOrdersBySku(long dropId) {
         return orders.liveFcfs(dropId);
     }
+
+    public Set<String> liveOrderNumbers(long dropId) { return orders.liveFcfsNumbers(dropId); }
 
     public String newOrderNo() {
         return OrderNumbers.order();

@@ -32,6 +32,7 @@ const AdminLayout = lazy(() => import('./layouts/AdminLayout').then((m) => ({ de
 const AdminDropsPage = lazy(() => import('./pages/admin/AdminDropsPage').then((m) => ({ default: m.AdminDropsPage })));
 const DropEditPage = lazy(() => import('./pages/admin/DropEditPage').then((m) => ({ default: m.DropEditPage })));
 const ReadinessPage = lazy(() => import('./pages/admin/ReadinessPage').then((m) => ({ default: m.ReadinessPage })));
+const FcfsSalesPage = lazy(() => import('./pages/admin/FcfsSalesPage').then((m) => ({ default: m.FcfsSalesPage })));
 const StoresPage = lazy(() => import('./pages/admin/StoresPage').then((m) => ({ default: m.StoresPage })));
 
 /** 接口回 401：token 已经清掉，带着当前地址跳登录页，登录后回来。 */
@@ -124,6 +125,7 @@ export function AppRoutes() {
             <Route path="drops/:dropId/edit" element={<DropEditPage />} />
             <Route path="drops/:dropId/readiness" element={<ReadinessPage />} />
             <Route path="readiness" element={<ReadinessPage />} />
+            <Route path="drops/:dropId/fcfs" element={<FcfsSalesPage/>} />
             <Route path="stores" element={<StoresPage />} />
             <Route path="cs" element={<CsAdmin />} />
             <Route path="cs/agents" element={<CsAgents />} />

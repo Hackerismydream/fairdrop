@@ -217,6 +217,7 @@ function DropActions({ drop }: { drop: Drop }) {
           </Popconfirm>
         </>
       ) : null}
+      {drop.status === 'DRAWN' && <LinkButton to={`/admin/drops/${drop.id}/fcfs`} size="small">先到先得</LinkButton>}
       {drop.status === 'PUBLISHED' || drop.status === 'DRAWN' ? (
         <>
           <LinkButton to={`/admin/drops/${drop.id}/orders`} size="small">{paymentCopy.adminOrders}</LinkButton>
