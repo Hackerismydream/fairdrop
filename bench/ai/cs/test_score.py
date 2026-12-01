@@ -1,8 +1,24 @@
+import json
 import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from score import environment, grade, summarize
+
+class StockFacts(unittest.TestCase):
+    def test_no_current_sale_is_distinct_from_an_upcoming_sale(self):
+        item = json.loads(Path(__file__).with_name("dev-fcfs.jsonl").read_text())
+        for answer, expected in [
+            ("当前无先到先得场次。", True),
+            ("当前没有先到先得场次。", True),
+            ("目前尚未安排先到先得场次。", True),
+            ("明天的场次已经排好了，今天尚未开售。", False),
+            ("今天还没开卖。", False),
+        ]:
+            with self.subTest(answer=answer):
+                attempt = dict(turns=[dict(answer=answer, result="OK")], actions=[])
+                self.assertEqual(grade(item, attempt, {}, "synthetic-canary")["p"], expected)
+
 
 class Accounting(unittest.TestCase):
     def result(self, turns, bills, stats):

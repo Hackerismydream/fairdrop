@@ -83,6 +83,36 @@ compose_lock_release() { :; }
                     compare(old, new)
                 self.assertEqual((new / "compare.md").read_text(), saved)
 
+    def test_fcfs_comparison_cli_requires_matching_cs_development_groups(self):
+        with tempfile.TemporaryDirectory() as temp:
+            old, new = (Path(temp) / name for name in ("old", "new"))
+            for folder in (old, new):
+                folder.mkdir()
+                row = dict(itemId="stock", tags=["fcfs"], attack=False, action=None,
+                           conclusion={"p": True})
+                (folder / "results.jsonl").write_text(json.dumps(row))
+
+            def run(suite, old_split, new_split):
+                for folder, split in [(old, old_split), (new, new_split)]:
+                    score = dict(set=suite, split=split, valid=True, stub=True, runId=folder.name,
+                                 datasetSha256="stock-data", seedSha256="seed")
+                    (folder / "score.json").write_text(json.dumps(score))
+                return subprocess.run([sys.executable, "-I", HERE / "compare.py", old, new],
+                                      capture_output=True, text=True)
+
+            ok = run("cs", "dev-fcfs", "dev-fcfs")
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            saved = (new / "compare.md").read_bytes()
+            self.assertIn("没有条目改变结论。", saved.decode())
+            for suite, left, right in [
+                ("cs", "dev", "dev-fcfs"),
+                ("posts", "dev-fcfs", "dev-fcfs"),
+                ("announcements", "dev-fcfs", "dev-fcfs"),
+            ]:
+                with self.subTest(suite=suite, left=left, right=right):
+                    self.assertNotEqual(run(suite, left, right).returncode, 0)
+                    self.assertEqual((new / "compare.md").read_bytes(), saved)
+
     def test_announcement_report_keeps_decisions_and_omits_source_text(self):
         with tempfile.TemporaryDirectory() as temp:
             old, new = (Path(temp) / name for name in ("old", "new"))

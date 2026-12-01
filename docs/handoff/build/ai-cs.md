@@ -78,6 +78,7 @@
 做：
 
 - 回答本场发售的规则：开售、截止、抽签时间，抽签规则，付款时限，每个款式的名额，全局的门店列表（CS-1，主人 11-30 定的「款式名额」）；
+- 查当前可见发售的先到先得场次、开售阶段和各款式的售罄状态（第 9.3 节）；
 - 查本人的登记、中签结果、候补位次、订单（CS-2）；
 - 放弃中签：工具建待确认单，粉丝在页面上确认，走 payment 的 `ForfeitService.forfeit`，和页面上的放弃是同一个方法，之后照 payment 的递补（D9）；
 - 转人工（requirements 5.4）：会话标成「待人工」，AI 不再回；管理端能看（第 14 节）。
@@ -85,7 +86,6 @@
 不做：
 
 - 改提货门店和时段（CS-3，D8，等 pickup）。
-- 「先到先得还有没有货」：fcfs 合了以后加一个工具（第 9.3 节最后一条），这一版不报。
 - 门店库存：现在库存只按款式算，没有门店维度（REG-6 不做，`fd_drop_store` 只在计划里）。
 - 站内的人工回复：转人工以后人工在站外联系粉丝（主人 11-30 定）。
 - 图片、附件、语音，会话压缩（compaction）：插件里禁用，模型看不到也用不到（第 5.2 节）。
@@ -1089,6 +1089,7 @@ com.fairdrop.cs/
 | registration | `RegistrationService.findMine`、`MyRegistrationListService.list` |
 | draw | `MyDrawQuery.find` |
 | payment | `OrderLookup.myOrders`、`myOrder`，`ForfeitService.forfeit` |
+| fcfs | `fcfs.application.SaleViews.visible(dropId)`，与公开页共用场次和款式查询 |
 | user | 按 id 取用户（管理端详情的手机号），用现有的方法 |
 | common | `DependencyFailures`、`BizException`、`PageResult` |
 
