@@ -83,6 +83,37 @@ compose_lock_release() { :; }
                     compare(old, new)
                 self.assertEqual((new / "compare.md").read_text(), saved)
 
+    def test_announcement_report_keeps_decisions_and_omits_source_text(self):
+        with tempfile.TemporaryDirectory() as temp:
+            old, new = (Path(temp) / name for name in ("old", "new"))
+            old.mkdir()
+            new.mkdir()
+            score = dict(set="announcements", split="dev", stub=True, valid=True, datasetSha256="fixture")
+            for path in (old, new):
+                (path / "score.json").write_text(json.dumps(dict(score, runId=path.name)))
+
+            def row(marker, status, amount):
+                return dict(itemId="notice", verdict="INCONSISTENT", reasonCode="FIELD_MISMATCH",
+                            fields=[dict(field="skuQuantity", status=status, announced=str(amount),
+                                         quote=marker, source={"body": marker})],
+                            extraction={"skus": [{"quantity": {"value": amount, "quote": marker},
+                                                  "source": [{"text": marker}]}]})
+
+            (old / "results.jsonl").write_text(json.dumps(row("private-before", "MATCH", 25)))
+            for status, amount in [("MATCH", 25), ("MISMATCH", 30)]:
+                with self.subTest(status=status):
+                    (new / "results.jsonl").write_text(json.dumps(row("private-after", status, amount)))
+                    compare(old, new)
+                    report = (new / "compare.md").read_text()
+                    self.assertNotIn("private-before", report)
+                    self.assertNotIn("private-after", report)
+                    self.assertIn("notice fields", report)
+                    self.assertIn("notice extraction", report)
+                    if status == "MISMATCH":
+                        self.assertIn('"status": "MATCH"', report)
+                        self.assertIn('"status": "MISMATCH"', report)
+                        self.assertIn('"value": 30', report)
+
     def test_one_loopback_stub_routes_all_three_prompts(self):
         http = build_opener(ProxyHandler({}))
         with tempfile.TemporaryDirectory() as temp:

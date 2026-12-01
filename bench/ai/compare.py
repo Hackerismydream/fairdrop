@@ -44,6 +44,14 @@ def cell(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True).replace("|", "\\|")
 
 
+def public_fields(value, keys):
+    if isinstance(value, list):
+        return [public_fields(v, keys) for v in value]
+    if isinstance(value, dict):
+        return {k: public_fields(v, keys) for k, v in value.items() if k in keys}
+    return value
+
+
 def compare(old, new, field="conclusion"):
     if field != "conclusion":
         raise ValueError("对比只接受打分结论")
@@ -61,6 +69,7 @@ def compare(old, new, field="conclusion"):
     labels = spec["labels"]
     decisions = spec["decisions"]
     redacted = spec.get("redacted", {})
+    projections = spec.get("publicKeys", {})
     if any(a[key].get(k) != b[key].get(k) for key in a for k in labels):
         raise ValueError("条目标注不一致")
 
@@ -80,8 +89,14 @@ def compare(old, new, field="conclusion"):
             if previous != current:
                 if name in redacted:
                     changes.append(f"- {key} {redacted[name]}发生变化")
-                else:
-                    changes.append(f"- {key} {name}　{cell(previous)} → {cell(current)}")
+                    continue
+                if name in projections:
+                    previous = public_fields(previous, projections[name])
+                    current = public_fields(current, projections[name])
+                    if previous == current:
+                        changes.append(f"- {key} {name} 的来源记录发生变化")
+                        continue
+                changes.append(f"- {key} {name}　{cell(previous)} → {cell(current)}")
     lines.extend(changes or ["没有条目改变结论。"])
     (new / "compare.md").write_text("\n".join(lines) + "\n")
 
