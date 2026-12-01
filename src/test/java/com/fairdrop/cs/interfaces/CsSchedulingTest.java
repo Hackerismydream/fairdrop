@@ -80,34 +80,35 @@ class CsSchedulingTest {
                         });
         var drawThread = new CompletableFuture<String>();
         doAnswer(call -> drawThread.complete(Thread.currentThread().getName())).when(draw).tick();
+        // The scheduler can call ownsDirectory as soon as this context starts.
+        // Finish installing answers on the shared mocks before publishing them to it.
+        var detach = new CompletableFuture<String>();
+        var compensate = new CompletableFuture<String>();
+        var purge = new CompletableFuture<String>();
+        doAnswer(call -> detach.complete(Thread.currentThread().getName()))
+                .when(agent)
+                .detachIdle();
+        doAnswer(call -> compensate.complete(Thread.currentThread().getName()))
+                .when(actions)
+                .compensate();
+        when(repo.stale(any(Duration.class), eq(true)))
+                .thenAnswer(
+                        call -> {
+                            purge.complete(Thread.currentThread().getName());
+                            return List.of();
+                        });
+        when(agent.ownsDirectory()).thenReturn(true);
         runner.withPropertyValues("fairdrop.cs.enabled=true")
                 .run(
                         context -> {
                             assertThat(executors(context)).isEqualTo(baseline.get());
                             var jobs = context.getBean(CsJobs.class);
-                            var detach = new CompletableFuture<String>();
-                            var compensate = new CompletableFuture<String>();
-                            var purge = new CompletableFuture<String>();
-                            doAnswer(call -> detach.complete(Thread.currentThread().getName()))
-                                    .when(agent)
-                                    .detachIdle();
-                            doAnswer(call -> compensate.complete(Thread.currentThread().getName()))
-                                    .when(actions)
-                                    .compensate();
-                            when(repo.stale(any(Duration.class), eq(true)))
-                                    .thenAnswer(
-                                            call -> {
-                                                purge.complete(Thread.currentThread().getName());
-                                                return List.of();
-                                            });
-                            when(agent.ownsDirectory()).thenReturn(true);
                             jobs.purge();
                             jobs.detach();
                             jobs.actions();
-                            for (var sample : List.of(purge, detach, compensate)) {
-                                assertThat(sample.get(5, TimeUnit.SECONDS))
-                                        .startsWith("cs-maintenance");
-                            }
+                            assertThat(purge.get(5, TimeUnit.SECONDS)).as("purge").startsWith("cs-maintenance");
+                            assertThat(detach.get(5, TimeUnit.SECONDS)).as("detach").startsWith("cs-maintenance");
+                            assertThat(compensate.get(5, TimeUnit.SECONDS)).as("compensate").startsWith("cs-maintenance");
                             assertThat(drawThread.get(5, TimeUnit.SECONDS))
                                     .startsWith("scheduling-");
                         });
