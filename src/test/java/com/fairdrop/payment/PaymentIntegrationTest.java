@@ -577,7 +577,10 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                     if (group == 2) nearClosed++;
                 }
                 if (group == 0 || group == 3)
-                    assertThat(result.status()).isEqualTo(OrderStatus.CLOSED);
+                    assertThat(result.status())
+                            .as("group=%s round=%s order=%s expireAt=%s paidAt=%s",
+                                    group, i, order.id(), result.expireAt(), result.paidAt())
+                            .isEqualTo(OrderStatus.CLOSED);
                 assertThat(
                                 number(
                                         "SELECT COUNT(*) FROM fd_outbox WHERE event_key=?",
