@@ -85,6 +85,8 @@ test('真实中签付款、放弃后递补、空名额区间和管理端流水',
   await shot(buyer, 'draw-winner');
   await winningCard.getByRole('link', { name: '去付款' }).click();
   await expect(buyer).toHaveURL(new RegExp('/orders/' + paying.order.orderNo + '$'));
+  await expect(buyer.getByText('¥19.99', { exact: true })).toBeVisible();
+  await expect(buyer.getByRole('button', { name: '去付款' })).toBeEnabled();
   await shot(buyer, 'pending-mobile', 375);
   await buyer.getByRole('button', { name: '去付款' }).click();
   await expect(buyer).toHaveURL(/\/mock-cashier\//);
