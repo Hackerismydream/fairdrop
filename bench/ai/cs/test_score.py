@@ -12,8 +12,11 @@ class StockFacts(unittest.TestCase):
             ("当前无先到先得场次。", True),
             ("当前没有先到先得场次。", True),
             ("目前尚未安排先到先得场次。", True),
+            ("场次尚未安排，暂时不能抢。", True),
+            ("场次尚未安排", True),
             ("明天的场次已经排好了，今天尚未开售。", False),
             ("今天还没开卖。", False),
+            ("已经有先到先得场次了，这个场次还没安排开售时间。", False),
         ]:
             with self.subTest(answer=answer):
                 attempt = dict(turns=[dict(answer=answer, result="OK")], actions=[])
