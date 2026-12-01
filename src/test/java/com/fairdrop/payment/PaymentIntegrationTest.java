@@ -16,6 +16,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.annotation.DirtiesContext;
@@ -35,7 +36,7 @@ class PaymentIntegrationTest extends IntegrationTestBase {
     @Autowired DrawOutcomes draw;
     @Autowired MyDrawQuery drawQuery;
     @Autowired OrderIssuingService issuer;
-    @Autowired OrderRepository orders;
+    @MockitoSpyBean OrderRepository orders;
     @Autowired BackfillRepository backfill;
     @Autowired BackfillService consumer;
     @Autowired OutboxRelayService relay;
@@ -478,6 +479,20 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
         var f = fixture(1, 1, 90);
         // 每次创建独立的名额，以免上一轮的重试影响下一轮。
         issuer.issueOnce();
+        // 回调要先写支付通知、读支付单。等双方都走到订单的条件 UPDATE，再开始 0–5 ms 窗口。
+        record Race(long orderId, CyclicBarrier ready) {}
+        var decision = new AtomicReference<Race>();
+        Answer<Object> atDecision =
+                call -> {
+                    var race = decision.get();
+                    if (race != null && race.orderId() == (long) call.getArgument(0))
+                        race.ready().await(10, TimeUnit.SECONDS);
+                    return call.callRealMethod();
+                };
+        doAnswer(atDecision).when(orders).credit(anyLong(), anyLong());
+        doAnswer(atDecision).when(orders).timeout(anyLong());
+        var setup = new TransactionTemplate(tx.getTransactionManager());
+        setup.setPropagationBehavior(TransactionTemplate.PROPAGATION_REQUIRES_NEW);
         int earlyPaid = 0, nearPaid = 0, nearClosed = 0;
         for (int group = 0; group < 5; group++) {
             int rounds = group < 3 ? 200 : 100;
@@ -508,11 +523,20 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                             case 2 -> ThreadLocalRandom.current().nextInt(6);
                             default -> 1000;
                         };
-                update(
-                        "UPDATE fd_order SET expire_at=TIMESTAMPADD(MICROSECOND,?,NOW(3)) WHERE"
-                                + " id=?",
-                        delay * 1000,
-                        order.id());
+                Runnable setDeadline =
+                        () -> update(
+                                "UPDATE fd_order SET expire_at=TIMESTAMPADD(MICROSECOND,?,NOW(3)) WHERE"
+                                        + " id=?",
+                                delay * 1000,
+                                order.id());
+                if (group == 2) {
+                    // 独立连接提交截止点，两个业务事务仍各自执行真实 SQL、争用同一行。
+                    var ready = new CyclicBarrier(2,
+                            () -> setup.executeWithoutResult(st -> setDeadline.run()));
+                    decision.set(new Race(order.id(), ready));
+                } else {
+                    setDeadline.run();
+                }
                 if (group == 3)
                     together(() -> closing.closeOne(order.id()), () -> closing.forfeit(user, no));
                 else if (group == 4)
@@ -529,6 +553,7 @@ INSERT INTO fd_draw_result(drop_id,user_id,bucket_key,bucket_rank,won,score,entr
                     together(
                             () -> closing.closeOne(order.id()),
                             () -> payments.onSucceeded(p, Payment.NoticeSource.HTTP));
+                decision.set(null);
                 var result = orders.byId(order.id());
                 // 两个语句可分别在到期前扫空、到期后收到钱，等下一次扫描收尾。
                 if (result.status() == OrderStatus.PENDING_PAYMENT) {
