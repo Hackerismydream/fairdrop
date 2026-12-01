@@ -60,6 +60,10 @@
 | `moderation` | 实名发帖和评论、审核队列、人审记录、证据与线索复核 | `/api/drops/{id}/posts`、`/api/admin/moderation/*`、`/api/admin/drops/{id}/scalper-leads` |
 | `draw` | 冻结名单、承诺、取公开随机数、按桶排序、导出公示文件 | `/api/drops/{id}/draw`、`/api/draws/log` |
 | `payment` | 发中签订单、模拟支付、退款、到期关单和按桶递补 | `/api/orders/*`、`/api/payments/callbacks/mock` |
+| `fcfs` | 先到先得：场次、库存桶、扣减、调拨、对账和补偿 | `/api/drops/{id}/fcfs*`、`/api/admin/drops/{id}/fcfs*`、`/api/admin/fcfs-sales/*` |
+| `announcement` | 发售公告、发布前的一致性校验、双人放行、公示锚定 | `/api/drops/{id}/announcement`、`/api/admin/drops/{id}/announcements/*`、`/api/admin/drops/{id}/publish-gate` |
+| `ai` | 模型调用网关：按功能限并发和预算、熔断降级、调用记录 | `/api/admin/ai/*`、内部端口的 `/internal/ai/v1/messages` |
+| `cs` | 粉丝客服：会话、MCP 工具服务、放弃确认单、转人工 | `/api/cs/*`、`/api/admin/cs/*` |
 | `dev` | dev profile 的种子数据：4 家门店、一个管理员、一场带两个款式的发售 | |
 | `bench` | bench profile：批量准备压测用户和 token、建发售、提前截止。只用于压测 | `/api/admin/bench/drops/*` |
 
@@ -67,9 +71,7 @@
 
 | 包 | 内容 | 需求 |
 |---|---|---|
-| `fcfs` | 先到先得：库存桶、扣减、调拨、对账 | FCFS-1～6 |
 | `pickup` | 附近门店、提货时段、预约和改约、核销码、核销、爽约回收；店员 | PICK-1～6、AUTH-5 |
-| `announcement` | 发售公告、发布前的一致性校验 | ANN-1、ANN-2 |
 
 ---
 
@@ -77,42 +79,66 @@
 
 ### 3.1 现在的依赖（已实现）
 
-下图是按 `import` 统计出来的包之间的依赖，只看 `src/main`，子包并进上一级（`registration.broker` 算 `registration`）。`auth`、`user`、`store`、`drop`、`registration`、`draw` 都依赖 `common`，图里没画。
+下图是按 `import` 统计出来的包之间的依赖（2026-12-01，main 上的 `fb5d2aa`），只看 `src/main`，子包并进上一级（`registration.broker` 算 `registration`）。除了 `skin`、`config`，所有包都依赖 `common`，图里没画。带底色的六个包按四层分（`domain`、`application`、`infrastructure`、`interfaces`），其余是早期写的平铺包。
 
 ```mermaid
 flowchart LR
+    cs --> ai
+    cs --> auth
+    cs --> draw
+    cs --> drop
+    cs --> fcfs
+    cs --> payment
+    cs --> registration
+    cs --> store
+    cs --> user
     moderation --> ai
-    moderation --> drop
-    moderation --> draw
-    moderation --> registration
-    moderation --> user
     moderation --> auth
+    moderation --> draw
+    moderation --> drop
+    moderation --> registration
     moderation --> skin
+    moderation --> user
+    announcement --> ai
+    announcement --> auth
+    announcement --> draw
+    announcement --> drop
+    fcfs --> auth
+    fcfs --> draw
+    fcfs --> drop
+    fcfs --> payment
+    payment --> auth
+    payment --> draw
+    payment --> drop
+    draw --> auth
     draw --> drop
     draw --> registration
     draw --> skin
-    draw --> auth
-    auth --> user
-    user --> auth
-    auth --> config
-    config --> auth
-    user --> config
-    store --> auth
-    drop --> auth
-    drop --> user
-    drop --> skin
-    skin --> drop
-    drop --> registration
-    registration --> drop
     registration --> auth
-    registration --> user
-    registration --> skin
     registration --> config
+    registration --> drop
+    registration --> skin
+    registration --> user
+    drop --> auth
+    drop --> registration
+    drop --> skin
+    drop --> user
+    skin --> auth
+    skin --> drop
+    store --> auth
+    user --> auth
+    user --> config
+    auth --> config
+    auth --> user
+    config --> auth
+
+    classDef layered fill:#fdecee,stroke:#b8173a,color:#2a1a1d
+    class ai,announcement,cs,fcfs,moderation,payment layered
 ```
 
-`dev` 和 `bench` 没画：它们只在各自的 profile 下加载，`dev` 依赖 `config`、`draw`、`drop`、`skin`、`store`、`user`，`bench` 依赖 `auth`、`config`、`draw`、`drop`、`registration`、`skin`、`user`，没有包依赖它们。
+`dev` 和 `bench` 没画：它们只在各自的 profile 下加载，`dev` 依赖 `config`、`draw`、`drop`、`skin`、`store`、`user`，`bench` 依赖 `auth`、`config`、`draw`、`drop`、`fcfs`、`registration`、`skin`、`user`，没有包依赖它们。
 
-有四对互相依赖：
+有四对互相依赖，都在平铺的老包之间：
 
 | 互相依赖 | 这边用那边的 | 那边用这边的 |
 |---|---|---|
@@ -125,54 +151,16 @@ flowchart LR
 
 这些循环在一个 Spring 应用里能正常工作（构造器注入的 Bean 之间没有环，环只在包这一级）。代价是包不能单独拆出去。现在只记录，不改。
 
-### 3.2 加上计划中的模块（计划中）
+### 3.2 新模块之间的规矩
 
-```mermaid
-flowchart LR
-    registration["registration（已实现）"]
-    drop["drop（已实现）"]
-    skin["skin（已实现）"]
-    store["store（已实现）"]
-    user["user（已实现）"]
-    draw["draw（已实现）"]
-    announcement["announcement"]
-    order["order"]
-    backfill["backfill"]
-    fcfs["fcfs"]
-    pickup["pickup"]
-    community["community"]
-    ai["ai"]
-    outbox["outbox"]
+四层分包和跨模块访问的约定写在 `docs/handoff/build/_architecture.md`，新模块各带一个 ArchUnit 测试，查 domain 不依赖框架、别的模块不碰本模块的 infrastructure。几条主要的规矩：
 
-    draw --> registration
-    draw --> drop
-    draw --> skin
-    announcement -.-> draw
-    announcement -.-> drop
-    announcement -.-> ai
-    order -.-> draw
-    order -.-> drop
-    order -.-> outbox
-    backfill -.-> draw
-    backfill -.-> order
-    backfill -.-> outbox
-    fcfs --> drop
-    fcfs --> payment["payment · FcfsOrders / PendingOrderSource / OrderClosed"]
-    pickup -.-> order
-    pickup -.-> store
-    pickup -.-> skin
-    community -.-> user
-    community -.-> ai
+- 新模块只用已有模块对外的 Service 或查询类，不直接用别的包的 Mapper；
+- 依赖单向：抽签写结果，`payment` 读结果；关单之后要递补时，`payment` 在关单的事务里写一条本地消息（`fd_outbox`），由递补消费（第 7.3 节）；
+- `drop` 不依赖 `draw`：发布和取消时要通知抽签，用 `drop` 定义的扩展点 `PublishHook`、`CancelHook`，由 `draw`（固定快照、取消记录）和 `announcement`（发布前的公告校验）实现；开抽前检查同样用 `registration` 定义的扩展点 `DrawReadinessContributor`，由 `moderation` 实现；
+- `ai` 不依赖任何业务包，只接收要判断的文本和用途，返回结论，调用记录自己写。
 
-    classDef planned stroke-dasharray: 5 5
-    class announcement,order,backfill,pickup,community,ai,outbox planned
-```
-
-计划中的几条规矩：
-
-- 新模块只依赖已有模块的 Service，不直接用别的包的 Mapper；
-- 新模块之间单向依赖：抽签写结果，订单读结果；关单之后要递补时，订单在关单的事务里写一条本地消息，由递补去消费（第 7.3 节），这样订单不用依赖递补；
-- `ai` 不依赖任何业务包，只接收「要判断的文本」和「用途」，返回结论，调用记录自己写。
+老包（`auth`、`drop`、`registration` 等）按四层搬，排在主线之后单独做（计划待定 D13），还没做。
 
 ---
 
@@ -181,7 +169,7 @@ flowchart LR
 | 中间件 | 版本 | 现在做什么（已实现） | 计划中还要做什么 | 说明 |
 |---|---|---|---|---|
 | MySQL | 8.4.13 | 登记名单、抽签承诺和结果、订单、支付、退款、消息表、候补游标、模型调用记录和每日预算、社区帖子和审核线索；开发库 `fairdrop`、测试库 `fairdrop_test`、压测库 `fairdrop_bench` | 提货、公告（[database.md](database.md) 第 4 节） | 单实例；业务时区 `+08:00` |
-| Redis 主 | 7.4.12 | 验证码、发码冷却、登录 token；登记窗口、去重 BitMap、首次受理记录、重发冷却；对照组的 Stream，以及先到先得的库存桶和预留 | 发售页的二级缓存；附近门店（GEO）；限流和资格 token；提货时段计数（看实现方式） | 开了 AOF；`maxmemory 256mb`、`noeviction`：内存满了写入报错，不会悄悄淘汰去重位 |
+| Redis 主 | 7.4.12 | 验证码、发码冷却、登录 token；登记窗口、去重 BitMap、首次受理记录、重发冷却；对照组的 Stream，以及先到先得的库存桶和预留 | 发售页的二级缓存（备选）；提货时段计数（备选） | 开了 AOF；`maxmemory 256mb`、`noeviction`：内存满了写入报错，不会悄悄淘汰去重位 |
 | Redis 从 | 7.4.12 | **只给切主演练用**，应用不读它。经 Toxiproxy 的 `redis-replication` 复制主节点，演练时在这条链路上加延迟 | 生产形态里换成 Sentinel 或 Cluster（6.2 节） | **没有 Sentinel**。切主由 `bench/LoadGen.java` 手动做：从节点 `REPLICAOF NO ONE`，再把 Toxiproxy 的 `redis-app` 指到从节点 |
 | RabbitMQ | 4.3.6 | 登记消息：交换机 `fairdrop.registration`、队列 `fairdrop.registration`，死信交换机和死信队列；带 `mandatory` 的 publisher confirm；发消息单独一条连接，挂了 `BlockedListener`；开抽前检查经管理 API 查队列深度。递补队列接收关单事件。`fairdrop.fcfs-order` 接收已预留的抢购单号。审核消息走 `fairdrop.moderation` 及其死信队列 | — | **单节点、classic 持久化队列**。broker 确认只说明这一个节点写了盘；它挂了期间登记全回 202 |
 | Toxiproxy | 2.13.0 | **只在开发和测试环境**：应用到 Redis（`redis-app`）、从节点到主节点（`redis-replication`）、应用到 RabbitMQ（`rabbitmq-app`）三个代理；集成测试和演练用它断连、加延迟、扣住数据 | | RabbitMQ 管理 API 不经代理；生产环境没有它 |
@@ -212,11 +200,7 @@ flowchart LR
 - 用户端只看得到当前外壳的发售（列表和单场都按 `skin` 过滤）；管理端看得到所有外壳的；
 - `Registrant` 只有用户 id 和「是否已实名」，不把实名哈希这类数据传给规则。新外壳需要更多事实时往里加字段。
 
-加一个外壳要做的事（**计划中**）：
-
-1. 在 `skin/<外壳>/` 下为三个扩展点各写一个实现；
-2. 加外壳独有的表（[database.md](database.md) 4.10 节）；
-3. 扩展点包不住的部分要改核心流程（[requirements.md](requirements.md) 第 6 节）：演唱会的同行人要改 `register.lua` 和消息格式；校园的信用降权要改抽签打分和冻结名单的内容。到时候可能要加新的扩展点，比如「登记带哪些附加信息」「分数怎么加权」，待定。
+只有潮玩一个外壳。别的场景不加外壳，改成课程最后的包装章（2026-11-30 定，见 [requirements.md](requirements.md) 第 6 节）。
 
 ---
 

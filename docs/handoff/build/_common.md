@@ -1,6 +1,6 @@
 # fairdrop 构建：所有模块通用的规则
 
-fairdrop 是一个限量发售（登记抽签）的 Spring Boot 后端，参考黑马点评改写，也是一门课程的配套代码。现在要把 README「计划中」的模块一个个做完。每个模块的说明在 docs/handoff/build/<模块 id>.md，完整计划（简历条目、模块、构建顺序、统一压测）在 docs/handoff/build/_plan.md。这份文件只写所有模块通用的规则。模块说明里的「通用约束」和这里冲突时，以这里为准。**docs/handoff/ 下的文件是交接材料，模块不要改它们。**
+fairdrop 是一个限量发售（登记抽签）的 Spring Boot 后端，参考黑马点评改写，也是一门课程的配套代码。现在要把 README「计划中」的模块一个个做完。每个模块的说明在 docs/handoff/build/<模块 id>.md，完整计划在 docs/handoff/2026-11-30-plan-v4.md。这份文件只写所有模块通用的规则。模块说明里的「通用约束」和这里冲突时，以这里为准。**docs/handoff/ 下的文件是交接材料，模块不要改它们。**
 
 ## 在哪里工作
 - 主仓库是 ~/code/fairdrop，本地 main 就检出在那里。**不要在 ~/code/fairdrop 里改文件**，那里只用来执行 `git merge --ff-only`。

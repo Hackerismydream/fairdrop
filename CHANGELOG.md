@@ -9,6 +9,13 @@
 
 ## [未发布]
 
+### 文档清理、新吉祥物和新配色（2026-12-01）
+
+- **文档**：删掉第四版计划已经砍掉或并入别的模块的旧说明（ids、payment-core、backfill、ai-post、antiscalper、shard-*、concert-*、campus-*、旧的 cache 和 pickup）、旧计划 `_plan.md`、11-29 的交接和旧流程脚本；`_plan.md` 里仍然有效的取数规矩搬进 plan-v4 第五节。requirements、database、architecture 的状态和代码对齐，演唱会、校园外壳和分库分表的设计正文删掉、改写成「不做」，包依赖图按 `import` 重画。
+- **吉祥物**：`assets/mascot/` 下 `image_gen` 画的三张大图换成手写的 SVG（`mascot.svg`、`mark.svg`、`hero.svg`），16×16 像素小图不变。
+- **前端**：潮玩外壳从紫粉渐变改成「暖纸上的票根」：暖白底、墨色字、玫红主色；发售卡片和横幅做成票的样子，封面和品牌标换成吉祥物，数字和哈希统一用等宽字体。只改了外壳 token、`SkinMark` 和样式，文案、路由、role 和 aria 不变。`docs/screenshots/` 还没重拍。
+- **README** 重写：头图、亮点、新界面预览、新架构图；「计划中」去掉已经砍掉的几项。
+
 ### 粉丝客服
 
 新增基于 dsh 的客服对话、本人订单查询、放弃确认卡片和站外人工处理。Messages 中继经网关计费，支持会话恢复、dev 桩和独立冻结集。

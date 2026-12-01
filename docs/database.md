@@ -4,8 +4,8 @@
 
 **状态标注**：
 
-- 第 2 节的 5 张业务表、第 4.2 节的 7 张抽签表、第 4.3–4.4 节的 7 张支付递补表和第 4.8 节的 2 张网关表**已实现**，唯一的表结构文件是 [`src/main/resources/db/schema.sql`](../src/main/resources/db/schema.sql)，本文和它不一致时以它为准；
-- 第 3 节对现有表的变更和第 4 节其余的表均为**计划中**，`schema.sql` 里没有。字段、索引是现在的设计意图，实现到对应章节时可能会改。
+- 第 2 节的 5 张业务表，第 4.2 节的 7 张抽签表，第 4.3–4.4 节的 7 张支付递补表，第 4.6 节的 9 张先到先得表（含 `fd_reconcile_run`），第 4.7 节的 4 张社区审核表，第 4.8 节的 2 张网关表，第 4.9 节的 3 张公告表和末尾「粉丝客服」的 6 张表，一共 43 张，**已实现**，唯一的表结构文件是 [`src/main/resources/db/schema.sql`](../src/main/resources/db/schema.sql)，本文和它不一致时以它为准；
+- 第 3 节对现有表的变更和第 4 节其余的表（4.1 发售配置、4.5 提货和核销）均为**计划中**，`schema.sql` 里没有。字段、索引是现在的设计意图，实现到对应章节时可能会改。
 
 ---
 
@@ -30,7 +30,7 @@
 - 每个文件都要能重复执行。MySQL 8.4 没有 `ADD COLUMN IF NOT EXISTS`、`ADD INDEX IF NOT EXISTS`，所以 `0000-helpers.sql` 建了几个存储过程，先查 `information_schema` 再改：`fd_mig_add_column`、`fd_mig_add_index`（普通索引或唯一索引）、`fd_mig_drop_index`、`fd_mig_add_check`、`fd_mig_drop_check`，表不存在时什么都不做；`fd_mig_set_column_comment` 改列注释，按字节比，和给的不一样才执行 `MODIFY COLUMN`（列定义要照 `schema.sql` 写全）。建表照旧用 `CREATE TABLE IF NOT EXISTS`。
 - 同一个改动在 `schema.sql` 里也要写：新卷上容器初始化已经建好最终形态，迁移全部是空操作。用 `ALTER TABLE` 加的索引、列排在表的最后，`schema.sql` 里也写在最后，`SHOW CREATE TABLE` 才对得上。
 - `bench/check-migrations.sh` 检查这一点：在同一个 MySQL 里建三个临时库（`fd_migcheck_` 开头），一个按当前 `schema.sql` 新建，一个按当前 `schema.sql` 新建再跑两遍迁移（模拟新卷），每个旧版本一个：按 git 里加迁移文件之前那一版的 `schema.sql` 建表，跑两遍迁移（模拟旧卷）。逐表比 `SHOW CREATE TABLE`（去掉 `AUTO_INCREMENT=` 计数），全部一致才退出 0，最后删掉临时库。也可以把要比的旧版本当参数传进去。
-- 现有的迁移：`0001-walkfix.sql`，给 `fd_registration` 加 `idx_registration_user (user_id, created_at)`，并把 `accepted_at` 的列注释改成按确认模式分开写。
+- 现有的迁移：`0001-walkfix.sql`，给 `fd_registration` 加 `idx_registration_user (user_id, created_at)`，并把 `accepted_at` 的列注释改成按确认模式分开写；之后各模块一个文件：`0003-draw-core`、`0004-payment`、`0005-fcfs`、`0006-ai-gateway`、`0007-ai-rule`、`0008-ai-moderation`、`0009-ai-cs`、`0012-draw-api`。
 
 计划中的表沿用同样的约定，另外两条：
 
@@ -100,7 +100,7 @@
 | `closes_at` | `DATETIME(3)` | NOT NULL，CHECK `closes_at <= draw_at` | 登记截止时间，不含：`now == closes_at` 已截止 |
 | `config_hash`、`config_snapshot`、`draw_freeze_at` | CHAR(64)、MEDIUMTEXT、DATETIME(3) | 可空 | 发布事务固定的摘要、规范 JSON 原文、预计冻结时间 |
 | `draw_at` | `DATETIME(3)` | NOT NULL | 抽签原轮次取产生时间达到 draw_at 的第一轮 |
-| `payment_window_minutes` | `INT` | NOT NULL，CHECK `BETWEEN 1 AND 1440` | 中签后的付款窗口。**字段已有、逻辑没有**（PAY-1，计划中） |
+| `payment_window_minutes` | `INT` | NOT NULL，CHECK `BETWEEN 1 AND 1440` | 中签后的付款窗口。发单时写进订单的付款截止（PAY-1，**已实现**） |
 | `status` | `VARCHAR(16)` | NOT NULL，默认 `'DRAFT'`，CHECK `IN ('DRAFT','PUBLISHED','DRAWN','CANCELLED')` | 生命周期状态 |
 | `created_at`、`updated_at` | `DATETIME(3)` | | |
 
@@ -249,23 +249,7 @@
 - 「附近门店」用 Redis GEO 查。GEO 里放全部门店还是只放参与这场发售的门店，到实现时定；这张表是「哪些门店参与」的事实来源，GEO 是它的副本；
 - 预约提货时选的门店必须在这张表里（REG-6 不做，登记时不选门店）。
 
-#### `fd_drop_quota` 分桶名额（DRAW-4、FCFS-5）
-
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | `BIGINT` | PK | |
-| `drop_id` | `BIGINT` | NOT NULL | |
-| `bucket_key` | `VARCHAR(64)` | NOT NULL | `QuotaBucketing.bucketOf` 的返回值，比如 `sku:1` |
-| `sku_id` | `BIGINT` | NOT NULL | |
-| `store_id` | `BIGINT` | NULL | 不要这一列：抽签只按款式分桶（REG-6 不做），先到先得的库存桶按用户分、不用这张表（`handoff/build/fcfs.md` 第 8 节） |
-| `quota` | `INT` | NOT NULL，CHECK `> 0` | 这个桶的名额，也就是抽签时的 K |
-| `created_at`、`updated_at` | `DATETIME(3)` | | |
-
-索引：`uk_drop_quota_bucket (drop_id, bucket_key)`、`idx_drop_quota_sku (drop_id, sku_id)`。
-
-- 每个桶独立抽签、独立递补；
-- 同一个款式各桶的名额之和不能超过 `fd_drop_sku.total_quota`。这是跨行的约束，CHECK 写不了，由应用在保存配置时检查；
-- 名额进配置哈希，承诺公布之后不能改。
+分桶名额不单独建表：抽签的每桶名额取自发布时固定的配置快照（`fd_draw.config_hash` 覆盖它），先到先得的库存桶见 4.6 节的 `fd_stock_bucket`。
 
 ### 4.2 抽签
 
@@ -383,7 +367,7 @@ FCFS 的单号从 Redis 受理起固定。消费者在一个事务写 `fd_order`
 
 核销在一个事务里：`UPDATE fd_pickup_booking SET status = 'REDEEMED' WHERE code_hash = ? AND store_id = <店员的门店> AND status = 'BOOKED'`，影响 0 行就统一回「核销失败」，不区分码不存在、码不对、别家门店、已经核销过，免得给猜码的人线索；成功了再插核销记录、把订单推到 FULFILLED。
 
-### 4.6 先到先得库存
+### 4.6 先到先得库存（已实现）
 
 先到先得按场次卖（`fd_fcfs_sale`，DROP-5）。库存的实时计数在 Redis 里，每个库存桶一组 key；库里存场次、各桶的初始数量、调拨和对账。订单用 4.3 节的 `fd_order`（`source = 'FCFS'`）。
 
@@ -430,9 +414,10 @@ FCFS 的单号从 Redis 受理起固定。消费者在一个事务写 `fd_order`
 | `diff` | `BIGINT` | NOT NULL | |
 | `action` | `VARCHAR(32)` | NOT NULL | `NONE`、`COMPENSATED`、`MANUAL` |
 | `detail` | `JSON` | NULL | |
+| `manual_reason` | `VARCHAR(32)` | 生成列 | `action = 'MANUAL'` 时取 `detail.reason`，否则为空 |
 | `created_at` | `DATETIME(3)` | NOT NULL | |
 
-索引：`idx_reconcile (kind, scope_key, created_at)`。
+索引：`idx_reconcile (kind, scope_key, created_at)`；唯一键 `uk_reconcile_reason (kind, scope_key, manual_reason)`：同一范围同一个人工原因只记一行。
 
 先到先得的对账：每个桶「初始库存 + 调入 − 调出 − Redis 里剩下的」应该等于这个桶的有效订单数加上「已扣、订单还在路上」的数。差出来的按事实来源（订单）补偿 Redis，并记一行。
 
@@ -511,16 +496,7 @@ FCFS 的单号从 Redis 受理起固定。消费者在一个事务写 `fd_order`
 
 ### 4.10 外壳专属的表
 
-演唱会、校园两个外壳还没写，下面只列它们会多出来的表。
-
-| 表 | 外壳 | 字段要点 | 唯一约束 | 为什么 |
-|---|---|---|---|---|
-| `fd_registration_identity` | 演唱会 | `drop_id`、`identity_hash`（登记人或同行人的实名 HMAC）、`user_id`、`role`（`SELF` / `COMPANION`） | `(drop_id, identity_hash)` | 一个证件在一场里只能出现一次，不管是作为登记人还是同行人 |
-| `fd_student_binding` | 校园 | `user_id`、`school_code`、`student_no_hash`、`department_code`、`verified_at` | `(user_id)`、`(school_code, student_no_hash)` | 学号认证，一个学号只绑一个账号；院系用于配额分桶 |
-| `fd_user_credit` | 校园 | `user_id`、`score`、`updated_at` | `(user_id)` | 信用分，抽签时按它降权 |
-| `fd_credit_event` | 校园 | `user_id`、`drop_id`、`event_type`（`NO_SHOW` / `ATTENDED`）、`delta`、`created_at` | `(user_id, drop_id, event_type)` | 同一场同一件事只扣一次分 |
-
-校园外壳的签到用 Redis BitMap 记（偏移量是用户编号），签到结果汇总进 `fd_credit_event`。信用分要在冻结名单时一起快照、一起进名单哈希，否则抽签复算不出来。
+没有。现在只有潮玩一个外壳；演唱会、校园两个外壳不做（2026-11-30），场景改成课程最后的包装章，不在核心库里加表。
 
 ---
 
@@ -585,15 +561,14 @@ erDiagram
 
 `fd_store` 现在和别的表没有关系，计划中经 `fd_drop_store` 和发售关联。
 
-### 5.2 抽签、订单、递补、提货（计划中）
+### 5.2 抽签、订单、递补（已实现）和提货（计划中）
 
-现有的表只画主键。
+第 2 节的表只画主键。`fd_drop_store`、`fd_pickup_slot`、`fd_pickup_booking`、`fd_redemption`、`fd_store_staff` 是计划中的提货表，其余已实现。
 
 ```mermaid
 erDiagram
     fd_drop ||--o{ fd_draw : "分轮抽签"
     fd_drop ||--o{ fd_draw_exclusion : "剔除"
-    fd_drop ||--o{ fd_drop_quota : "分桶名额"
     fd_drop ||--o{ fd_drop_store : "参与门店"
     fd_store ||--o{ fd_drop_store : "参与"
     fd_registration ||--o| fd_draw_entry : "冻结进名单"
@@ -626,7 +601,8 @@ erDiagram
     }
     fd_draw {
         bigint id PK
-        bigint drop_id UK
+        bigint drop_id "和 round_no 组成唯一键"
+        int round_no
         varchar status
         char list_hash
         char config_hash
@@ -638,11 +614,6 @@ erDiagram
         bigint user_id
         varchar reason_code
     }
-    fd_drop_quota {
-        bigint drop_id "和 bucket_key 组成唯一键"
-        varchar bucket_key
-        int quota
-    }
     fd_drop_store {
         bigint drop_id "和 store_id 组成唯一键"
         bigint store_id
@@ -650,7 +621,7 @@ erDiagram
     fd_draw_result {
         bigint drop_id
         varchar bucket_key
-        bigint user_id "drop_id 加 user_id 唯一"
+        bigint user_id "每场每轮 user_id 唯一"
         char score
         int bucket_rank "每场每轮的桶内名次唯一"
         boolean won
@@ -711,7 +682,7 @@ erDiagram
 
 ### 5.3 先到先得、社区、AI、公告
 
-社区审核与 AI 网关已落库，先到先得和公告表属于后续模块。
+这一组表都已实现。
 
 ```mermaid
 erDiagram

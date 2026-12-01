@@ -54,20 +54,34 @@ export interface SkinArt {
   heroText: string;
   /** 发售封面按 id 轮流取 */
   coverGradients: string[];
-  /** 装饰图形三种颜色 */
+  /** 装饰图形四种颜色 */
   markSurface: string;
   markPrimary: string;
   markAccent: string;
+  markInk: string;
+  /** 页头品牌标的底色 */
+  badgeBg: string;
+}
+
+/** 描边：颜色、线宽，可选虚线（stroke-dasharray）。线端一律圆头 */
+export interface SkinMarkStroke {
+  stroke?: SkinMarkFill;
+  strokeWidth?: number;
+  dash?: string;
 }
 
 export type SkinMarkShape =
-  | { kind: 'circle'; cx: number; cy: number; r: number; fill: SkinMarkFill }
-  | { kind: 'ellipse'; cx: number; cy: number; rx: number; ry: number; fill: SkinMarkFill }
-  | { kind: 'rect'; x: number; y: number; width: number; height: number; rx?: number; fill: SkinMarkFill };
+  | ({ kind: 'circle'; cx: number; cy: number; r: number; fill: SkinMarkPaint } & SkinMarkStroke)
+  | ({ kind: 'ellipse'; cx: number; cy: number; rx: number; ry: number; fill: SkinMarkPaint } & SkinMarkStroke)
+  | ({ kind: 'rect'; x: number; y: number; width: number; height: number; rx?: number; fill: SkinMarkPaint } & SkinMarkStroke)
+  | ({ kind: 'path'; d: string; fill: SkinMarkPaint } & SkinMarkStroke);
 
-export type SkinMarkFill = 'surface' | 'primary' | 'accent';
+export type SkinMarkFill = 'surface' | 'primary' | 'accent' | 'ink';
+export type SkinMarkPaint = SkinMarkFill | 'none';
 
 export interface SkinMark {
   viewBox: string;
+  /** 整组图形的 transform，比如微微倾斜 */
+  transform?: string;
   shapes: SkinMarkShape[];
 }

@@ -28,7 +28,7 @@
 > ## 共同规矩（必须照做）
 >
 > - 仓库是 ~/code/fairdrop（GitHub 私有仓库 Hackerismydream/fairdrop）。你在一个新工作区里，分支从 main 拉。
-> - 先读：仓库里的 AGENTS.md 或 CLAUDE.md（有的话）、docs/handoff/2026-11-29-code.md、docs/handoff/build/_common.md、docs/handoff/changes/walkfix.md，再读你这个模块的说明。
+> - 先读：仓库里的 AGENTS.md 或 CLAUDE.md（有的话）、docs/handoff/2026-11-30-plan-v4.md、docs/handoff/build/_common.md、docs/handoff/changes/walkfix.md，再读你这个模块的说明。
 > - Maven 一律加 `-s ~/.cache/fairdrop-maven/settings.xml`。默认的 ~/.m2/settings.xml 走的源连不上。
 > - Docker 是 Colima，只有独立的 `docker-compose` 命令。整台机器只有一套 fairdrop compose，别的会话和 worker 也在用：
 >   - 跑测试、起应用、跑压测、重启 Redis 之前先拿锁：交互用 `make lock-shell`，脚本用 `bench/with-compose-lock.sh <命令>`。不要自己 mkdir 锁目录。

@@ -6,6 +6,7 @@ import { fetchDrops, queryKeys } from '../../api/endpoints';
 import type { Drop, DropPhase } from '../../api/types';
 import { Countdown } from '../../components/Countdown';
 import { DropCover } from '../../components/DropCover';
+import { SkinMark } from '../../components/SkinMark';
 import { EmptyState, ErrorState, LoadingCards } from '../../components/PageStates';
 import { PhaseBadge } from '../../components/PhaseBadge';
 import { ServerTimeChip } from '../../components/ServerTimeChip';
@@ -18,7 +19,7 @@ type Filter = 'ALL' | 'OPEN' | 'UPCOMING' | 'CLOSED';
 
 /** 发售列表：未开始、登记中、已截止，倒计时以服务端时间为准。 */
 export function DropListPage() {
-  const { skin } = useSkin();
+  const { skin, art } = useSkin();
   useDocumentTitle(skin.copy.listTitle);
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: queryKeys.drops, queryFn: ({ signal }) => fetchDrops(signal) });
@@ -53,6 +54,7 @@ export function DropListPage() {
           <p className="fd-hero-sub">{skin.copy.listIntro}</p>
         </div>
         <ServerTimeChip />
+        <SkinMark className="fd-hero-mark" mark={skin.art.mark} art={art} size={120} />
       </section>
 
       <div className="fd-toolbar">

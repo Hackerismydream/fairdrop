@@ -1,1 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="#6d4aff"/><circle cx="22" cy="20" r="7" fill="#fff"/><circle cx="42" cy="20" r="7" fill="#fff"/><circle cx="32" cy="36" r="17" fill="#fff"/><circle cx="26" cy="34" r="2.6" fill="#6d4aff"/><circle cx="38" cy="34" r="2.6" fill="#6d4aff"/><ellipse cx="32" cy="42" rx="4.5" ry="3" fill="#ff5c8a"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="FairDrop">
+  <defs>
+    <linearGradient id="fd-body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f43f5e"/>
+      <stop offset="1" stop-color="#be123c"/>
+    </linearGradient>
+    <linearGradient id="fd-stub" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fb7185"/>
+      <stop offset="1" stop-color="#e11d48"/>
+    </linearGradient>
+    <clipPath id="fd-ticket">
+      <path d="M48,34 H212 A20,20 0 0 1 232,54 V84 A16,16 0 0 0 232,116 V146 A20,20 0 0 1 212,166 H48 A20,20 0 0 1 28,146 V116 A16,16 0 0 0 28,84 V54 A20,20 0 0 1 48,34 Z"/>
+    </clipPath>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="#fff1f3"/>
+  <g transform="translate(-1 -2) scale(.5) translate(0 28)">
+
+  <g transform="rotate(-4 130 100)">
+    <g clip-path="url(#fd-ticket)">
+      <rect x="20" y="30" width="220" height="140" fill="url(#fd-body)"/>
+      <rect x="180" y="30" width="60" height="140" fill="url(#fd-stub)"/>
+      <path d="M28,40 H232 V70 C170,58 90,58 28,78 Z" fill="#fff" opacity=".14"/>
+    </g>
+    <path d="M48,34 H212 A20,20 0 0 1 232,54 V84 A16,16 0 0 0 232,116 V146 A20,20 0 0 1 212,166 H48 A20,20 0 0 1 28,146 V116 A16,16 0 0 0 28,84 V54 A20,20 0 0 1 48,34 Z" fill="none" stroke="#2a2925" stroke-width="5" stroke-linejoin="round"/>
+    <line x1="180" y1="44" x2="180" y2="156" stroke="#fff5f6" stroke-width="5" stroke-linecap="round" stroke-dasharray="0.1 12"/>
+    <path transform="translate(199 100) scale(.72) translate(-206 -100)" d="M206,86 l4.2,8.6 9.4,1.4 -6.8,6.6 1.6,9.4 -8.4,-4.4 -8.4,4.4 1.6,-9.4 -6.8,-6.6 9.4,-1.4 Z" fill="#fff5f6"/>
+    <g>
+      <ellipse cx="80" cy="96" rx="9" ry="12" fill="#2a2925"/>
+      <ellipse cx="132" cy="96" rx="9" ry="12" fill="#2a2925"/>
+      <circle cx="83" cy="91" r="3.4" fill="#fff"/>
+      <circle cx="135" cy="91" r="3.4" fill="#fff"/>
+      <ellipse cx="64" cy="117" rx="11" ry="6.5" fill="#fda4af" opacity=".9"/>
+      <ellipse cx="148" cy="117" rx="11" ry="6.5" fill="#fda4af" opacity=".9"/>
+      <path d="M96,114 Q106,126 116,114" fill="none" stroke="#2a2925" stroke-width="4.5" stroke-linecap="round"/>
+    </g>
+  </g>
+</g>
+</svg>

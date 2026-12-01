@@ -8,7 +8,7 @@ export function DropCover({ dropId, height = 148, children }: { dropId: number; 
   const gradient = art.coverGradients[dropId % art.coverGradients.length] ?? art.heroGradient;
   return (
     <div className="fd-cover" style={{ background: gradient, height }}>
-      <SkinMark className="fd-cover-mark" mark={skin.art.mark} art={art} size={Math.round(height * 0.78)} />
+      <SkinMark className="fd-cover-mark" mark={skin.art.mark} art={art} size={Math.round(height * 0.72)} />
       <span className="fd-cover-no" aria-hidden="true">
         No.{String(dropId).padStart(3, '0')}
       </span>
