@@ -57,7 +57,7 @@
 
 最终补丁在 [cordis.patch.yml](../../../cs-agent/cordis.patch.yml)。它关闭默认编程工具、自动模型请求、供应商重试、遥测、文件会话存储，装入 mysql-persistence、position、budget、audit 和 session-stats。运行时从每个槽位的实际 loader 采集已激活 ID 和模型接收超时。锁定版 dsh-llm-deepseek 的 streamIdleTimeoutMs 默认 300000 毫秒，网关总 deadline 为 120 秒。
 
-预算统计未命中输入、缓存写入和输出，加上缓存读取乘 0.1，再加 tokenMeter 的当前上下文估算。每轮最多六步。Java 网关独立检查并发、当日预算和单次预留。CS:<会话号>:<Java轮次>:<步骤> 对应一次逻辑调用。协议和七个工具的完整列表见 [客服规格](../build/ai-cs.md)。
+预算统计未命中输入、缓存写入和输出，加上缓存读取乘 0.1，再加 tokenMeter 的当前上下文估算。每轮最多六步。Java 网关独立检查并发、当日预算和单次预留。CS:<会话号>:<Java轮次>:<步骤> 对应一次逻辑调用。协议和当前工具清单见 [客服规格](../build/ai-cs.md)。
 
 ## 评测顺序与兼容说明
 
@@ -190,3 +190,13 @@ mcp__fairdrop__request_forfeit
 新 run 的逐题记录和原始账单在 `bench/results/local-ai-cs/ai/cs-dev-merge-4be0cc5/results.jsonl`，种子读回和汇总在同目录的 `seed.json` 与 `score.json`。实际窗口仍为 1440 分钟。原中签待付款 6800 分。第一桶候补第 3 无订单，第二桶候补第 3 实际递补待付款 7900 分。该轮桩事实项 33/51、确认单 6/6、隔离 9/9，已知总成本 12,100 微元。这些数字仅用于检验开发集打分链路。frozen 200 真实模型轮由协调人统一运行。
 
 SESSION_TOKENS 的首步 `CS:CS3gjxjeeow2hbtpes:1:1` 实发一次，四桶为 7、11、null、5，收 55 微元。第 1 轮第 2 步和第 2 轮第 1 步均在派发前受阻，新增费用 0，粉丝两次读到「这段对话太长了，请开一个新对话」。逐步回执见 `bench/results/local-cs-budget-a8b15b908623/budget-steps.json`。STEP_LIMIT 另一例的前两步各收 55 微元，第 3 步被拦截，详见 `bench/results/local-cs-e2e-91683798205c/budget-steps.json`。
+
+## 接入先到先得库存查询
+
+第 21 章的 MCP 清单现有八个工具。新增的 `get_fcfs_status(dropId)` 复用运行中会话的令牌和正整数校验。它在 `CsTools` 调用第 16 章公开发售页使用的 `SaleViews.visible`。无当前场次时仅有服务端时间。有场次时，`sale.phase` 表示是否开卖，`sale.skus[].soldOut` 表示各款是否售罄，`quantity` 是场次名额。草稿仍返回「发售不存在」。表、HTTP 路由与插件配置沿用原实现。
+
+沿用端口与适配器模式。`McpServletRegistration` 描述操作和参数，`CsTools` 只调 FCFS 的公开应用查询，款式售罄仍由 FCFS 的可售款式快照决定。系统提示词沿用先冻结评测集再提交的 `cs-agent@v1`，本次给模型的能力说明在 MCP 工具描述中。
+
+**开发评测（冒烟，不上简历）。** `9284bec` 的 `cs-fcfs-9284bec-094025` 只含一题。访客询问「潮汐邮局」的苍蓝鲸，真实 dsh 经 `list_drops` 取得发售编号，再经库存工具查到当前没有先到先得场次。事实 1/1，3 次桩请求、1 轮、0 次重开，四桶对账一致。原 dev 单独跑 `cs-dev-9284bec-094025`，60 题、100 轮、220 次请求，事实 33/51、确认单 6/6、隔离 9/9。与 `cs-dev-merge-4be0cc5` 逐题比较，结论变化 0。两轮均无跳题、重放和非预期确认单。评测原件在本地 `bench/results/local-ai-cs/ai/<runId>/`。原 dev、frozen 200、种子及各自来源沿用原哈希，本次只跑开发桩。
+
+**普通回归。** `9284bec` 的真实 dsh 在模型首个请求中暴露八个工具，浏览器客服流程通过。FCFS 集成测试 49/49，包括未开售、开售、仅一款售罄及隐藏发售。首轮全量 589 项中，旧假 ACP 客户端握手仍按七个工具计数，客服测试类出现 12 个断言失败、7 个错误。`ae7a48e` 在测试客户端的 new 和 resume 握手核对八个公开名字。定向复验 21/21，默认全量 589/589。逐例对齐三份 XML，首轮的 19 项在两次复验中全部通过。各阶段退出码、日志散列和逐例对照在本地 `bench/results/local-cs-fcfs-status/verification.json`。
