@@ -18,6 +18,8 @@ fairdrop:
   fcfs:
     min-lead: 5s
     rabbit.queue: fairdrop.fcfs-order.bench
+  announcement:
+    required: false
   moderation:
     rabbit:
       exchange: fairdrop.moderation.bench

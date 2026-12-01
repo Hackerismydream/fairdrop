@@ -37,6 +37,6 @@ public record FairdropProperties(
     }
 
     /** @param adminPhone dev 种子数据里的管理员手机号 */
-    public record Dev(String adminPhone) {
+    public record Dev(String adminPhone, String secondAdminPhone) {
     }
 }

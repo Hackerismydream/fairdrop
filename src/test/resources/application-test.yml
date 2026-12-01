@@ -26,6 +26,8 @@ fairdrop:
     listener.enabled: false
     schedules.enabled: false
     rabbit.queue: fairdrop.fcfs-order.test
+  announcement:
+    required: false
   moderation:
     rabbit:
       exchange: fairdrop.moderation.test

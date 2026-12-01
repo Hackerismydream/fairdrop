@@ -240,6 +240,11 @@ class Dataset(unittest.TestCase):
             posts = ai / "posts"
             posts.mkdir(parents=True)
             shutil.copyfile(check_leak.REPO / "bench/ai/eval.sh", ai / "eval.sh")
+            announcements = ai / "announcements"
+            announcements.mkdir()
+            for suite_dir in (posts, announcements):
+                shutil.copyfile(check_leak.REPO / "bench/ai" / suite_dir.name / "rounds.sh",
+                                suite_dir / "rounds.sh")
             evidence = repo / "evidence"
             evidence.mkdir()
             (repo / "dummy.jar").touch()
@@ -255,7 +260,10 @@ mysql_root() { echo fairdrop_bench; }
 mysql_bench() { :; }
 bench_stop_monitor() { :; }
 bench_path() { echo "$OUT_DIR/$2"; }
-bench_begin() { dir=$OUT_DIR; result=$dir; bench_skipped=0; }
+bench_begin() {
+  dir=$OUT_DIR; result=$dir; bench_skipped=0
+  if [[ -f "$OUT_DIR/$2/DONE" ]]; then dir=$OUT_DIR/$2; result=$dir; bench_skipped=1; fi
+}
 bench_end() { :; }
 log() { echo "$*"; }
 """)
@@ -274,6 +282,11 @@ log() { echo "$*"; }
                 "folder = pathlib.Path(sys.argv[-1])\n"
                 "(folder / 'build.txt').write_text('key：已设置')\n"
                 "(folder / 'score.json').write_text(json.dumps({'valid': json.load(open(sys.argv[1]))['profile'] == 'eval'}))\n"
+            )
+            (announcements / "run_eval.py").write_text(
+                "import json, os, pathlib, sys\n"
+                "assert 'DEEPSEEK_API_KEY' not in os.environ and 'model_credential' not in os.environ\n"
+                "if sys.argv[-1] != 'verify': pathlib.Path(sys.argv[8], 'score.json').write_text(json.dumps({'valid': True}))\n"
             )
             java = repo / "java"
             java.write_text("""#!/usr/bin/env python3
@@ -331,6 +344,55 @@ time.sleep(30)
             self.assertEqual(
                 prod.stdout.decode().splitlines()[-1], "valid=false（照生产超时，预期）"
             )
+
+            for suite, budget in [("posts", 25), ("announcements", 100)]:
+                with self.subTest(suite=suite):
+                    output = subprocess.run(
+                        ["bash", "-a", str(ai / "eval.sh"), "--smoke", suite, "--split", "dev"],
+                        env=env, capture_output=True, timeout=10,
+                    )
+                    self.assertEqual(output.returncode, 0, output.stderr.decode())
+                    self.assertNotIn(marker.encode(), output.stdout + output.stderr)
+                    argv = (evidence / "argv").read_text().split()
+                    self.assertNotIn(marker, " ".join(argv))
+                    self.assertIn("--fairdrop.moderation.workers-enabled=false", argv)
+                    feature = "post-moderation" if suite == "posts" else "announcement-check"
+                    self.assertIn(f"--fairdrop.ai.features.{feature}.daily-cost-cap-yuan={budget}", argv)
+
+            done = evidence / "announcements-dev-1"
+            done.mkdir()
+            (done / "DONE").touch()
+            (done / "score.json").write_text('{"valid": true}')
+            # Direct DONE reuse checks the live application identity without the user's model key.
+            result = subprocess.run(
+                ["bash", str(ai / "eval.sh"), "announcements", "--split", "dev"],
+                env=dict(env, EXPECTED_HASH=hashlib.sha256(b"").hexdigest()), capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            self.assertNotIn(marker.encode(), result.stdout + result.stderr)
+
+            # Exercise the real receipt checker and shell with a retryable existing round.
+            shutil.copyfile(check_leak.REPO / "bench/ai/posts/receipt.py", posts / "real_receipt.py")
+            (posts / "receipt.py").write_text(
+                "import json, os, runpy, sys\n"
+                "if sys.argv[1] == 'identity': print(json.dumps({'timeouts': {'profile': 'eval'}}))\n"
+                "else: runpy.run_path(os.path.join(os.path.dirname(__file__), 'real_receipt.py'), run_name='__main__')\n"
+            )
+            # Dataset leak checks are exercised separately; only the synthetic identity is needed here.
+            (posts / "check_leak.py").write_text("REPO = ROOT = None\ndef locked_before_frozen(*args): pass\n")
+            invalid = evidence / "posts-dev-1"
+            invalid.mkdir()
+            meta = dict(timeouts={"profile": "eval"}, runId="old-invalid")
+            (invalid / "metadata.json").write_text(json.dumps(meta))
+            (invalid / "DONE").write_text('{"block":"ai"}')
+            original = json.dumps(dict(meta, valid=False, skipped=["D-1"]), indent=4).encode()
+            (invalid / "score.json").write_bytes(original)
+            for flags, expected in [(["--verify-done"], 4), ([], 2)]:
+                result = subprocess.run(
+                    ["bash", str(ai / "eval.sh"), "posts", "--split", "dev", "--run-id", "new-retry", *flags],
+                    env=dict(env, DEEPSEEK_API_KEY=""), capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, expected, result.stderr.decode())
+                self.assertEqual((invalid / "score.json").read_bytes(), original)
+                self.assertFalse((evidence / ".failed").exists())
 
     def test_human_merge_replaces_old_decision(self):
         with tempfile.TemporaryDirectory() as tmp:

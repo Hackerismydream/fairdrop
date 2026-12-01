@@ -9,7 +9,9 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
+import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import java.util.TreeMap;
 
 @Service
@@ -19,11 +21,14 @@ public class DrawPublication {
     private final DrawRoster roster;
     private final DrawConfiguration configurations;
 
+    private final List<PublicationSection> sections;
+
     DrawPublication(
             JdbcClient db,
             DropQueryService drops,
             DrawRoster roster,
-            DrawConfiguration configurations) {
+            DrawConfiguration configurations, List<PublicationSection> sections) {
+        this.sections = sections;
         this.db = db;
         this.drops = drops;
         this.roster = roster;
@@ -43,7 +48,8 @@ public class DrawPublication {
             String seededAt,
             String drawnAt,
             String publishedAt,
-            Map<String, Long> winnersByBucket, Cancellation cancellation) {}
+            Map<String, Long> winnersByBucket, Cancellation cancellation,
+            @JsonAnyGetter Map<String, Object> sections) {}
 
     public record Cancellation(String record) {}
 
@@ -87,10 +93,14 @@ public class DrawPublication {
                         .param(id)
                         .query(State.class)
                         .optional();
+        Map<String,Object> extra = new TreeMap<>();
+        for (var section : sections) {
+            section.content(id).ifPresent(value -> extra.put(section.name(), value));
+        }
         if (found.isEmpty()) {
             return new Document(
                     "PENDING", json, hash, freezeAt, null, false, null, null, null, null, null,
-                    null, null, null);
+                    null, null, null, extra);
         }
         State s = found.get();
         var commitment =
@@ -110,7 +120,7 @@ public class DrawPublication {
                         time(s.committedAt));
         if (cancellation != null) {
             return new Document("CANCELLED", json, hash, freezeAt, commitment, false, null, null, null,
-                    null, null, null, null, cancellation);
+                    null, null, null, null, cancellation, extra);
         }
         Map<String, Long> winners = null;
         if (s.status.equals("PUBLISHED")) {
@@ -137,7 +147,7 @@ public class DrawPublication {
                 time(s.seededAt),
                 time(s.drawnAt),
                 time(s.publishedAt),
-                winners, null);
+                winners, null, extra);
     }
 
     private static String time(LocalDateTime t) {

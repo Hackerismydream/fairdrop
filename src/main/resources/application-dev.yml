@@ -27,12 +27,15 @@ management:
 # make run、bench/app.sh 没设时会带上 .env.example 里的演示值；直接 mvn spring-boot:run 要先 export。
 # 不要留一个空的 real-name: 键：它会被当成空值，盖掉别的 profile 里的 pepper
 fairdrop:
+  announcement:
+    required: false
   draw:
     beacon: ${FAIRDROP_DRAW_BEACON:drand}
     entry-pepper: ${FAIRDROP_DRAW_ENTRY_PEPPER:dev-only-draw-entry-pepper}
   dev:
     # dev 种子数据里的管理员手机号。dev 环境的验证码会直接出现在响应里，用它登录即可
     admin-phone: "13800000000"
+    second-admin-phone: "13800000001"
   registration:
     management:
       # 管理 API 不经代理

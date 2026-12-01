@@ -32,7 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * dev 环境的种子数据，每次启动检查一遍，缺什么补什么（幂等）：
  * <ul>
  *   <li>几家门店（库里一家都没有时插入）；</li>
- *   <li>一个管理员（手机号 fairdrop.dev.admin-phone）；</li>
+ *   <li>演示管理员，以及用于双人放行的第二位管理员（手机号由 fairdrop.dev 配置）；</li>
  *   <li>一场正在开放登记的潮玩发售（当前时间不在任何已发布潮玩发售的登记期内时插入）。</li>
  * </ul>
  * 发售时间相对启动时间生成，而不是写死在 SQL 里，所以什么时候 clone 下来跑都有一场「登记中」的发售。
@@ -53,6 +53,7 @@ public class DevDataInitializer implements ApplicationRunner {
     private final TransactionTemplate tx;
     private final Clock clock;
     private final String adminPhone;
+    private final String secondAdminPhone;
 
     public DevDataInitializer(StoreMapper storeMapper, UserMapper userMapper, DropMapper dropMapper,
                               DropSkuMapper skuMapper, SkinRegistry skins, TransactionTemplate tx, Clock clock,
@@ -65,13 +66,15 @@ public class DevDataInitializer implements ApplicationRunner {
         this.skins = skins;
         this.tx = tx;
         this.clock = clock;
+        this.secondAdminPhone = properties.dev() == null ? null : properties.dev().secondAdminPhone();
         this.adminPhone = properties.dev() == null ? null : properties.dev().adminPhone();
     }
 
     @Override
     public void run(ApplicationArguments args) {
         long stores = seedStores();
-        seedAdmin();
+        seedAdmin(adminPhone);
+        seedAdmin(secondAdminPhone);
         Long dropId = seedOpenTrendyToyDrop();
         log.info("dev 种子数据就绪：门店 {} 家，管理员手机号 {}，登记中的潮玩发售 id={}",
                 stores, mask(adminPhone), dropId);
@@ -93,9 +96,8 @@ public class DevDataInitializer implements ApplicationRunner {
         return storeMapper.selectCount(null);
     }
 
-    private void seedAdmin() {
+    private void seedAdmin(String adminPhone) {
         if (adminPhone == null || adminPhone.isBlank()) {
-            log.warn("未配置 fairdrop.dev.admin-phone，跳过管理员种子数据");
             return;
         }
         User admin = userMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getPhone, adminPhone));

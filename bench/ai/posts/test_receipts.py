@@ -64,6 +64,11 @@ class Receipts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 receipt.prepare(self.folder, dict(self.meta, runId=previous_id), True)
         retry = dict(self.meta, runId="replacement")
+        self.assertTrue(receipt.prepare(self.folder, retry, True, archive_invalid=False))
+        with self.assertRaisesRegex(ValueError, "maxCalls"):
+            receipt.prepare(self.folder, dict(retry, maxCalls=1), True)
+        self.assertEqual((self.folder / "score.json").read_bytes(), original)
+        self.assertFalse((self.folder.parent / ".failed").exists())
         receipt.prepare(self.folder, retry, True)
         self.assertEqual(next(self.folder.parent.glob(".failed/*/*/score.json")).read_bytes(), original)
         self.publish(self.folder, retry)

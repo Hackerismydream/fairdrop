@@ -52,33 +52,228 @@ class ScaffoldTest(unittest.TestCase):
                     row = next(l for l in (root / "INDEX.md").read_text().splitlines() if "| range |" in l)
                     self.assertIn("失败" if rc else "5.383–5.383", row)
 
-    def test_posts_window_rounds_and_scoped_credential(self):
+    def test_ai_window_rounds_and_scoped_credential(self):
         for smoke in (False, True):
             options = SimpleNamespace(smoke=smoke, rounds=1, warmup=20, cooldown=0)
             groups = list(schedule.BLOCKS["ai"].plan(options))
-            expected = ["gateway-drill-1"] + [f"posts-frozen-{i}" for i in range(1, 2 if smoke else 4)]
-            self.assertEqual([r.name for r, in groups], expected + ["posts-prodtimeout-frozen-1"])
+            rounds = range(1, 2 if smoke else 4)
+            split = "dev" if smoke else "frozen"
+            expected = ["gateway-drill-1", "moderation-drill-1"] + [f"posts-frozen-{i}" for i in rounds]
+            expected += ["posts-prodtimeout-frozen-1"] + [f"announcements-{split}-{i}" for i in rounds]
+            self.assertEqual([r.name for r, in groups], expected)
             marker = "synthetic-window-only"
-            with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, BENCH_WINDOW="w"):
+            with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"BENCH_WINDOW": "w"}, clear=True):
                 root = pathlib.Path(tmp)
                 for group in groups:
                     run, = group
                     def invoke(argv, **kwargs):
                         env = kwargs.get("env", os.environ)
-                        expected_key = marker if run.mode == "posts" and not smoke and argv[0].name == "eval.sh" else None
+                        eval_cmd = argv[0].name == "eval.sh"
+                        verify = "--verify-done" in argv
+                        expected_key = marker if eval_cmd and not smoke and not verify else None
                         self.assertEqual(env.get("DEEPSEEK_API_KEY"), expected_key)
                         self.assertNotIn(marker, str(argv))
-                        if argv[0].name != "hostcheck.sh":
-                            folder = root / "ai" / run.name
-                            folder.mkdir()
-                            (folder / "DONE").write_text('{"otherCpuMean":0}')
-                        if argv[0].name == "eval.sh":
-                            self.assertEqual(argv[1], "posts")
+                        if argv[0].name != "hostcheck.sh" and not verify:
+                            dest = root / "ai" / env["BENCH_RUN_NAME"]
+                            dest.mkdir()
+                            (dest / "DONE").write_text('{"clockExceeded": false, "otherCpuMean": 0}')
+                        if eval_cmd:
+                            self.assertEqual(argv[1], run.mode)
                             self.assertEqual("--stub" in argv, smoke)
-                            self.assertEqual(argv[argv.index("--round")+1], run.name.split("-")[-1])
+                            if run.mode == "posts":
+                                self.assertEqual(argv[argv.index("--round")+1], run.name.split("-")[-1])
+                                self.assertEqual(argv[argv.index("--timeouts")+1], "prod" if "prodtimeout" in run.name else "eval")
+                            else:
+                                self.assertEqual(argv[argv.index("--split")+1], split)
+                                self.assertEqual(argv[argv.index("--max-calls")+1], "200")
+                        elif "env" in kwargs:
+                            self.assertEqual(argv[0].name, run.mode + ".sh")
                         return subprocess.CompletedProcess(argv, 0)
-                    with patch.object(subprocess, "run", side_effect=invoke):
+                    with patch.object(subprocess, "run", side_effect=invoke) as launched:
                         schedule.execute(group, root, options, {}, credential=marker)
+                        launched.reset_mock()
+                        schedule.execute(group, root, options, {}, credential=marker)
+                        if run.mode in ("posts", "announcements"):
+                            self.assertIn("--verify-done", launched.call_args.args[0])
+                        else:
+                            launched.assert_not_called()
+
+    def test_completed_announcement_group_checks_live_conditions_on_resume(self):
+        options = SimpleNamespace(rounds=1, smoke=True, warmup=1, cooldown=0)
+        group = next(g for g in schedule.ai_runs(options) if g[0].mode == "announcements")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"BENCH_WINDOW": "local-test"}, clear=True):
+            root = pathlib.Path(tmp)
+            dest = schedule.run_path(root, group[0])
+
+            def launch(args, **kwargs):
+                if args[0].name == "eval.sh":
+                    if "--verify-done" in args:
+                        raise subprocess.CalledProcessError(1, args)
+                    dest.mkdir()
+                    (dest / "DONE").write_text('{"clockExceeded": false, "otherCpuMean": 0}')
+                return subprocess.CompletedProcess(args, 0)
+
+            with patch.object(subprocess, "run", side_effect=launch):
+                schedule.execute(group, root, options, {})
+                with self.assertRaises(subprocess.CalledProcessError) as error:
+                    schedule.execute(group, root, options, {})
+            self.assertIn("--verify-done", error.exception.cmd)
+            self.assertTrue((dest / "DONE").exists())
+
+    def test_interrupted_eval_recovers_original_before_sampling_or_loading_key(self):
+        from unittest.mock import Mock
+        options = SimpleNamespace(smoke=False, warmup=1, cooldown=0, rounds=1)
+        for suite in ("announcements", "posts"):
+            with self.subTest(suite=suite), tempfile.TemporaryDirectory() as tmp, patch.dict(
+                    os.environ, {"BENCH_WINDOW": "recovery"}, clear=True):
+                root = pathlib.Path(tmp)
+                group = next(g for g in schedule.ai_runs(options) if g[0].mode == suite)
+                path = schedule.run_path(root, group[0])
+                receipt = path.parent / (".group-" + path.name + ".json")
+                calls = []
+                samples = []
+                identity = dict(set=suite, runId="first-" + suite, maxCalls=800 if suite == "posts" else 200)
+                original = json.dumps(dict(identity, valid=True), indent=4).encode() + b"\n"
+                host = dict(clockExceeded=False, otherCpuMean=0)
+                def launch(args, **kwargs):
+                    if args[0].name == "hostcheck.sh":
+                        if "--sample" in args:
+                            samples.append(1)
+                            return subprocess.CompletedProcess(args, 2 if len(samples) == 1 else 0)
+                    elif "--verify-done" in args:
+                        self.assertNotIn("DEEPSEEK_API_KEY", kwargs["env"])
+                        if schedule.read(path / "metadata.json") != identity:
+                            raise subprocess.CalledProcessError(1, args)
+                    else:
+                        self.assertEqual(kwargs["env"]["DEEPSEEK_API_KEY"], "synthetic-only")
+                        calls.append(suite)
+                        path.mkdir()
+                        (path / "score.json").write_bytes(original)
+                        schedule.write(path / "metadata.json", identity)
+                        schedule.write(path / "DONE", host)
+                    return subprocess.CompletedProcess(args, 0)
+
+                def interrupt():
+                    state = schedule.read(receipt)
+                    schedule.write(receipt, dict(state, complete=False))
+
+                with patch.object(subprocess, "run", side_effect=launch):
+                    key = Mock(return_value="synthetic-only")
+                    schedule.execute(group, root, options, {}, credential=key)
+                    self.assertEqual(samples, [1, 1])
+                    self.assertEqual(calls, [suite])
+                    key.assert_called_once()
+                    samples.clear()
+                    calls.clear()
+                    key = Mock(side_effect=AssertionError("read-only recovery accessed the credential"))
+                    clock = Mock(side_effect=AssertionError("read-only recovery sampled the current host"))
+                    interrupt()
+                    archived = {p.name: p.read_bytes() for p in path.iterdir()}
+                    schedule.execute(group, root, options, {}, block_clock=clock, credential=key)
+                    self.assertTrue(schedule.read(receipt)["complete"])
+                    self.assertEqual({p.name: p.read_bytes() for p in path.iterdir()}, archived)
+                    self.assertEqual(schedule.read(path / "score.json")["runId"], identity["runId"])
+                    self.assertFalse((path.parent / ".rejected").exists())
+
+                    interrupt()
+                    schedule.write(path / "metadata.json", dict(identity, maxCalls=1))
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        schedule.execute(group, root, options, {}, block_clock=clock, credential=key)
+                    self.assertFalse(schedule.read(receipt)["complete"])
+                    self.assertEqual((path / "score.json").read_bytes(), original)
+                    self.assertEqual(schedule.read(path / "metadata.json")["maxCalls"], 1)
+                    schedule.write(path / "metadata.json", identity)
+                    for bad in ({"otherCpuMean": 0}, dict(host, otherCpuMean=None)):
+                        schedule.write(path / "DONE", bad)
+                        with self.assertRaisesRegex(SystemExit, "原轮"):
+                            schedule.execute(group, root, options, {}, block_clock=clock, credential=key)
+                        self.assertFalse(schedule.read(receipt)["complete"])
+                    self.assertEqual(calls, [])
+                    self.assertEqual(samples, [])
+                    key.assert_not_called()
+                    clock.assert_not_called()
+
+                    schedule.write(path / "DONE", dict(host, otherCpuMean=float(schedule.CONF["OTHER_CPU_MAX"]) + 1))
+                    with self.assertRaisesRegex(SystemExit, "DEEPSEEK_API_KEY"):
+                        schedule.execute(group, root, options, {})
+                    self.assertTrue((path / "DONE").is_file())
+                    schedule.execute(group, root, options, {}, credential="synthetic-only")
+                    self.assertEqual(calls, [suite])
+                    rejected, = path.parent.glob(".rejected/*/*/score.json")
+                    self.assertEqual(rejected.read_bytes(), original)
+
+    def test_invalid_posts_round_requires_the_original_host_evidence_before_retry(self):
+        from unittest.mock import Mock
+        options = SimpleNamespace(smoke=False, warmup=1, cooldown=0, rounds=1)
+        group = next(g for g in schedule.ai_runs(options) if g[0].mode == "posts")
+        runner = schedule.HERE / "ai/posts/receipt.py"
+        invoke = subprocess.run
+        for reason, host, rc, archive in [
+                ("missing CPU", dict(clockExceeded=False), 1, None),
+                ("clock exceeded", dict(clockExceeded=True, otherCpuMean=0), 3, ".rejected"),
+                ("busy host", dict(clockExceeded=False, otherCpuMean=float(schedule.CONF["OTHER_CPU_MAX"]) + 1), 0, ".rejected"),
+                ("eligible retry", dict(clockExceeded=False, otherCpuMean=0), 0, ".failed")]:
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp, patch.dict(
+                    os.environ, {"BENCH_WINDOW": "invalid-posts"}, clear=True):
+                root = pathlib.Path(tmp)
+                path = schedule.run_path(root, group[0])
+                path.mkdir(parents=True)
+                receipt = path.parent / (".group-" + path.name + ".json")
+                spec = dict(build={}, runs=[schedule.asdict(group[0])], smoke=False, warmup=1, failover=None)
+                schedule.write(receipt, dict(complete=False, spec=spec))
+                identity = dict(set="posts", split="frozen", datasetSha256="f"*64, maxCalls=800,
+                                timeouts=dict(profile="eval"))
+                base = root / "request-identity.json"
+                schedule.write(base, identity)
+                meta = dict(identity, runId="original")
+                schedule.write(path / "metadata.json", meta)
+                schedule.write(path / "score.json", dict(meta, valid=False, skipped=["F-0001"], reusedCalls=0))
+                schedule.write(path / "DONE", dict(block="ai", **host))
+                original = {p.name: p.read_bytes() for p in path.iterdir()}
+                dispatches = []
+                key = Mock(return_value="synthetic-only")
+
+                def launch(args, **kwargs):
+                    if args[0].name != "eval.sh":
+                        return subprocess.CompletedProcess(args, 0)
+                    verify = "--verify-done" in args
+                    env = kwargs["env"]
+                    self.assertEqual(env.get("DEEPSEEK_API_KEY"), None if verify else "synthetic-only")
+                    call = [sys.executable, "-BI", runner, "check" if verify else "prepare",
+                            path, base, "replacement", "", root / "request.json"]
+                    result = invoke(call, env=env, capture_output=True)
+                    if verify:
+                        self.assertEqual(result.returncode, 4, result.stderr)
+                        if kwargs.get("check"):
+                            result.check_returncode()
+                        return result
+                    result.check_returncode()
+                    dispatches.append("replacement")
+                    path.mkdir(exist_ok=True)
+                    fresh = dict(identity, runId="replacement")
+                    schedule.write(path / "metadata.json", fresh)
+                    schedule.write(path / "score.json", dict(fresh, valid=True, skipped=[], reusedCalls=0))
+                    schedule.write(path / "DONE", dict(block="ai", clockExceeded=False, otherCpuMean=0))
+                    return subprocess.CompletedProcess(args, 0)
+
+                with patch.object(subprocess, "run", side_effect=launch):
+                    if rc:
+                        with self.assertRaises(SystemExit) as error:
+                            schedule.execute(group, root, options, {}, credential=key)
+                        if rc == 3:
+                            self.assertEqual(error.exception.code, 3)
+                        else:
+                            self.assertIn("原轮时钟或 CPU", str(error.exception))
+                    else:
+                        schedule.execute(group, root, options, {}, credential=key)
+                self.assertEqual(schedule.read(receipt)["complete"], rc == 0)
+                self.assertEqual(dispatches, [] if rc else ["replacement"])
+                self.assertEqual(key.call_count, 0 if rc else 1)
+                old = next(path.parent.glob(archive + "/*/" + path.name)) if archive else path
+                self.assertEqual({p.name: p.read_bytes() for p in old.iterdir()}, original)
+                self.assertEqual(path.exists(), rc == 0 or not archive)
+                self.assertEqual((path.parent / ".failed").exists(), archive == ".failed")
+                self.assertEqual((path.parent / ".rejected").exists(), archive == ".rejected")
 
     def test_gateway_rounds_audit_each_receipt_and_keep_archived_overruns(self):
         options = SimpleNamespace(rounds=3)
