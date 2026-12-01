@@ -5,7 +5,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-import com.fairdrop.ai.application.Usage;
+import com.fairdrop.ai.domain.Usage;
 import com.fairdrop.ai.domain.*;
 import com.fairdrop.announcement.application.*;
 import com.fairdrop.announcement.domain.*;

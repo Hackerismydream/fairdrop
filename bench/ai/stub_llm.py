@@ -5,8 +5,10 @@ import hashlib
 import json
 import random
 import re
+import sys
 import threading
 import time
+from pathlib import Path
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -95,6 +97,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/__config":
                 self.server.state.configure(data)
                 self.send_json(200, self.server.state.stats())
+            elif self.path == "/v1/messages":
+                self.server.cs.reply(self, data)
             elif self.path == "/chat/completions":
                 self.completion(data)
             else:
@@ -170,6 +174,10 @@ def main():
                         answer = row["truth"]
                     server.oracles[prompt_id][row["promptKey"]] = answer
     server.state = State(params, params.pop("seed"))
+    # The posts runner starts this script with Python isolated mode.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from cs.stub import Messages
+    server.cs = Messages()
     server.serve_forever()
 
 

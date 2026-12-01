@@ -55,8 +55,8 @@ test: ## 后端测试（单元 + 集成，不含 slow 和 stress），先拿 com
 _test:
 	$(MVN) $(MVN_ARGS) test
 
-unit-test: ## 后端单元测试，不需要中间件，也不拿锁：mvn test -DexcludedGroups='integration | slow | stress'
-	$(MVN) $(MVN_ARGS) test -DexcludedGroups='integration | slow | stress'
+unit-test: ## 后端单元测试，不需要中间件，也不拿锁：mvn test -DexcludedGroups='integration | slow | stress | cs-e2e'
+	$(MVN) $(MVN_ARGS) test -DexcludedGroups='integration | slow | stress | cs-e2e'
 
 integration-test: ## 后端集成测试（不含 slow 和 stress），先拿 compose 锁、起中间件：mvn test -Dgroups=integration
 	$(LOCKED) $(MAKE) --no-print-directory up _integration-test
@@ -116,6 +116,21 @@ e2e: web/node_modules ## Playwright 走查并截图到 docs/screenshots/，先�
 
 _e2e:
 	cd web && $(NPM) run e2e
+
+.PHONY: cs-agent cs-agent-test cs-e2e
+
+cs-agent/node_modules/.fairdrop-installed: cs-agent/package.json cs-agent/package-lock.json
+	cd cs-agent && $(NPM) ci --registry=https://registry.npmjs.org --ignore-scripts --no-audit --no-fund
+	@touch $@
+
+cs-agent: cs-agent/node_modules/.fairdrop-installed ## 构建锁定版本的客服插件
+	cd cs-agent && $(NPM) run build
+
+cs-agent-test: cs-agent ## 客服插件和 MySQL 持久化契约测试
+	$(LOCKED) cs-agent/test/run.sh
+
+cs-e2e: cs-agent-test package ## 真 dsh、回环模型桩与客服业务入口
+	$(LOCKED) $(MVN) $(MVN_ARGS) test -Dgroups=cs-e2e -DexcludedGroups='slow | stress'
 
 bench: package ## 一种确认模式的整套登记压测（MODE=BROKER_CONFIRM|REDIS_STREAM|SYNC_DB）：bench/run-load-suite.sh。结果写到 bench/results/local-<模式>-*（BENCH_TAG 可改），不覆盖已有结果。会重建 fairdrop_bench 库、清空 Redis db 2，只在本机开发环境跑
 	bench/run-load-suite.sh $(MODE) "$(LEVELS)" $(BENCH_TAG)

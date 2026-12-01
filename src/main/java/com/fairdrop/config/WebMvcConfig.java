@@ -24,10 +24,10 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(tokenRefreshInterceptor).addPathPatterns("/**").order(0);
+        registry.addInterceptor(tokenRefreshInterceptor).addPathPatterns("/**").excludePathPatterns("/internal/**").order(0);
         registry.addInterceptor(loginRequiredInterceptor).addPathPatterns("/**")
                 // /error 是框架转发错误用的，拦了会把 404/500 变成 401
-                .excludePathPatterns("/error")
+                .excludePathPatterns("/error", "/internal/**")
                 .order(1);
     }
 }

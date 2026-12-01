@@ -33,12 +33,22 @@ class AiConfiguration {
                     || f.schemaReask() < 0
                     || f.maxOutputTokens() < 1)
                 throw new IllegalArgumentException("无效的网关配置 " + feature);
-            if (connectTimeout.compareTo(f.attemptTimeout()) >= 0) {
+            if (feature == LlmFeature.CS_AGENT) {
+                if (f.firstByteTimeout() == null
+                        || f.idleTimeout() == null
+                        || f.keepaliveInterval() == null
+                        || f.maxRequestInputTokens() == null)
+                    throw new IllegalArgumentException("缺少客服流式超时或输入上限配置");
+            }
+            boolean streaming = feature == LlmFeature.CS_AGENT;
+            var responseTimeout = streaming ? f.firstByteTimeout() : f.attemptTimeout();
+            if (connectTimeout.compareTo(responseTimeout) >= 0) {
                 log.warn(
-                        "{} 的 connect-timeout={} 不小于 attempt-timeout={}，建连失败可能按请求超时计费",
+                        "{} 的 connect-timeout={} 不小于 {}={}，建连失败可能按请求超时计费",
                         feature,
                         connectTimeout,
-                        f.attemptTimeout());
+                        streaming ? "first-byte-timeout" : "attempt-timeout",
+                        responseTimeout);
             }
             var breaker =
                     new CircuitBreaker(

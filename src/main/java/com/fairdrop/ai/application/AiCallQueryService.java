@@ -142,6 +142,53 @@ public class AiCallQueryService {
         return new PageResult<>(rows, calls.count(filter), query.page(), query.size());
     }
 
+    public record CsSummary(
+            int calls,
+            Long uncachedInputTokens,
+            Long cacheReadTokens,
+            Long cacheWriteTokens,
+            Long outputTokens,
+            Long costMicroYuan,
+            int unknownCostCalls) {}
+
+    public CsSummary csSummary(String sessionNo) {
+        var rows =
+                calls.forSummary(
+                        new AiCallRepository.Filter(
+                                LlmFeature.CS_AGENT,
+                                null,
+                                "CS_SESSION",
+                                sessionNo,
+                                null,
+                                null,
+                                null,
+                                null));
+        int unknown = (int) rows.stream().filter(c -> c.costMicroYuan == null).count();
+        return new CsSummary(
+                rows.size(),
+                sum(rows, c -> c.uncachedInputTokens),
+                sum(rows, c -> c.cacheReadTokens),
+                sum(rows, c -> c.cacheWriteTokens),
+                sum(rows, c -> c.outputTokens),
+                unknown > 0 ? null : cost(rows),
+                unknown);
+    }
+
+    private static Long sum(
+            List<AiCall> calls, java.util.function.Function<AiCall, Integer> bucket) {
+        return calls.stream()
+                .map(bucket)
+                .filter(Objects::nonNull)
+                .map(Integer::longValue)
+                .reduce(Long::sum)
+                .orElse(null);
+    }
+
+    public boolean csMustClose(String no, int turn) {
+        return calls.hasTerminalError(
+                "CS:" + no + ":" + turn + ":", List.of("HTTP_400", "HTTP_422", "INPUT_TOO_LONG"));
+    }
+
     public record CallInfo(
             long id,
             LlmStatus status,

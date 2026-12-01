@@ -14,6 +14,8 @@ import { DropDetailPage } from './pages/user/DropDetailPage';
 import { DropListPage } from './pages/user/DropListPage';
 import { LoginPage } from './pages/user/LoginPage';
 import { MinePage } from './pages/user/MinePage';
+import { CsDetail, CsList } from './pages/user/CsPages';
+import { CsAdmin, CsAgents } from './pages/admin/CsAdmin';
 import { RealNamePage } from './pages/user/RealNamePage';
 import { PublicDrawPage } from './draw/interfaces/PublicDraw';
 import { AppTheme } from './theme/AppTheme';
@@ -86,6 +88,8 @@ export function AppRoutes() {
             {import.meta.env.DEV && <Route path="mock-cashier/:paymentNo" element={<RequireLogin><PaymentBoundary><CashierPage /></PaymentBoundary></RequireLogin>} />}
             <Route path="drops/:dropId/draw" element={<PublicDrawPage />} />
             <Route path="login" element={<LoginPage />} />
+            <Route path="cs" element={<RequireLogin><CsList /></RequireLogin>} />
+            <Route path="cs/:sessionNo" element={<RequireLogin><CsDetail /></RequireLogin>} />
             <Route
               path="me"
               element={
@@ -123,6 +127,9 @@ export function AppRoutes() {
             <Route path="readiness" element={<ReadinessPage />} />
             <Route path="drops/:dropId/fcfs" element={<FcfsSalesPage/>} />
             <Route path="stores" element={<StoresPage />} />
+            <Route path="cs" element={<CsAdmin />} />
+            <Route path="cs/agents" element={<CsAgents />} />
+            <Route path="cs/:sessionNo" element={<CsDetail admin />} />
             <Route path="*" element={<NotFound />} />
           </Route>
         </Routes>

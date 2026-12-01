@@ -31,4 +31,6 @@ public interface AiCallRepository {
     List<AiCall> page(Filter filter, long offset, int size);
 
     List<AiCall> forSummary(Filter filter);
+
+    boolean hasTerminalError(String callKeyPrefix, List<String> errorCodes);
 }

@@ -6,7 +6,14 @@ import type { Me } from '../api/types';
 
 /** removeQueries 同时取消在途读取，避免旧请求在下一次登录后回填。 */
 export function clearPrivateQueries(client: QueryClient) {
-  for (const queryKey of [queryKeys.me, queryKeys.myRegistrations, ['eligibility'], ['admin'], ['payment']]) {
+  for (const queryKey of [
+    queryKeys.me,
+    queryKeys.myRegistrations,
+    ['eligibility'],
+    ['admin'],
+    ['payment'],
+    ['cs'],
+  ]) {
     client.removeQueries({ queryKey });
   }
 }

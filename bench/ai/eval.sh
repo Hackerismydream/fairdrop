@@ -2,6 +2,11 @@
 set +x
 set +a
 set -euo pipefail
+if [[ ${1:-} == cs ]]; then
+  shift
+  cd "${BASH_SOURCE[0]%/*}/../.."
+  exec bench/ai/cs/run.sh "$@"
+fi
 # Keep credentials out of probes, Python workers and stub process environments.
 unset model_credential
 model_credential=${DEEPSEEK_API_KEY:-}
