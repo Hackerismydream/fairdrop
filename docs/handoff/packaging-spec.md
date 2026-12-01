@@ -40,6 +40,8 @@ FairDrop（~/code/fairdrop）是一个限量发售（登记抽签）的 Spring B
   - hero.png：README 头图，1440×960，画面上要有 FairDrop 这件事的几个元素；
   - working.png：干活的样子。
 
+  （2026-12-01：这三张 PNG 已换成手写的 SVG：`mascot.svg`、`mark.svg`、`hero.svg`，见 `assets/mascot/README.md`。）
+
   图上出现的文字要逐字核对（例如「FairDrop」）。审图不过可以重画，每张最多重画 2 次。出图以后照 pico 的做法做最近邻缩放和固定色板映射，背景色自己定，和 #be123c 搭。
 - **assets/mascot/README.md**：照 pico 的格式写：每张图的尺寸、调了几次 image_gen、画面内容、已知瑕疵。
 - 没有生图额度或者被沙箱拦住时，停下来报告。不要改用代码画、叠字或者拼图来凑。

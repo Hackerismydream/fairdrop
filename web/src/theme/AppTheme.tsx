@@ -35,10 +35,11 @@ export function AppTheme({ children }: { children: ReactNode }) {
       token: state.skin.theme[scheme],
       components: {
         Layout: { headerBg: 'transparent', headerHeight: 60, headerPadding: '0 16px', footerBg: 'transparent' },
-        Button: { fontWeight: 600, primaryShadow: 'none' },
+        // 深色的主色是浅玫红，主按钮上的字用深色才够对比度（白字只有 2.6:1）
+        Button: { fontWeight: 600, primaryShadow: 'none', ...(scheme === 'dark' ? { primaryColor: '#2a1016' } : {}) },
         Card: { headerFontSize: 16 },
         // 灰色的标签（已截止、未登记）在白卡片上要看得出底色
-        Tag: { defaultBg: scheme === 'dark' ? 'rgba(255, 255, 255, 0.08)' : 'rgba(29, 24, 48, 0.06)' },
+        Tag: { defaultBg: scheme === 'dark' ? 'rgba(255, 255, 255, 0.08)' : 'rgba(42, 41, 37, 0.06)' },
       },
     }),
     [scheme, state.skin],
@@ -72,6 +73,7 @@ function CssVars() {
       '--fd-border': token.colorBorderSecondary,
       '--fd-primary': token.colorPrimary,
       '--fd-primary-bg': token.colorPrimaryBg,
+      '--fd-on-primary': scheme === 'dark' ? '#2a1016' : '#ffffff',
       '--fd-success': token.colorSuccess,
       '--fd-warning': token.colorWarning,
       '--fd-error': token.colorError,
@@ -80,7 +82,9 @@ function CssVars() {
       '--fd-hero': art.heroGradient,
       '--fd-hero-text': art.heroText,
       '--fd-shadow':
-        scheme === 'dark' ? '0 1px 2px rgba(0,0,0,.5), 0 8px 24px rgba(0,0,0,.35)' : '0 1px 2px rgba(29,24,48,.06), 0 8px 24px rgba(76,52,170,.08)',
+        scheme === 'dark' ? '0 1px 2px rgba(0,0,0,.5), 0 8px 24px rgba(0,0,0,.35)' : '0 1px 2px rgba(42,41,37,.06), 0 6px 20px rgba(120,60,50,.07)',
+      '--fd-shadow-hover':
+        scheme === 'dark' ? '0 2px 4px rgba(0,0,0,.5), 0 14px 32px rgba(0,0,0,.45)' : '0 2px 4px rgba(42,41,37,.07), 0 14px 32px rgba(120,60,50,.12)',
     };
     Object.entries(vars).forEach(([k, v]) => root.style.setProperty(k, v));
     root.dataset.scheme = scheme;

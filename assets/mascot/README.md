@@ -37,28 +37,17 @@ python3 scripts/render_mascot.py
 | `F` | `#be123c` | 票面（新字母，站点的 `pixel.ts` 里还没有） |
 | `q` | `#fb7185` | 腮红（新字母） |
 
-## 大图
+## 矢量图
 
-三张图都以 16×16 小图为参考，用 Codex 的内置 `image_gen` 画，每张图一次调用一张。成图经过最近邻缩放和固定色板映射，背景是带一点玫红的奶白 `#FFF7F5`。
+README、前端和对外材料用这三张 SVG，手写的路径，没有用生图工具。形象和 16×16 小图是同一个设定：横放的签、两侧半圆撕口、右边一道撕票线隔出存根，存根上一颗星；票身是玫红 `#f43f5e` 到 `#be123c` 的渐变，描边 `#2a2925`，腮红 `#fda4af`，整张票微微向左倾 4°。
 
-| 文件 | 尺寸 | image_gen 调用次数 | 画面与已知瑕疵 |
-| --- | --- | ---: | --- |
-| [front.png](front.png) | 768 × 768 px | 1 | 正面头像，只有吉祥物。缩到 40 px 仍能认出两侧的撕口、撕票线和眼睛。和小图比，嘴画宽了一格，撕票线上下两端没有画到边。 |
-| [hero.png](hero.png) | 1440 × 960 px | 1 | README 头图。吉祥物下面是深玫红的像素字 `FairDrop`，已逐字核对是 F、a、i、r、D、r、o、p 八个字母，图里没有别的字。一圈虚线串起五样东西：左上是摇奖笼，里面三个没有号码的球；右上是公示板，四行字的第三行旁边一个红勾；右边是二维码，代表核销码；下面是浅粉的礼盒，代表限量款；左边是秒表，代表登记截止。二维码只是图案，扫不出内容，原图中间有几格画糊了，换色后留下几个浅粉的点；礼盒蝴蝶结的结上有一块深玫红。 |
-| [working.png](working.png) | 800 × 800 px | 2 | 吉祥物从右边伸出两只短手，摇右边的摇奖笼，一个白球刚从出球口滚出来。第 1 版的左手画在票面上，像一道划痕，重画时在 prompt 里写明手只从票的轮廓外面伸出来，第 2 版过了。摇把没有单独画出来，上面那只手直接搭在笼子侧面的轴上；摇奖笼的网格有点像迪斯科球。 |
+| 文件 | 画布 | 用在哪 |
+| --- | --- | --- |
+| [mascot.svg](mascot.svg) | 260 × 200 | 吉祥物本体，带地面投影 |
+| [mascot.png](mascot.png) | 1040 × 800 px，背景透明 | `mascot.svg` 的位图版，给不收 SVG 的地方 |
+| [mark.svg](mark.svg) | 128 × 128 | 方形图标：浅粉圆角底加吉祥物，用作前端的品牌标志和 favicon |
+| [hero.svg](hero.svg) | 1280 × 400 | 仓库 README 的头图：吉祥物、`FairDrop` 字样、一句介绍和四个环节 |
 
-三张一共调了 4 次 `image_gen`。实际发出去的 prompt 在 [prompts/](prompts/)，`working.txt` 是重画时改过的那一版。每张图的出法是在仓库外面的一个空目录里执行（`sprite-ref.png` 是 `sprite.png` 铺上 `#FFF7F5` 底色、放大到 512 px）：
+三张图共用 `mascot.svg` 里的渐变和路径。改形象时先改 `mascot.svg`，再把 `<defs>` 和图形部分同步到另外两张；`mascot.png` 用浏览器按 2 倍像素重新导出。头图里的字用系统字体（苹方、Noto Sans SC、微软雅黑依次兜底），在 GitHub 上看是哪一种取决于读者的系统。
 
-```bash
-printf '%s' "读 prompts/hero.txt，把全文原样作为 prompt，附带的图片是吉祥物的 16x16 像素草稿，作为参考图。调用一次生图工具，把结果存成当前目录下的 hero-raw.png。不许用代码改图、叠字、裁切，不重试。" \
-  | codex exec --skip-git-repo-check -m gpt-6.2-sol -s workspace-write -C . -i sprite-ref.png -
-```
-
-原图是 1254 × 1254（front、working）和 1536 × 1024（hero），后处理只做缩放和换色，不改构图、不叠字、不裁切：
-
-```bash
-uv run --with pillow python scripts/mascot_palette.py hero-raw.png assets/mascot/hero.png 1440x960
-uv run --with pillow python scripts/mascot_palette.py --check assets/mascot/*.png
-```
-
-固定色板是七种颜色：背景 `#FFF7F5`、描边 `#2A2925`、玫红 `#BE123C`、深玫红 `#881337`、浅玫红 `#FB7185`、浅粉 `#FDE8EC`、白 `#FFFFFF`。换色在 CIELAB 里找最近的颜色，线条边上的灰色过渡会归到描边或背景，不会变成粉边。
+2026-12-01 以前的三张大图（`front.png`、`hero.png`、`working.png`，用 `image_gen` 画、再换色）已经删掉，要看去 git 历史。

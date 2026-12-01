@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" role="img" aria-label="FairDrop：谁都能复算的限量发售后端">
+  <defs>
+    <linearGradient id="fd-body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f43f5e"/>
+      <stop offset="1" stop-color="#be123c"/>
+    </linearGradient>
+    <linearGradient id="fd-stub" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fb7185"/>
+      <stop offset="1" stop-color="#e11d48"/>
+    </linearGradient>
+    <clipPath id="fd-ticket">
+      <path d="M48,34 H212 A20,20 0 0 1 232,54 V84 A16,16 0 0 0 232,116 V146 A20,20 0 0 1 212,166 H48 A20,20 0 0 1 28,146 V116 A16,16 0 0 0 28,84 V54 A20,20 0 0 1 48,34 Z"/>
+    </clipPath>
+
+    <linearGradient id="fd-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff7f5"/><stop offset="1" stop-color="#ffe4e8"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="400" rx="24" fill="url(#fd-bg)"/>
+  <g fill="#be123c" opacity=".10">
+    <circle cx="1180" cy="70" r="90"/><circle cx="1240" cy="360" r="60"/><circle cx="60" cy="360" r="40"/>
+  </g>
+  <g fill="#be123c" opacity=".35">
+    <circle cx="470" cy="70" r="5"/><circle cx="1150" cy="215" r="6"/><circle cx="410" cy="330" r="4"/><circle cx="1010" cy="60" r="4"/>
+  </g>
+  <g transform="translate(70 40) scale(1.3)">
+  <ellipse cx="130" cy="184" rx="78" ry="7" fill="#2a2925" opacity=".12"/>
+  <g transform="rotate(-4 130 100)">
+    <g clip-path="url(#fd-ticket)">
+      <rect x="20" y="30" width="220" height="140" fill="url(#fd-body)"/>
+      <rect x="180" y="30" width="60" height="140" fill="url(#fd-stub)"/>
+      <path d="M28,40 H232 V70 C170,58 90,58 28,78 Z" fill="#fff" opacity=".14"/>
+    </g>
+    <path d="M48,34 H212 A20,20 0 0 1 232,54 V84 A16,16 0 0 0 232,116 V146 A20,20 0 0 1 212,166 H48 A20,20 0 0 1 28,146 V116 A16,16 0 0 0 28,84 V54 A20,20 0 0 1 48,34 Z" fill="none" stroke="#2a2925" stroke-width="5" stroke-linejoin="round"/>
+    <line x1="180" y1="44" x2="180" y2="156" stroke="#fff5f6" stroke-width="5" stroke-linecap="round" stroke-dasharray="0.1 12"/>
+    <path transform="translate(199 100) scale(.72) translate(-206 -100)" d="M206,86 l4.2,8.6 9.4,1.4 -6.8,6.6 1.6,9.4 -8.4,-4.4 -8.4,4.4 1.6,-9.4 -6.8,-6.6 9.4,-1.4 Z" fill="#fff5f6"/>
+    <g>
+      <ellipse cx="80" cy="96" rx="9" ry="12" fill="#2a2925"/>
+      <ellipse cx="132" cy="96" rx="9" ry="12" fill="#2a2925"/>
+      <circle cx="83" cy="91" r="3.4" fill="#fff"/>
+      <circle cx="135" cy="91" r="3.4" fill="#fff"/>
+      <ellipse cx="64" cy="117" rx="11" ry="6.5" fill="#fda4af" opacity=".9"/>
+      <ellipse cx="148" cy="117" rx="11" ry="6.5" fill="#fda4af" opacity=".9"/>
+      <path d="M96,114 Q106,126 116,114" fill="none" stroke="#2a2925" stroke-width="4.5" stroke-linecap="round"/>
+    </g>
+  </g>
+</g>
+  <text x="470" y="185" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Noto Sans SC', sans-serif" font-size="92" font-weight="800" fill="#2a2925" letter-spacing="-2">FairDrop</text>
+  <text x="474" y="243" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" font-size="32" font-weight="600" fill="#be123c">谁都能复算的限量发售后端</text>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" font-size="20" fill="#5b4a4e">
+    <rect x="474" y="282" width="116" height="40" rx="20" fill="#fff" stroke="#f3c3cc"/><text x="532" y="308" text-anchor="middle">实名登记</text>
+    <text x="599" y="308" fill="#be123c">→</text>
+    <rect x="628" y="282" width="136" height="40" rx="20" fill="#fff" stroke="#f3c3cc"/><text x="696" y="308" text-anchor="middle">可复算抽签</text>
+    <text x="773" y="308" fill="#be123c">→</text>
+    <rect x="802" y="282" width="136" height="40" rx="20" fill="#fff" stroke="#f3c3cc"/><text x="870" y="308" text-anchor="middle">付款与递补</text>
+    <text x="947" y="308" fill="#be123c">→</text>
+    <rect x="976" y="282" width="116" height="40" rx="20" fill="#fff" stroke="#f3c3cc"/><text x="1034" y="308" text-anchor="middle">先到先得</text>
+  </g>
+</svg>

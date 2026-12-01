@@ -11,6 +11,7 @@
 | [design.md](design.md) | 设计说明：表结构的取舍、外壳扩展点、登录和鉴权、管理接口的设计、登记链路 v1（流程、三种确认模式、202、开抽前检查、Redis key、配置项）、已知的不足、和黑马点评的差异 |
 | [testing.md](testing.md) | 测试：后端测试的组织和共享状态的恢复、前端测试、故障注入测试、用 Toxiproxy 干扰 RabbitMQ、CI |
 | [benchmark.md](benchmark.md) | 压测和切主演练：测试条件、结果、怎么理解、怎么复现，切主演练的准备 |
+| [handoff/](handoff/) | 开发过程的交接材料：计划第四版（`2026-11-30-plan-v4.md`）、各模块的说明（`build/`）和每个模块合并时的变更记录（`changes/`） |
 | [frontend.md](frontend.md) | 演示前端：怎么跑、页面、登记结果的说法、开抽前检查面板、外壳、走查和截图 |
 | [faq.md](faq.md) | 常见问题：Maven 镜像、npm 源、docker-compose、Colima、端口冲突、启动失败 |
 | [screenshots/](screenshots/) | 前端走查的截图，文件名的含义见 [frontend.md](frontend.md#走查和截图) |
@@ -19,8 +20,8 @@
 
 | 文件 | 内容 |
 |---|---|
-| [requirements.md](requirements.md) | 需求分析：业务背景和三种玩法、现实里的规则出处、角色、需求清单（带编号）、用户故事、主流程和状态图、非功能需求、三个外壳的差异、不做什么、待定的问题 |
-| [database.md](database.md) | 库表设计：约定、现有 5 张表的字段和设计理由、对现有表的变更、计划中各模块的表、ER 图、需求和表的对照 |
+| [requirements.md](requirements.md) | 需求分析：业务背景和三种玩法、现实里的规则出处、角色、需求清单（带编号）、用户故事、主流程和状态图、非功能需求、外壳和场景包装、不做什么、待定的问题 |
+| [database.md](database.md) | 库表设计：约定、已实现的 43 张表的字段和设计理由、对现有表的变更、计划中各模块的表、ER 图、需求和表的对照 |
 | [architecture.md](architecture.md) | 架构设计：分层、包结构、模块依赖、中间件、外壳扩展点、部署、登记和抽签和付款的时序图、设计原则（确认点、幂等、对账） |
 
 ## 状态标注

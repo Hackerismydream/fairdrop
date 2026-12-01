@@ -17,7 +17,7 @@
   border-inline-start: 3px solid var(--ant-color-border, #d9d9d9);
 }
 .fd-cs-message.USER {
-  border-color: var(--ant-color-primary, #6852a2);
+  border-color: var(--fd-primary);
 }
 .fd-cs small {
   display: block;
@@ -29,7 +29,7 @@
   right: 1rem;
   border-radius: 2rem;
   padding: 0.7rem 1rem;
-  color: white;
-  background: #553b85;
+  color: var(--fd-on-primary, #fff);
+  background: var(--fd-primary);
   box-shadow: 0 3px 14px #0002;
 }

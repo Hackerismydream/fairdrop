@@ -4,14 +4,18 @@
  */
 
 :root {
-  --fd-bg: #f6f4fb;
+  --fd-bg: #faf6f2;
   --fd-surface: #ffffff;
-  --fd-text: #1d1830;
-  --fd-text-2: rgba(29, 24, 48, 0.65);
-  --fd-border: #ece8f5;
-  --fd-primary: #6d4aff;
-  --fd-radius: 12px;
-  --fd-radius-lg: 18px;
+  --fd-text: #2a2925;
+  --fd-text-2: rgba(42, 41, 37, 0.66);
+  --fd-border: #efe6e1;
+  --fd-primary: #be123c;
+  --fd-radius: 10px;
+  --fd-radius-lg: 16px;
+  /* 票面上的号码、倒计时、时间：等宽数字，像印在票上的编号 */
+  --fd-font-num: 'SF Mono', ui-monospace, 'JetBrains Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+  /* 撕票线的颜色 */
+  --fd-perf: #e7d9d3;
   --fd-gutter: 16px;
   --fd-tabbar-h: 60px;
   font-family:
@@ -23,10 +27,11 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-scheme='light']) {
-    --fd-bg: #110e1a;
-    --fd-surface: #1a1626;
-    --fd-text: #ece9f6;
-    --fd-border: #2d2742;
+    --fd-bg: #161314;
+    --fd-surface: #1f1a1b;
+    --fd-text: #f4ecea;
+    --fd-border: #352c2e;
+    --fd-perf: #3d3335;
   }
 }
 
@@ -156,7 +161,7 @@ a:focus-visible,
   height: 36px;
   border-radius: 11px;
   flex: none;
-  box-shadow: 0 4px 12px rgba(109, 74, 255, 0.28);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fd-primary) 18%, transparent);
 }
 .fd-brand-name {
   font-weight: 700;
@@ -181,11 +186,11 @@ a:focus-visible,
 }
 .fd-nav-link:hover {
   color: var(--fd-text);
-  background: var(--fd-primary-bg, rgba(109, 74, 255, 0.08));
+  background: var(--fd-primary-bg, rgba(190, 18, 60, 0.08));
 }
 .fd-nav-link.active {
   color: var(--fd-primary);
-  background: var(--fd-primary-bg, rgba(109, 74, 255, 0.1));
+  background: var(--fd-primary-bg, rgba(190, 18, 60, 0.1));
   font-weight: 600;
 }
 
@@ -214,7 +219,7 @@ a:focus-visible,
   display: none;
 }
 .fd-avatar {
-  background: var(--fd-hero, #6d4aff);
+  background: var(--fd-hero, #be123c);
 }
 
 .fd-main {
@@ -381,7 +386,7 @@ a:focus-visible,
   font-weight: 600;
 }
 .fd-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--fd-font-num);
   word-break: break-all;
 }
 .fd-gap {
@@ -483,15 +488,31 @@ a:focus-visible,
   gap: 14px;
   align-items: flex-start;
 }
+/* 横幅也是一张票：两侧半圆撕口，右边一道撕票线 */
+.fd-hero::before,
 .fd-hero::after {
   content: '';
   position: absolute;
-  right: -40px;
-  top: -40px;
-  width: 180px;
-  height: 180px;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  margin-top: -11px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--fd-bg);
+}
+.fd-hero::before {
+  left: -11px;
+}
+.fd-hero::after {
+  right: -11px;
+}
+.fd-hero-mark {
+  position: absolute;
+  right: -18px;
+  bottom: -34px;
+  opacity: 0.95;
+  transform: rotate(-8deg);
+  pointer-events: none;
 }
 .fd-hero-text {
   position: relative;
@@ -501,9 +522,9 @@ a:focus-visible,
   gap: 6px;
 }
 .fd-hero h1 {
-  font-size: 24px;
+  font-size: 26px;
   font-weight: 800;
-  letter-spacing: 0.5px;
+  letter-spacing: 1px;
 }
 .fd-hero p {
   opacity: 0.92;
@@ -516,6 +537,9 @@ a:focus-visible,
   position: relative;
   z-index: 1;
 }
+.fd-hero-text {
+  max-width: calc(100% - 96px);
+}
 
 @media (min-width: 720px) {
   .fd-hero {
@@ -525,7 +549,19 @@ a:focus-visible,
     justify-content: space-between;
   }
   .fd-hero h1 {
-    font-size: 30px;
+    font-size: 34px;
+  }
+  .fd-hero {
+    padding-right: 200px;
+  }
+  .fd-hero-text {
+    max-width: none;
+  }
+  .fd-hero-mark {
+    right: 40px;
+    bottom: -26px;
+    width: 170px;
+    height: 170px;
   }
 }
 
@@ -546,16 +582,57 @@ a:focus-visible,
 }
 
 .fd-drop-card {
+  border-color: transparent;
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 .fd-drop-card:hover {
-  transform: translateY(-2px);
+  transform: translateY(-3px);
+  box-shadow: var(--fd-shadow-hover, var(--fd-shadow));
+}
+.fd-drop-card:hover .fd-cover-mark {
+  transform: rotate(-6deg) translateY(-4px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fd-drop-card,
+  .fd-drop-card:hover,
+  .fd-drop-card:hover .fd-cover-mark {
+    transform: none;
+  }
 }
 .fd-drop-card.is-closed .fd-cover {
   filter: grayscale(0.55);
 }
+/* 封面和正文之间是撕票线，两侧各一个半圆撕口（页面底色的圆，压在卡片边上） */
+.fd-drop-card-body,
+.fd-detail-head-body {
+  position: relative;
+  background-image: repeating-linear-gradient(90deg, var(--fd-perf) 0 6px, transparent 6px 12px);
+  background-size: calc(100% - 40px) 2px;
+  background-position: 20px 0;
+  background-repeat: no-repeat;
+}
+.fd-drop-card-body::before,
+.fd-drop-card-body::after,
+.fd-detail-head-body::before,
+.fd-detail-head-body::after {
+  content: '';
+  position: absolute;
+  top: -10px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--fd-bg);
+}
+.fd-drop-card-body::before,
+.fd-detail-head-body::before {
+  left: -10px;
+}
+.fd-drop-card-body::after,
+.fd-detail-head-body::after {
+  right: -10px;
+}
 .fd-drop-card-body {
-  padding: 14px 16px 16px;
+  padding: 16px 16px 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -576,19 +653,20 @@ a:focus-visible,
 }
 .fd-cover-mark {
   position: absolute;
-  right: 6%;
-  bottom: -14%;
-  opacity: 0.95;
-  filter: drop-shadow(0 8px 18px rgba(60, 30, 120, 0.18));
+  right: 4%;
+  bottom: -2%;
+  filter: drop-shadow(0 8px 14px rgba(42, 41, 37, 0.16));
+  transition: transform 0.25s ease;
 }
 .fd-cover-no {
   position: absolute;
   left: 16px;
   bottom: 12px;
-  font-size: 28px;
-  font-weight: 800;
-  letter-spacing: 1px;
-  color: rgba(40, 20, 90, 0.18);
+  font-family: var(--fd-font-num);
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: rgba(42, 41, 37, 0.22);
   font-variant-numeric: tabular-nums;
 }
 [data-scheme='dark'] .fd-cover-no {
@@ -614,6 +692,7 @@ a:focus-visible,
   color: var(--fd-text-2);
 }
 .fd-countdown-value {
+  font-family: var(--fd-font-num);
   font-weight: 700;
   color: var(--fd-primary);
   font-size: 15px;
@@ -623,8 +702,8 @@ a:focus-visible,
   color: var(--fd-text-2);
 }
 .fd-countdown-large .fd-countdown-value {
-  font-size: 26px;
-  letter-spacing: 0.5px;
+  font-size: 28px;
+  letter-spacing: -0.5px;
 }
 .fd-countdown-large .fd-countdown-label {
   font-size: 13px;
@@ -731,7 +810,7 @@ a:focus-visible,
   gap: 10px;
 }
 .fd-detail-countdown .fd-chip {
-  background: var(--fd-primary-bg, rgba(109, 74, 255, 0.08));
+  background: var(--fd-primary-bg, rgba(190, 18, 60, 0.08));
   border-color: transparent;
   color: var(--fd-text-2);
 }
@@ -832,7 +911,7 @@ a:focus-visible,
 }
 .fd-sku.ant-radio-wrapper-checked {
   border-color: var(--fd-primary);
-  background: var(--fd-primary-bg, rgba(109, 74, 255, 0.06));
+  background: var(--fd-primary-bg, rgba(190, 18, 60, 0.06));
 }
 .fd-sku > span:last-child {
   display: flex;
@@ -896,7 +975,7 @@ a:focus-visible,
 .fd-api-line code {
   display: inline-block;
   max-width: 100%;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--fd-font-num);
   padding: 1px 6px;
   border-radius: 6px;
   background: var(--fd-bg);
@@ -992,7 +1071,7 @@ a:focus-visible,
   flex-wrap: wrap;
 }
 .fd-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--fd-font-num);
   font-size: 20px;
   letter-spacing: 3px;
 }
@@ -1369,4 +1448,19 @@ a:focus-visible,
 @media (max-width: 600px) {
   .fd-sku-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 36px; }
   .fd-sku-row-name { grid-column: 1 / -1; }
+}
+
+/* 票面上的数字：时间轴上的时刻用等宽数字对齐 */
+.fd-timeline time {
+  font-family: var(--fd-font-num);
+  font-size: 13px;
+  letter-spacing: -0.2px;
+}
+
+/* 哈希、命令、编号统一用一种等宽字体，不落到浏览器默认的 Courier */
+code,
+pre,
+kbd,
+samp {
+  font-family: var(--fd-font-num);
 }

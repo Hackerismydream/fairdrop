@@ -1,24 +1,39 @@
-# FairDrop
+<div align="center">
 
-限量发售（登记抽签）的 Java 后端，也是一门后端课程的配套代码，课程面向想补后端能力的校招生。
+<img src="assets/mascot/hero.svg" alt="FairDrop：谁都能复算的限量发售后端。吉祥物是一张带笑脸的签，旁边写着实名登记、可复算抽签、付款与递补、先到先得四个环节" width="100%">
 
-场景是这样的：用户实名后免费登记，截止后平台统一做一次谁都能复算的抽签；中签的人限时付款，超时不付就递补给下一位；最后凭核销码到门店按时段提货。抽签后的补货和递补结束后的空位可由管理员安排先到先得场次。现在写完的是登录、实名、门店和发售的管理、登记链路、可复算抽签、中签支付与递补、先到先得，以及演示前端。
+**限量发售（登记抽签）的 Spring Boot 后端：告诉了成功的人一定在名单里，抽签结果谁都能复算。**
 
-业务「外壳」可以换。默认外壳是潮玩（`trendy-toy`），以后还有演唱会和校园活动两个外壳。谁能登记、名额怎么分、怎么履约，这三件事做成了接口，每个外壳各写一套实现。
+用户实名后免费登记，截止后用公开随机数统一抽签；中签的人限时付款，超时不付就递补给下一位候补，剩下的名额开放先到先得。<br>
+也是一门面向校招生的后端课程的配套代码，参考黑马点评，代码从零新写。
 
-> **参考声明**：本项目参考了黑马点评（itheima 的 hm-dianping 教学项目），代码从零新写。
-> 只借鉴了通用部分的思路：短信验证码登录、Token + 双拦截器、缓存工具（缓存工具在后续章节实现）。
-> 原版的几个已知问题没有带过来，见 [docs/design.md 的「和黑马点评的差异」](docs/design.md#和黑马点评的差异)。
+[![Java 17+](https://img.shields.io/badge/Java-17%2B-be123c.svg)](pom.xml)
+[![Spring Boot 3.5.16](https://img.shields.io/badge/Spring%20Boot-3.5.16-be123c.svg)](pom.xml)
+[![MySQL · Redis · RabbitMQ](https://img.shields.io/badge/MySQL%20%C2%B7%20Redis%20%C2%B7%20RabbitMQ-2a2925.svg)](docker-compose.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-881337.svg)](LICENSE)
 
-## 截图
+[看一眼](#看一眼) · [亮点](#亮点) · [快速开始](#快速开始) · [功能](#功能) · [架构](#架构) · [复算一场抽签](#复算一场抽签) · [压测](#压测和切主演练) · [文档](#文档) · [课程](#课程)
 
-<img src="docs/screenshots/01-drops-1280.png" alt="用户端：发售列表" width="100%">
+</div>
 
-| 用户端：登记后处理完成（375px 宽） | 管理端：开抽前检查 |
+## 看一眼
+
+<img src="assets/demo/preview-drops.png" alt="用户端：发售列表。顶部是深色横幅，每场发售是一张票：封面上是吉祥物和票号，下面是倒计时和开放、截止时间" width="100%">
+
+| 发售详情（深色模式） | 抽签公示（手机宽度） |
 |---|---|
-| <img src="docs/screenshots/08-register-processing-done-375.png" alt="用户端：登记后处理完成" width="260"> | <img src="docs/screenshots/17-admin-readiness-after-1280.png" alt="管理端：开抽前检查" width="560"> |
+| <img src="assets/demo/preview-detail-dark.png" alt="发售详情页的深色模式：倒计时、三个时间节点、款式选择和抽签公示" width="560"> | <img src="assets/demo/preview-draw-mobile.png" alt="手机宽度下的抽签公示页：随机数、名单哈希和可下载的公示文件" width="240"> |
 
-截图由前端的 Playwright 走查脚本生成，都在 [docs/screenshots/](docs/screenshots/)，每张截的是什么见 [docs/frontend.md](docs/frontend.md#走查和截图)。页面上的发售、门店和用户都是演示数据。
+页面上的发售、门店和用户都是演示数据。完整的走查截图在 [docs/screenshots/](docs/screenshots/)（每张截的是什么见 [docs/frontend.md](docs/frontend.md#走查和截图)）。那一套是 2026-12-01 换新配色之前拍的，重拍前看到的还是旧的紫色界面。
+
+## 亮点
+
+- **告诉了成功，就一定在名单里。** 登记要等 RabbitMQ 确认收下持久化消息才回「登记成功」，确认不到回 202「处理中」，页面再去查库。Redis 切主以后进入核对模式，丢了去重位的人不会再拿到错误的成功。黑马点评秒杀的做法（Lua 里 `XADD`，脚本返回就算成功）保留成对照组 `REDIS_STREAM`，切主演练拿它做对比，见[压测和切主演练](#压测和切主演练)。
+- **抽签谁都能复算。** 发布时就定死用 drand 的哪一轮公开随机数，截止后先冻结名单、公布名单哈希，再取随机数，用 HMAC-SHA256 给每条登记打分、按款式排名。公示文件附一个只用 Python 标准库的复算脚本，平台事后改名单、改种子都会被查出来。
+- **付款和递补不会撞车。** 订单状态只用带当前状态和到期条件的 `UPDATE` 推进；回调按渠道流水号去重；关单和递补事件在同一个本地事务里写进消息表，递补按（名额，轮次）唯一索引幂等；关单以后才到账的钱自动退回。
+- **先到先得补上了失败路径。** 同一个 Lua 判开售、一人一单并扣名额，下单消息经 broker 确认才回「抢到了」，落库前显示「生成中」；名额拆成几个桶，桶空了跨桶调拨；对账任务按订单补偿 Redis。
+- **三处大模型调用走同一个网关。** 发布前核对公告和后台配置是否一致、识别晒单区的代抽引流帖、粉丝客服 Agent（基于 DeepSeek Harness 和 MCP），都经网关按功能限并发和每日预算，超时、熔断以后降级到规则或人工，每次调用记下提示词版本、耗时和成本。
+- **测试连真实的中间件。** 集成测试连 compose 起的 MySQL、Redis 和 RabbitMQ，经 Toxiproxy 断开 broker、加延迟、切主，或者把库改成只读，看系统怎么回答。
 
 ## 功能
 
@@ -49,84 +64,21 @@
 
 ### 计划中
 
-按课程的顺序：
+- **统一压测**：所有模块在同一个 jar 上重测，简历和本页的数字以它为准
+- 门店分时提货（备选）：按门店、日期、时段管理提货名额，改约和一次性核销码
+- 发售页缓存（备选）：两级缓存，处理穿透、击穿和雪崩
+- 场景包装：博物馆、马拉松、演唱会、选课这些场景不在核心代码里加机制，课程最后各写一章讲怎么把潮玩的代码包装过去
 
-- 发售页缓存：两级缓存，处理穿透、击穿和雪崩
-- 门店分时提货：按门店、日期、时段管理提货名额，改约和核销码
-- 分布式 ID 与分库分表
-- 反黄牛：限流和一次性的资格 token
-- 演唱会、校园两个外壳
+不做了的：分库分表、限流和资格 token、演唱会和校园两个外壳（2026-11-30 定，理由见 [docs/requirements.md](docs/requirements.md)）。
 
 每一项的需求编号、库表和流程见 [docs/requirements.md](docs/requirements.md)、[docs/database.md](docs/database.md) 和 [docs/architecture.md](docs/architecture.md)，那里每一条都标了「已实现」或「计划中」。
-
-## 架构
-
-```mermaid
-flowchart LR
-    browser["浏览器"]
-    webfe["前端 web/<br/>Vite :5173，或 full profile 的 nginx :8081"]
-    subgraph backend["后端 Spring Boot :8080"]
-        ctrl["Controller<br/>拦截器：登录、ADMIN"]
-        svc["Service<br/>外壳扩展点"]
-        lua["register.lua<br/>窗口、去重"]
-        pub["发送线程池<br/>等 broker 确认"]
-        consumer["批量消费者"]
-        mapper["Mapper<br/>MyBatis-Plus"]
-    end
-    subgraph infra["docker compose"]
-        toxi["Toxiproxy"]
-        redis[("Redis 7.4<br/>一主一从")]
-        mq[("RabbitMQ 4.3")]
-        mysql[("MySQL 8.4")]
-    end
-
-    browser --> webfe
-    webfe -->|"/api"| ctrl
-    ctrl --> svc
-    svc --> mapper
-    svc --> lua
-    svc --> pub
-    lua -->|经代理| toxi
-    pub -->|经代理| toxi
-    toxi --> redis
-    toxi --> mq
-    mq --> consumer
-    consumer -->|批量 INSERT| mysql
-    mapper --> mysql
-```
-
-- 应用连 Redis 和 RabbitMQ 都经过 Toxiproxy，测试和演练可以在中间断开连接、加延迟、切主。
-- 登记名单以 MySQL 里的登记表为准：Redis 只负责判窗口和去重，RabbitMQ 确认收下才告诉用户成功，消费者批量写进库。
-- 分层、包结构、中间件、外壳扩展点和登记的时序图见 [docs/architecture.md](docs/architecture.md)；登记链路的每个分支见 [docs/design.md 的「登记链路 v1」](docs/design.md#登记链路-v1)。
-
-## 技术栈和版本
-
-| 组件 | 版本 | 说明 |
-|---|---|---|
-| JDK | 语法基线 17（`maven.compiler.release=17`） | 作者用 JDK 21 编译和运行，CI 和后端镜像也是 21 |
-| Spring Boot | 3.5.16 | 写这份代码时 Maven Central 上最新的 3.5 补丁版 |
-| Spring Framework | 6.2.19 | 随 Boot |
-| MyBatis-Plus | 3.5.18.1（`mybatis-plus-spring-boot3-starter`） | 带的 MyBatis 3.5.19、mybatis-spring 3.0.6 |
-| MySQL Connector/J | 9.7.0 | 随 Boot BOM |
-| Lettuce / Spring Data Redis | 6.6.0 / 3.5.13 | 随 Boot |
-| Spring AMQP / amqp-client | 3.2.12 / 5.25.0 | 随 Boot |
-| MySQL | 8.4.13 | 镜像 `mysql:8.4.13` |
-| Redis | 7.4.12 | 镜像 `redis:7.4.12`，一主一从 |
-| RabbitMQ | 4.3.6 | 镜像 `rabbitmq:4.3.6-management` |
-| Toxiproxy | 2.13.0 | 镜像 `ghcr.io/shopify/toxiproxy:2.13.0` |
-| Node.js | 22.12 或更高 | 作者用 Node 26，CI 和前端镜像用 Node 24 |
-| React / React Router | 19.3.1 / 8.5.2 | |
-| Ant Design | 6.7.1 | |
-| TanStack Query | 5.108.1 | |
-| Vite / TypeScript | 8.3.8 / 6.0.3 | |
-| Vitest / Playwright | 5.1.1 / 1.65.1 | 单元测试 / 浏览器走查 |
-| 镜像（full profile） | `maven:3.9.16-eclipse-temurin-21-noble`、`eclipse-temurin:21.0.13_9-jre-noble`、`node:24.22.3-alpine3.24`、`nginx:1.30.8-alpine3.24` | 只在 `Dockerfile` 和 `web/Dockerfile` 里用 |
 
 ## 快速开始
 
 要装好 JDK 17 以上、Maven 3.9、Docker（带 compose）和 Node 22.12 以上。make 是可选的，每个 target 对应的原始命令见 `make help` 和 [Makefile](Makefile)。
 
 ```bash
+git clone <仓库地址> fairdrop && cd fairdrop
 make up         # 起中间件：MySQL、Redis 主从、RabbitMQ、Toxiproxy，等全部健康后返回
 make run        # 启动后端，dev profile，http://127.0.0.1:8080
 make web-dev    # 另开一个终端：前端开发服务器 http://127.0.0.1:5173，/api 转发到 8080
@@ -143,126 +95,44 @@ cd web && npm ci && npm run dev
 
 演示账号：管理员 `13800000000`；普通用户用任意一个 170 开头的 11 位号码，第一次登录时自动注册。dev 环境的验证码直接显示在登录页上。
 
-后端和前端也可以都跑在容器里：`make full-up`（即 `docker compose --profile full up -d --build --wait`），然后打开 http://127.0.0.1:8081 。
+后端和前端也可以都跑在容器里：`make full-up`（即 `docker compose --profile full up -d --build --wait`），然后打开 http://127.0.0.1:8081 。粉丝客服要另外起 Agent 进程，见上面「已实现」里的粉丝客服一条。
 
 从零开始的完整步骤（端口表、种子数据、用 curl 走一遍登录、建发售和登记、起前端）见 [docs/getting-started.md](docs/getting-started.md)，遇到问题见 [docs/faq.md](docs/faq.md)。
 
-## 目录结构
+## 架构
 
-```
-fairdrop/
-├── pom.xml
-├── Dockerfile                         # 后端镜像（多阶段构建），full profile 用
-├── docker-compose.yml                 # MySQL、Redis 主从、RabbitMQ、Toxiproxy；full profile 另起 app 和 web
-├── Makefile                           # 常用命令，make help 列出全部
-├── .env.example                       # 可配置的环境变量，只有占位值
-├── .github/                           # CI（workflows/ci.yml）、pull request 和 issue 模板
-├── CHANGELOG.md
-├── bench/                             # 压测和切主演练（只用于压测）：LoadGen.java、脚本、results/ 原始结果、REPORT.md 完整记录
-├── course/                            # 课程：README.md 是目录，chapters/ 是写好的章
-├── docs/                              # 文档，见下文「文档」；screenshots/ 是前端走查的截图
-├── docker/
-│   ├── mysql/init/00-databases.sql    # 建测试库 fairdrop_test 并授权
-│   ├── rabbitmq/20-fairdrop.conf      # 内存水位
-│   └── toxiproxy/toxiproxy.json       # 三个代理：redis-app、redis-replication、rabbitmq-app
-├── web/                               # 演示前端（React + Vite + Ant Design）；Dockerfile 和 nginx.conf.template 是前端镜像
-└── src/
-    ├── main/
-    │   ├── java/com/fairdrop/
-    │   │   ├── FairdropApplication.java
-    │   │   ├── auth/                  # 登录：验证码、token、双拦截器、@PublicApi
-    │   │   │   └── sms/               # 短信通道（dev 回显 / 未配置时返回 503）
-    │   │   ├── user/                  # 用户、当前用户接口、实名绑定（HMAC）
-    │   │   ├── store/                 # 门店：用户端列表，管理端增改查、停用和启用
-    │   │   ├── drop/                  # 发售、款式、公开列表、资格检查，管理端草稿、发布、取消
-    │   │   ├── registration/          # 登记链路 v1：接口、Lua 受理、确认点、批量写库
-    │   │   │   ├── broker/            # BROKER_CONFIRM：拓扑、发消息等确认、批量消费者
-    │   │   │   ├── stream/            # REDIS_STREAM 对照组：Stream 消费组
-    │   │   │   ├── syncdb/            # SYNC_DB：同步写库的登记接口
-    │   │   │   └── readiness/         # 开抽前检查
-    │   │   ├── skin/                  # 三个扩展点接口 + SkinRegistry，外壳接口 /api/skin
-    │   │   │   └── trendytoy/         # 潮玩外壳的实现
-    │   │   ├── dev/                   # dev profile 的种子数据
-    │   │   ├── bench/                 # bench profile：批量准备压测用户和 token、建发售、提前截止（只用于压测）
-    │   │   ├── config/                # 配置项、Clock、拦截器注册
-    │   │   └── common/                # 业务异常、统一错误响应、分页结果
-    │   └── resources/
-    │       ├── application.yml        # 公共配置（不含连接信息）
-    │       ├── application-dev.yml    # 本地开发连接信息
-    │       ├── application-bench.yml  # 压测：库 fairdrop_bench、Redis db 2、名字带 .bench 的队列
-    │       ├── db/schema.sql          # 唯一一份表结构
-    │       └── lua/                   # Lua 脚本：验证码校验、登记受理、预热登记窗口、退出核对模式
-    └── test/
-        ├── java/com/fairdrop/         # 单元测试 + 集成测试（*IntegrationTest）
-        └── resources/
-            ├── application-test.yml   # 测试库 fairdrop_test、Redis db 1、名字带 .test 的队列
-            └── db/test-drop-tables.sql
+```mermaid
+flowchart TB
+    browser["浏览器 → 前端 web/<br/>React + Ant Design"]
+    subgraph app["后端 Spring Boot :8080（模块化单体）"]
+        direction LR
+        reg["registration<br/>登记"] -->|截止后冻结名单| draw["draw<br/>可复算抽签"]
+        draw -->|中签和候补| pay["payment<br/>付款与递补"]
+        pay -->|剩下的名额| fcfs["fcfs<br/>先到先得"]
+        aiuse["announcement · moderation · cs<br/>公告校验 · 黄牛帖识别 · 粉丝客服"] --> ai["ai<br/>模型调用网关"]
+    end
+    subgraph infra["docker compose"]
+        direction LR
+        mysql[("MySQL 8.4<br/>名单、订单、支付的事实来源")]
+        toxi["Toxiproxy"] --> redis[("Redis 7.4<br/>一主一从")]
+        toxi --> mq[("RabbitMQ 4.3")]
+    end
+    drand(["drand 公开随机数"])
+    llm(["模型接口"])
+    agent["cs-agent<br/>DeepSeek Harness 插件"]
+
+    browser -->|"/api"| app
+    app --> mysql
+    app -->|经代理，便于注入故障| toxi
+    draw -.-> drand
+    ai -.-> llm
+    aiuse <-.->|MCP 工具| agent
 ```
 
-## 测试
-
-```bash
-make unit-test      # 只跑普通单元测试，不需要中间件
-make test           # 默认的单元和集成测试（不含 slow 和 stress），先拿 compose 锁、起中间件：docker compose up -d --wait && mvn test
-make stress-test    # 单独跑 4 个登记压力用例，包括 200 并发提交 1000 个不同用户
-make test-slow      # 重启 Redis 主节点、提升从节点、写入只读副本的 slow 测试，单独跑
-make web-test       # 前端：lint、类型检查、Vitest
-```
-
-后端默认、stress 和 slow 各套件的用例数见[测试说明](docs/testing.md)。集成测试连 compose 起的真实 MySQL、Redis 和 RabbitMQ，用单独的测试库、Redis db 和队列，不碰开发数据；故障注入的测试经 Toxiproxy 断开 broker、加延迟，或者把库改成只读。前端用 Vitest 跑单元和组件测试，用 Playwright 走查页面。
-
-推到 main 和每个 pull request 都会跑 [CI](.github/workflows/ci.yml)：后端先跑单元测试，再起中间件跑集成测试；前端跑 lint、类型检查、测试和打包；另外构建两个镜像。
-
-测试怎么组织、测试中断后怎么恢复共享的状态、每个故障注入测试的做法和断言，见 [docs/testing.md](docs/testing.md)。
-
-## 压测和切主演练
-
-需要从宿主机 CPU 统计中额外排除本机进程时，在 `bench/hostcheck.local.conf` 中每行写一个可执行文件名，Git 会忽略此文件。
-
-2026-11-28 在作者机器上测。条件：
-
-- 宿主机 Apple M1 Pro 10 核 16GB；
-- 中间件在 Colima 虚拟机里，4 vCPU、6GiB；
-- 应用和压测客户端都跑在宿主机上（JDK 21，`-Xms2g -Xmx2g`），应用配置全部用默认值；
-- 每轮 10 万个不同用户各登记一次。
-
-| 测什么 | BROKER_CONFIRM | REDIS_STREAM（对照组） |
-|---|---|---|
-| 并发 50：QPS / P99 | 1608 / 86.8ms | 1861 / 83.2ms |
-| 并发 200：QPS / P99 | 1462 / 489.5ms | 1861 / 366.1ms |
-| 并发 500：QPS / P99 | 1505 / 830.5ms | 1884 / 542.1ms |
-| 错误率、202 | 都是 0 | 都是 0 |
-| 截止后库里行数 | 每轮正好 100000 | 每轮正好 100000 |
-| 切主演练：告诉了成功却不在名单里（三次） | **0、0、0** | **20、113、23** |
-| 丢位后换款式：回了 200、款式和库里不一样（2026-11-29，换款式那一轮并发 50） | 修复前 **1795**；修复后三次 **0、0、0** | **313**（一次，不改） |
-
-切主演练的条件：复制链路加 1000ms 延迟（Toxiproxy latency 毒性），并发 200，主轮第 20 秒切主；先禁用 `redis-app` 和 `redis-replication` 两个代理把旧主隔离，再 `docker kill` 它，然后从节点 `REPLICAOF NO ONE`，最后把代理切到新主。除了最后一行，都是 2026-11-28 在加核对模式之前测的。
-
-所有压测档位都把宿主机 CPU 压满了（平均 94%–97%），QPS 是这台笔记本加容器虚拟机的上限，不是 MySQL 或 Redis 的上限。
-
-完整的表、每个数怎么理解、怎么复现，见 [docs/benchmark.md](docs/benchmark.md)；原始结果在 `bench/results/`，过程记录在 [bench/REPORT.md](bench/REPORT.md)。
-
-## 课程
-
-[course/README.md](course/README.md) 是课程目录，分五个部分：先做需求分析、库表和架构设计，再写出第一批业务接口，然后解决开售洪峰、抽签、付款和递补这些高并发问题，接着换外壳，最后是简历和面试准备。每一章都在上一章的代码上往前走，这个仓库就是对照用的参考项目。已经写好的章在 `course/chapters/` 下。
-
-## 文档
-
-| 文档 | 内容 |
-|---|---|
-| [docs/getting-started.md](docs/getting-started.md) | 从零到跑通：环境、端口表、启动、用 curl 走一遍登录、建发售和登记、起前端、full profile |
-| [docs/api.md](docs/api.md) | 接口表、错误响应格式、错误码、登记接口的回答 |
-| [docs/design.md](docs/design.md) | 设计取舍、登记链路 v1 的细节和配置项、已知的不足、和黑马点评的差异 |
-| [docs/testing.md](docs/testing.md) | 测试的组织、故障注入测试、Toxiproxy 用法、CI |
-| [docs/benchmark.md](docs/benchmark.md) | 压测和切主演练的条件、结果和复现命令 |
-| [docs/frontend.md](docs/frontend.md) | 演示前端：页面、登记结果的说法、外壳、走查和截图 |
-| [docs/faq.md](docs/faq.md) | Maven 镜像、docker-compose、Colima、端口冲突等常见问题 |
-| [docs/README.md](docs/README.md) | 产品文档的索引：需求分析、库表设计、架构设计 |
-| [CHANGELOG.md](CHANGELOG.md) | 版本记录 |
-
-## License
-
-[MIT](LICENSE) © 2026 Hackerismydream
+- 名单、订单和支付都以 MySQL 为准。Redis 只负责判窗口、去重和先到先得的实时库存，丢了能从库里核对回来。
+- 应用连 Redis 和 RabbitMQ 都经过 Toxiproxy，测试和演练可以在中间断开连接、加延迟、切主。
+- 新模块（`ai`、`announcement`、`cs`、`fcfs`、`moderation`、`payment`）按 domain、application、infrastructure、interfaces 四层分包，各带一个 ArchUnit 测试守边界；早期写的 `auth`、`drop`、`registration` 等还是按功能平铺。
+- 包之间的依赖图、中间件、外壳扩展点和各条链路的时序图见 [docs/architecture.md](docs/architecture.md)。
 
 ## 复算一场抽签
 
@@ -297,3 +167,129 @@ python3 tools/draw-verify/verify_draw.py --base-url "$base" --drop 1 --log --log
 ```
 
 离线时把 draw.json、entries.csv、exclusions.csv、results.csv 及完整的 log.ndjson 放在同一目录，运行 `python3 tools/draw-verify/verify_draw.py <目录> --log`。退出码 0 表示一致。接口和文件格式见 [抽签公示与管理](docs/api.md#抽签公示与管理)。
+
+## 压测和切主演练
+
+2026-11-28 在作者机器上测。条件：
+
+- 宿主机 Apple M1 Pro 10 核 16GB；
+- 中间件在 Colima 虚拟机里，4 vCPU、6GiB；
+- 应用和压测客户端都跑在宿主机上（JDK 21，`-Xms2g -Xmx2g`），应用配置全部用默认值；
+- 每轮 10 万个不同用户各登记一次。
+
+| 测什么 | BROKER_CONFIRM | REDIS_STREAM（对照组） |
+|---|---|---|
+| 并发 50：QPS / P99 | 1608 / 86.8ms | 1861 / 83.2ms |
+| 并发 200：QPS / P99 | 1462 / 489.5ms | 1861 / 366.1ms |
+| 并发 500：QPS / P99 | 1505 / 830.5ms | 1884 / 542.1ms |
+| 错误率、202 | 都是 0 | 都是 0 |
+| 截止后库里行数 | 每轮正好 100000 | 每轮正好 100000 |
+| 切主演练：告诉了成功却不在名单里（三次） | **0、0、0** | **20、113、23** |
+| 丢位后换款式：回了 200、款式和库里不一样（2026-11-29，换款式那一轮并发 50） | 修复前 **1795**；修复后三次 **0、0、0** | **313**（一次，不改） |
+
+切主演练的条件：复制链路加 1000ms 延迟（Toxiproxy latency 毒性），并发 200，主轮第 20 秒切主；先禁用 `redis-app` 和 `redis-replication` 两个代理把旧主隔离，再 `docker kill` 它，然后从节点 `REPLICAOF NO ONE`，最后把代理切到新主。除了最后一行，都是 2026-11-28 在加核对模式之前测的。
+
+所有压测档位都把宿主机 CPU 压满了（平均 94%–97%），QPS 是这台笔记本加容器虚拟机的上限，不是 MySQL 或 Redis 的上限。
+
+完整的表、每个数怎么理解、怎么复现，见 [docs/benchmark.md](docs/benchmark.md)；原始结果在 `bench/results/`，过程记录在 [bench/REPORT.md](bench/REPORT.md)。
+
+> 这是统一压测之前的旧数，除最后一行外都测在加核对模式之前，只当历史参考。所有模块合并后会在同一个 jar 上统一重测，每个数交替跑 3 次，到时候更新这里。
+
+## 测试
+
+```bash
+make unit-test      # 只跑普通单元测试，不需要中间件
+make test           # 默认的单元和集成测试（不含 slow 和 stress），先拿 compose 锁、起中间件
+make stress-test    # 单独跑 4 个登记压力用例，包括 200 并发提交 1000 个不同用户
+make test-slow      # 重启 Redis 主节点、提升从节点、写入只读副本的 slow 测试，单独跑
+make web-test       # 前端：lint、类型检查、Vitest
+```
+
+集成测试连 compose 起的真实 MySQL、Redis 和 RabbitMQ，用单独的测试库、Redis db 和队列，不碰开发数据。前端用 Vitest 跑单元和组件测试（2026-12-01 在作者机器上 187 个全过），用 Playwright 走查页面。各套件的用例数、测试怎么组织、故障注入测试的做法见 [docs/testing.md](docs/testing.md)。
+
+[CI 配置](.github/workflows/ci.yml)写好了（后端单元和集成测试、前端检查和打包、构建镜像），目前没有在 GitHub 上运行，测试结果以本地为准。
+
+<details>
+<summary><b>技术栈和版本</b></summary>
+
+| 组件 | 版本 | 说明 |
+|---|---|---|
+| JDK | 语法基线 17（`maven.compiler.release=17`） | 作者用 JDK 21 编译和运行，CI 和后端镜像也是 21 |
+| Spring Boot | 3.5.16 | 写这份代码时 Maven Central 上最新的 3.5 补丁版 |
+| Spring Framework | 6.2.19 | 随 Boot |
+| MyBatis-Plus | 3.5.18.1（`mybatis-plus-spring-boot3-starter`） | 带的 MyBatis 3.5.19、mybatis-spring 3.0.6 |
+| MySQL Connector/J | 9.7.0 | 随 Boot BOM |
+| Lettuce / Spring Data Redis | 6.6.0 / 3.5.13 | 随 Boot |
+| Spring AMQP / amqp-client | 3.2.12 / 5.25.0 | 随 Boot |
+| MySQL | 8.4.13 | 镜像 `mysql:8.4.13` |
+| Redis | 7.4.12 | 镜像 `redis:7.4.12`，一主一从 |
+| RabbitMQ | 4.3.6 | 镜像 `rabbitmq:4.3.6-management` |
+| Toxiproxy | 2.13.0 | 镜像 `ghcr.io/shopify/toxiproxy:2.13.0` |
+| Node.js | 22.12 或更高 | 作者用 Node 26，CI 和前端镜像用 Node 24 |
+| React / React Router | 19.3.1 / 8.5.2 | |
+| Ant Design | 6.7.1 | |
+| TanStack Query | 5.108.1 | |
+| Vite / TypeScript | 8.3.8 / 6.0.3 | |
+| Vitest / Playwright | 5.1.1 / 1.65.1 | 单元测试 / 浏览器走查 |
+| 镜像（full profile） | `maven:3.9.16-eclipse-temurin-21-noble`、`eclipse-temurin:21.0.13_9-jre-noble`、`node:24.22.3-alpine3.24`、`nginx:1.30.8-alpine3.24` | 只在 `Dockerfile` 和 `web/Dockerfile` 里用 |
+
+</details>
+
+<details>
+<summary><b>目录结构</b></summary>
+
+```
+fairdrop/
+├── src/main/java/com/fairdrop/
+│   ├── auth/  user/  store/       # 登录（验证码、token、双拦截器）、实名（HMAC）、门店
+│   ├── drop/                      # 发售和款式；发布、取消的扩展点 PublishHook、CancelHook
+│   ├── registration/              # 登记链路：Lua 受理、三种确认模式、批量写库、开抽前检查
+│   ├── draw/                      # 可复算抽签：冻结、承诺、信标（drand / 固定）、排名、公示
+│   ├── payment/                   # 中签支付与递补（四层）
+│   ├── fcfs/                      # 先到先得（四层）
+│   ├── ai/                        # 模型调用网关（四层）
+│   ├── announcement/              # 发售公告的一致性检查（四层）
+│   ├── moderation/                # 晒单审核和黄牛线索（四层）
+│   ├── cs/                        # 粉丝客服：会话、MCP 工具服务（四层）
+│   ├── skin/                      # 外壳扩展点，trendytoy/ 是潮玩的实现
+│   └── common/ config/ dev/ bench/
+├── src/main/resources/
+│   ├── db/schema.sql              # 唯一一份表结构
+│   └── lua/                       # 登记、先到先得、验证码等 Lua 脚本
+├── db/migrations/                 # 已有库的迁移，make db-migrate 执行
+├── cs-agent/                      # 粉丝客服 Agent：DeepSeek Harness 的插件（TypeScript）
+├── web/                           # 演示前端：React + Vite + Ant Design
+├── tools/draw-verify/             # 抽签复算脚本，只用 Python 标准库
+├── bench/                         # 压测、切主演练、评测集和原始结果
+├── assets/                        # 吉祥物和演示图
+├── docs/                          # 文档，handoff/ 是开发过程的交接材料
+├── course/                        # 课程
+├── docker/  docker-compose.yml    # 中间件；full profile 另起 app 和 web
+└── Makefile                       # 常用命令，make help 列出全部
+```
+
+</details>
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [docs/getting-started.md](docs/getting-started.md) | 从零到跑通：环境、端口表、启动、用 curl 走一遍登录、建发售和登记、起前端、full profile |
+| [docs/api.md](docs/api.md) | 接口表、错误响应格式、错误码，登记、抽签、订单、先到先得、客服的接口 |
+| [docs/design.md](docs/design.md) | 设计取舍、登记链路的细节和配置项、已知的不足、和黑马点评的差异 |
+| [docs/requirements.md](docs/requirements.md) · [database.md](docs/database.md) · [architecture.md](docs/architecture.md) | 需求、库表、架构，每一条都标了「已实现」或「计划中」 |
+| [docs/testing.md](docs/testing.md) | 测试的组织、故障注入测试、Toxiproxy 用法、CI |
+| [docs/benchmark.md](docs/benchmark.md) | 压测和切主演练的条件、结果和复现命令 |
+| [docs/frontend.md](docs/frontend.md) | 演示前端：页面、外壳、走查和截图 |
+| [docs/faq.md](docs/faq.md) | Maven 镜像、docker-compose、Colima、端口冲突等常见问题 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本记录 |
+
+## 课程
+
+[course/README.md](course/README.md) 是课程目录：先做需求分析、库表和架构设计，再写出第一批业务接口，然后解决开售洪峰、抽签、付款和递补、先到先得这些高并发问题，做一个大模型调用网关和三个 AI 功能，最后是场景包装、简历和面试准备。每一章都在上一章的代码上往前走，这个仓库就是对照用的参考项目。
+
+## 参考和 License
+
+本项目参考了黑马点评（itheima 的 hm-dianping 教学项目），代码从零新写，只借鉴了通用部分的思路：短信验证码登录、Token 加双拦截器。原版的几个已知问题没有带过来，见 [docs/design.md 的「和黑马点评的差异」](docs/design.md#和黑马点评的差异)。
+
+[MIT](LICENSE) © 2026 Hackerismydream
