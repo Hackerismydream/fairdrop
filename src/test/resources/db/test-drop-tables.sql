@@ -1,7 +1,4 @@
 -- 只在 fairdrop_test 库上执行（见 application-test.yml），先于 schema.sql。
-DROP TABLE IF EXISTS fd_announcement_override;
-DROP TABLE IF EXISTS fd_announcement_check;
-DROP TABLE IF EXISTS fd_drop_announcement;
 DROP TABLE IF EXISTS fd_reconcile_run;
 DROP TABLE IF EXISTS fd_fcfs_rejection;
 DROP TABLE IF EXISTS fd_fcfs_compensation;
@@ -11,6 +8,9 @@ DROP TABLE IF EXISTS fd_stock_transfer;
 DROP TABLE IF EXISTS fd_stock_bucket;
 DROP TABLE IF EXISTS fd_fcfs_sale_sku;
 DROP TABLE IF EXISTS fd_fcfs_sale;
+DROP TABLE IF EXISTS fd_announcement_override;
+DROP TABLE IF EXISTS fd_announcement_check;
+DROP TABLE IF EXISTS fd_drop_announcement;
 DROP TABLE IF EXISTS fd_cs_turn_stat;
 DROP TABLE IF EXISTS fd_cs_dsh_event;
 DROP TABLE IF EXISTS fd_cs_dsh_session;
