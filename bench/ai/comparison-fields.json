@@ -13,6 +13,7 @@
     }
   },
   "cs": {
+    "splits": ["dev", "frozen", "dev-fcfs"],
     "labels": ["tags", "attack", "action"],
     "decisions": ["conclusion"]
   }

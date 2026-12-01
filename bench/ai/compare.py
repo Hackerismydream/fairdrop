@@ -24,9 +24,10 @@ def load(folder):
     score = json.loads((folder / "score.json").read_text())
     if not score.get("datasetSha256"):
         raise ValueError("对比缺少标注来源 datasetSha256")
+    splits = COMPARISONS.get(score["set"], {}).get("splits", ("dev", "frozen"))
     if (
         not score["valid"]
-        or score["split"] not in ("dev", "frozen")
+        or score["split"] not in splits
         or score.get("timeouts", {}).get("profile") == "prod"
     ):
         raise ValueError("对比需要评测超时下有效的开发集或冻结集结果")
