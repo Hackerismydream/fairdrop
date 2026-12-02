@@ -68,6 +68,12 @@ VALUES (:no,:drop,:user,:sku,:source,:bucket,:slot,:round,:rank,:amount,:status,
     }
 
     @Override
+    public Optional<Order> lockOwned(String orderNo, long userId) {
+        return db.sql("SELECT * FROM fd_order WHERE order_no=? AND user_id=? FOR UPDATE")
+                .params(orderNo,userId).query(Order.class).optional();
+    }
+
+    @Override
     public Order byId(long id) {
         return db.sql("SELECT * FROM fd_order WHERE id=? FOR SHARE")
                 .param(id)

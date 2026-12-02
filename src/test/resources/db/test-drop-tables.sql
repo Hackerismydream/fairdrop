@@ -42,3 +42,7 @@ DROP TABLE IF EXISTS fd_drop_sku;
 DROP TABLE IF EXISTS fd_drop;
 DROP TABLE IF EXISTS fd_store;
 DROP TABLE IF EXISTS fd_user;
+DROP TABLE IF EXISTS fd_pickup_terminal;
+DROP TABLE IF EXISTS fd_pickup_ticket;
+DROP TABLE IF EXISTS fd_pickup_receipt;
+DROP TABLE IF EXISTS fd_pickup_request;

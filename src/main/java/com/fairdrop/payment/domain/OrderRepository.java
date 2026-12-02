@@ -8,6 +8,8 @@ public interface OrderRepository {
 
     Optional<Order> byNo(String orderNo, boolean latest);
 
+    Optional<Order> lockOwned(String orderNo, long userId);
+
     Set<String> persistedNumbers(long userId, Collection<String> numbers);
 
     Order byId(long id);
