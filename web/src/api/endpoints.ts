@@ -51,6 +51,13 @@ export async function fetchDrops(signal?: AbortSignal): Promise<DropList> {
   return list;
 }
 
+export async function fetchDrop(id: number, signal?: AbortSignal) {
+  const sentAt = Date.now();
+  const detail = await api.get<{ serverTime: string; drop: Drop }>(`/api/drops/${id}`, signal);
+  recordServerTime(detail.serverTime, sentAt, Date.now());
+  return detail.drop;
+}
+
 // ---------- 登录 ----------
 
 export const sendCode = (phone: string) => api.post<SendCodeResponse>('/api/auth/code', { phone });

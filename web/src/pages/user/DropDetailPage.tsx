@@ -3,7 +3,7 @@ import { useCallback } from 'react';
 import { Link, useParams } from 'react-router';
 import { Breadcrumb, Skeleton } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchDrops, queryKeys } from '../../api/endpoints';
+import { fetchDrop, queryKeys } from '../../api/endpoints';
 import { Countdown } from '../../components/Countdown';
 import { DropCover } from '../../components/DropCover';
 import { ErrorState } from '../../components/PageStates';
@@ -19,17 +19,17 @@ import { formatBusinessTime, phaseAt } from '../../lib/time';
 import { useSkin } from '../../theme/SkinContext';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
-/** 发售详情：时间线、款式、登记。数据取自公开的发售列表（后端没有单独的公开详情接口）。 */
+/** 发售详情：时间线、款式、登记。详情接口返回当前发售及款式。 */
 export function DropDetailPage() {
   const { loggedIn } = useSession();
   const { dropId } = useParams();
   const id = Number(dropId);
   const { skin } = useSkin();
   const queryClient = useQueryClient();
-  const query = useQuery({ queryKey: queryKeys.drops, queryFn: ({ signal }) => fetchDrops(signal) });
+  const query = useQuery({ queryKey: [...queryKeys.drops, id], queryFn: ({ signal }) => fetchDrop(id, signal) });
   const draw = useQuery(drawDocument(id));
   const now = useServerNow();
-  const drop = query.data?.drops.find((d) => d.id === id);
+  const drop = query.data;
   useDocumentTitle(drop?.title ?? `${skin.copy.dropNoun}详情`);
 
   const refresh = useCallback(() => {
@@ -44,7 +44,7 @@ export function DropDetailPage() {
       </div>
     );
   }
-  if (query.isError) {
+  if (query.isError && !(query.error instanceof ApiError && query.error.code === 'DROP_NOT_FOUND')) {
     return (
       <div className="fd-page">
         <ErrorState error={query.error} onRetry={refresh} />

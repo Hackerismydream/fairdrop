@@ -18,6 +18,7 @@
 | GET | `/api/users/me` | 是 | 当前用户（手机号打码） |
 | POST | `/api/users/me/real-name` | 是 | 绑定实名（演示：只校验证件号格式和校验位） |
 | GET | `/api/drops` | 否 | 当前外壳下的发售列表，带服务端时间 |
+| GET | `/api/drops/{id}` | 否 | 单场可见发售详情，含款式、当次计算的阶段和服务端时间。草稿、取消或跨外壳返回 404 |
 | GET | `/api/drops/{id}/eligibility` | 是 | 按当前外壳的资格规则判断能否登记 |
 | GET | `/api/stores` | 否 | 门店列表，只列启用的 |
 | GET | `/api/skin` | 否 | 当前外壳（配置项 `fairdrop.skin`），`{"skin":"trendy-toy"}`，前端按它选主题和文案 |

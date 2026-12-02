@@ -48,6 +48,7 @@
 | `user` | 用户、当前用户接口、实名绑定（证件号校验、HMAC） | `/api/users/me`、`/api/users/me/real-name` |
 | `store` | 门店：用户端列表（只列启用的），管理端新建、修改、查、分页模糊查、停用和启用 | `/api/stores`、`/api/admin/stores/*` |
 | `drop` | 发售和款式；用户端列表、资格检查；管理端草稿、发布、取消、分页、详情；发售阶段（`DropPhase`）现算 | `/api/drops`、`/api/drops/{id}/eligibility`、`/api/admin/drops/*` |
+| `cache` | 发售页 Redis 共享快照、实例内 Caffeine 和发布、取消、开奖的失效通知 | `/api/drops/{id}`、登记受理 |
 | `registration` | 登记链路 v1：接口、`RegistrationGate`（调 Lua）、`RegistrationWriter`（批量写库和错误分类）、窗口预热、核对模式的退出 | `/api/drops/{id}/registrations`、`/me` |
 | `registration.broker` | BROKER_CONFIRM：交换机和队列声明、带确认的发送、批量消费者 | |
 | `registration.stream` | REDIS_STREAM 对照组：Stream 消费组 | |
@@ -169,7 +170,7 @@ flowchart LR
 | 中间件 | 版本 | 现在做什么（已实现） | 计划中还要做什么 | 说明 |
 |---|---|---|---|---|
 | MySQL | 8.4.13 | 登记名单、抽签承诺和结果、订单、支付、退款、消息表、候补游标、模型调用记录和每日预算、社区帖子和审核线索；开发库 `fairdrop`、测试库 `fairdrop_test`、压测库 `fairdrop_bench` | 提货、公告（[database.md](database.md) 第 4 节） | 单实例；业务时区 `+08:00` |
-| Redis 主 | 7.4.12 | 验证码、发码冷却、登录 token；登记窗口、去重 BitMap、首次受理记录、重发冷却；对照组的 Stream，以及先到先得的库存桶和预留 | 发售页的二级缓存（备选）；提货时段计数（备选） | 开了 AOF；`maxmemory 256mb`、`noeviction`：内存满了写入报错，不会悄悄淘汰去重位 |
+| Redis 主 | 7.4.12 | 验证码、发码冷却、登录 token；登记窗口、去重 BitMap、首次受理记录、重发冷却；对照组的 Stream，以及先到先得的库存桶和预留、发售页共享快照和失效通知 | 提货时段计数（备选） | 开了 AOF；`maxmemory 256mb`、`noeviction`：内存满了写入报错，不会悄悄淘汰去重位 |
 | Redis 从 | 7.4.12 | **只给切主演练用**，应用不读它。经 Toxiproxy 的 `redis-replication` 复制主节点，演练时在这条链路上加延迟 | 生产形态里换成 Sentinel 或 Cluster（6.2 节） | **没有 Sentinel**。切主由 `bench/LoadGen.java` 手动做：从节点 `REPLICAOF NO ONE`，再把 Toxiproxy 的 `redis-app` 指到从节点 |
 | RabbitMQ | 4.3.6 | 登记消息：交换机 `fairdrop.registration`、队列 `fairdrop.registration`，死信交换机和死信队列；带 `mandatory` 的 publisher confirm；发消息单独一条连接，挂了 `BlockedListener`；开抽前检查经管理 API 查队列深度。递补队列接收关单事件。`fairdrop.fcfs-order` 接收已预留的抢购单号。审核消息走 `fairdrop.moderation` 及其死信队列 | — | **单节点、classic 持久化队列**。broker 确认只说明这一个节点写了盘；它挂了期间登记全回 202 |
 | Toxiproxy | 2.13.0 | **只在开发和测试环境**：应用到 Redis（`redis-app`）、从节点到主节点（`redis-replication`）、应用到 RabbitMQ（`rabbitmq-app`）三个代理；集成测试和演练用它断连、加延迟、扣住数据 | | RabbitMQ 管理 API 不经代理；生产环境没有它 |
@@ -178,7 +179,7 @@ flowchart LR
 
 | 依赖 | 用在哪 | 状态 |
 |---|---|---|
-| 本地缓存（比如 Caffeine） | 发售页的一级缓存，多实例之间的失效通知 | **计划中**，「发售页缓存」一章 |
+| 本地缓存（Caffeine） | 发售页的一级缓存，多实例之间的失效通知 | 已接入发售详情和登记 |
 | 公开随机数源（比如 drand） | 抽签种子 | FixedBeacon 与 drand quicknet 均已接入 |
 | 模拟支付渠道 | 演示支付回调、重复回调、晚到的回调 | 已实现，渠道账保存在本进程 |
 

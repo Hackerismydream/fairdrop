@@ -35,6 +35,14 @@ public class DropController {
         return new DropListView(dropQueryService.now(), dropQueryService.listVisible());
     }
 
+    public record Detail(LocalDateTime serverTime, DropView drop) {}
+
+    @PublicApi
+    @GetMapping("/{dropId}")
+    public Detail detail(@PathVariable long dropId) {
+        return new Detail(dropQueryService.now(), dropQueryService.viewVisible(dropId));
+    }
+
     /**
      * 我能不能登记这场发售（要登录）。只问当前外壳的资格规则，不看是否在登记期、是否已登记。
      * 登记接口见 RegistrationController。

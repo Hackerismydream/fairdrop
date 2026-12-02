@@ -4,8 +4,9 @@ import com.fairdrop.common.BizException;
 import com.fairdrop.drop.Drop;
 import com.fairdrop.drop.DropPhase;
 import com.fairdrop.drop.DropQueryService;
-import com.fairdrop.drop.DropSku;
-import com.fairdrop.drop.DropSkuMapper;
+import com.fairdrop.drop.DropView.SkuView;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import com.fairdrop.registration.Registration;
 import com.fairdrop.registration.RegistrationMapper;
 import com.fairdrop.registration.RegistrationStatus;
@@ -44,17 +45,15 @@ import org.springframework.stereotype.Service;
 public class SyncDbRegistrationService {
 
     private final DropQueryService dropQueryService;
-    private final DropSkuMapper skuMapper;
     private final UserService userService;
     private final SkinRegistry skins;
     private final RegistrationMapper registrationMapper;
     private final Clock clock;
 
-    public SyncDbRegistrationService(DropQueryService dropQueryService, DropSkuMapper skuMapper,
+    public SyncDbRegistrationService(DropQueryService dropQueryService,
                                      UserService userService, SkinRegistry skins,
                                      RegistrationMapper registrationMapper, Clock clock) {
         this.dropQueryService = dropQueryService;
-        this.skuMapper = skuMapper;
         this.userService = userService;
         this.skins = skins;
         this.registrationMapper = registrationMapper;
@@ -80,9 +79,10 @@ public class SyncDbRegistrationService {
     }
 
     /** 登记一场发售。不满足条件时抛 {@link BizException}，由全局异常处理转成 4xx。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Result register(long userId, long dropId, long skuId) {
-        Drop drop = dropQueryService.requireVisible(dropId);
-        List<DropSku> skus = requireSkuOf(drop, skuId);
+        Drop drop = dropQueryService.lockVisibleForRegistration(dropId);
+        List<SkuView> skus = requireSkuOf(drop, skuId);
         User user = userService.require(userId);
         EligibilityResult eligibility = skins.eligibility()
                 .check(new Registrant(user.getId(), user.realNameVerified()), drop);
@@ -106,7 +106,7 @@ public class SyncDbRegistrationService {
 
         Registration row = Registration.of(dropId, userId, skuId, now);
         try {
-            // 连接是自动提交的：一条 INSERT 就是一个事务，insert 返回时这一行已经提交，这时才能说「登记成功」
+            // 返回控制器前，事务将登记行与受理结果一起提交。
             registrationMapper.insert(row);
             return new Result(RegistrationStatus.REGISTERED, row);
         } catch (DuplicateKeyException e) {
@@ -115,7 +115,7 @@ public class SyncDbRegistrationService {
     }
 
     /** INSERT 撞上了 (drop_id, user_id) 唯一索引：按库里那一行回答。 */
-    private Result alreadyRegistered(long dropId, long userId, long skuId, List<DropSku> skus) {
+    private Result alreadyRegistered(long dropId, long userId, long skuId, List<SkuView> skus) {
         Registration existing = registrationMapper.findOne(dropId, userId);
         if (existing == null) {
             // 撞唯一索引说明库里有这一行，登记又不会被删，查不到只能是哪里出了错
@@ -128,9 +128,9 @@ public class SyncDbRegistrationService {
     }
 
     /** 一次查出这场发售的全部款式（最多 20 个），判断这次的款式在不在里面；列表留给 409 取款式名。 */
-    private List<DropSku> requireSkuOf(Drop drop, long skuId) {
-        List<DropSku> skus = skuMapper.selectByDropId(drop.getId());
-        if (skus.stream().noneMatch(s -> s.getId() == skuId)) {
+    private List<SkuView> requireSkuOf(Drop drop, long skuId) {
+        List<SkuView> skus = dropQueryService.page(drop).skus();
+        if (skus.stream().noneMatch(s -> s.id() == skuId)) {
             throw BizException.badRequest("SKU_NOT_IN_DROP", "款式不属于这场发售");
         }
         return skus;

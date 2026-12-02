@@ -11,8 +11,7 @@ import static org.mockito.Mockito.when;
 import com.fairdrop.common.BizException;
 import com.fairdrop.drop.Drop;
 import com.fairdrop.drop.DropQueryService;
-import com.fairdrop.drop.DropSku;
-import com.fairdrop.drop.DropSkuMapper;
+import com.fairdrop.drop.DropView;
 import com.fairdrop.drop.DropStatus;
 import com.fairdrop.registration.Registration;
 import com.fairdrop.registration.RegistrationMapper;
@@ -49,7 +48,7 @@ class SyncDbRegistrationServiceTest {
     private static final long USER_ID = 42;
 
     private final DropQueryService dropQueryService = mock(DropQueryService.class);
-    private final DropSkuMapper skuMapper = mock(DropSkuMapper.class);
+
     private final UserService userService = mock(UserService.class);
     private final RegistrationMapper registrationMapper = mock(RegistrationMapper.class);
     private static final SkinRegistry SKINS = new SkinRegistry("trendy-toy", List.of(new TrendyToyEligibilityPolicy()),
@@ -66,7 +65,11 @@ class SyncDbRegistrationServiceTest {
         drop.setClosesAt(CLOSES);
         drop.setStatus(DropStatus.PUBLISHED);
         when(dropQueryService.requireVisible(DROP_ID)).thenReturn(drop);
-        when(skuMapper.selectByDropId(DROP_ID)).thenReturn(List.of(sku(SKU_A, "常规款"), sku(SKU_B, "隐藏款")));
+        when(dropQueryService.lockVisibleForRegistration(DROP_ID)).thenReturn(drop);
+        var page = mock(DropView.class);
+        when(dropQueryService.page(drop)).thenReturn(page);
+        when(page.skus()).thenReturn(List.of(new DropView.SkuView(SKU_A,"常规款",1,0),
+                new DropView.SkuView(SKU_B,"隐藏款",1,0)));
         when(userService.require(USER_ID)).thenReturn(user(true));
     }
 
@@ -220,16 +223,10 @@ class SyncDbRegistrationServiceTest {
 
     // ---------- 工具 ----------
 
-    private static DropSku sku(long id, String name) {
-        DropSku sku = DropSku.of(DROP_ID, name, 100);
-        sku.setId(id);
-        return sku;
-    }
-
     /** 时钟停在 now 的服务。 */
     private SyncDbRegistrationService at(LocalDateTime now) {
         Clock clock = Clock.fixed(now.atZone(ZONE).toInstant(), ZONE);
-        return new SyncDbRegistrationService(dropQueryService, skuMapper, userService, SKINS, registrationMapper,
+        return new SyncDbRegistrationService(dropQueryService, userService, SKINS, registrationMapper,
                 clock);
     }
 
