@@ -13,7 +13,7 @@ it('款式缺价时不显示免费，编辑只改标题不能把缺价写成零'
     opensAt: '2030-01-01T00:00:00', closesAt: '2030-01-02T00:00:00', drawAt: '2030-01-03T00:00:00', paymentWindowMinutes: 30 };
   const { calls } = mockFetch({
     'GET /api/skin': { body: { skin: 'trendy-toy' } },
-    'GET /api/drops': { body: { serverTime: '2030-01-01T01:00:00', drops: [{ ...drop, status: 'PUBLISHED' }] } },
+    'GET /api/drops/7': { body: { serverTime: '2030-01-01T01:00:00', drop: { ...drop, status: 'PUBLISHED' } } },
     'GET /api/admin/drops/7': { body: drop },
     'PUT /api/admin/drops/7': { body: drop },
   });

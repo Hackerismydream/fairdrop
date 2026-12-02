@@ -3,8 +3,9 @@ package com.fairdrop.registration;
 import com.fairdrop.common.BizException;
 import com.fairdrop.drop.Drop;
 import com.fairdrop.drop.DropQueryService;
-import com.fairdrop.drop.DropSku;
-import com.fairdrop.drop.DropSkuMapper;
+import com.fairdrop.drop.DropView.SkuView;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import com.fairdrop.registration.broker.BrokerConfirmPublisher;
 import com.fairdrop.skin.EligibilityResult;
 import com.fairdrop.skin.Registrant;
@@ -61,7 +62,7 @@ import org.springframework.stereotype.Service;
  * 等切主前发出的消息都落了库（静置期过了、队列排空），按库重建去重位和首次受理记录，再退出核对模式，
  * 见 {@link RegistrationVerifyRecovery}。
  *
- * <p>每次登记要查三次库（发售、这场发售的款式、用户），都是读；写库的洪峰交给消息队列削平。
+ * <p>登记在发售行上持有共享锁直到 Lua 给出受理结果。款式命中页面缓存时只需再读用户；后台消费负责落库。
  * 核对模式下，去重位已存在的提交再多查一次登记表的主键；新登记不多查。
  */
 @Service
@@ -70,7 +71,6 @@ public class RegistrationService {
     private static final Logger log = LoggerFactory.getLogger(RegistrationService.class);
 
     private final DropQueryService dropQueryService;
-    private final DropSkuMapper skuMapper;
     private final UserService userService;
     private final SkinRegistry skins;
     private final RegistrationGate gate;
@@ -79,11 +79,10 @@ public class RegistrationService {
     private final AckMode ackMode;
     private final long confirmTimeoutNanos;
 
-    public RegistrationService(DropQueryService dropQueryService, DropSkuMapper skuMapper, UserService userService,
+    public RegistrationService(DropQueryService dropQueryService, UserService userService,
                                SkinRegistry skins, RegistrationGate gate, RegistrationMapper registrationMapper,
                                BrokerConfirmPublisher publisher, RegistrationProperties properties) {
         this.dropQueryService = dropQueryService;
-        this.skuMapper = skuMapper;
         this.userService = userService;
         this.skins = skins;
         this.gate = gate;
@@ -107,9 +106,10 @@ public class RegistrationService {
      *
      * @param userId 调用方在请求线程上从 UserContext 取出来传进来：确认回调在别的线程上，那里没有登录态
      */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public CompletableFuture<Outcome> register(long userId, long dropId, long skuId) {
-        Drop drop = dropQueryService.requireVisible(dropId);
-        List<DropSku> skus = requireSkuOf(drop, skuId);
+        Drop drop = dropQueryService.lockVisibleForRegistration(dropId);
+        List<SkuView> skus = requireSkuOf(drop, skuId);
         User user = userService.require(userId);
         EligibilityResult eligibility = skins.eligibility()
                 .check(new Registrant(user.getId(), user.realNameVerified()), drop);
@@ -141,7 +141,7 @@ public class RegistrationService {
      * 第一次回答从 202 换成 409 或「已登记」，却要让核对期间每个新来的人多查一次库（演练里切主后的洪峰全是新登记）。
      * 他们再提交一次就走到下面查库的分支，拿到按库的回答。
      */
-    private CompletableFuture<Outcome> whileVerifying(long userId, long dropId, long skuId, List<DropSku> skus,
+    private CompletableFuture<Outcome> whileVerifying(long userId, long dropId, long skuId, List<SkuView> skus,
                                                       RegistrationGate.Result accepted) {
         if (accepted.verdict() == RegistrationGate.Verdict.NEW) {
             return publishAndAwait(userId, dropId, accepted, false);
@@ -222,9 +222,9 @@ public class RegistrationService {
      * 一次查出这场发售的全部款式（最多 20 个，见 DropForm），判断这次的款式在不在里面。
      * 返回的列表留给 409 换款式时取款式名，不再单独查。
      */
-    private List<DropSku> requireSkuOf(Drop drop, long skuId) {
-        List<DropSku> skus = skuMapper.selectByDropId(drop.getId());
-        if (skus.stream().noneMatch(s -> s.getId() == skuId)) {
+    private List<SkuView> requireSkuOf(Drop drop, long skuId) {
+        List<SkuView> skus = dropQueryService.page(drop).skus();
+        if (skus.stream().noneMatch(s -> s.id() == skuId)) {
             throw BizException.badRequest("SKU_NOT_IN_DROP", "款式不属于这场发售");
         }
         return skus;

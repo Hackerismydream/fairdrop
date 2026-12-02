@@ -10,6 +10,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -42,10 +43,13 @@ public class AdminDropService {
     private final Clock clock;
     private final List<PublishHook> hooks;
 
+    private final ApplicationEventPublisher events;
     private final List<CancelHook> cancelHooks;
 
     public AdminDropService(DropMapper dropMapper, DropSkuMapper skuMapper, SkinRegistry skins,
-                            RegistrationGate gate, TransactionTemplate tx, Clock clock, List<PublishHook> hooks, List<CancelHook> cancelHooks) {
+                            RegistrationGate gate, TransactionTemplate tx, Clock clock, List<PublishHook> hooks, List<CancelHook> cancelHooks,
+                            ApplicationEventPublisher events) {
+        this.events = events;
         this.cancelHooks = cancelHooks;
         this.hooks = hooks;
         this.dropMapper = dropMapper;
@@ -113,6 +117,7 @@ public class AdminDropService {
             for (PublishHook hook : hooks) {
                 hook.onPublishing(view);
             }
+            events.publishEvent(new DropPageCache.Published(DropView.of(drop, skus, now())));
             return drop;
         });
         warmRegistrationWindow(published);
@@ -135,6 +140,7 @@ public class AdminDropService {
                     reason == null || reason.isBlank() ? null : reason.strip());
             for (CancelHook hook : cancelHooks) hook.onCancelling(view);
             if (dropMapper.cancel(dropId) != 1) throw new IllegalStateException("取消时发售状态已变");
+            events.publishEvent(new DropPageCache.Cancelled(dropId));
         });
         return detail(dropId);
     }

@@ -23,6 +23,9 @@ public interface DropMapper extends BaseMapper<Drop> {
     @Select("SELECT * FROM fd_drop WHERE id=#{id} FOR UPDATE")
     Drop lockById(long id);
 
+    @Select("SELECT * FROM fd_drop WHERE id=#{id} FOR SHARE")
+    Drop shareById(long id);
+
     /** 改草稿的基本信息。不是草稿（已经发布或取消）就改不到。 */
     @Update("""
             UPDATE fd_drop

@@ -1,7 +1,7 @@
 package com.fairdrop.registration;
 
 import com.fairdrop.common.BizException;
-import com.fairdrop.drop.DropSku;
+import com.fairdrop.drop.DropView.SkuView;
 import java.util.List;
 
 /**
@@ -21,8 +21,8 @@ public final class SkuLocked {
     }
 
     /** @param skuId 他登记的款式（首次受理的，或者库里的）；skus 这场发售的全部款式 */
-    public static BizException of(long skuId, List<DropSku> skus) {
-        String name = skus.stream().filter(s -> s.getId() == skuId).map(DropSku::getName).findFirst().orElse(null);
+    public static BizException of(long skuId, List<SkuView> skus) {
+        String name = skus.stream().filter(s -> s.id() == skuId).map(SkuView::name).findFirst().orElse(null);
         String chosen = name == null ? "款式 " + skuId : "「" + name + "」";
         return BizException.conflict(CODE, "你在这场发售已经选了" + chosen + "，登记后不能更换；登记状态请查看「我的登记」")
                 .with("skuId", skuId)

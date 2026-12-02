@@ -12,7 +12,7 @@ it('停在同一发售切换用户，旧中签订单迟到不会进入新用户�
   const { calls } = mockFetch({
     'GET /api/skin': { body: { skin: 'trendy-toy' } },
     'GET /api/users/me': init => ({ body: { id: owner(init), role: 'USER' } }),
-    'GET /api/drops': { body: { serverTime: new Date().toISOString(), drops: [] } },
+    'GET /api/drops/7': { status: 404, body: { code: 'DROP_NOT_FOUND' } },
     'GET /api/drops/7/draw': { body: {
       status: 'PUBLISHED', winnersByBucket: { 'sku:3': 1 }, configSnapshot: JSON.stringify({
         schemaVersion: 2, dropId: 7, skus: [{ id: 3, name: '月光', quota: 1, priceCents: 1999 }],

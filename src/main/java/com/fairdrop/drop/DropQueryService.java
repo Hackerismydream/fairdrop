@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
@@ -20,8 +21,10 @@ public class DropQueryService {
     private final DropSkuMapper skuMapper;
     private final SkinRegistry skins;
     private final Clock clock;
+    private final DropPageCache pages;
 
-    public DropQueryService(DropMapper dropMapper, DropSkuMapper skuMapper, SkinRegistry skins, Clock clock) {
+    public DropQueryService(DropMapper dropMapper, DropSkuMapper skuMapper, SkinRegistry skins, Clock clock, Optional<DropPageCache> pages) {
+        this.pages = pages.orElse((row, loader) -> loader.get());
         this.dropMapper = dropMapper;
         this.skuMapper = skuMapper;
         this.skins = skins;
@@ -45,6 +48,19 @@ public class DropQueryService {
     /** 用户可见的单场发售；草稿、已取消、其他外壳的一律当作不存在。 */
     public Drop requireVisible(long dropId) {
         Drop drop = requireInActiveSkin(dropId);
+        return visible(drop);
+    }
+
+    /** 共享锁与取消的排他锁排序；调用方事务覆盖受理点。 */
+    public Drop lockVisibleForRegistration(long id) {
+        Drop row = dropMapper.shareById(id);
+        if (row == null || !skins.activeSkin().equals(row.getSkin())) {
+            throw BizException.notFound("DROP_NOT_FOUND", "发售不存在");
+        }
+        return visible(row);
+    }
+
+    private Drop visible(Drop drop) {
         if (drop.getStatus() != DropStatus.PUBLISHED && drop.getStatus() != DropStatus.DRAWN) {
             throw BizException.notFound("DROP_NOT_FOUND", "发售不存在");
         }
@@ -52,7 +68,13 @@ public class DropQueryService {
     }
 
     public DropView viewVisible(long dropId) {
-        return DropView.of(requireVisible(dropId), skuMapper.selectByDropId(dropId), now());
+        return page(requireVisible(dropId));
+    }
+
+    public DropView page(Drop row) {
+        var snapshot = pages.read(row, () -> DropView.of(row,skuMapper.selectByDropId(row.getId()),now()));
+        return new DropView(row.getId(), row.getTitle(), row.getSkin(), row.getStatus(), row.phaseAt(now()),
+                row.getOpensAt(), row.getClosesAt(), row.getDrawAt(), row.getPaymentWindowMinutes(), snapshot.skus());
     }
 
     public Drop requireInActiveSkin(long dropId) {
