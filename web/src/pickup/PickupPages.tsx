@@ -45,7 +45,7 @@ export function TerminalPage() {
       <Input type="password" id="pickup-code" autoComplete="off" value={code} disabled={scan.isPending} onChange={e => {
         setCode(e.target.value); setKey(crypto.randomUUID()); scan.reset();
       }} />
-      <Button type="primary" htmlType="submit" disabled={!code.trim()} loading={scan.isPending}>核销</Button>
+      <Button type="primary" htmlType="submit" aria-label="核销" disabled={!code.trim()} loading={scan.isPending}>核销</Button>
     </form>
     {scan.error && <p role="alert">{errorMessage(scan.error)}</p>}
     {scan.data && <p role="status"><strong>{scan.data.firstRedemption ? '首次核销，可以交货' : '已核销，请勿再次交货'}</strong> · {receiptText(scan.data.receipt)}</p>}
