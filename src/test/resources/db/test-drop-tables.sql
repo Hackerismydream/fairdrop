@@ -1,4 +1,8 @@
 -- 只在 fairdrop_test 库上执行（见 application-test.yml），先于 schema.sql。
+DROP TABLE IF EXISTS fd_pickup_request;
+DROP TABLE IF EXISTS fd_pickup_receipt;
+DROP TABLE IF EXISTS fd_pickup_ticket;
+DROP TABLE IF EXISTS fd_pickup_terminal;
 DROP TABLE IF EXISTS fd_reconcile_run;
 DROP TABLE IF EXISTS fd_fcfs_rejection;
 DROP TABLE IF EXISTS fd_fcfs_compensation;
@@ -42,7 +46,3 @@ DROP TABLE IF EXISTS fd_drop_sku;
 DROP TABLE IF EXISTS fd_drop;
 DROP TABLE IF EXISTS fd_store;
 DROP TABLE IF EXISTS fd_user;
-DROP TABLE IF EXISTS fd_pickup_terminal;
-DROP TABLE IF EXISTS fd_pickup_ticket;
-DROP TABLE IF EXISTS fd_pickup_receipt;
-DROP TABLE IF EXISTS fd_pickup_request;
