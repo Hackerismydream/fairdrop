@@ -171,6 +171,8 @@ services:
       FAIRDROP_REGISTRATION_MANAGEMENT_URL: http://rabbitmq:15672
       # 实名 HMAC 密钥只从环境变量读。make full-up 会传 Makefile 里的演示值；直接 docker compose 起要先 export，没设时应用启动失败
       FAIRDROP_REAL_NAME_PEPPER: ${FAIRDROP_REAL_NAME_PEPPER:-}
+      FAIRDROP_PICKUP_DERIVATION_KEY: ${FAIRDROP_PICKUP_DERIVATION_KEY:-}
+      FAIRDROP_PICKUP_INDEX_KEY: ${FAIRDROP_PICKUP_INDEX_KEY:-}
       JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
     ports:
       - "127.0.0.1:8080:8080"

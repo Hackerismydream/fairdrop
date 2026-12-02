@@ -1,3 +1,4 @@
+import { OrderPickup } from "../../pickup/PickupPages";
 import { useEffect, useState } from 'react';
 import { Alert, Button, Modal, Pagination, Tag } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
@@ -110,6 +111,7 @@ export function OrderPage() {
   return <div className="fd-page fd-narrow">
     <div className="fd-page-head"><h1 className="fd-page-title">{c.detail}</h1><Link to="/me/orders">{c.orders}</Link></div>
     <section className="fd-card fd-section fd-order-detail"><OrderStatusTag order={o} />
+      {o.status === 'PAID' && o.source !== 'FCFS' && <OrderPickup key={userId + ':' + o.orderNo} orderNo={o.orderNo} userId={userId} />}
       <h2>{o.dropTitle}</h2><p>{o.skuName} · {c.source[o.source]}</p>
       {o.source === 'BACKFILL' && <p>{c.backfillRound(o.slotRound!)}</p>}
       <div><span className="fd-muted">{c.amount}</span><Amount cents={o.amountCents} /></div>

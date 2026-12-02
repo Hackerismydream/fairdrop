@@ -92,6 +92,7 @@ export function MinePage() {
                 去实名
               </LinkButton>
             )}
+            <LinkButton to="/pickup" size="small">门店核销</LinkButton>
             <LinkButton to="/me/orders" size="small">{skin.copy.payment.orders}</LinkButton>
             {isAdmin ? (
               <LinkButton to="/admin" size="small">
