@@ -5,19 +5,30 @@ import java.util.List;
 import java.util.Optional;
 
 public interface Pickups {
+    record Binding(
+            String orderNo,
+            long storeId,
+            String bookingId,
+            int codeVersion,
+            String codeHash,
+            String status) {}
+
     record Ticket(String orderNo, long storeId, String code, String status) {
-        public Ticket visible() {
-            return "READY".equals(status) ? this : new Ticket(orderNo, storeId, null, status);
+        @Override
+        public String toString() {
+            return "Ticket[orderNo=" + orderNo + ",status=" + status + "]";
         }
     }
 
+    record ScanResult(boolean firstRedemption, Receipt receipt) {}
+
     record Receipt(String orderNo, long storeId, long terminalId, LocalDateTime redeemedAt) {}
 
-    Optional<Ticket> ticket(String orderNo);
+    Optional<Binding> ticket(String orderNo);
 
-    void issue(String orderNo, long storeId, String code);
+    void issue(Binding binding);
 
-    Optional<Ticket> lockCode(String code, long storeId);
+    Optional<Binding> lockCode(String hash, long storeId);
 
     Optional<Long> terminalStore(long userId);
 

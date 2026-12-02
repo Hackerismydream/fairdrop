@@ -5,7 +5,9 @@ CREATE TABLE IF NOT EXISTS fd_pickup_terminal (
 
 CREATE TABLE IF NOT EXISTS fd_pickup_ticket (
     order_no VARCHAR(32) PRIMARY KEY,
-    code CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    booking_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    code_version INT NOT NULL,
+    code_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
     store_id BIGINT NOT NULL,
     status VARCHAR(8) NOT NULL DEFAULT 'READY',
     CHECK (status IN ('READY','USED'))

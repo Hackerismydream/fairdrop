@@ -16,23 +16,31 @@ class JdbcPickups implements Pickups {
         this.db = db;
     }
 
-    public Optional<Ticket> ticket(String no) {
+    public Optional<Binding> ticket(String no) {
         return db.sql("SELECT * FROM fd_pickup_ticket WHERE order_no=?")
                 .param(no)
-                .query(Ticket.class)
+                .query(Binding.class)
                 .optional();
     }
 
-    public void issue(String no, long store, String code) {
-        db.sql("INSERT INTO fd_pickup_ticket(order_no,store_id,code) VALUES (?,?,?)")
-                .params(no, store, code)
+    public void issue(Binding binding) {
+        db.sql(
+                        "INSERT INTO"
+                            + " fd_pickup_ticket(order_no,store_id,booking_id,code_version,code_hash)"
+                            + " VALUES (?,?,?,?,?)")
+                .params(
+                        binding.orderNo(),
+                        binding.storeId(),
+                        binding.bookingId(),
+                        binding.codeVersion(),
+                        binding.codeHash())
                 .update();
     }
 
-    public Optional<Ticket> lockCode(String code, long store) {
-        return db.sql("SELECT * FROM fd_pickup_ticket WHERE code=? AND store_id=? FOR UPDATE")
-                .params(code, store)
-                .query(Ticket.class)
+    public Optional<Binding> lockCode(String hash, long store) {
+        return db.sql("SELECT * FROM fd_pickup_ticket WHERE code_hash=? AND store_id=? FOR UPDATE")
+                .params(hash, store)
+                .query(Binding.class)
                 .optional();
     }
 
@@ -56,12 +64,12 @@ class JdbcPickups implements Pickups {
     public String bindRequest(long terminal, String key, String no) {
         db.sql(
                         "INSERT INTO fd_pickup_request VALUES (?,?,?) ON DUPLICATE KEY UPDATE"
-                            + " order_no=order_no")
+                                + " order_no=order_no")
                 .params(terminal, key, no)
                 .update();
         return db.sql(
                         "SELECT order_no FROM fd_pickup_request WHERE terminal_id=? AND"
-                            + " request_key=? FOR UPDATE")
+                                + " request_key=? FOR UPDATE")
                 .params(terminal, key)
                 .query(String.class)
                 .single();
@@ -70,7 +78,7 @@ class JdbcPickups implements Pickups {
     public boolean consume(String no) {
         return db.sql(
                                 "UPDATE fd_pickup_ticket SET status='USED' WHERE order_no=? AND"
-                                    + " status='READY'")
+                                        + " status='READY'")
                         .param(no)
                         .update()
                 == 1;
@@ -92,7 +100,7 @@ class JdbcPickups implements Pickups {
     public List<Receipt> recent() {
         return db.sql(
                         "SELECT * FROM fd_pickup_receipt ORDER BY redeemed_at DESC, order_no LIMIT"
-                            + " 100")
+                                + " 100")
                 .query(Receipt.class)
                 .list();
     }

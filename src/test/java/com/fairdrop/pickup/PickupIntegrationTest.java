@@ -21,6 +21,18 @@ import java.util.*;
 import java.util.concurrent.*;
 
 class PickupIntegrationTest extends IntegrationTestBase {
+    @org.springframework.test.context.DynamicPropertySource
+    static void syntheticKeys(org.springframework.test.context.DynamicPropertyRegistry registry) {
+        registry.add("FAIRDROP_PICKUP_DERIVATION_KEY", () -> testKey(1));
+        registry.add("FAIRDROP_PICKUP_INDEX_KEY", () -> testKey(2));
+    }
+
+    private static String testKey(int seed) {
+        byte[] bytes = new byte[32];
+        new Random(seed).nextBytes(bytes);
+        return Base64.getEncoder().encodeToString(bytes);
+    }
+
     @Autowired JdbcClient db;
     @Autowired PickupService pickup;
     @Autowired UserService users;
@@ -30,7 +42,7 @@ class PickupIntegrationTest extends IntegrationTestBase {
     private long store(String name) {
         db.sql(
                         "INSERT INTO fd_store(name,x,y,address,open_time,close_time) VALUES"
-                            + " (?,0,0,'smoke','08:00','19:00')")
+                                + " (?,0,0,'smoke','08:00','19:00')")
                 .param(name)
                 .update();
         return db.sql("SELECT id FROM fd_store WHERE name=?")
@@ -81,6 +93,7 @@ VALUES (?,?,?,1,'DRAW','sku:1',?,0,?,0,'PAID',NOW()+INTERVAL 1 HOUR,NOW())
         int count = 3;
         int returned = 0;
         int retries = 0;
+        int firstReplies = 0;
         Set<String> codes = new HashSet<>();
         Set<String> originals = new HashSet<>();
         var pool = Executors.newFixedThreadPool(terminals.size());
@@ -105,6 +118,15 @@ VALUES (?,?,?,1,'DRAW','sku:1',?,0,?,0,'PAID',NOW()+INTERVAL 1 HOUR,NOW())
                 assertThatThrownBy(() -> pickup.issue(owner, no, other))
                         .isInstanceOf(BizException.class);
                 UUID code = UUID.fromString(ticket.code());
+                var row =
+                        db.sql("SELECT * FROM fd_pickup_ticket WHERE order_no=?")
+                                .param(no)
+                                .query()
+                                .singleRow();
+                assertThat(row.values().stream().anyMatch(value -> code.toString().equals(value)))
+                        .isFalse();
+                assertThat(row.get("code_hash").toString().length()).isEqualTo(64);
+                assertThat(pickup.current(owner, no).orElseThrow()).isEqualTo(ticket);
                 codes.add(ticket.code());
                 UUID key = UUID.randomUUID();
                 if (previousKey != null) {
@@ -115,7 +137,7 @@ VALUES (?,?,?,1,'DRAW','sku:1',?,0,?,0,'PAID',NOW()+INTERVAL 1 HOUR,NOW())
                 }
                 previousKey = key;
                 CyclicBarrier ready = new CyclicBarrier(terminals.size());
-                List<Future<Receipt>> futures = new ArrayList<>();
+                List<Future<ScanResult>> futures = new ArrayList<>();
                 for (long terminal : terminals) {
                     futures.add(
                             pool.submit(
@@ -125,17 +147,23 @@ VALUES (?,?,?,1,'DRAW','sku:1',?,0,?,0,'PAID',NOW()+INTERVAL 1 HOUR,NOW())
                                     }));
                 }
                 Set<Receipt> observed = new HashSet<>();
+                int firstCount = 0;
                 for (var f : futures) {
-                    observed.add(f.get(20, TimeUnit.SECONDS));
+                    var response = f.get(20, TimeUnit.SECONDS);
+                    if (response.firstRedemption()) firstCount++;
+                    observed.add(response.receipt());
                     returned++;
                 }
+                assertThat(firstCount).isOne();
+                firstReplies += firstCount;
                 assertThat(observed).hasSize(1);
                 Receipt original = observed.iterator().next();
                 assertThat(original.orderNo()).isEqualTo(no);
                 assertThat(terminals).contains(original.terminalId());
                 assertThat(original.storeId()).isEqualTo(store);
                 assertThat(original.redeemedAt()).isNotNull();
-                assertThat(pickup.scan(terminals.get(0), code, key)).isEqualTo(original);
+                assertThat(pickup.scan(terminals.get(0), code, key))
+                        .isEqualTo(new ScanResult(false, original));
                 retries++;
                 originals.add(no);
                 assertThat(pickup.current(owner, no).orElseThrow().code()).isNull();
@@ -157,8 +185,14 @@ VALUES (?,?,?,1,'DRAW','sku:1',?,0,?,0,'PAID',NOW()+INTERVAL 1 HOUR,NOW())
         int duplicates = receipts.size() - new HashSet<>(receipts).size();
         System.out.printf(
                 "pickup smoke terminals=%d codes=%d concurrentReplies=%d sameKeyRetries=%d"
-                    + " committed=%d duplicateRedemptions=%d%n",
-                terminals.size(), codes.size(), returned, retries, receipts.size(), duplicates);
+                        + " committed=%d duplicateRedemptions=%d firstHandover=%d%n",
+                terminals.size(),
+                codes.size(),
+                returned,
+                retries,
+                receipts.size(),
+                duplicates,
+                firstReplies);
 
         if (Boolean.getBoolean("pickup.browser")) browser(store, terminals.get(0), drop);
     }
@@ -188,7 +222,9 @@ VALUES (?,?,?,1,'DRAW','sku:1',?,0,?,0,'PAID',NOW()+INTERVAL 1 HOUR,NOW())
         p.environment().put("PICKUP_STORE", storesName(store));
         var process = p.start();
         try (var output = process.inputReader()) {
-            output.lines().forEach(System.out::println);
+            output.lines()
+                    .map(line -> line.replace(ticket.code(), "[redacted]"))
+                    .forEach(System.out::println);
         }
         assertThat(process.waitFor()).isZero();
     }
@@ -198,6 +234,38 @@ VALUES (?,?,?,1,'DRAW','sku:1',?,0,?,0,'PAID',NOW()+INTERVAL 1 HOUR,NOW())
                 .param(store)
                 .query(String.class)
                 .single();
+    }
+
+    @Autowired org.springframework.context.ApplicationContext parent;
+
+    @org.springframework.boot.test.context.TestConfiguration
+    @org.springframework.transaction.annotation.EnableTransactionManagement
+    static class ReplicaTransactions {}
+
+    @Test
+    void newlyStartedNodeCanRecoverAndRedeemAnExistingTicket() {
+        long store = store("restart " + UUID.randomUUID());
+        String no = winner(drop(), 62000, 1);
+        long terminal = users.findOrCreateByPhone("19999000998").getId();
+        pickup.bind(terminal, store);
+        var issued = pickup.issue(62000, no, store);
+        var key = UUID.randomUUID();
+        var code = UUID.fromString(issued.code());
+        Receipt original;
+        try (var replica =
+                new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
+            replica.setParent(parent);
+            replica.register(ReplicaTransactions.class);
+            replica.scan("com.fairdrop.pickup.application", "com.fairdrop.pickup.infrastructure");
+            replica.refresh();
+            var nextNode = replica.getBean(PickupService.class);
+            assertThat(nextNode).isNotSameAs(pickup);
+            assertThat(nextNode.current(62000, no).orElseThrow()).isEqualTo(issued);
+            var first = nextNode.scan(terminal, code, key);
+            assertThat(first.firstRedemption()).isTrue();
+            original = first.receipt();
+        }
+        assertThat(pickup.scan(terminal, code, key)).isEqualTo(new ScanResult(false, original));
     }
 
     @Test

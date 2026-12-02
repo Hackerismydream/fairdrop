@@ -42,7 +42,7 @@ class PickupController {
     }
 
     @PostMapping("/pickup/scan")
-    Receipt scan(@Valid @RequestBody Scan form) {
+    ScanResult scan(@Valid @RequestBody Scan form) {
         return service.scan(UserContext.require().id(), form.code(), form.requestKey());
     }
 

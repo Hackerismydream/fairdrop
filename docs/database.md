@@ -292,6 +292,8 @@ FCFS 的单号从 Redis 受理起固定。消费者在一个事务写 `fd_order`
 
 ### 4.5 提货和核销
 
+已付中签订单已实现选店领码和门店一次核销，当前表为 `fd_pickup_ticket`、`fd_pickup_terminal`、`fd_pickup_receipt` 和 `fd_pickup_request`。票表存非秘密预约标识、码版本和独立 HMAC 查找摘要。实际字段和接口见 `docs/handoff/changes/pickup.md`、`0010-pickup.sql`。下列预约表是含提货时段的后续设计。
+
 #### `fd_store_staff` 门店店员（AUTH-5、PICK-5）
 
 | 字段 | 类型 | 约束 | 说明 |
@@ -825,7 +827,7 @@ erDiagram
 | FCFS-6 | `fd_reconcile_run`、`fd_fcfs_return`、`fd_fcfs_compensation`、`fd_fcfs_rejection` | `uk_reconcile_reason` | 已实现 |
 | PICK-1 | `fd_store`、`fd_drop_store`（加 Redis GEO） | | **计划中** |
 | PICK-2、PICK-3、PICK-6 | `fd_pickup_slot`、`fd_pickup_booking` | `booked BETWEEN 0 AND capacity`；`uk_pickup_booking_order` | **计划中** |
-| PICK-4 | `fd_pickup_booking.code_hash` | `uk_pickup_booking_code` | **计划中** |
+| PICK-4 | `fd_pickup_ticket.code_hash` | 独立 HMAC 唯一索引 | **已实现** |
 | PICK-5 | `fd_redemption` | `uk_redemption_booking` | **计划中** |
 | POST-1 | `fd_post` | `uk_post_client` | **已实现** |
 | POST-2、POST-3、DRAW-1 | `fd_post_review`、`fd_scalper_link`、`fd_scalper_lead` | `uk_review_open`、`uk_link`、`uk_lead` | **已实现** |
