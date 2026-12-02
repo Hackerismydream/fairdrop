@@ -4,6 +4,7 @@ import { csText } from '../skins/copy/cs';
 export const ADMIN_NAV = [
   { to: '/admin/cs', label: csText.admin },
   { to: '/admin/drops', label: '发售' },
+  { to: '/admin/pickup', label: '核销' },
   { to: '/admin/stores', label: '门店' },
   { to: '/admin/readiness', label: '开抽检查' },
 ] as const;

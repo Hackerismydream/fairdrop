@@ -37,7 +37,7 @@ public class TestStateReset {
      * 登录 token（login:）、验证码（login:code: 这类）不在里面：手机号每次随机，不会撞上。
      */
     public static final List<String> REDIS_PREFIXES = List.of(
-            "fcfs:", "reg:");     // 登记：窗口、去重位、首次受理记录、重发冷却、对照组的 Stream
+            "pickup:", "fcfs:", "reg:");     // 登记：窗口、去重位、首次受理记录、重发冷却、对照组的 Stream
 
     private final com.fairdrop.moderation.application.ModerationProperties moderation;
     private final MockPaymentChannel mock;

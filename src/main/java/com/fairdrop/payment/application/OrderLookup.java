@@ -40,6 +40,16 @@ public class OrderLookup {
                         .orElseThrow(OrderLookup::missing));
     }
 
+    /** 调用方持有事务至提货码绑定完成。PAID 是支付模块的终态。 */
+    public String lockPaidWinner(long userId, String orderNo) {
+        var order = orders.lockOwned(orderNo,userId).orElseThrow(OrderLookup::missing);
+        drops.requireInActiveSkin(order.dropId());
+        if (order.status() != OrderStatus.PAID || "FCFS".equals(order.source())) {
+            throw BizException.conflict("PICKUP_UNAVAILABLE", "只有已支付的中签订单可领取提货码");
+        }
+        return order.orderNo();
+    }
+
     public List<OrderSummary> myOrders(long userId) {
         return summaries(orders.page(drops.listedIdsInActiveSkin(), userId, null, 0, Integer.MAX_VALUE));
     }

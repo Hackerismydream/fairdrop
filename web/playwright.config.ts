@@ -4,6 +4,10 @@ import { defineConfig } from '@playwright/test';
  * 浏览器走查：在真浏览器里走一遍用户端和管理端，顺手截图到 docs/screenshots/。
  * 要先起 compose 和后端（dev profile），见 docs/frontend.md 的「怎么跑」和「走查和截图」。不在 npm test 里跑。
  */
+const pickup = Boolean(process.env.PICKUP_TERMINAL_ID);
+const port = pickup ? 15271 : 5173;
+const localWeb = `http://127.0.0.1:${port}`;
+
 export default defineConfig({
   testDir: './e2e',
   timeout: 8 * 60_000,
@@ -13,7 +17,7 @@ export default defineConfig({
   retries: 0,
   reporter: [['list']],
   use: {
-    baseURL: process.env.FAIRDROP_WEB ?? 'http://127.0.0.1:5173',
+    baseURL: process.env.FAIRDROP_WEB ?? localWeb,
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
     viewport: { width: 1280, height: 800 },
@@ -22,9 +26,9 @@ export default defineConfig({
   webServer: process.env.FAIRDROP_WEB
     ? undefined
     : {
-        command: 'npm run dev',
-        url: 'http://127.0.0.1:5173',
-        reuseExistingServer: true,
+        command: `npm run dev -- --port ${port} --strictPort`,
+        url: localWeb,
+        reuseExistingServer: !pickup,
         timeout: 60_000,
       },
 });

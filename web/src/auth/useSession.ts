@@ -12,6 +12,7 @@ export function clearPrivateQueries(client: QueryClient) {
     ['eligibility'],
     ['admin'],
     ['payment'],
+    ['pickup'],
     ['cs'],
   ]) {
     client.removeQueries({ queryKey });

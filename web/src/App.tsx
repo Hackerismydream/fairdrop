@@ -18,6 +18,7 @@ import { CsDetail, CsList } from './pages/user/CsPages';
 import { CsAdmin, CsAgents } from './pages/admin/CsAdmin';
 import { RealNamePage } from './pages/user/RealNamePage';
 import { PublicDrawPage } from './draw/interfaces/PublicDraw';
+import { PickupAdminPage, TerminalPage } from './pickup/PickupPages';
 import { AppTheme } from './theme/AppTheme';
 
 const OrdersPage = lazy(() => import('./payment/interfaces/OrderPages').then(m => ({ default: m.OrdersPage })));
@@ -84,6 +85,7 @@ export function AppRoutes() {
             <Route index element={<DropListPage />} />
             <Route path="drops/:dropId" element={<DropDetailPage />} />
             <Route path="me/orders" element={<RequireLogin><PaymentBoundary><OrdersPage /></PaymentBoundary></RequireLogin>} />
+            <Route path="pickup" element={<RequireLogin><TerminalPage /></RequireLogin>} />
             <Route path="orders/:orderNo" element={<RequireLogin><PaymentBoundary><OrderPage /></PaymentBoundary></RequireLogin>} />
             {import.meta.env.DEV && <Route path="mock-cashier/:paymentNo" element={<RequireLogin><PaymentBoundary><CashierPage /></PaymentBoundary></RequireLogin>} />}
             <Route path="drops/:dropId/draw" element={<PublicDrawPage />} />
@@ -126,6 +128,7 @@ export function AppRoutes() {
             <Route path="drops/:dropId/readiness" element={<ReadinessPage />} />
             <Route path="readiness" element={<ReadinessPage />} />
             <Route path="drops/:dropId/fcfs" element={<FcfsSalesPage/>} />
+            <Route path="pickup" element={<PickupAdminPage />} />
             <Route path="stores" element={<StoresPage />} />
             <Route path="cs" element={<CsAdmin />} />
             <Route path="cs/agents" element={<CsAgents />} />
