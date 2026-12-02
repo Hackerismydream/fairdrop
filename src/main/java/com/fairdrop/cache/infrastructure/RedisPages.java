@@ -143,7 +143,7 @@ class RedisPages implements PageStorage {
     }
 
     public void evictLocal(long id) {
-        local.invalidate(id);
-        log.debug("page subscriber evicted id={}", id);
+        boolean resident = local.asMap().remove(id) != null;
+        log.debug("page subscriber evicted id={} resident={}", id, resident);
     }
 }

@@ -57,12 +57,12 @@ def launch(stack, jar, work, node):
     log = work / f'app-{node}.log'
     stream = stack.enter_context(log.open('wb'))
     env = {k: v for k, v in os.environ.items() if k != 'DEEPSEEK_API_KEY'}
-    env["FAIRDROP_REAL_NAME_PEPPER"] = 'cache-smoke-only-demo-pepper'
+    env["FAIRDROP_REAL_NAME_PEPPER"] = hashlib.sha256(b'synthetic smoke only').hexdigest()
     proc = subprocess.Popen(["java", "-Xmx384m", "-XX:ActiveProcessorCount=3", "-jar", str(jar),
         "--spring.profiles.active=dev,bench", f"--server.port={PORTS[node]}", "--server.address=127.0.0.1",
         f"--spring.datasource.url=jdbc:mysql://127.0.0.1:13306/{DB}?characterEncoding=UTF-8&profileSQL=true&logger=Slf4JLogger&maxQuerySizeToLog=4096",
         f"--spring.data.redis.database={REDIS_DB}",
-        "--fairdrop.registration.ack-mode=BROKER_CONFIRM", "--fairdrop.cache.enabled=true",
+        "--fairdrop.registration.ack-mode=BROKER_CONFIRM",
         "--fairdrop.registration.rabbit.exchange=fairdrop.cache.smoke",
         "--fairdrop.registration.rabbit.queue=fairdrop.cache.smoke",
         "--fairdrop.registration.rabbit.dead-letter-exchange=fairdrop.cache.smoke.dlx",
@@ -86,7 +86,12 @@ def launch(stack, jar, work, node):
 
     def ready():
         if proc.poll() is not None:
-            raise RuntimeError(f"node {node} exited {proc.returncode}")
+            details = log.read_text(errors='replace').splitlines()
+            causes = [line.strip() for line in details if 'Failed to start bean' in line
+                      or line.startswith('Caused by:') or line.startswith('\tat com.fairdrop.')]
+            for cause in causes[-30:]:
+                print(cause, flush=True)
+            raise RuntimeError(f"node {node} exited {proc.returncode}: {causes[-1] if causes else 'startup failed'}")
         return "压测初始化" in log.read_text(errors="replace")
     wait_for(ready, "应用未就绪")
     return log
@@ -110,15 +115,11 @@ def request_sql(log, offset):
     # Connector/J 的执行回执，不计后台线程、连接管理和事务控制语句。
     with log.open('rb') as src:
         src.seek(offset)
-        lines = src.read().decode(errors='replace').splitlines()
-    observed = []
-    for line in lines:
-        if not re.match(r'http-.*-exec-\d+ ', line):
-            continue
-        m = re.search(r'\[QUERY\]\s+(.*?)\s+\[Created on:', line, re.I)
-        if m:
-            observed.append(m[1])
-    return observed
+        block = src.read().decode(errors='replace')
+    # Connector/J 允许 SQL 跨多行。日志前缀选中本次请求线程，结束标记由驱动写入。
+    return [m.group(1).strip() for m in re.finditer(
+        r'^http-\S+-exec-\d+ [^\n]*?\[QUERY\]\s+(.*?)\s+\[Created on:',
+        block, re.IGNORECASE | re.MULTILINE | re.DOTALL)]
 
 
 def exercise(jar, candidate, idx):

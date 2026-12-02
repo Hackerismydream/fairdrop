@@ -1,5 +1,6 @@
 package com.fairdrop.registration.stream;
 
+import com.fairdrop.common.DependencyFailures;
 import com.fairdrop.registration.Registration;
 import com.fairdrop.registration.RegistrationGate;
 import com.fairdrop.registration.RegistrationProperties;
@@ -74,10 +75,10 @@ public class StreamRegistrationConsumer implements SmartLifecycle {
         if (running) {
             return;
         }
-        ensureGroup();
+        boolean groupReady = initializeGroup();
         running = true;
         nextClaimAt = 0;
-        worker = new Thread(this::loop, "registration-stream-consumer");
+        worker = new Thread(() -> loop(groupReady), "registration-stream-consumer");
         worker.setDaemon(true);
         worker.start();
     }
@@ -116,9 +117,25 @@ public class StreamRegistrationConsumer implements SmartLifecycle {
         return autoStartup;
     }
 
-    private void loop() {
+    private boolean initializeGroup() {
+        try {
+            ensureGroup();
+            return true;
+        } catch (RuntimeException failure) {
+            if (DependencyFailures.classify(failure)
+                    .filter(m -> m.dependency() == DependencyFailures.Dependency.REDIS).isEmpty()) throw failure;
+            log.warn("Stream 消费组暂不可用，消费线程稍后重试");
+            return false;
+        }
+    }
+
+    private void loop(boolean groupReady) {
         while (running) {
             try {
+                if (!groupReady) {
+                    ensureGroup();
+                    groupReady = true;
+                }
                 if (System.currentTimeMillis() >= nextClaimAt) {
                     claimIdle();
                     nextClaimAt = System.currentTimeMillis() + config.claimInterval().toMillis();
@@ -138,8 +155,8 @@ public class StreamRegistrationConsumer implements SmartLifecycle {
                 return;
             } catch (RedisSystemException e) {
                 if (String.valueOf(e.getMostSpecificCause().getMessage()).contains("NOGROUP")) {
-                    // Stream 被删了（消费组跟着没了），重建后继续
-                    ensureGroup();
+                    // 下一轮在重试边界内重建组，期间再次断连仍会退避。
+                    groupReady = false;
                 } else {
                     backoff(e);
                 }
