@@ -38,17 +38,17 @@ function receiptText(r: Receipt) {
 export function TerminalPage() {
   const [code, setCode] = useState('');
   const [key, setKey] = useState(() => crypto.randomUUID());
-  const scan = useMutation({ mutationFn: () => api.post<Receipt>('/api/pickup/scan', { code: code.trim(), requestKey: key }) });
+  const scan = useMutation({ mutationFn: () => api.post<{ firstRedemption: boolean; receipt: Receipt }>('/api/pickup/scan', { code: code.trim(), requestKey: key }) });
   return <section className="fd-card fd-section"><h1>门店核销</h1>
     <form onSubmit={e => { e.preventDefault(); scan.mutate(); }}>
       <label htmlFor="pickup-code">提货码</label>
-      <Input id="pickup-code" autoComplete="off" value={code} disabled={scan.isPending} onChange={e => {
+      <Input type="password" id="pickup-code" autoComplete="off" value={code} disabled={scan.isPending} onChange={e => {
         setCode(e.target.value); setKey(crypto.randomUUID()); scan.reset();
       }} />
       <Button type="primary" htmlType="submit" disabled={!code.trim()} loading={scan.isPending}>核销</Button>
     </form>
     {scan.error && <p role="alert">{errorMessage(scan.error)}</p>}
-    {scan.data && <p role="status">{receiptText(scan.data)}</p>}
+    {scan.data && <p role="status"><strong>{scan.data.firstRedemption ? '首次核销，可以交货' : '已核销，请勿再次交货'}</strong> · {receiptText(scan.data.receipt)}</p>}
   </section>;
 }
 
