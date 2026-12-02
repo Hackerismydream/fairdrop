@@ -1,0 +1,265 @@
+[
+  {
+    "promotionCommandMs": [
+      20484.6,
+      20491.6
+    ],
+    "statusCountsBeforeDuringAfterPromotion": {
+      "responseEnd": [
+        {
+          "200": 5645
+        },
+        {},
+        {
+          "202": 94355
+        }
+      ],
+      "requestStart": [
+        {
+          "200": 5645,
+          "202": 200
+        },
+        {},
+        {
+          "202": 94155
+        }
+      ]
+    },
+    "verifyMode": {
+      "enter": "2026-12-02T16:22:37.189000+08:00",
+      "leave": "2026-12-02T16:26:44.423000+08:00",
+      "seconds": 247.234,
+      "rebuiltRows": 100000
+    },
+    "responseEndMs": {
+      "first202": 20971.174,
+      "last202": 227134.471,
+      "lastMain": 227134.471,
+      "http200AfterLast202": 0
+    },
+    "latencyMs": {
+      "p50": 429.962,
+      "p99": 952.221
+    },
+    "responseEndStatusByPeriodMs": {
+      "0-20491.6": {
+        "200": 5645
+      },
+      "20491.6-60000": {
+        "202": 13328
+      },
+      "60000-80000": {
+        "202": 8131
+      },
+      "80000-120000": {
+        "202": 17799
+      },
+      "120000-240000": {
+        "202": 55097
+      }
+    },
+    "mainQueueEmptySamples40to90sMs": [],
+    "signedValidity": {
+      "block": "drill",
+      "start": 1796199576,
+      "end": 1796200179,
+      "seconds": 603,
+      "otherCpuMean": 16.11283333333333,
+      "clockExceeded": false
+    },
+    "clockBoundMsMax": 2.17369028125,
+    "clockSamples": 121,
+    "uniqueMain": 100000,
+    "got200AnyRound": 100000,
+    "missing": 0,
+    "finalPeople": 100000,
+    "inputHashes": {
+      "requests.csv": "7f4385bef981c1a3203b113de2cd5164029ad852004ded49175b62b93b298017",
+      "final-db.csv": "d9ebb84f439bda020de74d274343594f5d71fbf20f392d3e27988eac7dbf27a6",
+      "failover.json": "0a95f4c96463c6772b8cf4d39eff19739e1e9ddde3cf39212d4acafd29a09ed4",
+      "verify-mode.log": "69e29845a2d2f1ffa99ee8faf70b157bde49bc978df39805b0a840a3e9398c37",
+      "monitor.csv": "f06df6572eba2dc5c2df22941cf5635d8110119ba494b3c2b4c43d7a9d9a9951",
+      "DONE": "e1471441d1e11d90057f073bcbca5beea69bfe2e1b1663f8ab44548a6ca5eb1c"
+    }
+  },
+  {
+    "promotionCommandMs": [
+      20453.9,
+      20457.9
+    ],
+    "statusCountsBeforeDuringAfterPromotion": {
+      "responseEnd": [
+        {
+          "200": 5327
+        },
+        {},
+        {
+          "202": 19181,
+          "200": 75492
+        }
+      ],
+      "requestStart": [
+        {
+          "200": 5327,
+          "202": 200
+        },
+        {},
+        {
+          "202": 18981,
+          "200": 75492
+        }
+      ]
+    },
+    "verifyMode": {
+      "enter": "2026-12-02T16:41:59.695000+08:00",
+      "leave": "2026-12-02T16:42:57.079000+08:00",
+      "seconds": 57.384,
+      "rebuiltRows": 19111
+    },
+    "responseEndMs": {
+      "first202": 20746.362,
+      "last202": 78146.904,
+      "lastMain": 234544.513,
+      "http200AfterLast202": 75486
+    },
+    "latencyMs": {
+      "p50": 444.197,
+      "p99": 945.526
+    },
+    "responseEndStatusByPeriodMs": {
+      "0-20457.9": {
+        "200": 5327
+      },
+      "20457.9-60000": {
+        "202": 13231
+      },
+      "60000-80000": {
+        "202": 5950,
+        "200": 816
+      },
+      "80000-120000": {
+        "200": 17067
+      },
+      "120000-240000": {
+        "200": 57609
+      }
+    },
+    "mainQueueEmptySamples40to90sMs": [
+      61000,
+      62262,
+      63529,
+      64950
+    ],
+    "signedValidity": {
+      "block": "drill",
+      "start": 1796200735,
+      "end": 1796201212,
+      "seconds": 477,
+      "otherCpuMean": 14.924148936170202,
+      "clockExceeded": false
+    },
+    "clockBoundMsMax": 2.1057198125,
+    "clockSamples": 96,
+    "uniqueMain": 100000,
+    "got200AnyRound": 100000,
+    "missing": 0,
+    "finalPeople": 100000,
+    "inputHashes": {
+      "requests.csv": "f6387944e1a6cd6dbdfe75e8cf91fc32ddf0aab6f050b791853706d204e82712",
+      "final-db.csv": "d9ebb84f439bda020de74d274343594f5d71fbf20f392d3e27988eac7dbf27a6",
+      "failover.json": "c9483f5035c2f7f5eb20404299121a9a4d9068da892180352085fe92a649a534",
+      "verify-mode.log": "9925a6937ae937145de79146bae3e9534abf20487ebd77cd845e4bb55debc206",
+      "monitor.csv": "7ba0f405c44f16522240e391ee3d7a764a521c465cf4249abcefd53513c2ec37",
+      "DONE": "6d872af55486641b1b26c7781cd38d28adfa04218586ef8a963e9829d922c884"
+    }
+  },
+  {
+    "promotionCommandMs": [
+      20498.9,
+      20500.2
+    ],
+    "statusCountsBeforeDuringAfterPromotion": {
+      "responseEnd": [
+        {
+          "200": 5365
+        },
+        {},
+        {
+          "202": 94635
+        }
+      ],
+      "requestStart": [
+        {
+          "200": 5365,
+          "202": 200
+        },
+        {},
+        {
+          "202": 94435
+        }
+      ]
+    },
+    "verifyMode": {
+      "enter": "2026-12-02T16:58:36.686000+08:00",
+      "leave": "2026-12-02T17:02:54.327000+08:00",
+      "seconds": 257.641,
+      "rebuiltRows": 100000
+    },
+    "responseEndMs": {
+      "first202": 20694.337,
+      "last202": 235034.092,
+      "lastMain": 235034.092,
+      "http200AfterLast202": 0
+    },
+    "latencyMs": {
+      "p50": 441.974,
+      "p99": 982.096
+    },
+    "responseEndStatusByPeriodMs": {
+      "0-20500.2": {
+        "200": 5365
+      },
+      "20500.2-60000": {
+        "202": 12626
+      },
+      "60000-80000": {
+        "202": 7301
+      },
+      "80000-120000": {
+        "202": 16741
+      },
+      "120000-240000": {
+        "202": 57967
+      }
+    },
+    "mainQueueEmptySamples40to90sMs": [
+      49010,
+      50438,
+      51722,
+      52614,
+      53331
+    ],
+    "signedValidity": {
+      "block": "drill",
+      "start": 1796201727,
+      "end": 1796202348,
+      "seconds": 621,
+      "otherCpuMean": 15.733333333333336,
+      "clockExceeded": false
+    },
+    "clockBoundMsMax": 2.17480646875,
+    "clockSamples": 125,
+    "uniqueMain": 100000,
+    "got200AnyRound": 100000,
+    "missing": 0,
+    "finalPeople": 100000,
+    "inputHashes": {
+      "requests.csv": "cc18fef9607df6189fa8fafb9670a1a900c39a2492354b0b6de5e8b7da83e67c",
+      "final-db.csv": "d9ebb84f439bda020de74d274343594f5d71fbf20f392d3e27988eac7dbf27a6",
+      "failover.json": "7d96279e95ccad4f2b2456b87d517d57ab5858e9a715741c4766f55639ae2d34",
+      "verify-mode.log": "aa5a9d9e7d0ac7b614ffc63a3efd9b16750ae44a90c5753bd3e2396da53333dc",
+      "monitor.csv": "d95169f4674ec0836b2f8d465e313ff2ac0ea1e2f52df857d3b7ea2df163c244",
+      "DONE": "e2d003a79f9b03d183828fa921e43d3f654d27b061b40a32aec525403a5914e6"
+    }
+  }
+]
