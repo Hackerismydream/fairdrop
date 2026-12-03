@@ -17,6 +17,8 @@
 
 </div>
 
+生产部署参见[免费核心上线与恢复手册](deploy/prod/README.md)。
+
 ## 看一眼
 
 <img src="assets/demo/preview-drops.png" alt="用户端：发售列表。顶部是深色横幅，每场发售是一张票：封面上是吉祥物和票号，下面是倒计时和开放、截止时间" width="100%">

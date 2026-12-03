@@ -1,0 +1,105 @@
+name: fairdrop-prod
+services:
+  mysql:
+    image: mysql:8.4.13
+    restart: unless-stopped
+    stop_grace_period: 2m
+    environment:
+      TZ: Asia/Shanghai
+      MYSQL_DATABASE: fairdrop
+      MYSQL_USER: fairdrop
+      MYSQL_PASSWORD: ${FAIRDROP_DB_PASSWORD:?required}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?required}
+    command: ["--default-time-zone=+08:00", "--innodb-buffer-pool-size=256M"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ../../src/main/resources/db/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql -h127.0.0.1 -ufairdrop fairdrop -e "SELECT 1 FROM fd_user LIMIT 1"']
+      interval: 5s
+      timeout: 5s
+      retries: 40
+  redis:
+    image: redis:7.4.12
+    restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${FAIRDROP_REDIS_PASSWORD:?required}
+    command: ["sh", "-ec", 'exec redis-server --appendonly yes --maxmemory-policy noeviction --requirepass "$$REDISCLI_AUTH"']
+    volumes: [redis-data:/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  rabbitmq:
+    image: rabbitmq:4.3.6-management
+    hostname: rabbitmq
+    restart: unless-stopped
+    stop_grace_period: 2m
+    environment:
+      RABBITMQ_DEFAULT_USER: fairdrop
+      RABBITMQ_DEFAULT_PASS: ${FAIRDROP_RABBITMQ_PASSWORD:?required}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - ../../docker/rabbitmq/20-fairdrop.conf:/etc/rabbitmq/conf.d/20-fairdrop.conf:ro
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 10s
+      timeout: 8s
+      retries: 20
+  app:
+    build: ../..
+    restart: unless-stopped
+    networks: [data, edge]
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      TZ: Asia/Shanghai
+      FAIRDROP_DB_URL: jdbc:mysql://mysql:3306/fairdrop?characterEncoding=UTF-8&allowPublicKeyRetrieval=true
+      FAIRDROP_DB_USER: fairdrop
+      FAIRDROP_DB_PASSWORD: ${FAIRDROP_DB_PASSWORD:?required}
+      FAIRDROP_REDIS_HOST: redis
+      FAIRDROP_REDIS_PORT: 6379
+      FAIRDROP_REDIS_PASSWORD: ${FAIRDROP_REDIS_PASSWORD:?required}
+      FAIRDROP_RABBITMQ_HOST: rabbitmq
+      FAIRDROP_RABBITMQ_PORT: 5672
+      FAIRDROP_RABBITMQ_MANAGEMENT_URL: http://rabbitmq:15672
+      FAIRDROP_RABBITMQ_USER: fairdrop
+      FAIRDROP_RABBITMQ_PASSWORD: ${FAIRDROP_RABBITMQ_PASSWORD:?required}
+      FAIRDROP_REAL_NAME_PEPPER: ${FAIRDROP_REAL_NAME_PEPPER:?required}
+      FAIRDROP_DRAW_ENTRY_PEPPER: ${FAIRDROP_DRAW_ENTRY_PEPPER:?required}
+      FAIRDROP_PICKUP_DERIVATION_KEY: ${FAIRDROP_PICKUP_DERIVATION_KEY:?required}
+      FAIRDROP_PICKUP_INDEX_KEY: ${FAIRDROP_PICKUP_INDEX_KEY:?required}
+      FAIRDROP_SMS_ACCESS_KEY_ID: ${FAIRDROP_SMS_ACCESS_KEY_ID:?required}
+      FAIRDROP_SMS_ACCESS_KEY_SECRET: ${FAIRDROP_SMS_ACCESS_KEY_SECRET:?required}
+      FAIRDROP_SMS_SIGNATURE: ${FAIRDROP_SMS_SIGNATURE:?required}
+      FAIRDROP_SMS_TEMPLATE: ${FAIRDROP_SMS_TEMPLATE:?required}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+  web:
+    build: ../../web
+    restart: unless-stopped
+    depends_on:
+      app: {condition: service_healthy}
+    networks: [edge]
+    volumes:
+      - ./https.conf:/etc/nginx/fairdrop-listen/https.conf:ro
+      - ${FAIRDROP_TLS_DIR:?required}:/etc/nginx/tls:ro
+    ports:
+      - "${FAIRDROP_HTTPS_BIND:-0.0.0.0:443}:443"
+networks:
+  data: {internal: true}
+  edge: {}
+volumes:
+  mysql-data: {}
+  redis-data: {}
+  rabbitmq-data: {}
