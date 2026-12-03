@@ -1,6 +1,6 @@
 # 潮玩限量发售生产部署
 
-本配置在单台 Docker 主机上运行五个容器，停机维护和冷备需要业务窗口。准备 Docker、支持 `up --wait` 的 Compose、OpenSSL 和 Python 3。下列命令从仓库根目录执行。独立安装的 Compose 使用 `docker-compose`。
+本配置在单台 Docker 主机上运行五个容器，停机维护和冷备需要业务窗口。示例为 MySQL 和 RabbitMQ 各设 1 GiB 上限，Redis 512 MiB（键空间上限 256 MiB，满后拒写），应用 768 MiB，Nginx 64 MiB。主机还需为系统和构建留出余量，容量按实测调整。准备 Docker、支持 `up --wait` 的 Compose、OpenSSL 和 Python 3。下列命令从仓库根目录执行。独立安装的 Compose 使用 `docker-compose`。
 
 ## 首次启动
 
