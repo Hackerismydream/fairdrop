@@ -18,7 +18,7 @@ make web-dev    # 另开一个终端：前端 http://127.0.0.1:5173
 
 ```bash
 make unit-test      # 后端单元测试，不需要中间件
-make test           # 后端全部测试，会先起中间件
+make test           # 后端默认套件，自动创建并清理一次性中间件
 make web-test       # 前端：lint、类型检查、Vitest
 ```
 

@@ -1,5 +1,7 @@
 package com.fairdrop.dev;
 
+import org.springframework.test.context.ContextConfiguration;
+import com.fairdrop.support.DisposableTestInstance;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -42,6 +44,7 @@ import org.springframework.test.web.servlet.MockMvc;
  * 留在后台的话，会和别的测试抢同一条测试队列里的消息。
  */
 @Tag("integration")
+@ContextConfiguration(initializers = DisposableTestInstance.Guard.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles({"dev", "test"})

@@ -1,7 +1,7 @@
-# mvn test 用：连 docker compose 起的同一套中间件，但用单独的库和 Redis db，不碰开发数据。
+# 实库测试使用启动器持有的回环端口。Spring 守卫会在 SQL 初始化前核对实例和实际路由。
 spring:
   datasource:
-    url: jdbc:mysql://127.0.0.1:13306/fairdrop_test?characterEncoding=UTF-8
+    url: jdbc:mysql://127.0.0.1:${FAIRDROP_TEST_MYSQL_PORT:13306}/fairdrop_test?characterEncoding=UTF-8
     username: fairdrop
     password: fairdrop
   sql:
@@ -12,12 +12,12 @@ spring:
   data:
     redis:
       host: 127.0.0.1
-      port: 26379
+      port: ${FAIRDROP_TEST_REDIS_PORT:26379}
       database: 1
   rabbitmq:
     host: 127.0.0.1
     # 经 Toxiproxy 的 rabbitmq-app 代理连，测试里要用它模拟 broker 断开和确认变慢
-    port: 26381
+    port: ${FAIRDROP_TEST_RABBIT_PORT:26381}
     username: fairdrop
     password: fairdrop
 
@@ -73,4 +73,4 @@ fairdrop:
       recovery-interval: 0s
     # Stream 在 Redis db 1 里，本来就和开发数据分开，名字不用改
     management:
-      url: http://127.0.0.1:15674
+      url: http://127.0.0.1:${FAIRDROP_TEST_MANAGEMENT_PORT:15674}

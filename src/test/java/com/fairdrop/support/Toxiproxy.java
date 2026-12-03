@@ -23,7 +23,7 @@ public final class Toxiproxy {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    private static final URI API = URI.create("http://127.0.0.1:8474");
+    private static URI api() { return URI.create("http://127.0.0.1:" + DisposableTestInstance.port("proxy")); }
     private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
 
     private Toxiproxy() {
@@ -91,7 +91,7 @@ public final class Toxiproxy {
     }
 
     private static String call(String method, String path, String json) {
-        HttpRequest.Builder b = HttpRequest.newBuilder(API.resolve(path)).timeout(Duration.ofSeconds(5));
+        HttpRequest.Builder b = HttpRequest.newBuilder(api().resolve(path)).timeout(Duration.ofSeconds(5));
         if (json == null) {
             b.method(method, HttpRequest.BodyPublishers.noBody());
         } else {

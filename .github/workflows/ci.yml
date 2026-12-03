@@ -33,17 +33,8 @@ jobs:
       - name: 单元测试
         run: mvn -B -ntp test -DexcludedGroups=integration
 
-      - name: 起中间件（MySQL、Redis 主从、RabbitMQ、Toxiproxy）
-        run: docker compose up -d --wait
-
-      - name: 集成测试
-        run: mvn -B -ntp test -Dgroups=integration
-
-      - name: 失败时打印容器状态和日志
-        if: failure()
-        run: |
-          docker compose ps -a
-          docker compose logs --no-color --tail=200
+      - name: 在一次性实例上运行集成测试
+        run: make integration-test MVN_ARGS="-B -ntp"
 
       - name: 失败时上传测试报告
         if: failure()
@@ -53,10 +44,6 @@ jobs:
           path: target/surefire-reports/
           retention-days: 7
           if-no-files-found: ignore
-
-      - name: 停掉中间件
-        if: always()
-        run: docker compose down -v
 
   frontend:
     name: 前端检查和打包

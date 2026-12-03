@@ -3,7 +3,6 @@ package com.fairdrop.registration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fairdrop.support.Await;
-import com.fairdrop.support.TestCommand;
 import com.fairdrop.support.Toxiproxy;
 import java.time.Duration;
 import java.util.List;
@@ -20,7 +19,7 @@ import org.springframework.test.context.TestPropertySource;
  *   <li>重启主节点（docker restart，读自己的 AOF）：重启前预热、重启后才开放的发售豁免，确认后回 200；
  *       重启前已经开放的进核对模式；已截止的回 409 截止。最后等从节点重新连上；</li>
  *   <li>从节点 REPLICAOF NO ONE，redis-app 改指到它：发售在两个进程启动之后才开放，开放时间这一条拦不住，
- *       靠复制信息认出「当过从节点」，进核对模式。最后用 bench/restore-redis.sh 恢复主从和 Toxiproxy。</li>
+ *       靠复制信息认出「当过从节点」，进核对模式。最后恢复本次实例的复制链路和代理。</li>
  * </ul>
  * 开关在这里写明打开，不依赖 application.yml 的默认值。
  */
@@ -126,9 +125,11 @@ class RestartExemptionRealRedisSlowTest extends RegistrationTestBase {
         }, id -> id != null);
     }
 
-    /** 主从、Toxiproxy 恢复原状（和切主演练之后一样）。make test-slow 拿着 compose 锁，脚本里再拿是重入。 */
     private static void restoreRedis() {
-        TestCommand.run("restore-redis.sh", List.of("bench/restore-redis.sh"), Duration.ofMinutes(3));
+        Toxiproxy.resetAll();
+        Toxiproxy.restoreRedisApp();
+        docker("exec", REPLICA, "redis-cli", "REPLICAOF", "toxiproxy", "26380");
+        awaitReplicaLinked();
     }
 
 }

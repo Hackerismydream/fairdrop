@@ -33,7 +33,7 @@ import java.util.concurrent.*;
 @Import(ModerationTransportIntegrationTest.DatabaseRoute.class)
 @TestPropertySource(
         properties = {
-            "spring.data.redis.port=16379",
+            "spring.data.redis.port=${FAIRDROP_TEST_REDISDIRECT_PORT:16379}",
             "fairdrop.moderation.relay.interval=1h",
             "fairdrop.moderation.lead.sync-interval=1h",
             "fairdrop.moderation.rabbit.queue=moderation.transport.test",
@@ -71,9 +71,7 @@ class ModerationTransportIntegrationTest extends ModerationTestBase {
         public Connection getConnection(String user, String password) throws SQLException {
             try {
                 return DriverManager.getConnection(
-                        "jdbc:mysql://127.0.0.1:"
-                                + (proxy ? 26379 : 13306)
-                                + "/fairdrop_test?connectTimeout=500&socketTimeout=2000",
+                        DisposableTestInstance.jdbc(proxy) + "?connectTimeout=500&socketTimeout=2000",
                         user,
                         password);
             } catch (SQLException e) {

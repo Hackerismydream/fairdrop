@@ -189,7 +189,7 @@ python3 tools/draw-verify/verify_draw.py --base-url "$base" --drop 1 --log --log
 
 ```bash
 make unit-test      # 只跑普通单元测试，不需要中间件
-make test           # 默认的单元和集成测试（不含 slow 和 stress），先拿 compose 锁、起中间件
+make test           # 默认的单元和集成测试，每次创建独立中间件和数据卷
 make stress-test    # 单独跑 4 个登记压力用例，包括 200 并发提交 1000 个不同用户
 make test-slow      # 重启 Redis 主节点、提升从节点、写入只读副本的 slow 测试，单独跑
 make web-test       # 前端：lint、类型检查、Vitest
