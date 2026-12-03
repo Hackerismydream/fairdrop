@@ -4,7 +4,7 @@
 
 ## 首次启动
 
-1. 准备域名、DNS、可信证书与独立主机，按实际部署地区与接入商核对开通条件。防火墙只向访客开放 HTTPS 443。证书目录需含完整链 `fullchain.pem` 与私钥 `privkey.pem`。挂载包含实际文件的目录，续期后执行 `dc exec web nginx -s reload`。
+1. 准备域名、DNS、可信证书与独立主机，按实际部署地区与接入商核对开通条件。防火墙只向访客开放 HTTPS 443。证书目录需含完整链 `fullchain.pem` 与私钥 `privkey.pem`。挂载 Docker 守护进程可读且包含实际文件的目录（桌面虚拟机需共享此目录），续期后执行 `dc exec web nginx -s reload`。
 2. 在密钥管理系统或受保护文件中填写下表。可用 `umask 077; cp deploy/prod/.env.example deploy/prod/.env` 建立本地配置。环境文件使用 Compose dotenv 格式，特殊字符用单引号保护。MySQL、Redis 与 RabbitMQ 通过内部网络访问。后端需要出站访问短信与 drand。
 3. 检查配置并启动。首次启动只在空卷中建正式数据库与业务表。已有开发、测试、压测卷包含这些环境的账号、会话和队列，请用全新项目和卷。
 
