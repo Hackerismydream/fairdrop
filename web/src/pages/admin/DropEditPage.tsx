@@ -4,6 +4,8 @@ import { Alert, App, Button, DatePicker, Form, Input, InputNumber, Skeleton, Spa
 import { DeleteOutlined, PlusOutlined, RocketOutlined, SaveOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs, { type Dayjs } from 'dayjs';
+import utc from 'dayjs/plugin/utc';
+import dayjsConfig from '@rc-component/picker/generate/dayjs';
 import { ApiError, retryLaterSeconds } from '../../api/client';
 import { createDraft, fetchAdminDrop, fetchDrops, publishDrop, queryKeys, updateDraft } from '../../api/endpoints';
 import type { Drop, DropForm } from '../../api/types';
@@ -28,21 +30,40 @@ interface FormValues {
 const FORMAT = 'YYYY-MM-DD HH:mm';
 const WIRE = 'YYYY-MM-DDTHH:mm:ss';
 
-/**
- * 日期选择器里的时间就是业务时区（北京时间）的钟面时间：选 20:00 就发 "…T20:00:00"，不按浏览器时区换算。
- * dayjs 按本机时区解析和格式化，进出都是同一个钟面，所以不会差。
- */
-function toWire(d: Dayjs): string {
-  return d.second(0).millisecond(0).format(WIRE);
+// UTC 模式只承载北京钟面上的年月日时分，避免浏览器在夏令时跳变处改写输入。
+dayjs.extend(utc);
+
+function fromWire(value: string): Dayjs {
+  return dayjs.utc(value.slice(0, 19));
 }
 
-function fromWire(s: string): Dayjs {
-  return dayjs(s.slice(0, 19), WIRE);
+function toWire(value: Dayjs): string {
+  return value.startOf('minute').format(WIRE);
 }
+
+function businessNow() {
+  return fromWire(toBusinessTimeString(serverNow()));
+}
+
+const BusinessDatePicker = DatePicker.generatePicker({
+  ...dayjsConfig,
+  getNow: businessNow,
+  getFixedDate: (date) => dayjs.utc(date),
+  locale: {
+    ...dayjsConfig.locale,
+    parse: (_, text, formats) => {
+      for (const format of formats) {
+        const value = dayjs.utc(text, format, true);
+        if (value.isValid()) return value;
+      }
+      return null;
+    },
+  },
+});
 
 /** 新草稿的默认时间：服务端现在往后取整到 5 分钟，登记 7 天，截止后 1 小时抽签。 */
 function defaults(): Partial<FormValues> {
-  const now = fromWire(toBusinessTimeString(serverNow()));
+  const now = businessNow();
   const opens = now.minute(Math.ceil((now.minute() + 1) / 5) * 5).second(0);
   return {
     opensAt: opens,
@@ -224,7 +245,7 @@ export function DropEditPage() {
           </Form.Item>
           <div className="fd-form-row fd-form-row-3">
             <Form.Item label="开放登记" name="opensAt" rules={[{ required: true, message: '开放登记时间不能为空' }]}>
-              <DatePicker showTime={{ format: 'HH:mm' }} format={FORMAT} style={{ width: '100%' }} needConfirm={false} />
+              <BusinessDatePicker showTime={{ format: 'HH:mm' }} format={FORMAT} style={{ width: '100%' }} needConfirm={false} />
             </Form.Item>
             <Form.Item
               label="登记截止"
@@ -235,14 +256,14 @@ export function DropEditPage() {
                 ({ getFieldValue }) => ({
                   validator(_, v: Dayjs | undefined) {
                     const opens = getFieldValue('opensAt') as Dayjs | undefined;
-                    if (!v || !opens || opens.isBefore(v)) return Promise.resolve();
+                    if (!v || !opens || opens.isBefore(v, 'minute')) return Promise.resolve();
                     return Promise.reject(new Error('开放登记时间要早于登记截止时间'));
                   },
                 }),
               ]}
               extra="截止时刻不含：到这一刻就不再受理。"
             >
-              <DatePicker showTime={{ format: 'HH:mm' }} format={FORMAT} style={{ width: '100%' }} needConfirm={false} />
+              <BusinessDatePicker showTime={{ format: 'HH:mm' }} format={FORMAT} style={{ width: '100%' }} needConfirm={false} />
             </Form.Item>
             <Form.Item
               label="抽签时间"
@@ -254,13 +275,13 @@ export function DropEditPage() {
                 ({ getFieldValue }) => ({
                   validator(_, v: Dayjs | undefined) {
                     const closes = getFieldValue('closesAt') as Dayjs | undefined;
-                    if (!v || !closes || !v.isBefore(closes)) return Promise.resolve();
+                    if (!v || !closes || !v.isBefore(closes, 'minute')) return Promise.resolve();
                     return Promise.reject(new Error('抽签时间不能早于登记截止时间'));
                   },
                 }),
               ]}
             >
-              <DatePicker showTime={{ format: 'HH:mm' }} format={FORMAT} style={{ width: '100%' }} needConfirm={false} />
+              <BusinessDatePicker showTime={{ format: 'HH:mm' }} format={FORMAT} style={{ width: '100%' }} needConfirm={false} />
             </Form.Item>
           </div>
           <Form.Item
