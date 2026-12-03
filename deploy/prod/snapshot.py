@@ -100,6 +100,7 @@ def restore(folder, env_file):
     check(not containers(project) and not output("docker", "volume", "ls", "-q",
           "--filter", f"name={project}_"), "Restore project already exists")
     compose = ["docker", "compose"] if not shutil.which("docker-compose") else ["docker-compose"]
+    print(project, flush=True)  # Also identifies partial targets when create or extraction fails.
     print(f"Restore project: {project}", file=sys.stderr)
     subprocess.run([*compose, "--env-file", str(env_file), "-f", str(COMPOSE), "-p", project,
                     "create", "--no-build", *STORES], check=True)
@@ -109,7 +110,6 @@ def restore(folder, env_file):
     for service in STORES:
         with (folder / f"{service}.tar.gz").open("rb") as src:
             subprocess.run(archive_command(targets[service][0], restore=True), stdin=src, check=True)
-    print(project)
 
 
 if __name__ == "__main__":

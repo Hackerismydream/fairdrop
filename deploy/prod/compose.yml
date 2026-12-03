@@ -45,7 +45,11 @@ services:
       RABBITMQ_DEFAULT_USER: fairdrop
       RABBITMQ_DEFAULT_PASS: ${FAIRDROP_RABBITMQ_PASSWORD:?required}
     volumes:
-      - rabbitmq-data:/var/lib/rabbitmq
+      # Do not copy image files (such as .wget-hsts) into an empty restore target.
+      - type: volume
+        source: rabbitmq-data
+        target: /var/lib/rabbitmq
+        volume: {nocopy: true}
       - ../../docker/rabbitmq/20-fairdrop.conf:/etc/rabbitmq/conf.d/20-fairdrop.conf:ro
     networks: [data]
     healthcheck:
