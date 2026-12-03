@@ -13,6 +13,13 @@ class CsE2eTest {
     @Test
     @Timeout(value = 10, unit = TimeUnit.MINUTES)
     void realAgentUsesBoundToolsAndResumesItsConversation() throws Exception {
+        // Maven system properties do not propagate to the Python child. Reject an explicit route
+        // override here as well as in the fixture before any temporary schema can be created.
+        if (System.getProperties().stringPropertyNames().stream().anyMatch(
+                key -> (key.startsWith("spring.") && !key.startsWith("spring.test."))
+                        || key.startsWith("fairdrop.registration.management."))) {
+            throw new IllegalStateException("External Spring configuration for the isolated customer-service test");
+        }
         var builder =
                 new ProcessBuilder("python3", "-B", "bench/ai/cs/e2e.py").redirectErrorStream(true);
         builder.environment()

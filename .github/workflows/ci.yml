@@ -31,7 +31,7 @@ jobs:
           cache: maven
 
       - name: 单元测试
-        run: mvn -B -ntp test -DexcludedGroups=integration
+        run: make unit-test MVN_ARGS="-B -ntp"
 
       - name: 在一次性实例上运行集成测试
         run: make integration-test MVN_ARGS="-B -ntp"

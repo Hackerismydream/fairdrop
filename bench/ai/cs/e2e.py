@@ -11,7 +11,7 @@ import time
 import urllib.request
 from urllib.error import HTTPError
 
-from runtime import ROOT, check, launch, mysql, port, save, seed, verify_manifest, wait
+from runtime import ROOT, check, launch, port, save, seed, verify_manifest, wait
 from stub import NAMES, PREFIX
 
 runner = import_module("eval")
@@ -347,9 +347,8 @@ def scenario(app, server, aliases, orders, drop_id):
     print("get_fcfs_status schema", json.dumps(schema, sort_keys=True), flush=True)
     print(
         "plugin turns",
-        mysql(
+        app.sql(
             "SELECT plugin_turn FROM fd_cs_turn_stat WHERE kind='TURN' ORDER BY id",
-            app.db,
         ),
         flush=True,
     )
@@ -425,6 +424,12 @@ def scenario(app, server, aliases, orders, drop_id):
 
 
 def main():
+    instance = json.loads(subprocess.check_output([ROOT / "scripts/test-instance.py", "--cs-routes"]))
+    if not os.environ.get("FAIRDROP_CS_FIXTURE_CLASSPATH"):
+        # Surefire supplies the real test classpath, including the guarded fixture application.
+        subprocess.run(["mvn", "test", "-Dgroups=cs-e2e", "-DexcludedGroups=slow | stress",
+                        "-Dtest=CsE2eTest"], cwd=ROOT, check=True)
+        return
     verify_manifest()
     snapshots = []
     with runner.upstream() as server:
@@ -438,6 +443,7 @@ def main():
                 "http://127.0.0.1:" + str(server.server_port),
                 4,
                 120,
+                instance=instance,
                 extra=(
                     (
                         "fairdrop.cs.agent.max-steps-per-turn",
@@ -472,6 +478,7 @@ def main():
             "http://127.0.0.1:" + str(server.server_port),
             1,
             2,
+            instance=instance,
             extra=(("fairdrop.cs.agent.max-session-tokens", "1"),),
         ) as app:
             budget(app, app.users[0]["token"], "SESSION_TOKENS", server)
@@ -511,11 +518,10 @@ def budget(app, owner, reason, server):
                 for m in call["messages"]
             ]
             print("fixture message shapes", shape, flush=True)
-        codes = mysql(
+        codes = app.sql(
             "SELECT DISTINCT REGEXP_SUBSTR(CAST(event AS CHAR), "
             "'TOOL_NOT_ALLOWED|MISSING_POSITION|CS_NO_RUNNING_TURN|HTTP [0-9]{3}|[A-Z_]{4,}_ERROR') "
             "FROM fd_cs_dsh_event",
-            app.db,
         )
         raise RuntimeError(
             f"预算 {reason} 收到 {result['result']}/{result.get('errorCode')}，"
@@ -527,13 +533,12 @@ def budget(app, owner, reason, server):
     calls, _ = runner.bills(app, no)
 
     def blocked_steps():
-        return mysql(
+        return app.sql(
             "SELECT CONCAT(plugin_turn,':',steps) FROM fd_cs_turn_stat t "
             "JOIN fd_cs_session s ON s.dsh_session_id=t.dsh_session_id "
             f"WHERE s.session_no='{no}' AND kind='BLOCK' AND blocked_reason='{reason}' "
             "AND input_tokens IS NULL AND cache_read_tokens IS NULL "
             "AND cache_creation_tokens IS NULL AND output_tokens IS NULL ORDER BY t.id",
-            app.db,
         )
 
     report = {
@@ -603,17 +608,17 @@ def idle_detach(app, no, owner):
         "JOIN fd_cs_session s ON s.dsh_session_id=d.session_id WHERE s.session_no='%s'"
         % no
     )
-    check(mysql(query, app.db) == ["1"], "会话未持有写租约")
+    check(app.sql(query) == ["1"], "会话未持有写租约")
 
     def detached():
         app.request("/internal/fixture/detach-idle", {})
-        return mysql(query, app.db) == ["0"]
+        return app.sql(query) == ["0"]
 
     wait(detached, timeout=5)
     start = time.monotonic()
     with ThreadPoolExecutor(1) as executor:
         result = executor.submit(runner.send_turn, app, no, owner, "继续查询")
-        wait(lambda: mysql(query, app.db) == ["1"], timeout=1)
+        wait(lambda: app.sql(query) == ["1"], timeout=1)
         elapsed = time.monotonic() - start
         check(elapsed < 1, "闲置会话重新取得写权超过一秒")
         check(result.result()["result"] == "OK", "闲置会话恢复未完成回答")
