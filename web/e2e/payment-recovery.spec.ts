@@ -204,3 +204,46 @@ test('真实结果卡按快照版本、本人身份和订单状态选择入口',
   console.log('常驻候补回执 ' + JSON.stringify({ userId: 3, myDrawReads: myResultReads.filter(id => id === 3).length,
     orderReads: listReads.filter(id => id === 3).length, orderReadsAfterLost: listReads.length - readsAtLost, observedMsAfterLost: 31_000 }));
 });
+
+for (const production of [false, true]) {
+  test(`${production ? '生产构建' : '开发模式'}中正价抢购订单的付款入口`, async ({ page, baseURL }) => {
+    const origin = production ? process.env.FAIRDROP_PAYMENT_PREVIEW : baseURL;
+    test.skip(!origin, '需要对应的前端地址');
+    const now = new Date().toISOString();
+    const order = {
+      orderNo: 'F1', source: 'FCFS', dropId: 1, dropTitle: '星光发售', skuId: 2, skuName: '星光款',
+      status: 'PENDING_PAYMENT', amountCents: 230, serverTime: now, expireAt: new Date(Date.now() + 3600000).toISOString(),
+    };
+    const fixtures: Record<string, unknown> = {
+      '/api/skin': { skin: 'trendy-toy' },
+      '/api/users/me': { id: 1, role: 'USER', nickname: '用户', realNameVerified: true },
+      '/api/drops/1': { serverTime: now, drop: { id: 1, title: order.dropTitle, skin: 'trendy-toy', status: 'DRAWN',
+        phase: 'CLOSED', opensAt: now, closesAt: now, drawAt: now, paymentWindowMinutes: 60, skus: [] } },
+      '/api/drops/1/fcfs': { serverTime: now, sale: { saleId: 1, phase: 'OPEN', opensAt: now, skus: [] } },
+      '/api/drops/1/fcfs/me': { rejected: [], compensated: [] },
+      '/api/orders/me': { pending: [], page: { items: [order], total: 1, page: 1, size: 10 } },
+      '/api/orders/F1': order,
+    };
+    await page.addInitScript(() => sessionStorage.setItem('fairdrop.token', 'fixture'));
+    await page.route(url => url.pathname.startsWith('/api/'), route => {
+      const response = fixtures[new URL(route.request().url()).pathname];
+      return response ? route.fulfill({ json: response }) : route.fulfill({ status: 404, json: {} });
+    });
+
+    await page.goto(origin + '/drops/1');
+    const result = page.getByRole('link', { name: production ? '查看订单' : '查看订单并去付款', exact: true });
+    await expect(result).toHaveAttribute('href', '/orders/F1');
+    await page.goto(origin + '/me/orders');
+    const list = page.getByRole('link', { name: production ? '查看订单' : '去付款', exact: true });
+    await expect(list).toHaveAttribute('href', '/orders/F1');
+    await list.click();
+    await expect(page).toHaveURL(/\/orders\/F1$/);
+    const pay = page.getByRole('button', { name: '去付款' });
+    if (production) {
+      await expect(page.getByText('当前环境未开放收银台')).toBeVisible();
+      await expect(pay).toHaveCount(0);
+    } else {
+      await expect(pay).toBeEnabled();
+    }
+  });
+}
