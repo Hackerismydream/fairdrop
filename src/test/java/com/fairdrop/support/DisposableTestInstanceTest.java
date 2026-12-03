@@ -29,6 +29,20 @@ class DisposableTestInstanceTest {
         DisposableTestInstance.validate(Binder.get(environment), routes);
     }
 
+    @Test
+    void childRechecksTheLiveLeaseAndExactDatabaseWithoutDocker() {
+        var lease = new ObjectMapper().createObjectNode().put("project", "original-instance");
+        lease.set("ports", routes);
+        String pin = DisposableTestInstance.fingerprint(lease);
+        String url = environment.getProperty("spring.datasource.url");
+        DisposableTestInstance.requireChildDatabase(url, lease, pin);
+        assertThatThrownBy(() -> DisposableTestInstance.requireChildDatabase(url + "_other", lease, pin))
+                .isInstanceOf(IllegalStateException.class);
+        lease.put("project", "different-instance");
+        assertThatThrownBy(() -> DisposableTestInstance.requireChildDatabase(url, lease, pin))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
     @ParameterizedTest
     @CsvSource({
         "spring.datasource.url,jdbc:mysql://127.0.0.1:40001/fairdrop",
