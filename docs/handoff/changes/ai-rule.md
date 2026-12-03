@@ -88,3 +88,7 @@
 离线回归包括 `python3 -BI bench/ai/announcements/test_eval.py`（7 项）、`python3 -BI -m unittest discover -s bench/ai/posts`（15 项）及 `python3 -BI bench/test_scaffold.py`（31 项）。两个冻结文件与各自父提交逐字节相同；网关、帖子、公告三组提示词和 Schema 均符合 LOCK，测试库逆序清理覆盖 28 张表。两个 dev 桩与浏览器的实跑回执见 PR #50 及本地报告。
 
 窗口在评测 DONE 发布后中断时，恢复会无模型凭据复核原轮的身份、时钟和 CPU，合格的回执只补组完成标记；当前主机的负载不会触发已完成轮次重发。身份冲突保留原件。posts 的常规失效轮确认补跑可启动后才转存。
+
+### 公告抽取提示词 v2
+
+应用与公告评测默认使用 `announcement-extract@v2`。课程讲公告抽取时如展示当前提示词，应使用 v2 的 SKU 示例。两版共用同样的输出约定，每款的名称、数量和价格分别携带自己的原文引文，缺省字段填 null，价格值为字符串。评测仍可显式选择 v1。
