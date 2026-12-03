@@ -17,13 +17,14 @@ if [[ "${1:-}" == --smoke ]]; then smoke_args=(--smoke); shift; fi
 suite=${1:?指定评测集}
 shift
 case "$suite" in
-  posts) prompt_id=post-moderation ;;
-  announcements) prompt_id=announcement-extract ;;
+  posts) prompt=post-moderation@v1 ;;
+  announcements) prompt=announcement-extract@v2 ;;
   *) log "未知评测集"; exit 2 ;;
 esac
+prompt_id=${prompt%@*}
 first_round=1
 model=${FAIRDROP_AI_DEEPSEEK_MODEL:-deepseek-flash}
-split=frozen runs=1 concurrency=4 max_calls="" prompt="$prompt_id@v1" stub=0 timeouts=eval run_id="" timeout_rate=0 verify_only=0
+split=frozen runs=1 concurrency=4 max_calls="" stub=0 timeouts=eval run_id="" timeout_rate=0 verify_only=0
 while (( $# )); do
   case "$1" in
     --stub) stub=1; shift ;;

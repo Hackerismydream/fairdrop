@@ -136,7 +136,7 @@ fairdrop:
       deepseek-flash: { input-uncached: 2, cache-read: 0.04, output: 8 }
     prompts:
       gateway-probe: v1
-      announcement-extract: v1
+      announcement-extract: v2
       post-moderation: v1
     features:
       announcement-check:

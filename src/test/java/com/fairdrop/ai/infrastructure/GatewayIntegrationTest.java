@@ -856,7 +856,8 @@ VALUES (?, 'ANNOUNCEMENT_CHECK', 'PROBE', 'scope', 'stub', 'stub', 'probe', 'v1'
                 .andExpect(fields("/features/0/today", "day calls callCap costYuan costCapYuan"))
                 .andExpect(fields("/prompts/0", "promptId version sha256"))
                 .andExpect(jsonPath("$.features.length()").value(3))
-                .andExpect(jsonPath("$.prompts[0].version").value("v1"));
+                .andExpect(jsonPath("$.prompts[?(@.promptId == 'announcement-extract')].version")
+                        .value(org.hamcrest.Matchers.contains("v2")));
         mvc.perform(
                         bearer(
                                 get("/api/admin/ai/calls")

@@ -15,3 +15,5 @@ dev 的 30 条用于调提示词。frozen 的 120 条只用于版本上线前对
 每次请求发出前把 runId、itemId、attempt 和预留上限写入 attempts.jsonl，收到响应后追加该项累计结果。传输中断后脚本停止下一批，收齐同批的结果，再按调用键查询网关。对尚未出现或仍在途的调用，在同一批共用的 190 秒响应期限内只读轮询。查到已结账的调用时用原键取回业务结果和微元费用。查不到、仍在途、已废弃或查询失败的项保留 RESULT_UNKNOWN；其实际次数和费用为 null，最坏预留记入 reservedUnknownAttempts。NOT_SENT 表示尚未派发。含传输中断的一轮在 .partial 内保留 FAILED、逐项结果和无效成绩，不自动补跑。进程意外退出时，以 attempts.jsonl 中只有 DISPATCHED 的调用键逐项核对。
 
 统一窗口入口为 `bench/window.sh --window <窗口名> --only ai`。默认先运行网关演练，之后评测三轮 frozen。可用 `--dry-run` 查看轮次。加 `--smoke` 的 local 窗口改跑 dev 和本机桩。
+
+公告评测和应用默认使用 `announcement-extract@v2`。v2 补充了 SKU 各字段的 JSON 写法。复核 v1 的 DONE 或重跑 v1 时，在评测命令上加 `--prompt announcement-extract@v1`。
