@@ -18,6 +18,7 @@ curl -fsS https://YOUR-DOMAIN/api/skin
 
 | 变量 | 来源或用途 |
 |---|---|
+| FAIRDROP_MYSQL_IMAGE | 可选，默认 mysql:8.4.13。可按平台固定该版本的镜像摘要，恢复时保持相同镜像 |
 | MYSQL_ROOT_PASSWORD、FAIRDROP_DB_PASSWORD | 分别生成 MySQL 运维、应用口令 |
 | FAIRDROP_REDIS_PASSWORD、FAIRDROP_RABBITMQ_PASSWORD | 各自生成独立随机口令 |
 | FAIRDROP_REAL_NAME_PEPPER、FAIRDROP_DRAW_ENTRY_PEPPER | 各自执行 `openssl rand -hex 32` |

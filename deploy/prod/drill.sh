@@ -57,6 +57,7 @@ python3 "$here/snapshot.py" backup "$source_project" "$work/backup"
 mkdir "$work/incomplete"
 cp "$work/backup/manifest.json" "$work/incomplete/"
 if python3 "$here/snapshot.py" restore "$work/incomplete" --env-file "$work/.env"; then exit 1; fi
+dc "$source_project" down --volumes
 restored=$(python3 "$here/snapshot.py" restore "$work/backup" --env-file "$work/.env")
 [[ "$restored" =~ ^fairdrop-restore-[0-9a-f]{32}$ ]]
 dc "$restored" up -d --wait mysql
