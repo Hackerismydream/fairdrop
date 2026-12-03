@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@ant-design/icons": "6.3.4",
+    "@rc-component/picker": "1.17.0",
     "@tanstack/react-query": "5.108.1",
     "antd": "6.7.1",
     "dayjs": "1.11.23",
