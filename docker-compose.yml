@@ -196,7 +196,10 @@ services:
   # 前端，镜像由 web/Dockerfile 构建：nginx 提供打包好的静态文件，/api 反代到 app:8080
   web:
     profiles: ["full"]
-    build: ./web
+    build:
+      context: ./web
+      args:
+        VITE_FAIRDROP_DEMO_LOGIN: "true"
     image: fairdrop-web:local
     environment:
       FAIRDROP_API_UPSTREAM: http://app:8080
