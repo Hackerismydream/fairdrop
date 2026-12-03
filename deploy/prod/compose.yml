@@ -2,6 +2,7 @@ name: fairdrop-prod
 services:
   mysql:
     image: mysql:8.4.13
+    mem_limit: 1g
     restart: unless-stopped
     stop_grace_period: 2m
     environment:
@@ -22,10 +23,11 @@ services:
       retries: 40
   redis:
     image: redis:7.4.12
+    mem_limit: 512m
     restart: unless-stopped
     environment:
       REDISCLI_AUTH: ${FAIRDROP_REDIS_PASSWORD:?required}
-    command: ["sh", "-ec", 'exec docker-entrypoint.sh redis-server --appendonly yes --maxmemory-policy noeviction --requirepass "$$REDISCLI_AUTH"']
+    command: ["sh", "-ec", 'exec docker-entrypoint.sh redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction --requirepass "$$REDISCLI_AUTH"']
     volumes: [redis-data:/data]
     networks: [data]
     healthcheck:
@@ -35,6 +37,7 @@ services:
       retries: 20
   rabbitmq:
     image: rabbitmq:4.3.6-management
+    mem_limit: 1g
     hostname: rabbitmq
     restart: unless-stopped
     stop_grace_period: 2m
@@ -52,6 +55,7 @@ services:
       retries: 20
   app:
     build: ../..
+    mem_limit: 768m
     restart: unless-stopped
     networks: [data, edge]
     depends_on:
@@ -59,6 +63,7 @@ services:
       redis: {condition: service_healthy}
       rabbitmq: {condition: service_healthy}
     environment:
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=60
       SPRING_PROFILES_ACTIVE: prod
       TZ: Asia/Shanghai
       FAIRDROP_DB_URL: jdbc:mysql://mysql:3306/fairdrop?characterEncoding=UTF-8&allowPublicKeyRetrieval=true
@@ -87,6 +92,7 @@ services:
       retries: 40
   web:
     build: ../../web
+    mem_limit: 64m
     restart: unless-stopped
     depends_on:
       app: {condition: service_healthy}
