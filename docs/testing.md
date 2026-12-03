@@ -235,4 +235,4 @@ FcfsIntegrationTest 在测试库和 Redis DB 1 上检查区间数量、建场准
 
 ## 客服
 
-`make test` 默认运行 Java 用例，使用 ACP 测试进程和本地编排服务。`make cs-agent-test` 编译插件，在隔离 MySQL 库运行锁定版本的持久化与实时写入契约、租约和预算测试。`make cs-e2e` 启动真实 dsh 和回环模型桩，通过粉丝、管理员接口观察恢复、授权、工具及卡片。`make web-test web-build` 验证终端状态、重试、SSE 分片与历史恢复。所有共享中间件验证遵循 Compose 锁。
+`make test` 默认运行 Java 用例，使用 ACP 测试进程和本地编排服务。`make cs-agent-test` 编译插件，在隔离 MySQL 库运行锁定版本的持久化与实时写入契约、租约和预算测试。`make cs-e2e` 启动真实 dsh 和回环模型桩，通过粉丝、管理员接口观察恢复、授权、工具及卡片。`make web-test web-build` 验证终端状态、重试、SSE 分片与历史恢复。两个客服专项各自使用一次性项目。契约脚本在已核验的 MySQL 容器内建库，Node 与 Vitest 只连接同一实例的回环转发端口。显式 Surefire 运行方式为 `scripts/test-instance.py mvn -Dtest=CsE2eTest -Dgroups=cs-e2e -DexcludedGroups= test`。直接 Python 入口为 `scripts/test-instance.py python3 -B bench/ai/cs/e2e.py`，由 Maven 提供测试应用的类路径。运行前先 `make cs-agent package web-install` 并安装 Playwright 所用的 Chromium。启动器为每条命令提供完整端点，错误的端口、额外的 Spring 数据源配置或缺少实例证明会在创建临时库前使专项退出。主动触发的正式模型评测仍按原 bench 契约持有共享 Compose 锁。

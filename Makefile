@@ -127,10 +127,10 @@ cs-agent: cs-agent/node_modules/.fairdrop-installed ## 构建锁定版本的客�
 	cd cs-agent && $(NPM) run build
 
 cs-agent-test: cs-agent ## 客服插件和 MySQL 持久化契约测试
-	$(LOCKED) cs-agent/test/run.sh
+	scripts/test-instance.py cs-agent/test/run.sh
 
 cs-e2e: cs-agent-test package ## 真 dsh、回环模型桩与客服业务入口
-	$(LOCKED) $(MVN) $(MVN_ARGS) test -Dgroups=cs-e2e -DexcludedGroups='slow | stress'
+	scripts/test-instance.py $(MVN) $(MVN_ARGS) test -Dgroups=cs-e2e -DexcludedGroups='slow | stress'
 
 bench: package ## 一种确认模式的整套登记压测（MODE=BROKER_CONFIRM|REDIS_STREAM|SYNC_DB）：bench/run-load-suite.sh。结果写到 bench/results/local-<模式>-*（BENCH_TAG 可改），不覆盖已有结果。会重建 fairdrop_bench 库、清空 Redis db 2，只在本机开发环境跑
 	bench/run-load-suite.sh $(MODE) "$(LEVELS)" $(BENCH_TAG)

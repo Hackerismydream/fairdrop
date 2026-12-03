@@ -7,3 +7,5 @@
 交付验收包括短信替身的成功与拒绝、生产路由与模拟支付隔离、前后端测试、镜像启动及三卷恢复读回。真实号码到达率、真实证书与公网域名应在运营方获准开通后单独验收。
 
 后端验收在一次性项目中运行默认 `make test`。定向 Maven 测试通过 `scripts/test-instance.py mvn -Dtest=AgentPoolOwnershipIntegrationTest test` 获取相同的隔离。验收应核对实际库名、主机、端口、容器 ID 与卷归属，记录错误配置触发的零连接拒绝、正确实例的初始化、最终套件的退出码和 XML。
+
+客服契约和端到端专项分别使用 `make cs-agent-test`、`make cs-e2e`。两项都在本次项目新建临时库。验收需包含显式 Maven 和 Python 入口拒绝误配的零连接、零建库记录，以及正确实例上的两个专项结果。

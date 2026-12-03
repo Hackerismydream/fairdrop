@@ -145,8 +145,20 @@ public final class DisposableTestInstance {
         }
     }
 
+    /** The bench fixture creates one fresh schema per run in its already verified container. */
+    public static void guardCsFixture(ConfigurableApplicationContext context) {
+        String database = System.getenv("FAIRDROP_CS_TEST_DATABASE");
+        if (database == null || !database.matches("fd_cs_bench_[0-9a-f]{16}")) throw unsafe("invalid fixture database");
+        context.addBeanFactoryPostProcessor(factory ->
+                validate(Binder.get(context.getEnvironment()), evidence().path("ports"), database, 2));
+    }
+
     static void validate(Binder b, JsonNode routes) {
-        String mysql = "jdbc:mysql://127.0.0.1:" + routes.required("mysql").intValue() + "/fairdrop_test";
+        validate(b, routes, "fairdrop_test", 1);
+    }
+
+    private static void validate(Binder b, JsonNode routes, String database, int redisDatabase) {
+        String mysql = "jdbc:mysql://127.0.0.1:" + routes.required("mysql").intValue() + "/" + database;
         requireDatabase(b.bind("spring.datasource.url", String.class).orElse(""), mysql);
         for (String unsafeKey : List.of("spring.datasource.jndi-name", "spring.datasource.type",
                 "spring.datasource.driver-class-name", "spring.datasource.hikari.jdbc-url",
@@ -165,7 +177,7 @@ public final class DisposableTestInstance {
         int redis = b.bind("spring.data.redis.port", Integer.class).orElse(-1);
         if (!b.bind("spring.data.redis.host", String.class).orElse("").equals("127.0.0.1")
                 || (redis != routes.required("redis").intValue() && redis != routes.required("redisDirect").intValue())
-                || b.bind("spring.data.redis.database", Integer.class).orElse(-1) != 1
+                || b.bind("spring.data.redis.database", Integer.class).orElse(-1) != redisDatabase
                 || !b.bind("spring.rabbitmq.host", String.class).orElse("").equals("127.0.0.1")
                 || b.bind("spring.rabbitmq.port", Integer.class).orElse(-1) != routes.required("rabbit").intValue()
                 || !b.bind("fairdrop.registration.management.url", String.class).orElse("")

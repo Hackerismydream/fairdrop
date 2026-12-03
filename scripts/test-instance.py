@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import signal
@@ -82,6 +83,51 @@ def serve(stack, server):
     stack.callback(server.shutdown)
 
 
+def inspect_instance(project, ids):
+    if not re.fullmatch(r"fairdrop-test-[0-9a-f]{24}", project) or set(ids) != {*SERVICES, "tunnel"}:
+        raise RuntimeError("unexpected disposable project")
+    if not all(re.fullmatch(r"[0-9a-f]{64}", i) for i in ids.values()):
+        raise RuntimeError("invalid container identity")
+    inspections = json.loads(output("docker", "inspect", *ids.values()))
+    if len(inspections) != len(ids):
+        raise RuntimeError("incomplete disposable container evidence")
+    for name, info in zip(ids, inspections):
+        labels = info["Config"]["Labels"]
+        if (not info["State"]["Running"] or info["Id"] != ids[name] or labels.get("com.docker.compose.project") != project
+                or labels.get("com.docker.compose.service") != name
+                or set(info["NetworkSettings"]["Networks"]) != {project + "_default"}
+                or any((info["NetworkSettings"]["Ports"] or {}).values())):
+            raise RuntimeError("unexpected container identity, network or published port")
+    return inspections
+
+
+def cs_routes():
+    """Validate every route before a customer-service test can create its database."""
+    ticket = os.environ.get("FAIRDROP_TEST_INSTANCE")
+    if not ticket:
+        raise RuntimeError("missing live instance; use scripts/test-instance.py")
+    with socket.socket(socket.AF_UNIX) as proof:
+        proof.settimeout(5)
+        proof.connect(ticket)
+        with proof.makefile() as stream:
+            lease = json.load(stream)
+    ids, ports = lease["containers"], lease["ports"]
+    inspected = inspect_instance(lease["project"], ids)
+    labels = next(c["Config"]["Labels"] for c in inspected if c["Id"] == ids["mysql"])
+    if (labels.get("org.fairdrop.test.ticket") != ticket
+            or json.loads(labels["org.fairdrop.test.ports"]) != ports or set(ports) != set(ROUTES)):
+        raise RuntimeError("routes do not belong to this instance")
+    for role, port in ports.items():
+        if type(port) != int or not 0 < port <= 65535 or os.environ.get(
+                "FAIRDROP_TEST_" + role.upper() + "_PORT") != str(port):
+            raise RuntimeError("test route does not match the live instance: " + role)
+    host = os.environ.get("FAIRDROP_CS_DB_HOST", "127.0.0.1")
+    port = os.environ.get("FAIRDROP_CS_DB_PORT", str(ports["mysql"]))
+    if host != "127.0.0.1" or port != str(ports["mysql"]):
+        raise RuntimeError("customer-service database endpoint is outside the instance")
+    return lease
+
+
 def run(command, work, stack):
     project = "fairdrop-test-" + secrets.token_hex(12)
     # No caller-supplied compose files, project, profiles or published ports.
@@ -136,14 +182,7 @@ def run(command, work, stack):
     try:
         subprocess.run([*compose, "up", "-d", "--wait", *SERVICES, "tunnel"], check=True)
         ids = {name: output(*compose, "ps", "-q", name) for name in (*SERVICES, "tunnel")}
-        inspections = json.loads(output("docker", "inspect", *ids.values()))
-        for name, info in zip(ids, inspections):
-            labels = info["Config"]["Labels"]
-            if (info["Id"] != ids[name] or labels.get("com.docker.compose.project") != project
-                    or labels.get("com.docker.compose.service") != name
-                    or set(info["NetworkSettings"]["Networks"]) != {project + "_default"}
-                    or any((info["NetworkSettings"]["Ports"] or {}).values())):
-                raise RuntimeError("unexpected container identity, network or published port")
+        inspections = inspect_instance(project, ids)
         for mount in (m for info in inspections for m in info["Mounts"] if m["Type"] == "volume"):
             if mount["Name"] not in volumes:
                 raise RuntimeError("unexpected mounted volume")
@@ -178,6 +217,24 @@ def run(command, work, stack):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--cs-routes"]:
+        lease = cs_routes()
+        # Configuration for the bench JVM is generated from this lease. Reject external Spring
+        # sources before the admin client creates a database, including JVM option injection.
+        overrides = ("SPRING_", "FAIRDROP_DB_", "FAIRDROP_REDIS_", "FAIRDROP_RABBITMQ_",
+                     "FAIRDROP_REGISTRATION_MANAGEMENT_", "FAIRDROP_CS_DB_NAME")
+        if any(k.startswith(overrides) for k in os.environ) or any(
+                re.search(r"-D(?:spring\.(?!test\.)|fairdrop\.(?:test\.|registration\.management))", os.getenv(k, ""), re.I)
+                for k in ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")):
+            sys.exit("external database or Spring override for customer-service test")
+        print(json.dumps(lease))
+        sys.exit(0)
+    if len(sys.argv) == 3 and sys.argv[1] == "--cs-contract":
+        name = sys.argv[2]
+        if not re.fullmatch(r"fd_cs_contract_[0-9]+", name) or os.getenv("FAIRDROP_CS_DB_NAME", name) != name:
+            sys.exit("unexpected customer-service contract database")
+        print(cs_routes()["containers"]["mysql"])
+        sys.exit(0)
     if len(sys.argv) < 2:
         sys.exit("usage: scripts/test-instance.py COMMAND [ARG ...]")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))

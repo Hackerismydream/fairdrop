@@ -31,7 +31,9 @@ import java.util.concurrent.atomic.*;
  */
 public class CsFixtureMain {
     public static void main(String[] args) {
-        SpringApplication.run(new Class<?>[] {FairdropApplication.class, Fixture.class}, args);
+        var app = new SpringApplication(FairdropApplication.class, Fixture.class);
+        app.addInitializers(com.fairdrop.support.DisposableTestInstance::guardCsFixture);
+        app.run(args);
     }
 
     @TestConfiguration(proxyBeanMethods = false)

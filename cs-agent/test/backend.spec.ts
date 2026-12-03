@@ -1,3 +1,4 @@
+import './verified-database.mjs';
 import { beforeEach, afterAll } from 'vitest';
 import { Context } from '@deepseek-ai/cordis';
 import SessionStore from '@deepseek-ai/dsh-session';

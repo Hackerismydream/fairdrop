@@ -48,12 +48,12 @@ def port():
         return sock.getsockname()[1]
 
 
-def mysql(statement, database=None):
+def mysql(statement, database=None, *, container):
     args = [
         "docker",
         "exec",
         "-i",
-        "fairdrop-mysql-1",
+        container,
         "sh",
         "-c",
         'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -N -B --default-character-set=utf8mb4 -uroot "$@"',
@@ -75,7 +75,8 @@ def wait(read, predicate=bool, timeout=75):
 
 
 class App:
-    def __init__(self, run, internal):
+    def __init__(self, run, internal, container):
+        self.mysql_container = container
         self.public, self.internal, self.run, self.secret = (
             port(),
             port(),
@@ -83,6 +84,9 @@ class App:
             internal,
         )
         self.db = "fd_cs_bench_" + secrets.token_hex(8)
+
+    def sql(self, statement):
+        return mysql(statement, self.db, container=self.mysql_container)
 
     def request(
         self, path, payload=None, token=None, headers=None, method=None, stream=False
@@ -134,20 +138,26 @@ class App:
 
 
 @contextlib.contextmanager
-def launch(run, out, stub, concurrency, max_calls, extra=()):
-    check(os.environ.get("FAIRDROP_COMPOSE_LOCK_HELD"), "缺少 compose 锁")
+def launch(run, out, stub, concurrency, max_calls, extra=(), *, instance=None):
+    if instance is None:
+        check(os.environ.get("FAIRDROP_COMPOSE_LOCK_HELD"), "缺少 compose 锁")
+        mysql_container, mysql_port = "fairdrop-mysql-1", 13306
+    else:
+        check(stub, "专用测试实例只用于回环模型桩")
+        mysql_container, mysql_port = instance["containers"]["mysql"], instance["ports"]["mysql"]
     model_key = os.environ.pop("DEEPSEEK_API_KEY", None)
     if stub:
         model_key = "local-stub"
     check(model_key, "需要提供评测凭据")
-    app = App(run, secrets.token_urlsafe(32))
+    app = App(run, secrets.token_urlsafe(32), mysql_container)
     mysql(
         "CREATE DATABASE "
         + app.db
-        + " DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
+        + " DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+        container=mysql_container,
     )
     try:
-        mysql("GRANT ALL ON " + app.db + ".* TO 'fairdrop'@'%'")
+        mysql("GRANT ALL ON " + app.db + ".* TO 'fairdrop'@'%'", container=mysql_container)
         with tempfile.TemporaryDirectory(prefix="fd-cs-") as temporary:
             work = Path(temporary)
             env = os.environ.copy()
@@ -164,7 +174,7 @@ def launch(run, out, stub, concurrency, max_calls, extra=()):
                 "server.address": "127.0.0.1",
                 "server.port": app.public,
                 "spring.profiles.active": "dev,bench",
-                "spring.datasource.url": f"jdbc:mysql://127.0.0.1:13306/{app.db}?characterEncoding=UTF-8",
+                "spring.datasource.url": f"jdbc:mysql://127.0.0.1:{mysql_port}/{app.db}?characterEncoding=UTF-8",
                 "fairdrop.cs.enabled": "true",
                 "fairdrop.internal.enabled": "true",
                 "fairdrop.internal.port": app.internal,
@@ -199,6 +209,17 @@ def launch(run, out, stub, concurrency, max_calls, extra=()):
             if stub:
                 cfg["fairdrop.ai.deepseek.messages-base-url"] = stub
             cfg.update(dict(extra))
+            if instance is not None:
+                routes = instance["ports"]
+                cfg.update({
+                    "spring.config.location": "classpath:/",
+                    "spring.data.redis.host": "127.0.0.1",
+                    "spring.data.redis.port": routes["redis"],
+                    "spring.rabbitmq.host": "127.0.0.1",
+                    "spring.rabbitmq.port": routes["rabbit"],
+                    "fairdrop.registration.management.url": "http://127.0.0.1:" + str(routes["management"]),
+                })
+                env["FAIRDROP_CS_TEST_DATABASE"] = app.db
             jar = ROOT / "target/fairdrop-0.1.0-SNAPSHOT.jar"
             check(jar.is_file(), "请先 make package")
             java = ["java", "-jar", str(jar)]
@@ -239,7 +260,7 @@ def launch(run, out, stub, concurrency, max_calls, extra=()):
                         jvm.kill()
                         jvm.wait()
     finally:
-        mysql("DROP DATABASE " + app.db)
+        mysql("DROP DATABASE " + app.db, container=mysql_container)
 
 
 def seed_time(value):

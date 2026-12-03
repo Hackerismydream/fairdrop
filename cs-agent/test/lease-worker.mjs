@@ -1,3 +1,4 @@
+import './verified-database.mjs';
 import { createInterface } from 'node:readline';
 import { Context } from '@deepseek-ai/cordis';
 import SessionStore, { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session';

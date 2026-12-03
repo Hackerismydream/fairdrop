@@ -1,3 +1,4 @@
+import './verified-database.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { apply as position } from '../dist/position.mjs';

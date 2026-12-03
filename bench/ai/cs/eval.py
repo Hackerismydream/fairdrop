@@ -14,7 +14,7 @@ import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from runtime import ROOT, HERE, check, launch, mysql, save, seed, verify_manifest, wait
+from runtime import ROOT, HERE, check, launch, save, seed, verify_manifest, wait
 from score import environment, grade, summarize
 from stub import Messages, NAMES, PREFIX
 
@@ -77,17 +77,15 @@ class Budget:
 def bills(app, no):
     check(re.fullmatch("CS[a-z2-7]{16}", no), "无效会话号")
     clause = f"feature='CS_AGENT' AND ref_type='CS_SESSION' AND ref_key='{no}'"
-    rows = mysql(
+    rows = app.sql(
         f"""SELECT JSON_OBJECT('callId',id,'callKey',call_key,'status',status,'attempts',attempts,
         'costMicroYuan',cost_micro_yuan,'estimated',cost_estimated,'input',uncached_input_tokens,'read',cache_read_tokens,
         'write',cache_write_tokens,'output',output_tokens,'promptVersion',prompt_version)
         FROM fd_ai_call WHERE {clause} ORDER BY id""",
-        app.db,
     )
-    stats = mysql(
+    stats = app.sql(
         f"""SELECT JSON_OBJECT('turnNo',plugin_turn,'input',input_tokens,'read',cache_read_tokens,'write',cache_creation_tokens,'output',output_tokens)
         FROM fd_cs_turn_stat WHERE kind='TURN' AND dsh_session_id=(SELECT dsh_session_id FROM fd_cs_session WHERE session_no='{no}') ORDER BY id""",
-        app.db,
     )
     return list(map(json.loads, rows)), list(map(json.loads, stats))
 
