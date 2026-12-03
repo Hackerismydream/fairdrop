@@ -2,6 +2,7 @@ package com.fairdrop.payment.infrastructure.mock;
 
 import com.fairdrop.payment.application.CallbackVerifier;
 
+import org.springframework.context.annotation.Profile;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -12,6 +13,7 @@ import java.util.HexFormat;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+@Profile("dev | test | bench")
 @Component
 public class MockSignature implements CallbackVerifier {
     private final SecretKeySpec key;

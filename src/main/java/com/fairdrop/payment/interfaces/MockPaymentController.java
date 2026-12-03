@@ -1,24 +1,28 @@
 package com.fairdrop.payment.interfaces;
 
 import com.fairdrop.auth.PublicApi;
+import com.fairdrop.auth.UserContext;
+import com.fairdrop.payment.interfaces.dto.OrderView;
 import com.fairdrop.common.BizException;
 import com.fairdrop.payment.application.*;
 import com.fairdrop.payment.domain.Payment;
 import com.fairdrop.payment.domain.PaymentChannel;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
 
+@Profile("dev | test | bench")
 @RestController
-public class PaymentCallbackController {
+public class MockPaymentController {
     private final CallbackVerifier verifier;
     private final ObjectMapper json;
     private final PaymentService payment;
 
-    PaymentCallbackController(
+    MockPaymentController(
             CallbackVerifier verifier, ObjectMapper json, PaymentService payment) {
         this.verifier = verifier;
         this.json = json;
@@ -52,5 +56,20 @@ public class PaymentCallbackController {
         }
         payment.onSucceeded(receipt, Payment.NoticeSource.HTTP);
         return Map.of("result", "SUCCESS");
+    }
+
+    @PostMapping("/api/orders/{orderNo}/payments")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> pay(@PathVariable String orderNo) {
+        var p = payment.create(UserContext.require().id(), orderNo);
+        return Map.of(
+                "paymentNo",
+                p.paymentNo(),
+                "amountCents",
+                p.amountCents(),
+                "expireAt",
+                OrderView.time(p.expireAt()),
+                "cashierPath",
+                "/mock-cashier/" + p.paymentNo());
     }
 }

@@ -4,6 +4,7 @@ import com.fairdrop.common.BizException;
 import com.fairdrop.payment.application.OrderSummary;
 import com.fairdrop.payment.domain.*;
 
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -11,6 +12,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 
+@Profile("dev | test | bench")
 @Component
 public class MockPaymentChannel implements PaymentChannel {
     private static final class Attempt {

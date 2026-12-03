@@ -47,7 +47,7 @@ export function LoginPage() {
     mutationFn: (phone: string) => sendCode(phone),
     onSuccess: (res) => {
       setCooldown(res.cooldownSeconds);
-      setDev(res.devCode ? res : null);
+      setDev(import.meta.env.DEV && res.devCode ? res : null);
       form.setFields([{ name: 'phone', errors: [] }]);
       void message.success(res.devCode ? '验证码已生成' : '验证码已发送');
     },
@@ -193,7 +193,7 @@ export function LoginPage() {
           </Button>
         </Form>
         <p className="fd-muted fd-small fd-auth-foot">
-          演示账号：管理员是 dev 种子数据里的 13800000000；普通用户可以用任意 170 开头的号码。验证码 5 分钟内有效，同一号码 60 秒内只能获取一次。
+          {import.meta.env.DEV && '演示账号：管理员是 dev 种子数据里的 13800000000；普通用户可以用任意 170 开头的号码。'}验证码 5 分钟内有效，同一号码 60 秒内只能获取一次。
         </p>
       </div>
     </div>

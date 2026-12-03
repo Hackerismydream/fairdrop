@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.fairdrop.payment.application.OrderSummary;
+import com.fairdrop.payment.interfaces.MockPaymentController;
 import com.fairdrop.payment.domain.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -122,17 +123,20 @@ class MockChannelTest {
     }
 
     @Test
-    void defaultProfileHasChannelAndNoCashierOrBenchApi() {
+    void prodHasNoMockPaymentOrBenchApi() {
         new org.springframework.boot.test.context.runner.ApplicationContextRunner()
-                .withBean(OrderRepository.class, () -> mock(OrderRepository.class))
-                .withBean(MockCallbackSender.class, () -> mock(MockCallbackSender.class))
+                .withPropertyValues("spring.profiles.active=prod")
                 .withUserConfiguration(
                         MockPaymentChannel.class,
                         MockCashierController.class,
+                        MockCallbackSender.class, MockSignature.class,
+                        MockPaymentController.class,
                         BenchPaymentController.class)
                 .run(
                         c -> {
-                            assertThat(c).hasSingleBean(PaymentChannel.class);
+                            assertThat(c).doesNotHaveBean(MockPaymentChannel.class)
+                                    .doesNotHaveBean(MockCallbackSender.class)
+                                    .doesNotHaveBean(MockPaymentController.class);
                             assertThat(c)
                                     .doesNotHaveBean(MockCashierController.class)
                                     .doesNotHaveBean(BenchPaymentController.class);

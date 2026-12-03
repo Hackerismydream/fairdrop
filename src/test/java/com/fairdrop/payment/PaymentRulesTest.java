@@ -44,7 +44,7 @@ class PaymentRulesTest {
     void shortConfiguredKeyFailsAtStartup() {
         new ApplicationContextRunner()
                 .withUserConfiguration(MockSignature.class)
-                .withPropertyValues("fairdrop.payment.mock.secret=short")
+                .withPropertyValues("spring.profiles.active=test", "fairdrop.payment.mock.secret=short")
                 .run(c -> assertThat(c).hasFailed());
     }
 }
