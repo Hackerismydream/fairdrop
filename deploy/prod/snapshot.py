@@ -51,7 +51,9 @@ def volumes(project, restoring=False):
               f"Unexpected volume for {service}")
         check(not output("docker", "ps", "-q", "--filter", f"volume={volume}"),
               f"Volume in use: {volume}")
-        result[service] = (volume, container["Image"])
+        # With a multi-platform image store, Image can name the shared index.
+        descriptor = container.get("ImageManifestDescriptor") or {}
+        result[service] = (volume, descriptor.get("digest") or container["Image"])
     check(set(result) == set(STORES), "Expected exactly three persistent services")
     return result
 
