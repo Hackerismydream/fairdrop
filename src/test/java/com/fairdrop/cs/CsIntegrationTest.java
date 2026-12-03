@@ -106,13 +106,15 @@ data: {"type":"message_stop"}
                 () -> Path.of(System.getProperty("java.home"), "bin/java").toString());
         registry.add("fairdrop.cs.agent.command[1]",
                 () -> "-Dfairdrop.test.instance=" + com.fairdrop.support.DisposableTestInstance.ticket());
-        registry.add("fairdrop.cs.agent.command[2]", () -> "-cp");
+        registry.add("fairdrop.cs.agent.command[2]",
+                () -> "-Dfairdrop.test.parent-pin=" + com.fairdrop.support.DisposableTestInstance.childPin());
+        registry.add("fairdrop.cs.agent.command[3]", () -> "-cp");
         registry.add(
-                "fairdrop.cs.agent.command[3]",
+                "fairdrop.cs.agent.command[4]",
                 () ->
                         System.getProperty(
                                 "surefire.test.class.path", System.getProperty("java.class.path")));
-        registry.add("fairdrop.cs.agent.command[4]", () -> "fairdrop.fixture.FakeAcpAgent");
+        registry.add("fairdrop.cs.agent.command[5]", () -> "fairdrop.fixture.FakeAcpAgent");
     }
 
     @LocalServerPort int port;

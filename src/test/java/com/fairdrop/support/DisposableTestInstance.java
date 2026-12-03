@@ -10,6 +10,9 @@ import org.springframework.context.ConfigurableApplicationContext;
 import java.io.*;
 import java.net.*;
 import java.nio.channels.*;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 
 /** The launcher owns the loopback sockets and routes them exclusively into its fresh network. */
@@ -30,18 +33,52 @@ public final class DisposableTestInstance {
         return new IllegalStateException("FairDrop test isolation: " + reason + ". Run make test or scripts/test-instance.py mvn test");
     }
 
-    private static synchronized JsonNode evidence() {
+    private static JsonNode liveLease() {
         try (SocketChannel socket = SocketChannel.open(StandardProtocolFamily.UNIX)) {
             socket.connect(UnixDomainSocketAddress.of(ticket()));
             JsonNode lease = JSON.readTree(Channels.newInputStream(socket));
-            if (!lease.equals(verified)) {
-                verifyContainers(lease);
-                verified = lease;
-            }
+            if (lease == null || !lease.isObject()) throw unsafe("inactive instance");
             return lease;
         } catch (IOException e) {
             throw unsafe("cannot verify the disposable instance");
         }
+    }
+
+    private static synchronized JsonNode evidence() {
+        JsonNode lease = liveLease();
+        if (!lease.equals(verified)) {
+            try {
+                verifyContainers(lease);
+            } catch (IOException e) {
+                throw unsafe("cannot inspect the disposable containers");
+            }
+            verified = lease;
+        }
+        return lease;
+    }
+
+    public static String childPin() {
+        return fingerprint(evidence());
+    }
+
+    static String fingerprint(JsonNode lease) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(lease.toString().getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** The fixture has a cleared environment. Pin the parent's verified lease without giving it Docker access. */
+    public static void requireChildDatabase(String url) {
+        requireChildDatabase(url, liveLease(), System.getProperty("fairdrop.test.parent-pin"));
+    }
+
+    static void requireChildDatabase(String url, JsonNode lease, String pin) {
+        if (!fingerprint(lease).equals(pin)) throw unsafe("child instance differs from its parent's verified instance");
+        requireDatabase(url, "jdbc:mysql://127.0.0.1:" + lease.required("ports").required("mysql").intValue()
+                + "/fairdrop_test");
     }
 
     private static void verifyContainers(JsonNode lease) throws IOException {
@@ -93,10 +130,6 @@ public final class DisposableTestInstance {
 
     public static String jdbc(boolean proxy) {
         return "jdbc:mysql://127.0.0.1:" + port(proxy ? "redis" : "mysql") + "/fairdrop_test";
-    }
-
-    public static void requireDatabase(String url) {
-        requireDatabase(url, jdbc(false));
     }
 
     static void requireDatabase(String url, String expected) {
