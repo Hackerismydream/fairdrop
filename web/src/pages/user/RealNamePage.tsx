@@ -112,7 +112,7 @@ export function RealNamePage() {
           className="fd-gap"
           type="info"
           showIcon
-          title="演示环境"
+          title="证件信息用途"
           description="只检查证件号的格式和校验位，没有接实名核验服务。证件号不会明文保存，服务端只存它的 HMAC；姓名不保存。"
         />
         <Form<Values>

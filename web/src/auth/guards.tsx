@@ -43,7 +43,7 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
       <Result
         status="403"
         title="需要管理员权限"
-        subTitle="当前账号是普通用户。退出后用管理员账号登录（dev 种子数据里的管理员手机号是 13800000000）。"
+        subTitle="当前账号是普通用户。退出后用管理员账号登录。"
         extra={
           <Button
             type="primary"

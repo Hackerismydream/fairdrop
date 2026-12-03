@@ -100,7 +100,7 @@ export function UserLayout() {
       </main>
       <CsEntry />
       <footer className="fd-footer">
-        <span>FairDrop 演示前端，只用于本地演示，数据都是示例。</span>
+        {import.meta.env.DEV && <span>FairDrop 演示前端，只用于本地演示，数据都是示例。</span>}
         <span>
           外壳 {skin.id}
           {!matched && backendSkin ? (

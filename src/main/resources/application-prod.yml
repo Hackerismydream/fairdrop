@@ -1,0 +1,8 @@
+fairdrop:
+  draw:
+    beacon: drand
+    entry-pepper: ${FAIRDROP_DRAW_ENTRY_PEPPER}
+spring:
+  data:
+    redis:
+      password: ${FAIRDROP_REDIS_PASSWORD}

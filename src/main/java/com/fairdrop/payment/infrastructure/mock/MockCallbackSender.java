@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import jakarta.annotation.PreDestroy;
 
+import org.springframework.context.annotation.Profile;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.context.WebServerInitializedEvent;
 import org.springframework.context.event.EventListener;
@@ -16,6 +17,7 @@ import java.time.Duration;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
 
+@Profile("dev | test | bench")
 @Component
 public class MockCallbackSender {
     private final ScheduledThreadPoolExecutor timer =

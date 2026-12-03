@@ -5,7 +5,6 @@ import com.fairdrop.common.PageResult;
 import com.fairdrop.payment.application.*;
 import com.fairdrop.payment.interfaces.dto.OrderView;
 
-import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
@@ -15,17 +14,14 @@ import java.util.*;
 public class OrderController {
     private final OrderLookup lookup;
     private final OrderQueryService query;
-    private final PaymentService payment;
     private final ForfeitService closing;
 
     public OrderController(
             OrderLookup lookup,
             OrderQueryService query,
-            PaymentService payment,
             ForfeitService closing) {
         this.lookup = lookup;
         this.query = query;
-        this.payment = payment;
         this.closing = closing;
     }
 
@@ -77,20 +73,5 @@ public class OrderController {
     @PostMapping("/{orderNo}/forfeit")
     public OrderView forfeit(@PathVariable String orderNo) {
         return OrderView.of(closing.forfeit(UserContext.require().id(), orderNo));
-    }
-
-    @PostMapping("/{orderNo}/payments")
-    @ResponseStatus(HttpStatus.CREATED)
-    public Map<String, Object> pay(@PathVariable String orderNo) {
-        var p = payment.create(UserContext.require().id(), orderNo);
-        return Map.of(
-                "paymentNo",
-                p.paymentNo(),
-                "amountCents",
-                p.amountCents(),
-                "expireAt",
-                OrderView.time(p.expireAt()),
-                "cashierPath",
-                "/mock-cashier/" + p.paymentNo());
     }
 }
