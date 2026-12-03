@@ -2,6 +2,7 @@
 # $uri、$host 这些 nginx 变量原样保留。
 server {
     listen 80;
+    include /etc/nginx/fairdrop-listen/*.conf;
     server_name _;
     root /usr/share/nginx/html;
 
