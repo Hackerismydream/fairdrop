@@ -135,7 +135,7 @@ function BuyerPanel({ id, session }: { id: number; session: ReturnType<typeof us
         <p>
           {result?.orderNo === order.orderNo ? copy.purchased : copy.existing} ·{' '}
           <Link to={`/orders/${order.orderNo}`}>
-            {order.status === 'PENDING_PAYMENT' ? copy.pay : copy.viewOrder}
+            {import.meta.env.DEV && order.status === 'PENDING_PAYMENT' ? copy.pay : copy.viewOrder}
           </Link>
         </p>
       )}
