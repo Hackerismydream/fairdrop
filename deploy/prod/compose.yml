@@ -25,7 +25,7 @@ services:
     restart: unless-stopped
     environment:
       REDISCLI_AUTH: ${FAIRDROP_REDIS_PASSWORD:?required}
-    command: ["sh", "-ec", 'exec redis-server --appendonly yes --maxmemory-policy noeviction --requirepass "$$REDISCLI_AUTH"']
+    command: ["sh", "-ec", 'exec docker-entrypoint.sh redis-server --appendonly yes --maxmemory-policy noeviction --requirepass "$$REDISCLI_AUTH"']
     volumes: [redis-data:/data]
     networks: [data]
     healthcheck:
