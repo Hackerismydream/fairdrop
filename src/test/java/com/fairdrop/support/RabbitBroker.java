@@ -15,9 +15,6 @@ import java.util.concurrent.TimeUnit;
  */
 public final class RabbitBroker {
 
-    /** docker compose 项目名 fairdrop、服务名 rabbitmq 对应的容器名。 */
-    private static final String CONTAINER = "fairdrop-rabbitmq-1";
-
     private RabbitBroker() {
     }
 
@@ -33,7 +30,7 @@ public final class RabbitBroker {
     }
 
     private static void rabbitmqctl(String... args) {
-        List<String> command = new ArrayList<>(List.of("docker", "exec", CONTAINER, "rabbitmqctl", "-q"));
+        List<String> command = new ArrayList<>(List.of("docker", "exec", DisposableTestInstance.container("rabbitmq"), "rabbitmqctl", "-q"));
         command.addAll(List.of(args));
         try {
             Process p = new ProcessBuilder(command).redirectErrorStream(true).start();

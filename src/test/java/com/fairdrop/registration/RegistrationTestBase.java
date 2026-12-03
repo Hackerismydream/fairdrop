@@ -543,8 +543,8 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
         }
     }
 
-    protected static final String MASTER = "fairdrop-redis-master-1";
-    protected static final String REPLICA = "fairdrop-redis-replica-1";
+    protected static final String MASTER = "redis-master";
+    protected static final String REPLICA = "redis-replica";
 
     protected String runIdOrNull() {
         try {
@@ -571,7 +571,7 @@ abstract class RegistrationTestBase extends IntegrationTestBase {
     }
 
     protected static String docker(Duration budget, String operation, String node, String... args) {
-        List<String> cmd = new ArrayList<>(List.of("docker", operation, node));
+        List<String> cmd = new ArrayList<>(List.of("docker", operation, com.fairdrop.support.DisposableTestInstance.container(node)));
         cmd.addAll(List.of(args));
         return TestCommand.run("docker " + operation + " " + node, cmd, budget);
     }

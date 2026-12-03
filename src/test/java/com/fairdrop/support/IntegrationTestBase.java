@@ -1,5 +1,6 @@
 package com.fairdrop.support;
 
+import org.springframework.test.context.ContextConfiguration;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -28,6 +29,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
  * 跑完就关掉，免得它的消费者留在后台抢消息。
  */
 @Tag("integration")
+@ContextConfiguration(initializers = DisposableTestInstance.Guard.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")

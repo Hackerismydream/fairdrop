@@ -64,3 +64,5 @@ dc -p "$project" up -d --build --wait
 隔离演练入口为 `bench/with-compose-lock.sh deploy/prod/drill.sh`。它在一次性项目写样例，验证运行中备份和不完整还原均被拒绝，然后在另一个项目实际读回行、键和持久消息。演练只清理自己新建的项目。恢复后的业务流量切换、DNS、真实证书续期与真实短信到达率由运营方另行验收。
 
 启动验收时，用访客浏览器刷新一条前端深链并检查静态资源，再从同一域请求 `/api/drops`。空库不应出现用户或活动。尝试 POST 到 `/api/orders/probe/payments`、`/api/mock-channel/payments/probe/succeed` 与 `/api/payments/callbacks/mock` 应返回 404。登录页不应展示演示账号，真实短信联调获准后再验证生产登录响应没有 devCode、登出可撤销会话。
+
+上线前的后端实库验收使用仓库根目录的 `make test` 和一次性测试项目。运行条件、指定用例和清理办法见[后端测试说明](../../docs/testing.md)。

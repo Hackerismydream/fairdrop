@@ -5,15 +5,17 @@
 ## 跑测试
 
 ```bash
-make test                       # 先拿 compose 锁，起中间件，再 mvn test
+make test                       # 创建一次性中间件，运行本机 Maven，结束后清理
 make test MVN_ARGS="-s <settings 文件>"
 ```
 
-`make test`、`make integration-test`、`make stress-test`、`make test-slow`、`make e2e` 都先拿 compose 锁（见下文[compose 锁](#compose-锁)），已经在 `make lock-shell` 打开的 shell 里时不再拿。直接 `mvn test` 也能跑，但不拿锁，别的会话这时重启 Redis、切主或者跑压测，测试会互相干扰。
+宿主需要 Python 3、OpenSSH 客户端（含 ssh-keygen）、JDK 21、Maven、Docker 和支持 `!reset` 的 Docker Compose。默认、集成、stress 和 slow 入口分别为每次调用创建一个随机命名的私有 Compose 项目。五项中间件使用新卷和内部网络，另外一个小容器承载 SSH 转发。测试进程连接启动器持有的随机回环端口。转发通过 `docker exec` 固定到该项目的容器 ID，服务没有发布宿主端口。
+
+定向执行使用 `scripts/test-instance.py mvn -Dtest=AgentPoolOwnershipIntegrationTest test`。也可用 `scripts/test-instance.py sh` 打开一次性测试 shell 并串行运行多条 Maven 命令。启动器在命令退出后清理本项目。直接启动实库测试若缺少活动实例证明，会在建连与 SQL 初始化前失败；单元测试仍可独立执行。
 
 > `~/.m2/settings.xml` 配了内网镜像、下载很慢或卡住的话，换一份只连 Maven Central 的 settings 跑，写法见 [faq.md](faq.md#maven-下载卡住或者走了内网镜像)。下面的命令都一样，加上 `-s <settings 文件>` 就行。
 
-默认运行 349 项，包含单元、架构和集成测试。参数化测试按每组参数计数。另有 4 项 stress 测试和 3 项 slow 测试单独运行（见[登记压力测试](#登记压力测试)和 [slow 测试](#slow-测试)）。
+默认套件包含单元、架构和集成测试。参数化测试按每组参数计数。另有 4 项 stress 测试和 3 项 slow 测试单独运行（见[登记压力测试](#登记压力测试)和 [slow 测试](#slow-测试)）。
 
 门店和发售管理用例包括 `AdminStoreIntegrationTest` 30 项、`AdminDropIntegrationTest` 36 项和 `PublishRulesTest` 7 项。`SkinApiIntegrationTest` 的 24 项中有 8 项通过真实 HTTP 发送原始路径，覆盖 Tomcat 的路径处理。`MyRegistrationVerifyingIntegrationTest` 的 2 项覆盖 `/me` 的 `verifying` 字段。故障注入的测试要等确认超时、重发冷却、消费者重连、核对模式的静置期，占了大部分时间。
 
@@ -21,21 +23,12 @@ make test MVN_ARGS="-s <settings 文件>"
 
 - MySQL 用 `fairdrop_test` 库。每个测试上下文启动时先删表，再按 `schema.sql` 重建，所以测的就是仓库里这份表结构。
 - Redis 用 db 1。手机号每次随机生成，重复跑不会撞上 60 秒的发码冷却。
-- RabbitMQ 用名字带 `.test` 的交换机和队列。开发应用开着时跑测试，两边不会互相消费；但两边经过的是同一个 Toxiproxy 代理 `rabbitmq-app`，测试注入的断开和延迟，开发应用也会碰上。
+- RabbitMQ 使用本次项目的 broker、Toxiproxy 代理和带 `.test` 的测试队列。
 - 每个测试上下文启动时，`TestStateReset` 按前缀列表 `REDIS_PREFIXES`（现在只有 `reg:`）SCAN 删掉 Redis db 1 的 key，并清空测试队列。表重建后发售 id 从 1 重新开始，不清的话上一轮的登记窗口会冒充新发售的。新模块在 Redis 里存了按 id 编号的数据，就把自己的前缀加进这个列表。
 - 单元测试 `TestDropTablesTest` 检查 `schema.sql` 里的每一张表都在 `test-drop-tables.sql` 里，删表顺序是建表顺序倒过来。加表时忘了加进删表脚本，这个测试会失败。
 - 都不碰开发数据。
 
-登记测试会临时改几样共享的东西，都在 `finally` 里改回来；每个测试上下文启动时，`TestStateReset` 也会先把它们改回去：所有 Toxiproxy 代理重新启用、去掉毒性，`redis-app` 指回 `redis-master`（slow 测试会把它指到从节点），MySQL 关掉 `read_only`，RabbitMQ 内存水位恢复。开发应用开着的话，会和测试一起受影响。测试被强行中断、没来得及恢复时，手动执行：
-
-| 改了什么 | 恢复命令 |
-|---|---|
-| Toxiproxy 的 `rabbitmq-app` 代理（禁用、加延迟、加 timeout 毒性） | `curl -s -X POST localhost:8474/reset`（所有代理重新启用、毒性全部去掉） |
-| Toxiproxy 的 `redis-app` 指到了从节点，从节点被提升成主（slow 测试） | `bench/restore-redis.sh`（主从、Toxiproxy 恢复原状） |
-| MySQL 全局 `read_only`（用 root 改，开发库也会只读） | `docker exec fairdrop-mysql-1 mysql -uroot -pfairdrop-root -e 'SET GLOBAL read_only = OFF'` |
-| RabbitMQ 内存水位（临时调到 1MB，触发内存告警） | `docker exec fairdrop-rabbitmq-1 rabbitmqctl eval 'vm_memory_monitor:set_vm_memory_high_watermark(element(2, application:get_env(rabbit, vm_memory_high_watermark))).'` |
-
-后两条要求容器名是 compose 默认的 `fairdrop-mysql-1`、`fairdrop-rabbitmq-1`，测试里的 `RabbitBroker` 也是按这个名字 `docker exec` 的。
+每次创建 Spring 上下文时，守卫对照活动启动器和 Docker 的容器 ID、项目标签、私有网络及路由记录，核验最终 JDBC 主机、端口和 `fairdrop_test` 库名。Redis、RabbitMQ、管理 API、直接 JDBC 和故障注入工具也使用本次实例。普通退出或 Ctrl-C 后，启动器删除该项目的容器、网络、卷和临时转发密钥。若宿主崩溃，先从启动输出核对随机项目名和 Docker 资源标签，再清理该项目。
 
 只跑单元测试（不需要起 compose）：
 
@@ -43,11 +36,11 @@ make test MVN_ARGS="-s <settings 文件>"
 make unit-test
 ```
 
-只跑集成测试：`mvn test -Dgroups=integration`（要先起 compose）。用 make 的话分别是 `make test`、`make unit-test`、`make integration-test`，Maven 参数放进 `MVN_ARGS`，比如 `make test MVN_ARGS="-s ~/central-settings.xml"`。
+只跑集成测试可执行 `make integration-test`。用 make 的话分别是 `make test`、`make unit-test`、`make integration-test`，Maven 参数放进 `MVN_ARGS`，比如 `make test MVN_ARGS="-s ~/central-settings.xml"`。
 
 ### 登记压力测试
 
-`make stress-test` 拿 compose 锁，单独执行 4 个标有 `@Tag("stress")` 的集成测试。默认的 Maven 和 Make 测试使用同一组功能断言和较小的请求数。压力测试验证原负载下的响应状态、入库结果及冷却期上限，沿用 test profile 的 1.5 秒 broker 确认时限。
+`make stress-test` 在一次性实例中单独执行 4 个标有 `@Tag("stress")` 的集成测试。默认的 Maven 和 Make 测试使用同一组功能断言和较小的请求数。压力测试验证原负载下的响应状态、入库结果及冷却期上限，沿用 test profile 的 1.5 秒 broker 确认时限。
 
 | 场景 | 默认套件（请求数 / 并发数） | stress（请求数 / 并发数） |
 | --- | ---: | ---: |
@@ -77,23 +70,23 @@ make test-slow MVN_ARGS="-s <settings 文件>"   # 拿锁，mvn test -Dgroups=sl
 | 测试 | 做法 | 断言 |
 |---|---|---|
 | 真的重启主节点 | 三场发售：已截止、开放时间早于 Redis 启动、30 秒后才开放，重启前都预热；`docker restart fairdrop-redis-master-1`，等应用重连、AOF 读完 | 窗口还记着旧进程；已截止的 409 截止、不进核对模式；早于启动的 202、进核对模式；重启后才开放的（开关打开）200、不进核对模式、窗口认下新进程；最后等从节点重新连上 |
-| 真的提升从节点 | 3 秒后开放的发售预热，等窗口复制到从节点、到了开放时间；从节点 `REPLICAOF NO ONE`，Toxiproxy 把 `redis-app` 指到它 | 新用户 202、进核对模式（开放时间晚于两个进程的启动，靠复制信息认出来）；最后 `bench/restore-redis.sh` 恢复，`redis-app` 指回主节点 |
+| 真的提升从节点 | 3 秒后开放的发售预热，等窗口复制到从节点、到了开放时间；从节点 `REPLICAOF NO ONE`，Toxiproxy 把 `redis-app` 指到它 | 新用户 202、进核对模式（开放时间晚于两个进程的启动，靠复制信息认出来）；最后让本次实例的副本重新复制，`redis-app` 指回主节点 |
 | 从节点保持只读 | 等 token、窗口均复制，按 run_id 确认应用连到了副本后登记 | EXPIRE 失败仍认出身份；登记 WARN 命中 RedisReadOnlyException，回 503；恢复代理并按 run_id 确认连回主节点 |
 
-slow 测试会改变 Redis 的 uptime，重启以后开发库里开着的发售下一次有人登记时会进核对模式，所以不和普通测试一起跑。跑完以后 Redis 主从和 Toxiproxy 是原样，主节点仍然是「重启出来、没当过从节点」的，普通测试里的 `assertRedisIsAFreshMaster` 照样能过。
+slow 测试会改变本次实例中 Redis 的 uptime 和主从状态，因此单独执行。
 
 ### compose 锁
 
-整台机器只有一套 compose（项目名、端口固定）。跑测试、起应用、跑压测、重启 Redis、切主之前先拿锁：
+开发演示和 bench 使用固定项目与端口。操作这套环境前先拿共享锁。独立的后端实库测试由启动器管理。
 
 - 锁是目录 `$HOME/.cache/fairdrop-compose.lock`（macOS 没有 `flock`），里面写持有进程（pid 和它的启动时刻）、命令和拿锁时间。拿锁时先建一个临时目录、把这几样写好，再用 `rename(2)` 把它改名成锁目录：锁目录已经在时改名失败，所以同一时刻只有一个进程拿得到，锁也不会有「目录建出来了、还没写持有进程」的时候。`mv` 遇到已经存在的目录会把源目录挪进去，不会失败，所以改名用 `perl` 的 `rename`。路径可以用环境变量 `FAIRDROP_COMPOSE_LOCK` 改。
 - 拿不到就每 10 秒再试一次，最多等 30 分钟，用 `FAIRDROP_LOCK_INTERVAL`、`FAIRDROP_LOCK_TIMEOUT`（秒）改。等的时候会打印谁拿着锁。
 - 持有进程已经不在（或者 pid 被别的进程复用了，启动时刻对不上），下一个拿锁的会把它当残留清掉。清之前先拿一把只持有几十毫秒的「清理锁」（`$HOME/.cache/fairdrop-compose.lock.clearing`），拿到以后重新判一遍才删：几个等待者同时碰上同一把残留的锁时，一个一个来，慢的那个看到的已经是快的那个刚拿到的新锁，不会把它删掉。`bench/app.sh stop` 按 pid 放锁时也拿这把清理锁。清理锁的持有进程被 kill 了，30 秒以后当残留挪走。
 - 拿到锁的进程导出 `FAIRDROP_COMPOSE_LOCK_HELD`，它的子进程不再重复拿。
-- 入口：`make test`、`make integration-test`、`make test-slow`、`make e2e`，`bench/app.sh start`（锁记在后台的 JVM 名下，`bench/app.sh stop` 放锁），`bench/drill.sh`、`bench/run-load-suite.sh`、`bench/prepare.sh`、`bench/restore-redis.sh`、`bench/leak-check.sh`、`bench/redis-identity.sh`。
+- 入口：`make e2e`，`bench/app.sh start`（锁记在后台的 JVM 名下，`bench/app.sh stop` 放锁），`bench/drill.sh`、`bench/run-load-suite.sh`、`bench/prepare.sh`、`bench/restore-redis.sh`、`bench/leak-check.sh`、`bench/redis-identity.sh`。
 - 手动操作（起 compose、起 dev 应用、手动演练）先 `make lock-shell`：打开一个拿着锁的子 shell，`exit` 以后放锁。任意命令也可以用 `bench/with-compose-lock.sh <命令>` 包一层。
 
-实测（2026-11-29）：同时起两个 `make test`（`MVN` 换成一条 `sleep` 命令，`FAIRDROP_LOCK_INTERVAL=2`），第二个每 2 秒打印一次「compose 锁被占着（pid …，开始时间，命令）」，第一个放锁的同一秒拿到锁、开始执行。
+旧版共享测试入口的锁实验（2026-11-29）：当时同时起两个 `make test`（`MVN` 换成一条 `sleep` 命令，`FAIRDROP_LOCK_INTERVAL=2`），第二个每 2 秒打印一次「compose 锁被占着（pid …，开始时间，命令）」，第一个放锁的同一秒拿到锁、开始执行。
 
 残留锁的清理也测过（2026-11-29，临时锁路径）：先放一把持有进程已经不在的锁，再同时起 8 个独立的 bash 进程拿锁，拿到以后检查有没有别的进程也在里面，测 30 轮。原来的做法（判成残留就 `mv` 挪走、再看一眼持有进程就删）有 9 轮出现两个进程同时拿着锁；加了清理锁以后 30 轮都是 0，每轮正好清一次残留，和 `make test` 同时跑（机器有负载）的 20 轮也是 0。
 
@@ -192,7 +185,7 @@ curl -s -X POST localhost:8474/reset
 
 | job | 做什么 |
 |---|---|
-| `backend` | JDK 21（Temurin），先跑单元测试 `mvn test -DexcludedGroups=integration`；再 `docker compose up -d --wait` 起中间件，跑集成测试 `mvn test -Dgroups=integration`。失败时把容器状态和日志打印到 job 日志里，并上传 surefire 报告 |
+| `backend` | JDK 21（Temurin），先跑单元测试 `mvn test -DexcludedGroups=integration`；再用 `make integration-test` 在一次性实例上跑集成测试。失败时上传 Surefire 报告 |
 | `frontend` | Node 24，`npm ci`、`npm run lint`、`npm run typecheck`、`npm test`、`npm run build` |
 | `docker` | 检查 compose 文件（默认和 full profile），用根目录 `Dockerfile` 和 `web/Dockerfile` 各构建一次镜像，不推送 |
 

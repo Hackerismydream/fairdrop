@@ -206,6 +206,7 @@ public class FakeAcpAgent {
                                     + env.get("FAIRDROP_CS_DB_PORT")
                                     + "/"
                                     + env.get("FAIRDROP_CS_DB_NAME");
+                    com.fairdrop.support.DisposableTestInstance.requireDatabase(url);
                     try (var conn =
                                     java.sql.DriverManager.getConnection(
                                             url,

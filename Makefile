@@ -14,7 +14,7 @@
 #   COMPOSE_DIR  在哪个目录执行 compose，默认是正在跑的 fairdrop 容器起的那个目录（见 bench/lib.sh 的 compose_dir）。
 #             从 git worktree 里执行时不会在 worktree 里起 compose：项目名一样、挂载路径不同，会把容器重建掉
 #   COMPOSE_LOCK compose 锁的目录，默认 $(HOME)/.cache/fairdrop-compose.lock（锁的做法见 bench/lib.sh）。
-#             test、integration-test、stress-test、test-slow、e2e 先拿锁再起 compose 和跑测试；等锁的间隔和上限是环境变量
+#             e2e 与 bench 共用开发 Compose 锁；实库测试每次创建私有项目。等锁的间隔和上限是环境变量
 #             FAIRDROP_LOCK_INTERVAL（秒，默认 10）、FAIRDROP_LOCK_TIMEOUT（秒，默认 1800）
 #   FAIRDROP_REAL_NAME_PEPPER  make run 用的实名 HMAC 密钥。默认是 .env.example 里的演示值，只能在本机开发用
 
@@ -49,8 +49,8 @@ down: ## 停掉 compose 起的所有容器，包括 full profile 的 app 和 web
 full-up: ## 中间件加容器里的后端和前端（full profile），前端 http://127.0.0.1:8081，后端 127.0.0.1:8080
 	cd "$(COMPOSE_DIR)" && FAIRDROP_REAL_NAME_PEPPER="$(FAIRDROP_REAL_NAME_PEPPER)" $(COMPOSE) --profile full up -d --build --wait
 
-test: ## 后端测试（单元 + 集成，不含 slow 和 stress），先拿 compose 锁、起中间件：mvn test
-	$(LOCKED) $(MAKE) --no-print-directory up _test
+test: ## 后端测试（单元 + 集成，不含 slow 和 stress），创建一次性中间件：mvn test
+	scripts/test-instance.py $(MAKE) --no-print-directory _test
 
 _test:
 	$(MVN) $(MVN_ARGS) test
@@ -58,20 +58,20 @@ _test:
 unit-test: ## 后端单元测试，不需要中间件，也不拿锁：mvn test -DexcludedGroups='integration | slow | stress | cs-e2e'
 	$(MVN) $(MVN_ARGS) test -DexcludedGroups='integration | slow | stress | cs-e2e'
 
-integration-test: ## 后端集成测试（不含 slow 和 stress），先拿 compose 锁、起中间件：mvn test -Dgroups=integration
-	$(LOCKED) $(MAKE) --no-print-directory up _integration-test
+integration-test: ## 后端集成测试（不含 slow 和 stress），创建一次性中间件：mvn test -Dgroups=integration
+	scripts/test-instance.py $(MAKE) --no-print-directory _integration-test
 
 _integration-test:
 	$(MVN) $(MVN_ARGS) test -Dgroups=integration
 
-stress-test: ## 只跑登记压力测试，保留原并发数与确认时限；先拿 compose 锁
-	$(LOCKED) $(MAKE) --no-print-directory up _stress-test
+stress-test: ## 在一次性实例跑登记压力测试，保留原并发数与确认时限
+	scripts/test-instance.py $(MAKE) --no-print-directory _stress-test
 
 _stress-test:
 	$(MVN) $(MVN_ARGS) test -Dgroups=stress -DexcludedGroups=slow
 
-test-slow: ## 只跑 @Tag("slow") 的测试（真的重启 Redis 主节点、真的提升从节点），先拿 compose 锁。不要和别的测试一起跑
-	$(LOCKED) $(MAKE) --no-print-directory up _test-slow
+test-slow: ## 在独立实例运行 @Tag("slow")，测试会重启 Redis 主节点和提升从节点
+	scripts/test-instance.py $(MAKE) --no-print-directory _test-slow
 
 _test-slow:
 	$(MVN) $(MVN_ARGS) test -Dgroups=slow -DexcludedGroups=
