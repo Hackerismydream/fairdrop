@@ -13,6 +13,7 @@ COPY package.json package-lock.json .npmrc ./
 RUN npm ci --no-audit --no-fund
 
 COPY . .
+ARG VITE_FAIRDROP_DEMO_LOGIN=false
 RUN npm run build
 
 FROM nginx:1.30.8-alpine3.24

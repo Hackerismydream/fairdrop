@@ -14,6 +14,9 @@ import { safeRedirect } from '../../lib/redirect';
 
 const PHONE = /^1[3-9]\d{9}$/;
 
+// The full local Compose demo also serves a compiled bundle.
+const demoLogin = import.meta.env.DEV || import.meta.env.VITE_FAIRDROP_DEMO_LOGIN === 'true';
+
 interface Values {
   phone: string;
   code: string;
@@ -47,9 +50,9 @@ export function LoginPage() {
     mutationFn: (phone: string) => sendCode(phone),
     onSuccess: (res) => {
       setCooldown(res.cooldownSeconds);
-      setDev(import.meta.env.DEV && res.devCode ? res : null);
+      setDev(demoLogin && res.devCode ? res : null);
       form.setFields([{ name: 'phone', errors: [] }]);
-      void message.success(res.devCode ? '验证码已生成' : '验证码已发送');
+      void message.success(demoLogin && res.devCode ? '验证码已生成' : '验证码已发送');
     },
     onError: (error) => {
       if (error instanceof ApiError && error.status === 429) {
@@ -157,7 +160,7 @@ export function LoginPage() {
               </Button>
             </Space.Compact>
           </Form.Item>
-          {dev?.devCode ? (
+          {demoLogin && dev?.devCode ? (
             <Alert
               className="fd-dev-code"
               type="info"
@@ -193,7 +196,7 @@ export function LoginPage() {
           </Button>
         </Form>
         <p className="fd-muted fd-small fd-auth-foot">
-          {import.meta.env.DEV && '演示账号：管理员是 dev 种子数据里的 13800000000；普通用户可以用任意 170 开头的号码。'}验证码 5 分钟内有效，同一号码 60 秒内只能获取一次。
+          {demoLogin && '演示账号：管理员是 dev 种子数据里的 13800000000；普通用户可以用任意 170 开头的号码。'}验证码 5 分钟内有效，同一号码 60 秒内只能获取一次。
         </p>
       </div>
     </div>
