@@ -101,6 +101,12 @@ services:
     depends_on:
       app: {condition: service_healthy}
     networks: [edge]
+    healthcheck:
+      # The public hostname and trust chain are verified from outside the container.
+      test: ["CMD", "wget", "-q", "--no-check-certificate", "-O", "/dev/null", "https://127.0.0.1/"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
     volumes:
       - ./https.conf:/etc/nginx/fairdrop-listen/https.conf:ro
       - ${FAIRDROP_TLS_DIR:?required}:/etc/nginx/tls:ro
