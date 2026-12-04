@@ -18,7 +18,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
  *   FAIRDROP_E2E_VERIFY=0 关掉。
  */
 
-const SHOTS = path.resolve(import.meta.dirname, '../../docs/screenshots');
+const SHOTS = process.env.FAIRDROP_WALKTHROUGH_SCREENSHOTS ?? path.resolve(import.meta.dirname, '../../docs/screenshots');
 const API = process.env.FAIRDROP_API ?? 'http://127.0.0.1:8080';
 const SLOW_CONSUMER = process.env.FAIRDROP_E2E_SLOW_CONSUMER !== '0';
 const VERIFY_MODE = process.env.FAIRDROP_E2E_VERIFY !== '0';

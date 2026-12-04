@@ -236,3 +236,11 @@ FcfsIntegrationTest 在测试库和 Redis DB 1 上检查区间数量、建场准
 ## 客服
 
 `make test` 默认运行 Java 用例，使用 ACP 测试进程和本地编排服务。`make cs-agent-test` 编译插件，在隔离 MySQL 库运行锁定版本的持久化与实时写入契约、租约和预算测试。`make cs-e2e` 启动真实 dsh 和回环模型桩，通过粉丝、管理员接口观察恢复、授权、工具及卡片。`make web-test web-build` 验证终端状态、重试、SSE 分片与历史恢复。两个客服专项各自使用一次性项目。契约脚本在已核验的 MySQL 容器内建库，Node 与 Vitest 只连接同一实例的回环转发端口。显式 Surefire 运行方式为 `scripts/test-instance.py mvn -Dtest=CsE2eTest -Dgroups=cs-e2e -DexcludedGroups= test`。直接 Python 入口为 `scripts/test-instance.py python3 -B bench/ai/cs/e2e.py`，由 Maven 提供测试应用的类路径。运行前先 `make cs-agent package web-install` 并安装 Playwright 所用的 Chromium。启动器为每条命令提供完整端点，错误的端口、额外的 Spring 数据源配置或缺少实例证明会在创建临时库前使专项退出。主动触发的正式模型评测仍按原 bench 契约持有共享 Compose 锁。
+
+### 合并前完整浏览器验收
+
+每个 PR 的 CI 作业「完整 Chromium 浏览器验收」在独占的 Ubuntu runner 执行 `scripts/browser-suite.sh`。本地验收人使用同一命令，在一次性 Linux 虚拟机内检出候选提交，准备空的本机 Docker daemon、Compose v2、JDK 21、Maven、Node 24、Python 3、OpenSSH、Chromium 系统依赖和中文字体。虚拟机需能下载锁定的依赖与镜像。共享开发机上的演示容器、数据卷和锁另有使用者；走查会重启自己环境里的 Redis。
+
+入口先发现全部 `web/e2e` 用例。常规用例与完整 walkthrough 运行在固定信标、短窗口的 dev 后端上，包含慢消费和 Redis 重启。支付由 `bench/payment-web-smoke.sh` 提供三个实名账号、开发服务与生产预览，FCFS 由 `bench/fcfs-web-smoke.sh` 提供延迟消费场景。核销使用 `PickupIntegrationTest -Dpickup.browser=true` 的真实票码，客服使用 `CsE2eTest` 的真实 dsh、回环模型和隔离订单。
+
+每条发现的用例都须执行一次并通过。漏跑、跳过、预期失败、重复执行和 `test.only` 都会使检查失败。入口打印本轮临时目录，内含提交头、发现清单、各夹具回执及最终差异所用的清单。评审人核对候选提交的该项检查通过后再合并。
