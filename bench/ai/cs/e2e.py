@@ -457,7 +457,7 @@ def main():
                     ("fairdrop.cs.agent.lease-wait", "3s"),
                 ),
             ) as app:
-                aliases, orders, state = seed(app)
+                aliases, orders, state = seed(app, readiness_timeout=20)
                 check(not server.cs.calls, "seed called the model")
                 snapshots.append(state)
                 if number == 0:

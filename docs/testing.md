@@ -239,7 +239,7 @@ FcfsIntegrationTest 在测试库和 Redis DB 1 上检查区间数量、建场准
 
 ### 合并前完整浏览器验收
 
-每个 PR 的 CI 作业「完整 Chromium 浏览器验收」在独占的 Ubuntu runner 执行 `scripts/browser-suite.sh`。本地验收人使用同一命令，在一次性 Linux 虚拟机内检出候选提交，准备空的本机 Docker daemon、Compose v2、JDK 21、Maven、Node 24、Python 3、OpenSSH、Chromium 系统依赖和中文字体。虚拟机需能下载锁定的依赖与镜像。共享开发机上的演示容器、数据卷和锁另有使用者；走查会重启自己环境里的 Redis。
+私库的 CI 工作流目前已手动停用。合并前，验收人须对 PR 的精确提交头执行 `scripts/browser-suite.sh`，保留该头的全量执行回执。CI 启用时，「完整 Chromium 浏览器验收」作业在独占的 Ubuntu runner 执行同一命令。本地运行时，在一次性 Linux 虚拟机内检出候选提交，准备空的本机 Docker daemon、Compose v2、JDK 21、Maven、Node 24、Python 3、OpenSSH、Chromium 系统依赖和中文字体。虚拟机需能下载锁定的依赖与镜像。共享开发机上的演示容器、数据卷和锁另有使用者；走查会重启自己环境里的 Redis。
 
 入口先发现全部 `web/e2e` 用例。常规用例与完整 walkthrough 运行在固定信标、短窗口的 dev 后端上，包含慢消费和 Redis 重启。支付由 `bench/payment-web-smoke.sh` 提供三个实名账号、开发服务与生产预览，FCFS 由 `bench/fcfs-web-smoke.sh` 提供延迟消费场景。核销使用 `PickupIntegrationTest -Dpickup.browser=true` 的真实票码，客服使用 `CsE2eTest` 的真实 dsh、回环模型和隔离订单。
 
