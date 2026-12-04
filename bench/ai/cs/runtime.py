@@ -280,7 +280,7 @@ def verify_order_window(db_window, order):
     check(expiry == seed_time(order["expireAt"]), "订单截止与建单记录不一致")
 
 
-def seed(app):
+def seed(app, *, readiness_timeout=0):
     def clock(local):
         app.clock(seed_time(local).astimezone(dt.timezone.utc).isoformat())
 
@@ -313,8 +313,20 @@ def seed(app):
         )
         registrations.append([i + 1, sku["name"]])
     clock("2026-05-02T11:00:00")
-    ready = api(manage + "/draw-readiness", token=app.admin)
-    check(ready["ready"] and ready["dbRegistrations"] == 12, "名单未就绪")
+    # A fresh browser-test broker may not have sampled the newly declared queues yet.
+    deadline = time.monotonic() + readiness_timeout
+    while True:
+        ready = api(manage + "/draw-readiness", token=app.admin)
+        reasons = ready["reasons"]
+        if ready["dbRegistrations"] != 12 or ready["ready"]:
+            break
+        missing_stats = reasons and all(r.endswith("管理 API 还没有这个队列的统计") for r in reasons)
+        remaining = deadline - time.monotonic()
+        if not missing_stats or remaining <= 0:
+            break
+        time.sleep(min(0.5, remaining))
+    check(ready["ready"] and ready["dbRegistrations"] == 12,
+          f"名单未就绪（等待上限 {readiness_timeout}s）：dbRegistrations={ready['dbRegistrations']}, reasons={reasons}")
     frozen = api(manage + "/draw", {}, app.admin)
     target = (
         1
