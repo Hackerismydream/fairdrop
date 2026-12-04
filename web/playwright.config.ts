@@ -8,14 +8,17 @@ const pickup = Boolean(process.env.PICKUP_TERMINAL_ID);
 const port = pickup ? 15271 : 5173;
 const localWeb = `http://127.0.0.1:${port}`;
 
+const suiteReceipt = process.env.FAIRDROP_BROWSER_RECEIPT;
+
 export default defineConfig({
+  forbidOnly: Boolean(suiteReceipt),
   testDir: './e2e',
   timeout: 8 * 60_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  reporter: [['list']],
+  reporter: suiteReceipt ? [['list'], ['./e2e/suite-reporter.ts', { file: suiteReceipt }]] : [['list']],
   use: {
     baseURL: process.env.FAIRDROP_WEB ?? localWeb,
     locale: 'zh-CN',
@@ -28,7 +31,7 @@ export default defineConfig({
     : {
         command: `npm run dev -- --port ${port} --strictPort`,
         url: localWeb,
-        reuseExistingServer: !pickup,
+        reuseExistingServer: !pickup && !suiteReceipt,
         timeout: 60_000,
       },
 });

@@ -6,10 +6,11 @@ test.use({ channel: 'chromium', launchOptions: { ignoreDefaultArgs: ['--disable-
 /** 两场同时开放的发售，首次登记回带头 503。记录所有实际发出的写请求。 */
 async function openDrop(page: Page) {
   const posts: string[] = [];
+  const serverTime = '2026-11-30T12:00:00';
   const drops = [1, 2].map((id) => ({
     id, title: `发售 ${id}`, skin: 'trendy-toy', status: 'PUBLISHED', phase: 'OPEN',
     opensAt: '2026-11-29T08:00:00', closesAt: '2026-12-06T08:00:00', drawAt: '2026-12-06T09:00:00',
-    paymentWindowMinutes: 30, skus: [{ id, name: `款式 ${id}`, totalQuota: 10 }],
+    paymentWindowMinutes: 30, skus: [{ id, name: `款式 ${id}`, totalQuota: 10, priceCents: 0 }],
   }));
   await page.addInitScript(() => {
     sessionStorage.setItem('fairdrop.token', 'test-session');
@@ -21,7 +22,7 @@ async function openDrop(page: Page) {
   await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    if (request.method() === 'POST') {
+    if (request.method() === 'POST' && path === '/api/drops/1/registrations') {
       posts.push(path);
       if (posts.length > 1) {
         return route.fulfill({ json: { status: 'REGISTERED', dropId: 1, skuId: 1, message: '已接收' } });
@@ -31,23 +32,28 @@ async function openDrop(page: Page) {
         json: { code: 'SERVICE_BUSY', detail: '服务繁忙，请稍后重试' },
       });
     }
+    if (request.method() !== 'GET') throw new Error(`未预期的请求 ${request.method()} ${path}`);
+    const detail = drops.find(drop => path === `/api/drops/${drop.id}`);
+    if (detail) return route.fulfill({ json: { serverTime, drop: detail } });
     if (path === '/api/cs/status') return route.fulfill({ json: { enabled: false } });
     if (path === '/api/skin') return route.fulfill({ json: { skin: 'trendy-toy' } });
     if (path === '/api/users/me') {
       return route.fulfill({ json: { id: 7, nickname: 'u', role: 'USER', realNameVerified: true } });
     }
-    if (path === '/api/drops') return route.fulfill({ json: { serverTime: '2026-11-30T12:00:00', drops } });
-    if (path.endsWith('/draw/me')) return route.fulfill({ json: { entry: 'NOT_FROZEN', drawStatus: 'PENDING' } });
-    if (path.endsWith('/draw')) {
-      const dropId = Number(path.split('/')[3]);
+    if (path === '/api/drops') return route.fulfill({ json: { serverTime, drops } });
+    const drop = drops.find(drop => path.startsWith(`/api/drops/${drop.id}/`));
+    if (!drop) throw new Error(`未预期的请求 ${path}`);
+    const base = `/api/drops/${drop.id}`;
+    if (path === base + '/draw/me') return route.fulfill({ json: { entry: 'NOT_FROZEN', drawStatus: 'PENDING' } });
+    if (path === base + '/draw') {
       return route.fulfill({ json: {
         status: 'PENDING', freezeAt: '2026-12-06T08:55:00.000+08:00', waitingForRandomness: false,
-        configSnapshot: JSON.stringify({ dropId, skus: [], beacon: { round: 1, chain: { source: 'fixed', genesis: 1796518800, period: 3 } } }),
+        configSnapshot: JSON.stringify({ dropId: drop.id, skus: [], beacon: { round: 1, chain: { source: 'fixed', genesis: 1796518800, period: 3 } } }),
         configHash: 'fixture',
       } });
     }
-    if (path.endsWith('/eligibility')) return route.fulfill({ json: { eligible: true } });
-    if (path.endsWith('/registrations/me')) return route.fulfill({ json: { status: 'NOT_REGISTERED' } });
+    if (path === base + '/eligibility') return route.fulfill({ json: { eligible: true } });
+    if (path === base + '/registrations/me') return route.fulfill({ json: { status: 'NOT_REGISTERED' } });
     throw new Error(`未预期的请求 ${path}`);
   });
   await page.goto('/drops/1');

@@ -1,4 +1,4 @@
-# 推到 main、每个 pull request 时跑。后端、前端、镜像三个 job 互不依赖，并行跑。
+# 推到 main、每个 pull request 时运行，各 job 使用独立的 runner。
 name: CI
 
 on:
@@ -94,3 +94,31 @@ jobs:
 
       - name: 构建前端镜像
         run: docker build -t fairdrop-web:ci web
+
+  browser-suite:
+    name: 完整 Chromium 浏览器验收
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            cs-agent/package-lock.json
+      - name: 安装 Chromium 系统依赖与中文字体
+        run: |
+          make web-install
+          (cd web && npx --no-install playwright install-deps chromium)
+          sudo apt-get install -y fonts-noto-cjk
+      - name: 运行所有浏览器用例并逐条核对回执
+        run: scripts/browser-suite.sh
+        env:
+          MVN_ARGS: -B -ntp

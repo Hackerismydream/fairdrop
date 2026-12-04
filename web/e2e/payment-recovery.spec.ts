@@ -115,6 +115,7 @@ test('真实结果卡按快照版本、本人身份和订单状态选择入口',
   await page.route(url => url.pathname.startsWith('/api/'), async request => {
     const url = new URL(request.request().url());
     const path = url.pathname;
+    if (request.request().method() !== 'GET') throw new Error(`未预期的请求 ${request.request().method()} ${path}`);
     const account = request.request().headers().authorization;
     const owner = account === 'Bearer fixture-A' ? 1 : account === 'Bearer fixture-B' ? 2 : 3;
     const entry = { orderNo: 'OD' + owner, dropId: 7, dropTitle: '星夜发售', skuId: 1, skuName: '星夜',
@@ -123,6 +124,19 @@ test('真实结果卡按快照版本、本人身份和订单状态选择入口',
     if (path === '/api/skin') return request.fulfill({ json: { skin: 'trendy-toy' } });
     if (path === '/api/users/me') return request.fulfill({ json: { id: owner, role: 'USER', nickname: '用户' + owner } });
     if (path === '/api/drops') return request.fulfill({ json: { serverTime: new Date().toISOString(), drops: [] } });
+    if (path === '/api/cs/status') return request.fulfill({ json: { enabled: false } });
+    if (path === '/api/drops/7') return request.fulfill({ json: {
+      serverTime: '2026-11-30T12:00:00', drop: {
+        id: 7, title: entry.dropTitle, skin: 'trendy-toy', status: 'PUBLISHED', phase: 'CLOSED',
+        opensAt: '2026-11-29T08:00:00', closesAt: '2026-11-30T08:00:00', drawAt: '2026-11-30T09:00:00',
+        paymentWindowMinutes: 60, skus: [
+          { id: 1, name: '星夜', totalQuota: 1, priceCents: 230 },
+          { id: 2, name: '晨光', totalQuota: 1, priceCents: 0 },
+        ],
+      },
+    } });
+    if (path === '/api/drops/7/eligibility') return request.fulfill({ json: { dropId: 7, skin: 'trendy-toy', eligible: true } });
+    if (path === '/api/drops/7/registrations/me') return request.fulfill({ json: { dropId: 7, status: 'REGISTERED', skuId: 1, message: '已登记' } });
     if (path === '/api/drops/7/draw') return request.fulfill({ json: {
       status: 'PUBLISHED', winnersByBucket: { 'sku:1': 1, 'sku:2': 0 },
       configSnapshot: JSON.stringify({ dropId: 7, schemaVersion: version, skus: [
@@ -144,7 +158,7 @@ test('真实结果卡按快照版本、本人身份和订单状态选择入口',
       return request.fulfill({ json: { pending: [], page: { items: issued ? [entry] : [], total: issued ? 1 : 0, page: 1, size: 10 } } });
     }
     if (path === '/api/orders/OD' + owner) return request.fulfill({ json: entry });
-    return request.fulfill({ status: 404, json: { detail: '没有这张订单' } });
+    throw new Error(`未预期的请求 ${path}`);
   });
   await page.goto(route);
   await expect(result).toContainText('中签');
