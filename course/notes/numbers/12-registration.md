@@ -6,6 +6,14 @@
 
 切主演练的 20、113、23 和 `BROKER_CONFIRM` 的 0，是在当时的代码上实测的，条件都写在下面。代码的第四版计划（D5）定了统一压测时在最终的 jar 上重测，结果出来以后，第 12 章正文、第 01 章第 200 行的举例和简历一起换；在那之前正文不动。
 
+下面补充 2026-12-02 云端 2 核 3.6 GiB 正式窗口（15 场统一 JAR，提交 `aefa6cf`）的新增数字出处，与上方 2026-11-28/29 本机 M1 Pro 数据严格区分环境与条件：
+
+| 数字 | 章里哪一节 | 出处 |
+|---|---|---|
+| 云端 3 轮普通切主缺席：BROKER_CONFIRM 0/0/0，REDIS_STREAM 32/126/90（中位数 90），SYNC_DB 0/0/0；条件：2 核 3.6 GiB 云服务器同机压测，每轮预热 2 万人 + 主轮 10 万人、并发 200、复制延迟 1 秒 | 1.2、2.1、2.3、4.1、4.3、5.1、5.3 | `docs/handoff/2026-12-02-formal-results/README.md`「普通切主结果」 |
+| 云端普通切主 BROKER_CONFIRM 主轮直接 200 为 5,645、80,819、5,365 人；主轮首次 202 为 94,355、19,181、94,635 人（19.181%–94.635%）；最后一人首次收到 200 距主轮结束 172.511、36.729、173.135 秒；核对模式持续时间 247.234、57.384、257.641 秒；第 2 轮升主确认后收到主轮响应 94,673 人中 19,181 人 202、75,492 人 200 | 2.3、4.3、5.1、5.3 | `docs/handoff/2026-12-02-formal-results/README.md`「普通切主结果」「普通切主第二轮的 202 为什么少」 |
+| 云端另建 3 轮换款场（换款并发 50）：BROKER_CONFIRM 306/457/384 人发起换款均回 202、任一次 200 错款 0/0/0；REDIS_STREAM 402/383/349 人发起换款（390/383/349 人回 200），任一次 200 错款 390/383/349 人（中位数 383；仅换款请求错款 239/298/200 人） | 2.3、4.4、5.3 | `docs/handoff/2026-12-02-formal-results/README.md`「换款结果」 |
+
 ## 数字出处
 
 | 数字 | 章里哪一节 | 出处 |
@@ -34,7 +42,7 @@
 | redis-master 容器 CPU 16%–21%（docker stats，100% = 1 核） | 4.2 登记压测（三档的 QPS 为什么都不动）；六、面试追问（Lua 串行会不会成瓶颈） | 主压测 6 轮，BROKER_CONFIRM 16%、17%、17%，对照组 21%、20%、19%；`bench/REPORT.md` 3.4 节 |
 | 各容器 CPU：RabbitMQ 67%–68%（只算 BROKER_CONFIRM 三轮）、MySQL 54%–70%；应用 JVM 2.04–2.21 核、压测客户端 0.54–0.84 核 | 4.2 登记压测（三档的 QPS 为什么都不动） | 主压测 6 轮的 `docker-stats.csv` 和 `summary.json` 的 `cpu`；`bench/REPORT.md` 3.4 节；汇总表「CPU」。对照组 c50 那轮 RabbitMQ 28%，原因没查明，章里没用 |
 | 先调一次 `INFO server` 再 `SETBIT` 的脚本每秒 4.2 万–4.8 万次；只有 `SETBIT` 的脚本三轮之间差四成 | 六、面试追问（Lua 串行会不会成瓶颈） | `bench/results/info-cost/result.txt`：with_info 47927、48438、42230，plain 94162、70572、67069（94162 / 67069 = 1.40），`bench/info-cost.sh`，redis-benchmark 在主节点容器里直连，不是端到端；`bench/REPORT.md` 4.5 节 |
-| Redis 命令超时 2 秒 | 3.8 还没处理的情况；六、面试追问（Redis 或者 RabbitMQ 整个挂了） | `application.yml` 的 `spring.data.redis.timeout: 2s`。Redis 整个连不上时回 500 是读 `TokenRefreshInterceptor`、`TokenStore.findAndRefresh`、`GlobalExceptionHandler.handleUnexpected` 推的，没有测；没配 `connect-timeout`，要新建连接时等多久代码里看不出来 |
+| Redis 命令超时 2 秒；受保护接口回 `503 SERVICE_BUSY` | 3.8 还没处理的情况；五、面试追问（Redis 或者 RabbitMQ 整个挂了） | `application.yml` 的 `spring.data.redis.timeout: 2s`。携带 bearer token 访问受保护接口时，`TokenRefreshInterceptor` 捕获可归类的 Redis 依赖异常（超时或连接异常）并标记 `AUTH_UNAVAILABLE`，随后 `LoginRequiredInterceptor` 返回 `503 SERVICE_BUSY` 与 `Retry-After: 1`；`RegistrationDependencyFailureIntegrationTest` 与 `AsyncRegistrationFailureIntegrationTest` 已覆盖相关依赖超时场景 |
 | leak-check：复制延迟 3000ms，337ms 内 kill 有标记，288ms 内禁用代理没有，6 秒后看 | 4.3 演练怎么做、六、面试追问只写了结论，这几个数没进章 | `leak-check/result.txt` |
 | 隔离在主轮第 20016–20059ms；全程 235.1–326.4ms | 没进章 | `*-drill-run{1,2,3}/failover.json` 的 `isolatedAtMsSinceMainStart` 和 `steps` |
 | 演练结果表（复制延迟 P50、少的去重位、Stream 未投递 / 待确认、收到 200、库里行数、丢的人数） | 4.3 切主演练（对照组丢的是哪一段只列了第 2 次：对照组少 2001 个去重位、待确认 218、未投递 113，BROKER_CONFIRM 少 1281 个、0 / 0）；4.7 面试怎么讲这次压测 | `*-drill-run{1,2,3}/summary.json` 的 `failover.replicationLagBeforeFailoverMs.p50`、`failover.lostOnFailover.bitsOnOldMasterNotOnNewMaster`、`failover.oldMasterAtIsolation`、`reconcile` |
