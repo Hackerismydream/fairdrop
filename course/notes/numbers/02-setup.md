@@ -41,3 +41,9 @@
 - **`application.yml` 里省掉的几段**：`# ...` 替换的是 `fairdrop.*`、`mybatis-plus.*` 等后面章才用到的配置，章里写了「后面各章用到时再加」。
 - **身份证号**：章里实名用的是 310110199909090020。`docs/getting-started.md` 里的示例号 11010519491231002X 在作者这套库里已经绑给了 user id 6，照抄会回 409，所以 4.8 写了这种情况。
 - **登录流程里贴了 token**：token 和验证码每次不同，章里没有说「照抄」，后面的命令都用 `$TOKEN` 变量。
+
+## v5 写稿记录（2026-12-07）
+
+- **改动**：按 `plan-v5.md`（4B 对照参考仓库学法）从 976 行瘦身至 255 行：砍掉新建 `my-fairdrop` 空工程样板段落与 `02-two-projects.png`；对齐当前 `main` 的 `Makefile`（`make up` / `make unit-test` / `make run` / `make full-up` / `make db-migrate`）、`FAIRDROP_REAL_NAME_PEPPER` 必填环境变量、`pom.xml` 最新依赖分组与双管理员种子逻辑；走查命令全部改为 shell 可直接赋值的双引号占位并补齐 `GET /api/drops` 与 `$ADMIN` 完整命令。
+- **机械检查**：`check.py` 一级 0、二级 0；`residue-check.sh` A/B/C/D 全部清零；2 张图（含 `-m`）、1 个组件、9 处链接全部校验通过。
+- **独立审稿（Codex Gate 2）**：已全部修正 A 类 6 项（shell 可运行占位、完整 `$ADMIN` 走查、`make full-up` 8080 端口冲突、`down -v` 删数据提示、Toxiproxy 完整镜像名、`pom.xml` 依赖归属、异步落库后重发与核对模式排空条件、精简重复段落）。

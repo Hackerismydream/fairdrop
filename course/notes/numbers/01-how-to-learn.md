@@ -8,10 +8,8 @@
 
 | 数字 | 章里哪一节 | 出处 |
 |---|---|---|
-| Apple M1 Pro（10 核、16GB），Colima 虚拟机 4 vCPU、6GiB，应用和压测客户端在宿主机上 | 五、简历上的数字从哪来 | `bench/REPORT.md` 第 1 节 |
-| 切主演练条件：10 万人、并发 200、复制链路 1000ms、第 20 秒切主、3 次 | 同上 | 见 [12-registration.md](12-registration.md)「演练条件」那一行 |
-| 对照组 3 次分别 20、113、23 人提示成功却不在名单里 | 同上 | 见 [12-registration.md](12-registration.md) 第一行 |
-| 同一份代码前后隔 10 分钟左右 1267 和 359 QPS（predict 的答案） | 五、predict | `broker-confirm-ab-before-c200`（02:37 开始）和 `broker-confirm-ab2-before-c200`（02:47 开始）的 `main.qps`；条件是 10 万人、并发 200、BROKER_CONFIRM、不切主。同一份代码、jar 分别打，见 [12-registration.md](12-registration.md) |
+| 2 核、3.6 GiB 云服务器，应用与压测端同机，10 万人、并发 200、复制链 1 秒延迟、第 20 秒开始隔离旧主、3 轮；REDIS_STREAM 32/126/90 vs BROKER_CONFIRM 0/0/0 | 五、简历上的数字必须自己测 | `docs/handoff/2026-12-02-formal-results/README.md`「普通切主结果」与「基线和运行条件」 |
+| Apple M1 Pro（10 核、16GB），Colima 虚拟机 4 vCPU、6GiB，应用和压测客户端在宿主机上，同一份代码前后隔 10 分钟左右 1267 和 359 QPS（predict 的答案） | 五、predict | `bench/REPORT.md` 与 `broker-confirm-ab-before-c200` / `broker-confirm-ab2-before-c200` 的 `main.qps`（10 万人、并发 200、BROKER_CONFIRM、不切主） |
 | predict 的干扰项 1028 | 五、predict | `broker-confirm-ab-after-c200`（02:40 开始）的 `main.qps`，修复后的代码，和 1267 是同一对 A/B |
 | 「不下 20 份写点评的简历」 | 2.2 为什么不直接做黑马点评 | 作者在 `legacy/00-overview.md` 第一节写的，没有别的出处 |
 
@@ -21,3 +19,9 @@
 - 底稿第四节「我拿潮玩和演唱会两份简历逐条对比过」那张对比表没有搬，简历的写法归第 24 章。
 - 底稿里的旧章号（第 3、4、5 章等）都换成了新章号或章名。
 - 「和原版点评的关系」那张表照 `docs/design.md`「和黑马点评的差异」重写，删掉了「上传接口可以路径穿越」那一行（参考项目没有上传接口，章里讲不出东西）。
+
+## v5 写稿记录（2026-12-07）
+
+- **改动**：按 `plan-v5.md`（24 章五部分 + 4B 对照参考仓库学法）重写；删掉已取消的发售页缓存行与旧 22–25 场景包装章；收紧到店核销适用范围为「已支付的中签订单」（核对 `OrderLookup.lockPaidWinner`）；更新 `widgets/01-skins.html` 章号和履约文案；暂撤指向旧 29 章 `course/README.md` 的链接待目录同步后恢复；`01-roadmap.png` 含旧 29 章分组，正文改为五部分表格，旧图暂不引用（后续如需配图可按 24 章重出）。
+- **机械检查**：`check.py` 一级 0、二级 0；`residue-check.sh` 过程残留 A 类 0、硬性 B 类 0；图/组件/链接全通过。
+- **独立审稿（Codex Gate 2）**：已全部修正 A 类 6 项（领码范围、模拟支付说明、云端切主时间表述、QPS 主轮定义与 CPU 饱和归因、删重复导语与旧目录链接）。
