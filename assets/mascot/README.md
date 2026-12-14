@@ -20,7 +20,7 @@
 
 ### 12-01 的签
 
-12-01 到 12-14 用的是一张会眨眼的签：一张横放的入场券，左边是脸，右边一道撕票线隔出存根，两侧是半圆撕口。那一版的小图、`pixel-snippet.ts` 和三张 SVG 已经换掉，要看去 git 历史。
+12-01 到 12-14 用的是一张会眨眼的签：一张横放的入场券，左边是脸，右边一道撕票线隔出存根，两侧是半圆撕口。那一版的小图、`pixel-snippet.ts` 和三张 SVG 已经换掉，要看去 git 历史。换之前和换之后的对比见 [compare/16px.png](compare/16px.png)（16×16 小图，含眨眼帧）和 [compare/large.png](compare/large.png)（`mascot.png`、`mark.svg` 和 favicon）。
 
 ## 16×16 小图
 
