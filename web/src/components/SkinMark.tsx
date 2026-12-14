@@ -1,6 +1,6 @@
 import type { SkinArt, SkinMark as Mark, SkinMarkPaint, SkinMarkShape } from '../skins/types';
 
-/** 外壳的装饰图形（潮玩是吉祥物：一张带笑脸的签）。纯装饰，对读屏隐藏。 */
+/** 外壳的装饰图形（潮玩是吉祥物：一台带笑脸的扭蛋机）。纯装饰，对读屏隐藏。 */
 export function SkinMark({ mark, art, size = 64, className }: { mark: Mark; art: SkinArt; size?: number; className?: string }) {
   const color = (paint: SkinMarkPaint | undefined) =>
     paint === undefined || paint === 'none'
@@ -11,7 +11,9 @@ export function SkinMark({ mark, art, size = 64, className }: { mark: Mark; art:
           ? art.markPrimary
           : paint === 'accent'
             ? art.markAccent
-            : art.markInk;
+            : paint === 'ink'
+              ? art.markInk
+              : paint;
   const paint = (s: SkinMarkShape) => ({
     fill: color(s.fill),
     stroke: color(s.stroke),

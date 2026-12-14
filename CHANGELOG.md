@@ -9,6 +9,11 @@
 
 ## [未发布]
 
+### 吉祥物换成扭蛋机（2026-12-14）
+
+- **吉祥物**：从 12-01 定的签换成扭蛋机，和主站 FairDrop 书封上的扭蛋机是同一个角色。`scripts/render_mascot.py` 换了格子和色板（七个字母，和主站 `pixel.ts` 同名同色），重新生成 `sprite.png`、`sprite-blink.png`、`pixel-snippet.ts`；`mascot.svg`、`mark.svg`、`hero.svg` 按原来的办法手写重画，`mascot.png` 重新导出。为什么换、为什么罩子和机身一样宽，见 `assets/mascot/README.md`。
+- **前端**：`web/public/favicon.svg` 换成新的 `mark.svg`；潮玩外壳的封面图形（`trendy-toy.ts` 的 `art.mark`）重画成扭蛋机，四种图形色改成玻璃、机身、玫红球和描边。图形颜色除了取外壳的四种颜色，现在也能直接写 `#rrggbb`，蓝球、金色胶囊和高光用的就是固定颜色。`docs/screenshots/` 和 `assets/demo/` 里的截图还没重拍，封面上还是签。
+
 ### 文档清理、新吉祥物和新配色（2026-12-01）
 
 - **文档**：删掉第四版计划已经砍掉或并入别的模块的旧说明（ids、payment-core、backfill、ai-post、antiscalper、shard-*、concert-*、campus-*、旧的 cache 和 pickup）、旧计划 `_plan.md`、11-29 的交接和旧流程脚本；`_plan.md` 里仍然有效的取数规矩搬进 plan-v4 第五节。requirements、database、architecture 的状态和代码对齐，演唱会、校园外壳和分库分表的设计正文删掉、改写成「不做」，包依赖图按 `import` 重画。

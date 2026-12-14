@@ -25,7 +25,7 @@ export interface Skin {
   art: {
     light: SkinArt;
     dark: SkinArt;
-    /** 发售封面上的装饰图形，用基本形状描述，颜色取 surface / primary / accent */
+    /** 发售封面上的装饰图形，用基本形状描述，颜色取 surface / primary / accent / ink，或者直接写 #rrggbb */
     mark: SkinMark;
   };
 }
@@ -76,7 +76,8 @@ export type SkinMarkShape =
   | ({ kind: 'rect'; x: number; y: number; width: number; height: number; rx?: number; fill: SkinMarkPaint } & SkinMarkStroke)
   | ({ kind: 'path'; d: string; fill: SkinMarkPaint } & SkinMarkStroke);
 
-export type SkinMarkFill = 'surface' | 'primary' | 'accent' | 'ink';
+/** 取外壳 art 里的四种颜色；不跟主题走的点缀（比如扭蛋机里那颗蓝球）可以直接写 #rrggbb */
+export type SkinMarkFill = 'surface' | 'primary' | 'accent' | 'ink' | `#${string}`;
 export type SkinMarkPaint = SkinMarkFill | 'none';
 
 export interface SkinMark {

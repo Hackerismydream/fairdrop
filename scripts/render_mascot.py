@@ -1,14 +1,15 @@
 """画 FairDrop 吉祥物的 16×16 像素小图（图标、头像用）。只用标准库。
 
-吉祥物是一张会眨眼的签（横放的入场券）：左边是脸，右边一道虚线隔出存根，
-两侧的半圆缺口是撕票的位置。为什么这么画见 assets/mascot/README.md。
+吉祥物是一台扭蛋机：顶钮、圆顶直边的玻璃罩，罩子下半堆着玫红球、中间夹一颗蓝，
+一道分隔条下面是和罩子一样宽的机身，脸在机身上，左下角出货口露出一颗金色胶囊。
+2026-12-14 从签换成扭蛋机，和站点 FairDrop 书封上的扭蛋机是同一个角色。为什么这么画见 assets/mascot/README.md。
 
 格子只在这个文件里有一份。运行后写出：
 - assets/mascot/sprite.png、sprite-blink.png：每格放大 16 倍，背景透明；
-- assets/mascot/pixel-snippet.ts：同样的格子和色板字母，照站点 web/lib/pixel.ts 的格式写，
-  站点那边贴进去就能用。改形象时改这里，重新运行，再把 snippet 贴到站点。
+- assets/mascot/pixel-snippet.ts：同样的格子和色板字母，照站点 web/lib/pixel.ts 的格式写。
+  改形象时改这里，重新运行，再把 snippet 贴到站点。
 
-README 头图和大尺寸形象是照 sprite.png 用 image_gen 画的，见 assets/mascot/README.md。
+README 头图和大尺寸形象是照这张格子手写的 SVG，没有用生图工具，见 assets/mascot/README.md。
 
     python3 scripts/render_mascot.py
 """
@@ -19,58 +20,70 @@ import struct
 import zlib
 from pathlib import Path
 
-# 一个字母一种颜色，`.` 是透明。K、W 和站点 pixel.ts 里的同名字母是同一个颜色；
-# F、q 是新加的，站点 pixel.ts 里还没有这两个字母。
+# 一个字母一种颜色，`.` 是透明。字母和颜色都和站点 pixel.ts 里的同名字母一样：
+# K、W、B、O 是站点原来就有的；F、f、i 是 12-14 为扭蛋机加的。站点的 q 已经给 tada 用了，这里不用。
 PAL = {
-    "K": (0x2A, 0x29, 0x25),  # 描边，和站点的 K 一样
-    "W": (0xFF, 0xFF, 0xFF),  # 眼睛、撕票的虚线
-    "F": (0xBE, 0x12, 0x3C),  # FairDrop 玫红：票面（站上 FairDrop 书卡的 --c）
-    "q": (0xFB, 0x71, 0x85),  # 浅玫红：腮红
+    "K": (0x2A, 0x29, 0x25),  # 描边、分隔条、眼睛和嘴
+    "W": (0xFF, 0xFF, 0xFF),  # 玻璃罩左上的高光
+    "i": (0xDC, 0xEB, 0xF1),  # 玻璃罩
+    "F": (0xE2, 0x51, 0x6F),  # 机身和顶钮的玫红
+    "f": (0x9F, 0x12, 0x39),  # 罩子里的玫红球
+    "B": (0x2B, 0x7D, 0xE9),  # 中间那颗蓝球
+    "O": (0xF5, 0xBE, 0x3C),  # 出货口的金色胶囊
 }
 
 PAL_COMMENT = {
-    "F": "FairDrop 玫红：票面（和书卡的 --c 同色）",
-    "q": "FairDrop 浅玫红：腮红",
+    "K": "描边",
+    "W": "白",
+    "i": "FairDrop：玻璃罩子",
+    "F": "FairDrop 扭蛋机：机身和顶盖的玫红",
+    "f": "FairDrop：罩子里的玫红球",
+    "B": "Hello 后端蓝（扭蛋机里那颗蓝球）",
+    "O": "黄同学的黄（出货口的金色胶囊）",
 }
 
-# 一张横放的签：左边是脸，第 11 列的虚线是撕票线，右边三格是存根，左右两侧的半圆缺口是撕口
+# 站点 pixel.ts 原来就有的字母，贴的时候不用加
+SITE_HAS = ("K", "W", "B", "O")
+
+# 扭蛋机：第 0 行顶钮，2–7 行玻璃罩（左上一道高光，玫红球堆在下半、中间夹一颗蓝），
+# 第 8 行分隔条，9–14 行机身（10、11 行是眼睛，13 行是嘴），左下角 13–15 行是出货口和金色胶囊
 FAIRDROP = [
-    "................",
-    "................",
-    "KKKKKKKKKKKKKKKK",
-    "KFFFFFFFFFFKFFFK",
-    "KFFFFFFFFFFWFFFK",
-    "KFFWFFFFWFFKFFFK",
-    ".KFWFFFFWFFWFFK.",
-    "..KqFFFFqFFKFK..",
-    "..KFFKKFFFFWFK..",
-    ".KFFFFFFFFFKFFK.",
-    "KFFFFFFFFFFWFFFK",
-    "KFFFFFFFFFFKFFFK",
-    "KKKKKKKKKKKKKKKK",
-    "................",
-    "................",
-    "................",
+    "......KKKK......",
+    ".....KFFFFK.....",
+    "...KKKKKKKKKK...",
+    "..KWiiiiiiiiiK..",
+    ".KWiiffiiffiiiK.",
+    ".KiiiffiiffiiiK.",
+    ".KiffiiBBiiffiK.",
+    ".KiffiiBBiiffiK.",
+    ".KKKKKKKKKKKKKK.",
+    ".KFFFFFFFFFFFFK.",
+    ".KFFFKFFFFKFFFK.",
+    ".KFFFKFFFFKFFFK.",
+    ".KFFFFFFFFFFFFK.",
+    "KKKFFFFKKFFFFFK.",
+    "KOOKFFFFFFFFFFK.",
+    "KKKKKKKKKKKKKKK.",
 ]
 
-# 眨眼：眼睛闭成两道横线，其余不变（和 FAIRDROP 交替就是在眨眼）
+# 眨眼：第 10、11 行的两只眼睛闭成第 11 行的两道横线（每只往里多一格），其余不变。站点不用这一帧
 FAIRDROP_BLINK = [
-    "................",
-    "................",
-    "KKKKKKKKKKKKKKKK",
-    "KFFFFFFFFFFKFFFK",
-    "KFFFFFFFFFFWFFFK",
-    "KFFFFFFFFFFKFFFK",
-    ".KFWWFFWWFFWFFK.",
-    "..KqFFFFqFFKFK..",
-    "..KFFKKFFFFWFK..",
-    ".KFFFFFFFFFKFFK.",
-    "KFFFFFFFFFFWFFFK",
-    "KFFFFFFFFFFKFFFK",
-    "KKKKKKKKKKKKKKKK",
-    "................",
-    "................",
-    "................",
+    "......KKKK......",
+    ".....KFFFFK.....",
+    "...KKKKKKKKKK...",
+    "..KWiiiiiiiiiK..",
+    ".KWiiffiiffiiiK.",
+    ".KiiiffiiffiiiK.",
+    ".KiffiiBBiiffiK.",
+    ".KiffiiBBiiffiK.",
+    ".KKKKKKKKKKKKKK.",
+    ".KFFFFFFFFFFFFK.",
+    ".KFFFFFFFFFFFFK.",
+    ".KFFFKKFFKKFFFK.",
+    ".KFFFFFFFFFFFFK.",
+    "KKKFFFFKKFFFFFK.",
+    "KOOKFFFFFFFFFFK.",
+    "KKKKKKKKKKKKKKK.",
 ]
 
 FRAMES = {"fairdrop": FAIRDROP, "fairdrop-blink": FAIRDROP_BLINK}
@@ -108,34 +121,39 @@ def _snippet() -> str:
         lines = [", ".join(quoted[i : i + 4]) + "," for i in range(0, len(quoted), 4)]
         return "\n".join("    " + line for line in lines)
 
-    return f"""// FairDrop 吉祥物：贴进站点 web/lib/pixel.ts 用的格子和色板字母。
+    new_letters = [k for k in PAL if k not in SITE_HAS]
+    pal_lines = "\n".join(f"  {k}: '{hexcolor(PAL[k])}', // {PAL_COMMENT[k]}" for k in new_letters)
+    pal_hint = "\n".join(f"//      {k}: '{hexcolor(PAL[k])}', // {PAL_COMMENT[k]}" for k in new_letters)
+    has_hint = "、".join(f"{k} {hexcolor(PAL[k])}" for k in SITE_HAS)
+
+    return f"""// FairDrop 吉祥物（扭蛋机）：贴进站点 web/lib/pixel.ts 用的格子和色板字母。
 // 由 FairDrop 仓库的 scripts/render_mascot.py 生成，不要手改；改形象时改那个脚本，重新运行，再贴一次。
 //
-// 1）PAL 里加两个新字母（站点现在的 pixel.ts 里没有 F 和 q）：
-//      F: '{hexcolor(PAL["F"])}', // {PAL_COMMENT["F"]}
-//      q: '{hexcolor(PAL["q"])}', // {PAL_COMMENT["q"]}
-//    K、W 用站点已有的（K #2a2925、W #ffffff），不用改。
+// 站点的 feat/book-covers 分支（PR #45）已经照书封加了同一张 fairdrop 格子和 {"、".join(new_letters)} 三个字母，
+// 那边合进 main 以后不用再贴；以后改形象，照下面的步骤同步。
 //
-// 2）GRIDS 里加下面两张（fairdrop 是正常的样子，fairdrop-blink 是眨眼帧）。
+// 1）PAL 里要有这几个字母（站点的 q 已经给 tada 用了，这里不用）：
+{pal_hint}
+//    {has_hint} 用站点已有的，不用改。
 //
-// 3）建议在两处用它：FairDrop 书卡的封面（中间约 64px）和阅读页侧栏的书头像。
-//    站点 web/content.config.ts 里 fairdrop 这本书现在是 motif: 'chip'（通用的芯片图标），
-//    改成 motif: 'fairdrop' 就两处都换了：封面走 web/components/ui.tsx 的 Cover，侧栏走 web/components/Reader.tsx。
-//    吉祥物底下是书卡的浅粉底 #fde8ec，票面用的玫红和书卡的 --c（#be123c）是同一个颜色。
+// 2）GRIDS 里的 fairdrop 换成下面这张。fairdrop-blink 是眨眼帧，站点现在不用，要做动画时再贴。
 //
-// 画的是一张横放的签：左边是脸，第 11 列的虚线是撕票线，右边是存根，两侧的半圆缺口是撕口。
+// 3）站点 web/content.config.ts 里 fairdrop 这本书是 motif: 'fairdrop'，⌘K 搜索里的书图标这些小图都读这张格子。
+//    书封上那台大的扭蛋机是另画的（站点 lib/cover-px.ts），和这张是同一个角色。
+//
+// 画的是一台扭蛋机：顶钮、圆顶直边的玻璃罩，玫红球堆在罩子下半、中间夹一颗蓝，
+// 一道分隔条下面是一样宽的机身，眼睛、空一行、嘴，左下角出货口露出一颗金色胶囊。
 
 export const FAIRDROP_PAL: Record<string, string> = {{
-  F: '{hexcolor(PAL["F"])}', // {PAL_COMMENT["F"]}
-  q: '{hexcolor(PAL["q"])}', // {PAL_COMMENT["q"]}
+{pal_lines}
 }};
 
 export const FAIRDROP_GRIDS: Record<string, string[]> = {{
-  // FairDrop 的吉祥物：一张横放的签，左边是脸，右边虚线隔出存根，两侧是撕口
+  // FairDrop 的扭蛋机：顶钮、玻璃罩里一堆玫红球夹一颗蓝，机身上是脸，左下角出货口露出金色胶囊
   fairdrop: [
 {grid(FAIRDROP)}
   ],
-  // 眨眼：眼睛闭成两道横线
+  // 眨眼：两只眼睛闭成两道横线
   'fairdrop-blink': [
 {grid(FAIRDROP_BLINK)}
   ],

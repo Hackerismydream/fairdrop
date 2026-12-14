@@ -1,38 +1,42 @@
-// FairDrop 吉祥物：贴进站点 web/lib/pixel.ts 用的格子和色板字母。
+// FairDrop 吉祥物（扭蛋机）：贴进站点 web/lib/pixel.ts 用的格子和色板字母。
 // 由 FairDrop 仓库的 scripts/render_mascot.py 生成，不要手改；改形象时改那个脚本，重新运行，再贴一次。
 //
-// 1）PAL 里加两个新字母（站点现在的 pixel.ts 里没有 F 和 q）：
-//      F: '#be123c', // FairDrop 玫红：票面（和书卡的 --c 同色）
-//      q: '#fb7185', // FairDrop 浅玫红：腮红
-//    K、W 用站点已有的（K #2a2925、W #ffffff），不用改。
+// 站点的 feat/book-covers 分支（PR #45）已经照书封加了同一张 fairdrop 格子和 i、F、f 三个字母，
+// 那边合进 main 以后不用再贴；以后改形象，照下面的步骤同步。
 //
-// 2）GRIDS 里加下面两张（fairdrop 是正常的样子，fairdrop-blink 是眨眼帧）。
+// 1）PAL 里要有这几个字母（站点的 q 已经给 tada 用了，这里不用）：
+//      i: '#dcebf1', // FairDrop：玻璃罩子
+//      F: '#e2516f', // FairDrop 扭蛋机：机身和顶盖的玫红
+//      f: '#9f1239', // FairDrop：罩子里的玫红球
+//    K #2a2925、W #ffffff、B #2b7de9、O #f5be3c 用站点已有的，不用改。
 //
-// 3）建议在两处用它：FairDrop 书卡的封面（中间约 64px）和阅读页侧栏的书头像。
-//    站点 web/content.config.ts 里 fairdrop 这本书现在是 motif: 'chip'（通用的芯片图标），
-//    改成 motif: 'fairdrop' 就两处都换了：封面走 web/components/ui.tsx 的 Cover，侧栏走 web/components/Reader.tsx。
-//    吉祥物底下是书卡的浅粉底 #fde8ec，票面用的玫红和书卡的 --c（#be123c）是同一个颜色。
+// 2）GRIDS 里的 fairdrop 换成下面这张。fairdrop-blink 是眨眼帧，站点现在不用，要做动画时再贴。
 //
-// 画的是一张横放的签：左边是脸，第 11 列的虚线是撕票线，右边是存根，两侧的半圆缺口是撕口。
+// 3）站点 web/content.config.ts 里 fairdrop 这本书是 motif: 'fairdrop'，⌘K 搜索里的书图标这些小图都读这张格子。
+//    书封上那台大的扭蛋机是另画的（站点 lib/cover-px.ts），和这张是同一个角色。
+//
+// 画的是一台扭蛋机：顶钮、圆顶直边的玻璃罩，玫红球堆在罩子下半、中间夹一颗蓝，
+// 一道分隔条下面是一样宽的机身，眼睛、空一行、嘴，左下角出货口露出一颗金色胶囊。
 
 export const FAIRDROP_PAL: Record<string, string> = {
-  F: '#be123c', // FairDrop 玫红：票面（和书卡的 --c 同色）
-  q: '#fb7185', // FairDrop 浅玫红：腮红
+  i: '#dcebf1', // FairDrop：玻璃罩子
+  F: '#e2516f', // FairDrop 扭蛋机：机身和顶盖的玫红
+  f: '#9f1239', // FairDrop：罩子里的玫红球
 };
 
 export const FAIRDROP_GRIDS: Record<string, string[]> = {
-  // FairDrop 的吉祥物：一张横放的签，左边是脸，右边虚线隔出存根，两侧是撕口
+  // FairDrop 的扭蛋机：顶钮、玻璃罩里一堆玫红球夹一颗蓝，机身上是脸，左下角出货口露出金色胶囊
   fairdrop: [
-    '................', '................', 'KKKKKKKKKKKKKKKK', 'KFFFFFFFFFFKFFFK',
-    'KFFFFFFFFFFWFFFK', 'KFFWFFFFWFFKFFFK', '.KFWFFFFWFFWFFK.', '..KqFFFFqFFKFK..',
-    '..KFFKKFFFFWFK..', '.KFFFFFFFFFKFFK.', 'KFFFFFFFFFFWFFFK', 'KFFFFFFFFFFKFFFK',
-    'KKKKKKKKKKKKKKKK', '................', '................', '................',
+    '......KKKK......', '.....KFFFFK.....', '...KKKKKKKKKK...', '..KWiiiiiiiiiK..',
+    '.KWiiffiiffiiiK.', '.KiiiffiiffiiiK.', '.KiffiiBBiiffiK.', '.KiffiiBBiiffiK.',
+    '.KKKKKKKKKKKKKK.', '.KFFFFFFFFFFFFK.', '.KFFFKFFFFKFFFK.', '.KFFFKFFFFKFFFK.',
+    '.KFFFFFFFFFFFFK.', 'KKKFFFFKKFFFFFK.', 'KOOKFFFFFFFFFFK.', 'KKKKKKKKKKKKKKK.',
   ],
-  // 眨眼：眼睛闭成两道横线
+  // 眨眼：两只眼睛闭成两道横线
   'fairdrop-blink': [
-    '................', '................', 'KKKKKKKKKKKKKKKK', 'KFFFFFFFFFFKFFFK',
-    'KFFFFFFFFFFWFFFK', 'KFFFFFFFFFFKFFFK', '.KFWWFFWWFFWFFK.', '..KqFFFFqFFKFK..',
-    '..KFFKKFFFFWFK..', '.KFFFFFFFFFKFFK.', 'KFFFFFFFFFFWFFFK', 'KFFFFFFFFFFKFFFK',
-    'KKKKKKKKKKKKKKKK', '................', '................', '................',
+    '......KKKK......', '.....KFFFFK.....', '...KKKKKKKKKK...', '..KWiiiiiiiiiK..',
+    '.KWiiffiiffiiiK.', '.KiiiffiiffiiiK.', '.KiffiiBBiiffiK.', '.KiffiiBBiiffiK.',
+    '.KKKKKKKKKKKKKK.', '.KFFFFFFFFFFFFK.', '.KFFFFFFFFFFFFK.', '.KFFFKKFFKKFFFK.',
+    '.KFFFFFFFFFFFFK.', 'KKKFFFFKKFFFFFK.', 'KOOKFFFFFFFFFFK.', 'KKKKKKKKKKKKKKK.',
   ],
 };

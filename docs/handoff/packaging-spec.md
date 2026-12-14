@@ -31,6 +31,8 @@ FairDrop（~/code/fairdrop）是一个限量发售（登记抽签）的 Spring B
 
 ### 1. 吉祥物
 - **形象**：要和 FairDrop 这件事有关，也就是公平地抽限量款。可以考虑的元素有潮玩盲盒、抽签号码球、签、公示、核销码；具体由你定，在 assets/mascot/README.md 里写清楚为什么这么设计。主色用站上 FairDrop 书卡的 #be123c。和 pico（像素小终端）、bud（芽苗机器人）、蛋堡放在一起时，要一眼能分出来。
+
+  （2026-12-14：吉祥物从签换成扭蛋机，和主站 FairDrop 书封上的扭蛋机是同一个角色，机身用 `#e2516f`（和主站 `pixel.ts` 里扭蛋机的 `F` 同色），见 `assets/mascot/README.md`。）
 - **16×16 小图**：
   - 照 pixel.ts 的格式画 `fairdrop` 和一帧眨眼或动作帧；
   - 写 scripts/render_mascot.py（照 pico 的写法），渲染出 assets/mascot/sprite.png 和第二帧；
