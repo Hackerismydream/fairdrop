@@ -2,7 +2,7 @@ import { paymentCopy } from './copy/payment';
 import type { Skin } from './types';
 
 /**
- * 潮玩外壳：暖白纸色底、墨色字、吉祥物的玫红做主色；装饰图形是吉祥物（一张带笑脸的签，见 assets/mascot/）。
+ * 潮玩外壳：暖白纸色底、墨色字、玫红做主色；装饰图形是吉祥物（一台带笑脸的扭蛋机，见 assets/mascot/）。
  * 文案、主题、图形都在这一个文件里；加外壳照这个文件再写一份。
  */
 const trendyToy: Skin = {
@@ -85,9 +85,9 @@ const trendyToy: Skin = {
         'linear-gradient(160deg, #e7f2ea 0%, #d3e8da 100%)',
         'linear-gradient(160deg, #e8eef8 0%, #d6e0f1 100%)',
       ],
-      markSurface: '#fff5f6',
-      markPrimary: '#e11d48',
-      markAccent: '#fda4af',
+      markSurface: '#dcebf1',
+      markPrimary: '#e2516f',
+      markAccent: '#9f1239',
       markInk: '#2a2925',
       badgeBg: '#fde8ec',
     },
@@ -100,37 +100,62 @@ const trendyToy: Skin = {
         'linear-gradient(160deg, #1f3227 0%, #1a271f 100%)',
         'linear-gradient(160deg, #222b3a 0%, #1b222e 100%)',
       ],
-      markSurface: '#fff5f6',
-      markPrimary: '#e11d48',
-      markAccent: '#fda4af',
+      markSurface: '#dcebf1',
+      markPrimary: '#e2516f',
+      markAccent: '#9f1239',
       markInk: '#1a1415',
       badgeBg: '#3a2027',
     },
     mark: {
-      // 和 assets/mascot/mascot.svg 同一套路径，去掉渐变和投影，整张票微微左倾
-      viewBox: '18 -12 224 224',
-      transform: 'rotate(-4 130 100)',
+      // 和 assets/mascot/mascot.svg 同一套路径，去掉渐变和投影。玻璃罩取 surface、机身取 primary、玫红球取 accent，
+      // 蓝球、金色胶囊和高光不跟主题走，直接写颜色
+      viewBox: '0 -14 246 246',
       shapes: [
+        // 顶钮
+        { kind: 'rect', x: 110, y: 9, width: 40, height: 24, rx: 7, fill: 'primary', stroke: 'ink', strokeWidth: 6 },
+        // 玻璃罩：圆顶直边，和机身一样宽
+        { kind: 'path', d: 'M52,104 V62 A38,38 0 0 1 90,24 H170 A38,38 0 0 1 208,62 V104 Z', fill: 'surface' },
+        // 罩子里的球：下排五颗、中间是蓝的，上排四颗
+        { kind: 'circle', cx: 85, cy: 63, r: 13.5, fill: 'accent' },
+        { kind: 'circle', cx: 115, cy: 63, r: 13.5, fill: 'accent' },
+        { kind: 'circle', cx: 145, cy: 63, r: 13.5, fill: 'accent' },
+        { kind: 'circle', cx: 175, cy: 63, r: 13.5, fill: 'accent' },
+        { kind: 'circle', cx: 70, cy: 86, r: 13.5, fill: 'accent' },
+        { kind: 'circle', cx: 100, cy: 86, r: 13.5, fill: 'accent' },
+        { kind: 'circle', cx: 130, cy: 86, r: 13.5, fill: '#2b7de9' },
+        { kind: 'circle', cx: 160, cy: 86, r: 13.5, fill: 'accent' },
+        { kind: 'circle', cx: 190, cy: 86, r: 13.5, fill: 'accent' },
+        { kind: 'circle', cx: 80, cy: 58, r: 3, fill: '#ffffff' },
+        { kind: 'circle', cx: 110, cy: 58, r: 3, fill: '#ffffff' },
+        { kind: 'circle', cx: 140, cy: 58, r: 3, fill: '#ffffff' },
+        { kind: 'circle', cx: 170, cy: 58, r: 3, fill: '#ffffff' },
+        { kind: 'circle', cx: 65, cy: 81, r: 3, fill: '#ffffff' },
+        { kind: 'circle', cx: 95, cy: 81, r: 3, fill: '#ffffff' },
+        { kind: 'circle', cx: 125, cy: 81, r: 3, fill: '#ffffff' },
+        { kind: 'circle', cx: 155, cy: 81, r: 3, fill: '#ffffff' },
+        { kind: 'circle', cx: 185, cy: 81, r: 3, fill: '#ffffff' },
+        { kind: 'path', d: 'M63,52 V60 M63,46 A26,26 0 0 1 84,35', fill: 'none', stroke: '#ffffff', strokeWidth: 6 },
+        // 机身、分隔条、外轮廓
+        { kind: 'path', d: 'M52,110 H208 V166 A14,14 0 0 1 194,180 H66 A14,14 0 0 1 52,166 Z', fill: 'primary' },
+        { kind: 'rect', x: 52, y: 100, width: 156, height: 12, fill: 'ink' },
         {
           kind: 'path',
-          d: 'M48,34 H212 A20,20 0 0 1 232,54 V84 A16,16 0 0 0 232,116 V146 A20,20 0 0 1 212,166 H48 A20,20 0 0 1 28,146 V116 A16,16 0 0 0 28,84 V54 A20,20 0 0 1 48,34 Z',
-          fill: 'primary',
+          d: 'M52,166 V62 A38,38 0 0 1 90,24 H170 A38,38 0 0 1 208,62 V166 A14,14 0 0 1 194,180 H66 A14,14 0 0 1 52,166 Z',
+          fill: 'none',
           stroke: 'ink',
           strokeWidth: 6,
         },
-        { kind: 'path', d: 'M180,46 V154', fill: 'none', stroke: 'surface', strokeWidth: 5, dash: '0.1 12' },
-        {
-          kind: 'path',
-          d: 'M199,90 l3,6.2 6.8,1 -4.9,4.8 1.2,6.8 -6.1,-3.2 -6.1,3.2 1.2,-6.8 -4.9,-4.8 6.8,-1 Z',
-          fill: 'surface',
-        },
-        { kind: 'ellipse', cx: 80, cy: 96, rx: 9, ry: 12, fill: 'ink' },
-        { kind: 'ellipse', cx: 132, cy: 96, rx: 9, ry: 12, fill: 'ink' },
-        { kind: 'circle', cx: 83, cy: 91, r: 3.4, fill: 'surface' },
-        { kind: 'circle', cx: 135, cy: 91, r: 3.4, fill: 'surface' },
-        { kind: 'ellipse', cx: 64, cy: 117, rx: 11, ry: 6.5, fill: 'accent' },
-        { kind: 'ellipse', cx: 148, cy: 117, rx: 11, ry: 6.5, fill: 'accent' },
-        { kind: 'path', d: 'M96,114 Q106,126 116,114', fill: 'none', stroke: 'ink', strokeWidth: 4.5 },
+        // 脸
+        { kind: 'ellipse', cx: 102, cy: 138, rx: 7, ry: 10, fill: 'ink' },
+        { kind: 'ellipse', cx: 158, cy: 138, rx: 7, ry: 10, fill: 'ink' },
+        { kind: 'circle', cx: 104.5, cy: 134, r: 2.8, fill: '#ffffff' },
+        { kind: 'circle', cx: 160.5, cy: 134, r: 2.8, fill: '#ffffff' },
+        { kind: 'path', d: 'M121,158 Q130,166 139,158', fill: 'none', stroke: 'ink', strokeWidth: 4.5 },
+        // 左下角出货口露出一颗金色胶囊
+        { kind: 'rect', x: 38, y: 150, width: 40, height: 32, rx: 8, fill: 'ink' },
+        { kind: 'circle', cx: 56, cy: 168, r: 10.5, fill: '#f5be3c' },
+        { kind: 'path', d: 'M45.5,168 H66.5', fill: 'none', stroke: '#c98f12', strokeWidth: 2 },
+        { kind: 'circle', cx: 52, cy: 163, r: 2.6, fill: '#ffffff' },
       ],
     },
   },

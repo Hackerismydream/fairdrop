@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/mascot/hero.svg" alt="FairDrop：谁都能复算的限量发售后端。吉祥物是一张带笑脸的签，旁边写着实名登记、可复算抽签、付款与递补、先到先得四个环节" width="100%">
+<img src="assets/mascot/hero.svg" alt="FairDrop：谁都能复算的限量发售后端。吉祥物是一台带笑脸的扭蛋机，旁边写着实名登记、可复算抽签、付款与递补、先到先得四个环节" width="100%">
 
 **FairDrop 是面向潮玩品牌的限量发售平台，后端使用 Spring Boot。**
 
