@@ -55,6 +55,18 @@ describe('登记结果：错误', () => {
     expect(o.description).toContain('第一次');
   });
 
+  it('传了外壳的叫法就用它，不传还是「款式」', () => {
+    const locked = err(409, 'REGISTRATION_SKU_LOCKED', 'x');
+    expect(outcomeFromError(locked).title).toBe('登记后不能更换款式');
+    const errors = [locked, err(400, 'SKU_NOT_IN_DROP', 'x'), err(0, 'NETWORK_ERROR', 'x')];
+    for (const e of errors) {
+      const o = outcomeFromError(e, { skuNoun: '鞋码' });
+      expect(`${o.title}${o.description}`).toContain('鞋码');
+      expect(`${o.title}${o.description}`).not.toContain('款式');
+    }
+    expect(describeMine({ dropId: 1, status: 'PROCESSING', skuId: 1, message: 'x' }, '鞋码').description).toContain('原来的鞋码');
+  });
+
   it('核对模式下库里还没有行的 409 不点名款式：去查「我的登记」', () => {
     const o = outcomeFromError(err(409, 'REGISTRATION_SKU_LOCKED', '你在这场发售已经提交过登记，登记后不能更换款式；最终款式以「我的登记」为准'));
     expect(o).toMatchObject({ kind: 'SKU_LOCKED', lookupMine: true });

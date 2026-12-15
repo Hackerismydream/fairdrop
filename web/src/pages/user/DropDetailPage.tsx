@@ -72,7 +72,7 @@ export function DropDetailPage() {
       <div className="fd-detail">
         <div className="fd-detail-main">
           <div className="fd-card fd-detail-head">
-            <DropCover dropId={drop.id} height={200}>
+            <DropCover dropId={drop.id} title={drop.title} height={200}>
               <PhaseBadge phase={phase} solid />
             </DropCover>
             <div className="fd-detail-head-body">

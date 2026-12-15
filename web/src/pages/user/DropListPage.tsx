@@ -103,7 +103,7 @@ function DropCard({ drop, phase, onPhaseChange }: { drop: Drop; phase: DropPhase
   const quota = drop.skus.reduce((sum, s) => sum + s.totalQuota, 0);
   return (
     <Link to={`/drops/${drop.id}`} className={`fd-card fd-drop-card is-${phase.toLowerCase()}`}>
-      <DropCover dropId={drop.id}>
+      <DropCover dropId={drop.id} title={drop.title}>
         <PhaseBadge phase={phase} solid />
       </DropCover>
       <div className="fd-drop-card-body">

@@ -21,7 +21,7 @@
 | GET | `/api/drops/{id}` | 否 | 单场可见发售详情，含款式、当次计算的阶段和服务端时间。草稿、取消或跨外壳返回 404 |
 | GET | `/api/drops/{id}/eligibility` | 是 | 按当前外壳的资格规则判断能否登记 |
 | GET | `/api/stores` | 否 | 门店列表，只列启用的 |
-| GET | `/api/skin` | 否 | 当前外壳（配置项 `fairdrop.skin`），`{"skin":"trendy-toy"}`，前端按它选主题和文案 |
+| GET | `/api/skin` | 否 | 当前外壳（配置项 `fairdrop.skin`），`{"skin":"trendy-toy"}` 或 `{"skin":"sneaker"}`，前端按它选主题和文案 |
 | POST | `/api/drops/{id}/registrations` | 是 | 登记，body `{"skuId": 1}`；200 成功或已登记，202 处理中，409 不在登记期或换了款式（`REGISTRATION_SKU_LOCKED`） |
 | GET | `/api/drops/{id}/registrations/me` | 是 | 我的登记状态（以数据库为准）；`verifying` 为 `true` 表示这场发售在核对模式 |
 | GET | `/api/users/me/registrations` | 是 | 我的登记列表（只有库里的行），落库时间新的在前。参数 `page`（从 1 开始，默认 1）、`size`（1–50，默认 20）。返回 `{"items":[...],"page":1,"size":20,"hasMore":false}`，没有总数，见下文[我的登记列表](#我的登记列表) |

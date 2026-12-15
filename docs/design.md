@@ -36,6 +36,8 @@
 | `QuotaBucketing` | 名额怎么分桶 | 按款式分（REG-6 不做），读取发布快照里的款式名额 | 冻结名单和桶内排名 |
 | `FulfillmentMethod` | 怎么履约 | 到店提货 `STORE_PICKUP` | 骨架；门店分时提货一章用 |
 
+球鞋外壳（`sneaker`）的三个实现和潮玩规则一样，每个鞋码是一个 SKU，按鞋码分桶。
+
 `SkinRegistry` 按配置 `fairdrop.skin` 选实现，默认值是 `trendy-toy`。配置的外壳缺少任何一个实现，或者有两个实现，应用启动时就失败，错误信息里会列出可选的外壳。
 
 加一个外壳的做法：新建 `skin/<外壳>/` 包，为三个接口各写一个 `@Component` 实现，然后改配置 `fairdrop.skin=<外壳 id>`。

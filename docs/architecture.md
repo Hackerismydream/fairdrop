@@ -56,6 +56,7 @@
 | `registration.readiness` | 开抽前检查：队列深度（RabbitMQ 管理 API）、Stream 积压、库里行数 | `/api/admin/drops/{id}/draw-readiness` |
 | `skin` | 三个扩展点接口、`Registrant`、`SkinRegistry` | |
 | `skin.trendytoy` | 潮玩外壳的三个实现 | |
+| `skin.sneaker` | 球鞋外壳的三个实现，规则和潮玩一样 | |
 | `config` | `FairdropProperties`、`ClockConfig`、`WebMvcConfig` | |
 | `common` | `BizException`、`ErrorCodes`、`GlobalExceptionHandler`、`PageResult` | |
 | `moderation` | 实名发帖和评论、审核队列、人审记录、证据与线索复核 | `/api/drops/{id}/posts`、`/api/admin/moderation/*`、`/api/admin/drops/{id}/scalper-leads` |
@@ -201,7 +202,7 @@ flowchart LR
 - 用户端只看得到当前外壳的发售（列表和单场都按 `skin` 过滤）；管理端看得到所有外壳的；
 - `Registrant` 只有用户 id 和「是否已实名」，不把实名哈希这类数据传给规则。新外壳需要更多事实时往里加字段。
 
-只有潮玩一个外壳。别的场景不加外壳，改成课程最后的包装章（2026-11-30 定，见 [requirements.md](requirements.md) 第 6 节）。
+现在有潮玩和球鞋两个外壳，上表写的是潮玩的实现，球鞋的规则一样，按鞋码分桶。别的场景不加外壳，改成课程最后的包装章（2026-11-30 定，见 [requirements.md](requirements.md) 第 6 节）。
 
 ---
 

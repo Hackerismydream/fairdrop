@@ -9,6 +9,7 @@ import com.fairdrop.drop.DropSku;
 import com.fairdrop.drop.DropSkuMapper;
 import com.fairdrop.drop.DropStatus;
 import com.fairdrop.skin.SkinRegistry;
+import com.fairdrop.skin.sneaker.SneakerSkin;
 import com.fairdrop.skin.trendytoy.TrendyToySkin;
 import com.fairdrop.store.Store;
 import com.fairdrop.store.StoreMapper;
@@ -33,7 +34,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <ul>
  *   <li>几家门店（库里一家都没有时插入）；</li>
  *   <li>演示管理员，以及用于双人放行的第二位管理员（手机号由 fairdrop.dev 配置）；</li>
- *   <li>一场正在开放登记的潮玩发售（当前时间不在任何已发布潮玩发售的登记期内时插入）。</li>
+ *   <li>当前外壳没有开放登记的已发布发售时，补一场潮玩或球鞋示例发售，其他外壳跳过。</li>
  * </ul>
  * 发售时间相对启动时间生成，而不是写死在 SQL 里，所以什么时候 clone 下来跑都有一场「登记中」的发售。
  * 门店和发售都是虚构的示例数据。
@@ -75,10 +76,26 @@ public class DevDataInitializer implements ApplicationRunner {
         long stores = seedStores();
         seedAdmin(adminPhone);
         seedAdmin(secondAdminPhone);
-        Long dropId = seedOpenTrendyToyDrop();
-        log.info("dev 种子数据就绪：门店 {} 家，管理员手机号 {}，登记中的潮玩发售 id={}",
-                stores, mask(adminPhone), dropId);
+        String skin = skins.activeSkin();
+        DropSeed seed = switch (skin) {
+            case TrendyToySkin.ID -> new DropSeed("潮玩", "【示例】云朵熊「晴空」系列 首发登记",
+                    List.of(new SkuSeed("晴空·常规款", 300, 0), new SkuSeed("晴空·限定金色款", 30, 0)));
+            case SneakerSkin.ID -> new DropSeed("球鞋", "【示例】限量球鞋 首发登记",
+                    List.of(new SkuSeed("42 码", 2, 69900), new SkuSeed("43 码", 3, 69900)));
+            default -> null;
+        };
+        if (seed == null) {
+            log.info("当前外壳是 {}，不生成示例发售", skin);
+            return;
+        }
+        Long dropId = seedOpenDrop(skin, seed);
+        log.info("dev 种子数据就绪：门店 {} 家，管理员手机号 {}，登记中的{}发售 id={}",
+                stores, mask(adminPhone), seed.label(), dropId);
     }
+
+    private record DropSeed(String label, String title, List<SkuSeed> skus) {}
+
+    private record SkuSeed(String name, int quota, int priceCents) {}
 
     private long seedStores() {
         if (storeMapper.selectCount(null) == 0) {
@@ -113,14 +130,10 @@ public class DevDataInitializer implements ApplicationRunner {
         }
     }
 
-    private Long seedOpenTrendyToyDrop() {
-        if (!TrendyToySkin.ID.equals(skins.activeSkin())) {
-            log.info("当前外壳是 {}，不生成潮玩示例发售", skins.activeSkin());
-            return null;
-        }
+    private Long seedOpenDrop(String skin, DropSeed seed) {
         LocalDateTime now = LocalDateTime.now(clock);
         Drop open = dropMapper.selectOne(new LambdaQueryWrapper<Drop>()
-                .eq(Drop::getSkin, TrendyToySkin.ID)
+                .eq(Drop::getSkin, skin)
                 .eq(Drop::getStatus, DropStatus.PUBLISHED)
                 .le(Drop::getOpensAt, now)
                 .gt(Drop::getClosesAt, now)
@@ -131,8 +144,8 @@ public class DevDataInitializer implements ApplicationRunner {
         }
         LocalDateTime opensAt = now.truncatedTo(ChronoUnit.HOURS).minusHours(1);
         Drop drop = new Drop();
-        drop.setTitle("【示例】云朵熊「晴空」系列 首发登记");
-        drop.setSkin(TrendyToySkin.ID);
+        drop.setTitle(seed.title());
+        drop.setSkin(skin);
         drop.setOpensAt(opensAt);
         drop.setClosesAt(opensAt.plusDays(7));
         drop.setDrawAt(opensAt.plusDays(7).plusHours(1));
@@ -140,8 +153,9 @@ public class DevDataInitializer implements ApplicationRunner {
         drop.setStatus(DropStatus.PUBLISHED);
         return tx.execute(status -> {
             dropMapper.insert(drop);
-            skuMapper.insert(DropSku.of(drop.getId(), "晴空·常规款", 300));
-            skuMapper.insert(DropSku.of(drop.getId(), "晴空·限定金色款", 30));
+            for (SkuSeed sku : seed.skus()) {
+                skuMapper.insert(DropSku.of(drop.getId(), sku.name(), sku.quota(), sku.priceCents()));
+            }
             drawConfiguration.pinPublished(drop.getId());
             return drop.getId();
         });

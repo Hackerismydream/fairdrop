@@ -114,6 +114,39 @@ describe('登记面板', () => {
     expect(within(alert).getByText(/REGISTRATION_SKU_LOCKED/)).toBeInTheDocument();
   });
 
+  it('球鞋外壳：选码、被拒和结果都说「鞋码」', async () => {
+    mockFetch({
+      ...base,
+      'GET /api/skin': { body: { skin: 'sneaker' } },
+      'POST /api/drops/1/registrations': problem(
+        409,
+        'REGISTRATION_SKU_LOCKED',
+        '你在这场发售已经选了「42 码」，登记后不能更换；登记状态请查看「我的登记」',
+        { skuId: 1, skuName: '42 码' },
+      ),
+      'GET /api/drops/1/registrations/me': mine('REGISTERED', { skuId: 1, acceptedAt: '2026-11-29T09:00:00.123' }),
+    });
+    const user = userEvent.setup();
+    setToken('t');
+    const sneakers: Drop = {
+      ...drop,
+      skin: 'sneaker',
+      title: '【示例】限量球鞋 首发登记',
+      skus: [
+        { id: 1, name: '42 码', totalQuota: 2, priceCents: 69900 },
+        { id: 2, name: '43 码', totalQuota: 3, priceCents: 69900 },
+      ],
+    };
+    const { container } = renderPage(<RegisterPanel drop={sneakers} phase="OPEN" />);
+    expect(await screen.findByRole('heading', { name: '选择鞋码' })).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: /43 码/ }));
+    await user.click(screen.getByRole('button', { name: '提交登记' }));
+
+    expect(await screen.findByText('登记后不能更换鞋码')).toBeInTheDocument();
+    expect(screen.getByText('42 码', { selector: 'strong' })).toBeInTheDocument();
+    expect(container).not.toHaveTextContent('款式');
+  });
+
   it('核对模式下不点名款式的 409：款式看「我的登记」，名单里还没有就说以名单为准', async () => {
     mockFetch({
       ...base,

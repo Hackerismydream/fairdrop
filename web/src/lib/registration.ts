@@ -47,15 +47,20 @@ export interface RegisterOutcome {
   retryAfterSeconds?: number;
 }
 
-/** 这次结果是不是「503 之后自动重试」拿到的。 */
+/** 没传外壳文案时用的叫法，和默认的潮玩外壳一样。 */
+const DEFAULT_SKU_NOUN = '款式';
+
 export interface OutcomeContext {
+  /** 这次结果是不是「503 之后自动重试」拿到的 */
   afterBusyRetry?: boolean;
+  /** 当前外壳怎么称呼 SKU（skin.copy.skuNoun），比如「款式」「鞋码」 */
+  skuNoun?: string;
 }
 
 /** 200 / 202。 */
 export function outcomeFromResponse(
   result: ApiResult<RegisterResponse>,
-  { afterBusyRetry = false }: OutcomeContext = {},
+  { afterBusyRetry = false, skuNoun = DEFAULT_SKU_NOUN }: OutcomeContext = {},
 ): RegisterOutcome {
   const body = result.data;
   // code 用响应里的 status 原样显示（REGISTERED / ALREADY_REGISTERED / PROCESSING），不用前端自己起的名字
@@ -76,7 +81,7 @@ export function outcomeFromResponse(
         tone: 'info',
         title: '已受理，系统正在核对',
         description:
-          '后台的 Redis 刚切换过，系统正在按数据库核对登记名单，这段时间提交的登记都先显示「处理中」，不代表失败。最终款式以「我的登记」为准，页面会自动查询。',
+          `后台的 Redis 刚切换过，系统正在按数据库核对登记名单，这段时间提交的登记都先显示「处理中」，不代表失败。最终${skuNoun}以「我的登记」为准，页面会自动查询。`,
         poll: true,
         lookupMine: false,
       };
@@ -98,7 +103,7 @@ export function outcomeFromResponse(
       kind: 'ALREADY_REGISTERED',
       tone: 'success',
       title: '你已经登记过这场发售',
-      description: '名单里已经有你的登记，重复提交不会多占名额。款式和受理时间以名单里的为准。',
+      description: `名单里已经有你的登记，重复提交不会多占名额。${skuNoun}和受理时间以名单里的为准。`,
       poll: false,
       lookupMine: false,
     };
@@ -115,9 +120,9 @@ export function outcomeFromResponse(
 }
 
 /** 4xx / 5xx / 连不上。 */
-export function outcomeFromError(error: unknown, { afterBusyRetry = false }: OutcomeContext = {}): RegisterOutcome {
+export function outcomeFromError(error: unknown, { afterBusyRetry = false, skuNoun = DEFAULT_SKU_NOUN }: OutcomeContext = {}): RegisterOutcome {
   if (!(error instanceof ApiError)) {
-    return unknown(0, undefined, error instanceof Error ? error.message : undefined);
+    return unknown(0, undefined, error instanceof Error ? error.message : undefined, skuNoun);
   }
   if (retryLaterSeconds(error) !== undefined) {
     return busyOutcome(error, { retrying: false });
@@ -130,8 +135,8 @@ export function outcomeFromError(error: unknown, { afterBusyRetry = false }: Out
         ...base,
         kind: 'SKU_LOCKED',
         tone: 'warning',
-        title: '登记后不能更换款式',
-        description: '这场发售以你第一次提交的款式为准，这次换的款式没有提交。',
+        title: `登记后不能更换${skuNoun}`,
+        description: `这场发售以你第一次提交的${skuNoun}为准，这次换的${skuNoun}没有提交。`,
         skuId: error.skuId,
         skuName: error.skuName,
         poll: false,
@@ -197,8 +202,8 @@ export function outcomeFromError(error: unknown, { afterBusyRetry = false }: Out
         ...base,
         kind: 'SKU_INVALID',
         tone: 'error',
-        title: '款式不对',
-        description: '选的款式不属于这场发售。刷新页面后重新选一个款式。',
+        title: `${skuNoun}不对`,
+        description: `选的${skuNoun}不属于这场发售。刷新页面后重新选一个${skuNoun}。`,
         poll: false,
         lookupMine: false,
       };
@@ -226,7 +231,7 @@ export function outcomeFromError(error: unknown, { afterBusyRetry = false }: Out
           lookupMine: false,
         };
       }
-      return unknown(error.status, error.code, error.message);
+      return unknown(error.status, error.code, error.message, skuNoun);
   }
 }
 
@@ -249,13 +254,13 @@ export function busyOutcome(error: ApiError, { retrying }: { retrying: boolean }
   };
 }
 
-function unknown(status: number, code: string | undefined, message: string | undefined): RegisterOutcome {
+function unknown(status: number, code: string | undefined, message: string | undefined, skuNoun: string): RegisterOutcome {
   return {
     kind: 'UNKNOWN',
     tone: 'error',
     title: '这次没有拿到结果',
     description:
-      '请求没有正常返回，不能说明登记成功还是失败。请到「我的登记」查看；名单里没有的话，按原来的款式再提交一次。',
+      `请求没有正常返回，不能说明登记成功还是失败。请到「我的登记」查看；名单里没有的话，按原来的${skuNoun}再提交一次。`,
     serverMessage: message,
     httpStatus: status,
     code,
@@ -272,7 +277,7 @@ export interface MineView {
   verifying: boolean;
 }
 
-export function describeMine(mine: MyRegistration): MineView {
+export function describeMine(mine: MyRegistration, skuNoun = DEFAULT_SKU_NOUN): MineView {
   // 旧版后端没有 verifying 字段：PROCESSING 不带款式就是核对模式（docs/design.md 的「202 是什么意思」）
   const verifying = mine.verifying ?? (mine.status === 'PROCESSING' && mine.skuId === undefined);
   switch (mine.status) {
@@ -285,14 +290,14 @@ export function describeMine(mine: MyRegistration): MineView {
             tone: 'info',
             label: '处理中 · 核对中',
             description:
-              '已受理。后台的 Redis 刚切换过，系统正在按数据库核对名单，核对期间不显示款式，最终款式以写进名单的为准。稍后再查。',
+              `已受理。后台的 Redis 刚切换过，系统正在按数据库核对名单，核对期间不显示${skuNoun}，最终${skuNoun}以写进名单的为准。稍后再查。`,
             verifying: true,
           }
         : {
             tone: 'info',
             label: '处理中',
             description:
-              '已受理，正在写进名单。截止前一直没变成「已登记」的话，请按原来的款式重新提交一次。',
+              `已受理，正在写进名单。截止前一直没变成「已登记」的话，请按原来的${skuNoun}重新提交一次。`,
             verifying: false,
           };
     case 'NOT_REGISTERED':

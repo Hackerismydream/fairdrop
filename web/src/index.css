@@ -592,11 +592,17 @@ a:focus-visible,
 .fd-drop-card:hover .fd-cover-mark {
   transform: rotate(-6deg) translateY(-4px);
 }
+.fd-drop-card:hover .fd-cover-photo {
+  transform: translate(-50%, -4px);
+}
 @media (prefers-reduced-motion: reduce) {
   .fd-drop-card,
   .fd-drop-card:hover,
   .fd-drop-card:hover .fd-cover-mark {
     transform: none;
+  }
+  .fd-drop-card:hover .fd-cover-photo {
+    transform: translate(-50%, 0);
   }
 }
 .fd-drop-card.is-closed .fd-cover {
@@ -658,6 +664,19 @@ a:focus-visible,
   filter: drop-shadow(0 8px 14px rgba(42, 41, 37, 0.16));
   transition: transform 0.25s ease;
 }
+/* 商品图：白底正片叠底，鞋底落在撕票线上方一点 */
+.fd-cover-photo {
+  position: absolute;
+  left: 50%;
+  bottom: 8%;
+  max-width: 78%;
+  height: 76%;
+  object-fit: contain;
+  object-position: center bottom;
+  mix-blend-mode: multiply;
+  transform: translate(-50%, 0);
+  transition: transform 0.25s ease;
+}
 .fd-cover-no {
   position: absolute;
   left: 16px;
@@ -669,7 +688,15 @@ a:focus-visible,
   color: rgba(42, 41, 37, 0.22);
   font-variant-numeric: tabular-nums;
 }
-[data-scheme='dark'] .fd-cover-no {
+/* 有商品图时票号挪到右上角，免得压住鞋头 */
+.fd-cover.has-photo .fd-cover-no {
+  top: 10px;
+  right: 14px;
+  bottom: auto;
+  left: auto;
+  font-size: 18px;
+}
+[data-scheme='dark'] .fd-cover:not(.has-photo) .fd-cover-no {
   color: rgba(255, 255, 255, 0.16);
 }
 .fd-cover-overlay {
