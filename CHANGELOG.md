@@ -9,6 +9,13 @@
 
 ## [未发布]
 
+### 球鞋外壳（2026-12-15）
+
+- **后端**：加外壳 `sneaker`，资格规则（先实名）、分桶（每个鞋码一个 SKU）和履约方式和潮玩一样。默认外壳还是 `trendy-toy`。dev 种子数据按当前外壳生成，球鞋外壳下是一场 42 码 2 双、43 码 3 双、每双 699 元的示例发售，和课程里的例子一致。
+- **前端**：加 `web/src/skins/sneaker.ts`。用户端原来写死的「款式」改为取外壳的 `skuNoun`，潮玩外壳下显示的文字不变。外壳可以带商品图（`art.photos`），球鞋的发售封面用 4 张生成的鞋图，潮玩的封面不变。
+- **示例数据**：加 `make demo-data`（`scripts/demo_data.py`），全部走接口，造出登记中、未开始、已开奖三场发售。
+- **README**：改成从球鞋店讲起，加简历写法、课程入口和新截图；删掉 `assets/demo/` 下三张旧的潮玩预览图。
+
 ### 吉祥物换成扭蛋机（2026-12-14）
 
 - **吉祥物**：从 12-01 定的签换成扭蛋机，和主站 FairDrop 书封上的扭蛋机是同一个角色。`scripts/render_mascot.py` 换了格子和色板（七个字母，和主站 `pixel.ts` 同名同色），重新生成 `sprite.png`、`sprite-blink.png`、`pixel-snippet.ts`；`mascot.svg`、`mark.svg`、`hero.svg` 按原来的办法手写重画，`mascot.png` 重新导出。为什么换、为什么罩子和机身一样宽，见 `assets/mascot/README.md`。
