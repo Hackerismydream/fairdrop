@@ -109,7 +109,7 @@ Redis 命令超时、连不上、只读和加载中，以及 MySQL 取连接失�
 
 ## 登记链路 v1
 
-课程第 12 章「登记洪峰与截止对账」的第一版代码（`bench/REPORT.md` 里按旧的章节号叫第 3 章），包括登记接口、两种确认模式、批量落库和开抽前检查。压测和 Redis 切主演练的数字见 [benchmark.md](benchmark.md)。另有第三种确认模式 `SYNC_DB`（同步写库），是课程第 10、11 章用的基线，见下文[三种确认模式](#三种确认模式)。
+课程第 12 章「登记高峰和截止后的名单核对」的第一版代码（`bench/REPORT.md` 里按旧的章节号叫第 3 章），包括登记接口、两种确认模式、批量落库和开抽前检查。压测和 Redis 切主演练的数字见 [benchmark.md](benchmark.md)。另有第三种确认模式 `SYNC_DB`（同步写库），是课程第 10、11 章用的基线，见下文[三种确认模式](#三种确认模式)。
 
 ### 一次登记怎么走
 
@@ -327,7 +327,7 @@ POST /api/drops/{dropId}/registrations   {"skuId": 1}
   - **测试**：`RestartExemptionIntegrationTest`、`RestartExemptionOffIntegrationTest` 把窗口的 `runId` 改成别的值，模拟换了进程，开关开、关各测三种发售；`RestartExemptionRealRedisSlowTest`（`@Tag("slow")`，`make test-slow`）真的重启主节点、真的提升从节点。见 [testing.md](testing.md)。
   - **核对模式下怎么回答**：新登记照常发消息，确认了也只回 202，不带款式和时间，不查库。去重位已经在的提交先查库：有行就按行回答，款式一样 200「已登记」，不一样 409、提示和扩展字段里是库里的款式；没有行时，换了款式 409、不点名款式（不带 `skuId`、`skuName`），款式一样照常重发（冷却期内不发），确认了也只回 202。`/me` 不回显 Redis 里的款式。库里的一行写进去就不会再变，它就是最终款式。
   - **怎么退出**：`RegistrationVerifyRecovery` 每 5 秒检查一次：窗口记的是当前进程、从 `verifySince` 起过了 `settle-after-close`、主队列和死信队列都排空（和开抽前检查同一套查法）。满足了就按库把去重位和首次受理记录重建一遍（覆盖），再由 `verify_leave.lua` 核对 `verifySince` 和进程都没变之后删掉 `verifySince`。退出之后又按 Redis 回答。
-  - 为什么不只是「新登记先查库」：A 还在队列里没落库时，查库查不到，B 照样拿到 200。别的做法和不选的原因见[课程第 12 章](../course/chapters/12-registration.md) 3.7 节「切主以后换款式：核对模式」，完整的对比表在 [course/notes/numbers/12-registration.md](../course/notes/numbers/12-registration.md)。
+  - 为什么不只是「新登记先查库」：A 还在队列里没落库时，查库查不到，B 照样拿到 200。别的做法和不选的原因见[课程第 12 章](../course/chapters/12-registration.md)的「Redis 切主以后选错了款式」一节，完整的对比表在 [course/notes/numbers/12-registration.md](../course/notes/numbers/12-registration.md)。
 - **重发冷却**：同一个人一个 `confirm-timeout` 内最多发一条消息。新登记时同一个脚本里 `SET reg:{dropId}:resend:<userId> 1 PX <confirm-timeout>`，冷却从首次发送就开始；去重位已经在、库里没行时，脚本 `SET ... NX PX <confirm-timeout>`，拿到才重发，拿不到直接 202。冷却期内上一条要么还在等确认、要么已经在队列里，再发一条没有用；队列积压时不限的话，同一个人每点一次就多一条持久化消息。实测一个冷却 key 占 72 字节，到点自己过期。
 - **受理时间是 Redis 的时间**：Lua 返回的时间随消息一起走，落库成 `accepted_at`；`created_at` 是落库时间。重发带的是首次受理的时间。
 - **请求线程既不等确认，也不发送**：接口返回 `CompletableFuture`。发送在有界线程池里做（`publisher.threads` 个线程，队列 `publisher.queue-capacity`，都满了直接 202）。原因是 `CachingConnectionFactory` 在一把锁里新建连接：连接断了、新连接又握手不回时，并发的请求会在这把锁上排队，每个都要耗完 amqp-client 默认 10 秒的握手超时，Tomcat 线程被一起占住。

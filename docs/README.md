@@ -46,7 +46,7 @@
 | 项目首页：功能、架构、快速开始、压测摘要 | [../README.md](../README.md) |
 | 表结构（唯一一份） | [../src/main/resources/db/schema.sql](../src/main/resources/db/schema.sql) |
 | 课程目录 | [../course/README.md](../course/README.md) |
-| 登记洪峰与截止对账的课程文档 | [../course/chapters/12-registration.md](../course/chapters/12-registration.md) |
+| 登记高峰和截止后的名单核对 | [../course/chapters/12-registration.md](../course/chapters/12-registration.md) |
 | 压测和切主演练的原始结果 | [../bench/results/](../bench/results/)，完整记录见 [../bench/REPORT.md](../bench/REPORT.md) |
 
 文档里引用的数字都照抄自 `bench/` 和原来的 README，带着原来的测试条件；这些文档都没有新跑过压测。
