@@ -25,6 +25,8 @@ export interface Skin {
   art: {
     light: SkinArt;
     dark: SkinArt;
+    /** 发售封面的商品图；没有就用 mark。先按标题里的 match 找，找不到按发售 id 轮流取 */
+    photos?: SkinPhoto[];
     /** 发售封面上的装饰图形，用基本形状描述，颜色取 surface / primary / accent / ink，或者直接写 #rrggbb */
     mark: SkinMark;
   };
@@ -61,6 +63,12 @@ export interface SkinArt {
   markInk: string;
   /** 页头品牌标的底色 */
   badgeBg: string;
+}
+
+/** 白底商品图，放在 web/public 下，正片叠底盖在封面渐变上 */
+export interface SkinPhoto {
+  src: string;
+  match?: string;
 }
 
 /** 描边：颜色、线宽，可选虚线（stroke-dasharray）。线端一律圆头 */

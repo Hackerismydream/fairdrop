@@ -35,7 +35,7 @@ FAIRDROP_REAL_NAME_PEPPER ?= dev-only-pepper-do-not-use-outside-local-machine
 
 .DEFAULT_GOAL := help
 .PHONY: help up down full-up test unit-test integration-test stress-test test-slow run package web-install web-dev web-build web-test \
-	e2e bench bench-clock db-migrate lock-shell _test _integration-test _stress-test _test-slow _e2e
+	demo-data e2e bench bench-clock db-migrate lock-shell _test _integration-test _stress-test _test-slow _e2e
 
 help: ## 列出所有 target
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z][a-zA-Z_-]*:.*## / {printf "  make %-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -134,3 +134,6 @@ cs-e2e: cs-agent-test package ## 真 dsh、回环模型桩与客服业务入口
 
 bench: package ## 一种确认模式的整套登记压测（MODE=BROKER_CONFIRM|REDIS_STREAM|SYNC_DB）：bench/run-load-suite.sh。结果写到 bench/results/local-<模式>-*（BENCH_TAG 可改），不覆盖已有结果。会重建 fairdrop_bench 库、清空 Redis db 2，只在本机开发环境跑
 	bench/run-load-suite.sh $(MODE) "$(LEVELS)" $(BENCH_TAG)
+
+demo-data: ## 给已启动的本机球鞋 dev 后端填充演示数据
+	python3 scripts/demo_data.py

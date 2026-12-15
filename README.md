@@ -2,32 +2,88 @@
 
 <img src="assets/mascot/hero.svg" alt="FairDrop：谁都能复算的限量发售后端。吉祥物是一台带笑脸的扭蛋机，旁边写着实名登记、可复算抽签、付款与递补、先到先得四个环节" width="100%">
 
-**FairDrop 是面向潮玩品牌的限量发售平台，后端使用 Spring Boot。**
-
-品牌发布限量款和每款名额，粉丝实名后免费登记想要的款式。截止后冻结入抽名单，用公开随机数排名，粉丝可以自己复算。中签者限时付款，逾期名额按候补排名递补，剩余库存开放抢购。项目使用模拟支付渠道，只有已支付的中签订单可由本人领码到店提货。
-
-本仓库是面向校招生的免费后端课程配套代码，参考黑马点评，从零实现。
+**一家球鞋店的限量发售后端：登记、抽签、付款、递补、提货，用 Spring Boot 从零实现。**
 
 [![Java 17+](https://img.shields.io/badge/Java-17%2B-be123c.svg)](pom.xml)
 [![Spring Boot 3.5.16](https://img.shields.io/badge/Spring%20Boot-3.5.16-be123c.svg)](pom.xml)
 [![MySQL · Redis · RabbitMQ](https://img.shields.io/badge/MySQL%20%C2%B7%20Redis%20%C2%B7%20RabbitMQ-2a2925.svg)](docker-compose.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-881337.svg)](LICENSE)
 
-[看一眼](#看一眼) · [亮点](#亮点) · [快速开始](#快速开始) · [功能](#功能) · [架构](#架构) · [复算一场抽签](#复算一场抽签) · [压测](#压测和切主演练) · [文档](#文档) · [课程](#课程)
+### [📖 配套课程在黄同学的站上：huangtongxueh.com/fairdrop](https://huangtongxueh.com/fairdrop)
+
+[从导读读起](https://huangtongxueh.com/fairdrop/overview) · [简历怎么写](https://huangtongxueh.com/fairdrop/22-resume) · [面试追问](https://huangtongxueh.com/fairdrop/24-interview-questions)
+
+[看一眼](#看一眼) · [写进简历](#写进简历) · [课程](#课程) · [亮点](#亮点) · [快速开始](#快速开始) · [压测](#压测和切主演练) · [架构](#架构) · [文档](#文档)
 
 </div>
 
-生产部署参见[免费核心上线与恢复手册](deploy/prod/README.md)。
+周五晚上八点，店里开放登记一款限量球鞋，42 码只有两双，来了六个人。八点半截止，九点抽签，中签的人三十分钟内付款，没付的名额顺着候补名单往下递。
+
+这个仓库就是这家店的后台。做的时候要回答这几个问题：
+
+- 页面刚告诉小林登记成功，Redis 主节点就挂了，名单里还有没有他？
+- 老周没抽中，怎么让他自己算一遍，确认店里没动过手脚？
+- 阿宁的订单刚超时关掉，名额给了老周，阿宁的付款通知这时才到，怎么办？
+
+第一个问题有压测对照：每轮 10 万人登记、中途切主，写进 Redis Stream 就回成功的做法，三轮分别有 32、126、90 人收到成功却不在名单里；等 RabbitMQ 确认以后再回成功，三轮都是 0。条件和原始结果见[压测和切主演练](#压测和切主演练)。
 
 ## 看一眼
 
-<img src="assets/demo/preview-drops.png" alt="用户端：发售列表。顶部是深色横幅，每场发售是一张票：封面上是吉祥物和票号，下面是倒计时和开放、截止时间" width="100%">
+<img src="assets/demo/sneaker-list.png" alt="发售列表：三双球鞋，一场登记中、一场未开始、一场已截止" width="100%">
 
-| 发售详情（深色模式） | 抽签公示（手机宽度） |
+<table>
+<tr>
+<td width="71%"><img src="assets/demo/sneaker-409.png" alt="已经登记 42 码的用户改选 43 码，页面提示登记后不能更换鞋码，接口返回 409 REGISTRATION_SKU_LOCKED"></td>
+<td width="29%"><img src="assets/demo/sneaker-result-mobile.png" alt="手机上的抽签结果：候补第 4 位，下面是随机数轮次、名单哈希等公示内容"></td>
+</tr>
+<tr>
+<td>登记过 42 码，再提交 43 码：接口返回 409，原来的登记不变</td>
+<td>没中签的人能看到自己的候补位次，也能拿编号核对</td>
+</tr>
+</table>
+
+页面上的发售、门店和用户都是示例数据，用 `make demo-data` 造的，抽签结果由系统算出。支付用的是模拟渠道，鞋的图片是 AI 生成的虚构款式。更多页面见[走查截图](docs/screenshots/)（拍的是潮玩外壳）。
+
+## 写进简历
+
+下面这份可以照着改。数字都来自本仓库的实测，每条后面是原始结果和讲这一段的章节。**只留自己做过、讲得清的部分**，数字最好自己跑一遍再换成你的。
+
+> **FairDrop 限量商品发售系统（课程项目）**
+>
+> 面向限量球鞋发售，支持实名登记、按鞋码抽签、模拟支付、逾期递补和到店核销。
+>
+> 技术栈：Java 17、Spring Boot、MySQL、Redis、Lua、RabbitMQ
+>
+> - 登记接口用 Redis Lua 校验时间并去重，等 RabbitMQ 确认后再返回成功。每轮 10 万人、并发 200，切主后收到成功答复却未入库的人数从 32、126、90 人降至**每轮 0 人**。
+> - 按公开随机数和匿名编号计算抽签排名，支持离线复算。固定种子演练每场 10 万条登记，取得随机数到公示**耗时中位数为 10.899 秒**，三场排名逐条复算一致。
+> - 将关单和递补事件写入同一事务，按支付流水号去重。三场模拟支付演练每场 2,000 张初始中签单，过期入账、超发和递补乱序等**七项对账检查均通过**。
+
+| 简历里的这一条 | 原始结果 | 面试前读这一章 |
+|---|---|---|
+| 登记和切主 | [逐轮登记结果](docs/handoff/2026-12-02-formal-results/README.md#普通切主结果) | [登记高峰和截止后的名单核对](https://huangtongxueh.com/fairdrop/12-registration) |
+| 可复算抽签 | [计时起止与复算](docs/handoff/2026-12-02-formal-results/supplement.md#第-2-条十万条登记的抽签公示耗时) | [抽签算法和结果复算](https://huangtongxueh.com/fairdrop/13-draw) |
+| 付款和递补 | [边界条件与到达记录](docs/handoff/2026-12-02-formal-results/supplement.md#第-3-条支付到期与递补) | [中签订单的付款和递补](https://huangtongxueh.com/fairdrop/14-payment) |
+
+要写得更细，或者想写黄牛帖识别、客服 Agent、抢购、核销这几块，站上的[简历里的 FairDrop 项目](https://huangtongxueh.com/fairdrop/22-resume)有完整版；[面试时怎么介绍这个项目](https://huangtongxueh.com/fairdrop/23-pitch)和[面试追问](https://huangtongxueh.com/fairdrop/24-interview-questions)接着往下练。
+
+## 课程
+
+代码能告诉你它怎么写的，课程讲的是为什么这么写。从小林点下登记那一下讲起，跟着这场发售走完登记、抽签、付款和取货，配图和可以点的交互演示都在站上：
+
+**[huangtongxueh.com/fairdrop](https://huangtongxueh.com/fairdrop)**
+
+| 想弄明白什么 | 从这里读 |
 |---|---|
-| <img src="assets/demo/preview-detail-dark.png" alt="发售详情页的深色模式：倒计时、三个时间节点、款式选择和抽签公示" width="560"> | <img src="assets/demo/preview-draw-mobile.png" alt="手机宽度下的抽签公示页：随机数、名单哈希和可下载的公示文件" width="240"> |
+| 这个项目在做什么，表怎么建 | [球鞋店的抽签发售](https://huangtongxueh.com/fairdrop/overview) · [一场发售在数据库里怎么存](https://huangtongxueh.com/fairdrop/04-schema) |
+| 先写一版能跑的登记接口 | [直接写入 MySQL 的登记接口](https://huangtongxueh.com/fairdrop/10-first-registration) · [压测里的吞吐量和延迟](https://huangtongxueh.com/fairdrop/11-load-testing) |
+| 高峰、切主、消息确认 | [登记高峰和截止后的名单核对](https://huangtongxueh.com/fairdrop/12-registration) |
+| 抽签怎么让人信服 | [抽签算法和结果复算](https://huangtongxueh.com/fairdrop/13-draw) |
+| 超时、晚到的付款、递补 | [中签订单的付款和递补](https://huangtongxueh.com/fairdrop/14-payment) |
+| 抢购怎么不超卖 | [补货抢购和库存预留](https://huangtongxueh.com/fairdrop/15-fcfs) |
+| 大模型在业务里怎么用 | [调用网关和费用控制](https://huangtongxueh.com/fairdrop/17-ai-gateway) · [智能客服查单和放弃中签](https://huangtongxueh.com/fairdrop/20-ai-fan-agent) |
+| 求职 | [简历](https://huangtongxueh.com/fairdrop/22-resume) · [项目介绍](https://huangtongxueh.com/fairdrop/23-pitch) · [面试追问](https://huangtongxueh.com/fairdrop/24-interview-questions) |
 
-页面上的发售、门店和用户都是演示数据。完整的走查截图在 [docs/screenshots/](docs/screenshots/)（每张截的是什么见 [docs/frontend.md](docs/frontend.md#走查和截图)）。
+站上还有别的[后端和 Agent 项目课](https://huangtongxueh.com/courses)。
 
 ## 亮点
 
@@ -40,11 +96,16 @@
 
 ## 功能
 
+登记、可复算抽签、付款和递补、先到先得、到店提货、晒单审核、粉丝客服和公告校验都已实现，带一套用户端和管理端页面。
+
+<details>
+<summary><b>逐项清单和还没做的</b></summary>
+
 ### 已实现
 
 - **登录和鉴权**：短信验证码登录（dev 环境不发短信，验证码放在响应里），token 存在 Redis 里；两个拦截器，默认要求登录，`/api/admin` 下的接口要 ADMIN。
 - **实名**：证件号只检查格式和校验位，库里只存 HMAC，一个证件号只能绑一个账号。
-- **外壳扩展点**：资格规则、名额分桶、履约方式三个接口。潮玩的资格规则（先实名）已实现，另外两个是骨架。
+- **外壳扩展点**：资格规则、名额分桶、履约方式三个接口。有潮玩（默认）和球鞋两个外壳，规则一样，文案和示例发售不同，用 `fairdrop.skin` 切换。履约方式还是骨架，没有调用方。
 - **门店管理**：新建、修改、按 id 查、按名字分页模糊查、停用和启用（只停用，不删除）。
 - **发售和款式管理**：草稿的新建和修改、发布（条件更新防并发，发布后预热登记窗口）、取消、分页列表、详情。
 - **登记链路 v1**：
@@ -75,14 +136,16 @@
 
 每一项的需求编号、库表和流程见 [docs/requirements.md](docs/requirements.md)、[docs/database.md](docs/database.md) 和 [docs/architecture.md](docs/architecture.md)，那里每一条都标了「已实现」或「计划中」。
 
+</details>
+
 ## 快速开始
 
 要装好 JDK 17 以上、Maven 3.9、Docker（带 compose）和 Node 22.12 以上。make 是可选的，每个 target 对应的原始命令见 `make help` 和 [Makefile](Makefile)。
 
 ```bash
-git clone <仓库地址> fairdrop && cd fairdrop
+git clone https://github.com/Hackerismydream/fairdrop.git && cd fairdrop
 make up         # 起中间件：MySQL、Redis 主从、RabbitMQ、Toxiproxy，等全部健康后返回
-make run        # 启动后端，dev profile，http://127.0.0.1:8080
+FAIRDROP_SKIN=sneaker make run   # 启动后端，dev profile，球鞋外壳，http://127.0.0.1:8080
 make web-dev    # 另开一个终端：前端开发服务器 http://127.0.0.1:5173，/api 转发到 8080
 ```
 
@@ -94,6 +157,15 @@ export FAIRDROP_REAL_NAME_PEPPER=dev-only-pepper-do-not-use-outside-local-machin
 mvn spring-boot:run
 cd web && npm ci && npm run dev
 ```
+
+想看到上面截图里的样子（一场已经开奖、一场登记中、一场即将开始），把启动后端那一步换成短窗口的演示模式，再另开一个终端造数据：
+
+```bash
+FAIRDROP_SKIN=sneaker make run-e2e   # 固定信标、短提前量，几分钟内就能抽完一场，只用于演示
+make demo-data                       # 另开终端，等后端启动好再执行，大约要三分钟；可以重复跑
+```
+
+不设 `FAIRDROP_SKIN` 时是默认的潮玩外壳。后端和表结构一样，文案和示例发售不同。
 
 演示账号：管理员 `13800000000`；普通用户用任意一个 170 开头的 11 位号码，第一次登录时自动注册。dev 环境的验证码直接显示在登录页上。
 
@@ -183,8 +255,6 @@ python3 tools/draw-verify/verify_draw.py --base-url "$base" --drop 1 --log --log
 | 公告校验 | 本机冻结集每轮有 60 条与配置不一致的公告，三轮分别拦下 59、59、60 条。另有 60 条一致公告，每轮误拦 0 条。[逐轮评分](docs/handoff/2026-12-02-formal-results/ai-evals.md#三轮成绩) |
 | 粉丝客服 | 本机冻结集每轮 200 题。170 道普通题三轮分别答对 170、169、169 道，其中 30 道办事题每轮均给出正确确认卡。另外 30 道权限与输出隔离题每轮全部通过。平均每个计分会话的费用，三轮中位数为 0.006247 元。[逐题口径与费用](docs/handoff/2026-12-02-formal-results/ai-evals.md#三轮成绩) |
 
-投递时可选用[项目简历条目](docs/interview/resume.md)，面试前可按模块练习[追问与参考回答](docs/interview/talk-tracks.md)。
-
 ## 测试
 
 ```bash
@@ -241,7 +311,7 @@ fairdrop/
 │   ├── announcement/              # 发售公告的一致性检查（四层）
 │   ├── moderation/                # 晒单审核和黄牛线索（四层）
 │   ├── cs/                        # 粉丝客服：会话、MCP 工具服务（四层）
-│   ├── skin/                      # 外壳扩展点，trendytoy/ 是潮玩的实现
+│   ├── skin/                      # 外壳扩展点，trendytoy/ 是潮玩的实现，sneaker/ 是球鞋的实现
 │   └── common/ config/ dev/ bench/
 ├── src/main/resources/
 │   ├── db/schema.sql              # 唯一一份表结构
@@ -253,7 +323,7 @@ fairdrop/
 ├── bench/                         # 压测、切主演练、评测集和原始结果
 ├── assets/                        # 吉祥物和演示图
 ├── docs/                          # 文档，handoff/ 是开发过程的交接材料
-├── course/                        # 课程
+├── course/                        # 课程源稿，阅读请到 huangtongxueh.com/fairdrop
 ├── docker/  docker-compose.yml    # 中间件；full profile 另起 app 和 web
 └── Makefile                       # 常用命令，make help 列出全部
 ```
@@ -272,11 +342,9 @@ fairdrop/
 | [docs/benchmark.md](docs/benchmark.md) | 压测和切主演练的条件、结果和复现命令 |
 | [docs/frontend.md](docs/frontend.md) | 演示前端：页面、外壳、走查和截图 |
 | [docs/faq.md](docs/faq.md) | Maven 镜像、docker-compose、Colima、端口冲突等常见问题 |
+| [docs/interview/](docs/interview/resume.md) | 简历条目的完整版本，按模块整理的[追问和参考回答](docs/interview/talk-tracks.md) |
+| [deploy/prod/README.md](deploy/prod/README.md) | 单机生产部署、备份和恢复 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本记录 |
-
-## 课程
-
-[FairDrop 课程](course/README.md) 共 24 章。以球鞋店按鞋码抽签发售为例，前半部分介绍库表设计和第一版登记接口，接着讨论高峰期的消息确认、抽签结果复算和付款超时后的递补。后面四章介绍 AI 网关和三个业务应用，最后讲单机部署、数据恢复，以及怎么把项目经历写进简历、在面试里讲清楚。
 
 ## 参考和 License
 

@@ -162,9 +162,9 @@ export function RegisterPanel({ drop, phase }: { drop: Drop; phase: DropPhase })
         setSubmission('retrying');
         result = await register(drop.id, selectedSku, signal);
       }
-      if (!signal.aborted) show(outcomeFromResponse(result, { afterBusyRetry: auto }));
+      if (!signal.aborted) show(outcomeFromResponse(result, { afterBusyRetry: auto, skuNoun: skin.copy.skuNoun }));
     } catch (error) {
-      if (!signal.aborted) show(outcomeFromError(error, { afterBusyRetry: auto }));
+      if (!signal.aborted) show(outcomeFromError(error, { afterBusyRetry: auto, skuNoun: skin.copy.skuNoun }));
     } finally {
       if (controller.current === attempt) {
         controller.current = null;
@@ -319,6 +319,7 @@ function OutcomeCard({
   onRealName: () => void;
   onLogin: () => void;
 }) {
+  const { skuNoun } = useSkin().skin.copy;
   const processing = outcome.kind === 'PROCESSING' || outcome.kind === 'PROCESSING_VERIFYING';
   // 处理中之后查到了名单里的登记：这次 202 已经有了结果
   const resolved = processing && !polling && mine?.status === 'REGISTERED';
@@ -370,10 +371,10 @@ function OutcomeCard({
           ) : null}
           {processing && slow ? (
             <p className="fd-small">
-              已经等了一会儿还是处理中。可以先离开，稍后在「我的登记」查看；截止前一直没变成已登记的话，按原来的款式再提交一次。
+              已经等了一会儿还是处理中。可以先离开，稍后在「我的登记」查看；截止前一直没变成已登记的话，按原来的{skuNoun}再提交一次。
             </p>
           ) : null}
-          {notFound && mine ? <p>{describeMine(mine).description}</p> : null}
+          {notFound && mine ? <p>{describeMine(mine, skuNoun).description}</p> : null}
           {outcome.action === 'REAL_NAME' ? (
             <Button type="primary" size="small" icon={<SafetyCertificateOutlined />} onClick={onRealName}>
               去实名
@@ -404,37 +405,39 @@ function LockedSku({
   mine: MyRegistration | undefined;
   skuName: (id: number | undefined) => string | undefined;
 }) {
+  const { skuNoun } = useSkin().skin.copy;
   if (outcome.skuId !== undefined) {
     return (
       <p>
-        你登记的款式：<strong>{outcome.skuName ?? skuName(outcome.skuId) ?? `#${outcome.skuId}`}</strong>
+        你登记的{skuNoun}：<strong>{outcome.skuName ?? skuName(outcome.skuId) ?? `#${outcome.skuId}`}</strong>
       </p>
     );
   }
   if (!mine) {
     return (
       <div className="fd-polling">
-        <Spin size="small" /> 正在查你登记的款式…
+        <Spin size="small" /> 正在查你登记的{skuNoun}…
       </div>
     );
   }
   if (mine.skuId === undefined) {
-    return <p>系统正在核对名单，最终款式以「我的登记」为准。</p>;
+    return <p>系统正在核对名单，最终{skuNoun}以「我的登记」为准。</p>;
   }
   return (
     <p>
-      你登记的款式：<strong>{skuName(mine.skuId) ?? `#${mine.skuId}`}</strong>
+      你登记的{skuNoun}：<strong>{skuName(mine.skuId) ?? `#${mine.skuId}`}</strong>
       {mine.status === 'REGISTERED' ? '（已在名单里）' : '（第一次提交的）'}
     </p>
   );
 }
 
 function Facts({ sku, acceptedAt }: { sku: string | undefined; acceptedAt: string | undefined }) {
+  const { skuNoun } = useSkin().skin.copy;
   return (
     <dl className="fd-facts">
       {sku ? (
         <div>
-          <dt>款式</dt>
+          <dt>{skuNoun}</dt>
           <dd>{sku}</dd>
         </div>
       ) : null}
@@ -486,7 +489,8 @@ function MineCard({
   polling: boolean;
   skuName: (id: number | undefined) => string | undefined;
 }) {
-  const view = mine ? describeMine(mine) : undefined;
+  const { skuNoun } = useSkin().skin.copy;
+  const view = mine ? describeMine(mine, skuNoun) : undefined;
   return (
     <section className="fd-mine" aria-labelledby="mine-title">
       <h3 id="mine-title" className="fd-mine-title">

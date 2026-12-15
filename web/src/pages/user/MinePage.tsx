@@ -170,6 +170,7 @@ function isInFlight(mine: MyRegistration): boolean {
 }
 
 function ListRow({ item }: { item: MyRegistrationItem }) {
+  const { skuNoun } = useSkin().skin.copy;
   const cancelled = item.dropStatus === 'CANCELLED';
   const destination = cancelled ? (item.entryRef ? `/drops/${item.dropId}/draw` : undefined) : `/drops/${item.dropId}`;
   const body = (
@@ -183,7 +184,7 @@ function ListRow({ item }: { item: MyRegistrationItem }) {
           <Tag color="success" variant="filled">
             已登记
           </Tag>
-          <span className="fd-small">款式 {item.skuName ?? `#${item.skuId}`}</span>
+          <span className="fd-small">{skuNoun} {item.skuName ?? `#${item.skuId}`}</span>
           <span className="fd-small fd-muted">受理 {formatBusinessTime(item.acceptedAt)}</span>
           {item.entryRef && <span className="fd-small">编号 <code>{item.entryRef}</code></span>}
           <p className="fd-small fd-mine-row-desc">{cancelled
@@ -205,7 +206,8 @@ function ListRow({ item }: { item: MyRegistrationItem }) {
 }
 
 function InFlightRow({ drop, mine }: { drop: Drop; mine: MyRegistration }) {
-  const view = describeMine(mine);
+  const { skuNoun } = useSkin().skin.copy;
+  const view = describeMine(mine, skuNoun);
   const sku = drop.skus.find((s) => s.id === mine.skuId)?.name;
   return (
     <Link to={`/drops/${drop.id}`} className="fd-card fd-mine-row">
@@ -224,7 +226,7 @@ function InFlightRow({ drop, mine }: { drop: Drop; mine: MyRegistration }) {
             </Tag>
           ) : null}
           {mine.status === 'PROCESSING' && !view.verifying ? <Spin size="small" /> : null}
-          {sku ? <span className="fd-small">款式 {sku}</span> : null}
+          {sku ? <span className="fd-small">{skuNoun} {sku}</span> : null}
           {mine.acceptedAt ? <span className="fd-small fd-muted">受理 {formatBusinessTime(mine.acceptedAt)}</span> : null}
           <p className="fd-small fd-mine-row-desc">{view.description}</p>
         </div>

@@ -95,7 +95,7 @@
 |---|---|---|---|
 | `id` | `BIGINT` | PK，自增 | |
 | `title` | `VARCHAR(128)` | NOT NULL | |
-| `skin` | `VARCHAR(32)` | NOT NULL | 外壳 id，比如 `trendy-toy` |
+| `skin` | `VARCHAR(32)` | NOT NULL | 外壳 id：`trendy-toy` 或 `sneaker` |
 | `opens_at` | `DATETIME(3)` | NOT NULL，CHECK `opens_at < closes_at` | 开放登记时间 |
 | `closes_at` | `DATETIME(3)` | NOT NULL，CHECK `closes_at <= draw_at` | 登记截止时间，不含：`now == closes_at` 已截止 |
 | `config_hash`、`config_snapshot`、`draw_freeze_at` | CHAR(64)、MEDIUMTEXT、DATETIME(3) | 可空 | 发布事务固定的摘要、规范 JSON 原文、预计冻结时间 |
@@ -498,7 +498,7 @@ FCFS 的单号从 Redis 受理起固定。消费者在一个事务写 `fd_order`
 
 ### 4.10 外壳专属的表
 
-没有。现在只有潮玩一个外壳；演唱会、校园两个外壳不做（2026-11-30），场景改成课程最后的包装章，不在核心库里加表。
+没有。现在有潮玩和球鞋两个外壳，规则一样，都不需要自己的表；演唱会、校园两个外壳不做（2026-11-30），场景改成课程最后的包装章，不在核心库里加表。
 
 ---
 
