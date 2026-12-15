@@ -1,0 +1,149 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>三次试抽的中签人和排名</title><style>/* 与主站 paper.css 的纸色、墨色和状态色一致。 */
+:root{
+ color-scheme:light dark;
+ --bg:light-dark(#f8f6f0,#141311);
+ --panel:light-dark(#f3f0e8,#1b1a17);
+ --fill:light-dark(#efebe1,#1e1d1a);
+ --ink:light-dark(#191816,#ece8de);
+ --text:light-dark(#2b2925,#d8d3c8);
+ --muted:light-dark(#67635a,#a39e92);
+ --line:light-dark(rgba(25,24,22,.13),rgba(236,232,222,.13));
+ --accent:light-dark(#9a4a2a,#dc9a76);
+ --tint:light-dark(#f4e4da,#33231b);
+ --brand:light-dark(#f5be3c,#eeb73a);
+ --warm:light-dark(#f7e2a9,#2e2717);
+ --ok:light-dark(#51693c,#a9bf8e);
+ --green:light-dark(#e6eadb,#232a1c);
+ --mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;font:15.5px/1.8 -apple-system,BlinkMacSystemFont,"PingFang SC","HarmonyOS Sans SC","MiSans","Noto Sans SC","Microsoft YaHei","Segoe UI",sans-serif;color:var(--text);background:var(--bg);-webkit-font-smoothing:antialiased}
+main{padding:24px}
+header,.spread,nav,.row,.steps{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{margin-bottom:18px;flex-wrap:wrap}
+h1{font-size:17px;line-height:1.5;color:var(--ink);font-weight:600;margin:0}
+p{margin:0}
+b{font-weight:600}
+small,.scale{font-size:13px;color:var(--muted)}
+strong,output{font-variant-numeric:tabular-nums}
+.good{color:var(--ok)}
+.hot,.tile.lin strong,.receipt.warn div:last-child b,output{color:var(--accent)}
+button{font:inherit;font-size:14px;line-height:1.5;cursor:pointer;color:var(--muted);border:0;background:none;padding:6px 12px;transition:color .15s,transform .15s}
+button:hover{color:var(--ink)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+nav{gap:16px;flex-wrap:wrap}
+nav button{padding:6px 0;border-bottom:1px solid var(--line)}
+nav button[aria-pressed=true]{color:var(--ink);font-weight:600;border-color:var(--ink);box-shadow:inset 0 -1px var(--ink)}
+.action{background:var(--brand);color:#191816;border-radius:10px;padding:9px 16px;box-shadow:inset 0 -2px 0 rgba(25,24,22,.14);font-weight:600;white-space:nowrap}
+.action:hover{background:#e9ad22;color:#191816}
+.action:active{transform:scale(.97)}
+.foot{margin-top:18px;color:var(--text);border-top:1px solid var(--line);padding-top:14px;font-size:14.5px;line-height:1.75}
+.band,.record,.receipt{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px}
+.band{margin-top:12px}
+.record p{margin:6px 0}
+mark{background:var(--warm);box-shadow:0 1px var(--brand);color:var(--ink);padding:1px}
+.slab,.choices,.stations,.data{display:grid;gap:8px;align-items:stretch}
+.slab{grid-template-columns:repeat(6,minmax(0,1fr))}
+.tile{display:grid;place-items:center;background:var(--bg);border:1px solid var(--line);border-radius:4px;line-height:1.5;padding:9px 0}
+.tile strong{font-size:16px;white-space:nowrap;color:var(--ink)}
+.tile.win{background:var(--green);border-color:color-mix(in srgb,var(--ok) 55%,transparent)}
+.tile.win small{color:var(--ok)}
+.tile.lin{border:1px solid var(--accent)}
+.slope{display:block;width:100%;height:65px}
+.stations{grid-template-columns:repeat(5,minmax(0,1fr));align-items:center}
+.station{display:grid;place-items:center;text-align:center;border-radius:4px;height:78px;background:var(--fill);border:1px solid var(--line);color:var(--ink)}
+.station:nth-child(3){background:var(--fill);border-color:var(--ink)}
+.arrow{text-align:center;font-size:14px;color:var(--muted)}
+.arrow i{display:block;margin:12px 6px 18px;height:2px;background:currentColor;position:relative}
+.arrow i:before{content:"";position:absolute;left:0;top:-4px;width:8px;height:8px;transform:rotate(45deg);border-left:2px solid;border-bottom:2px solid}
+.arrow.active{color:var(--accent);font-weight:600}
+.arrow.active i:after{content:"";width:8px;height:8px;background:var(--accent);position:absolute;top:-3px;animation:travel 1.8s infinite ease-in-out}
+@keyframes travel{0%{left:92%}90%,100%{left:2%}}
+.choices,.data{grid-template-columns:repeat(3,minmax(0,1fr));margin:14px 0}
+.data section{text-align:center;background:var(--fill);padding:14px 4px;border-radius:4px}
+.data section:last-child{background:var(--green);color:var(--ok)}
+.data section:last-child small{color:inherit}
+.data section:last-child.warn{background:var(--tint);color:var(--accent)}
+.data strong{font-size:19px;display:block;margin-top:4px}
+.choices button{padding:8px 2px 12px;font-weight:400;border-bottom:1px solid var(--line)}
+.choices button[aria-pressed=true]{border-color:var(--ink);color:var(--ink);background:var(--fill);box-shadow:inset 0 -1px var(--ink)}
+.choices button b{display:block;font-size:16px;margin-top:6px}
+.choices button span{display:block;font-size:12px;margin-top:5px}
+.choices button:hover{border-color:var(--ink)}
+.finger{font:13px var(--mono);color:var(--text)}
+.feedback{font-size:14px;min-height:24px}
+input[type=range]{width:100%;margin:14px 0 2px;accent-color:var(--ink);cursor:pointer;height:22px}
+output{font-weight:600}
+label{font-weight:600}
+.receipt{padding:7px 16px}
+.receipt div{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:8px 0}
+.receipt div+div{border-top:1px solid var(--line)}
+.receipt span{color:var(--muted);flex:none}
+.receipt b{font-weight:600;text-align:right;overflow-wrap:anywhere;color:var(--ink)}
+.receipt div:last-child b{color:var(--ok)}
+.meter{display:flex;height:20px;border-radius:5px;overflow:hidden;background:var(--fill)}
+.meter i{background:var(--ok);transition:width .18s}
+.meter i+i{background:var(--accent)}
+.scale{display:flex;justify-content:space-between;gap:10px;margin:5px 0}
+.track{display:flex;margin:18px 0 12px;gap:4px}
+.track span{flex:1;background:var(--fill);border-radius:5px;display:grid;place-items:center;font-size:14px;min-height:44px}
+.track span.past{background:var(--green);color:var(--ok)}
+.track span.current{background:var(--tint);color:var(--accent);font-weight:600}
+@media(max-width:570px){
+ main{padding:15px 12px}
+ header{align-items:flex-start;margin-bottom:12px}
+ .tile strong,.station,.action,.choices button b,.foot,.band,.receipt,.feedback{font-size:14px}
+ .station small,.tile small,.finger{font-size:10px}
+ .arrow,.choices button,.steps small,.data small,.track span{font-size:12px}
+ .data section{padding:11px 2px}
+ .data strong{font-size:15px}
+ .receipt{padding:6px 11px}
+ .receipt div{gap:8px}
+ nav{gap:12px}button{font-size:13px}
+ .slope{height:50px}
+ .slab,.choices,.stations,.data,.steps{gap:4px}
+ .band,.record{padding:10px}
+ .station{height:65px}
+ .row{flex-wrap:wrap;gap:6px}
+ .choices button span{font-size:11px}
+ .choices button b{font-size:13px}
+ .choices button{padding:9px 0}
+ .actions{display:grid}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body><main><header><h1>三次试抽的中签人和排名</h1></header><p class="spread"><small>每次都取分数最小的两个人</small><small>示例发售 162</small></p><div class="choices"></div><div class="row"><b id="picked"></b><small>分数只显示前六位</small></div><div class="slab" style="margin:9px 0 15px"></div><div class="row actions"><button class="action">用这个种子复算</button><span class="feedback" aria-live="polite"></span></div><p class="foot">如果店家只公开第三次，小鹿能复算出相同的排名，却看不到前两次试抽。</p></main><script>(function common(){
+ window.$=s=>document.querySelector(s)
+ window.choose=(buttons,start,draw)=>{
+  const all=[...document.querySelectorAll(buttons)]
+  function select(i){all.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));draw(i)}
+  all.forEach((b,i)=>b.addEventListener('click',()=>select(i)))
+  select(start)
+ }
+ new ResizeObserver(()=>{try {parent.postMessage({type:'fd-height',height:document.body.offsetHeight},'*')}catch{}}).observe(document.body)
+})();(function({names,draws}){
+ const who=x=>x.ranks.slice(0,2).map(r=>names[r.i]).join('、')
+ const status=$('.feedback')
+ let selection=2,revision=0
+ $('.choices').innerHTML=draws.map((x,i)=>'<button>第 '+(i+1)+' 次<b>'+who(x)+'</b><span>'+(i===2?'小林中签':'小林没中')+'</span></button>').join('')
+ choose('.choices button',2,i=>{
+   selection=i; revision++
+   const d=draws[i]
+   $('#picked').textContent='第 '+(i+1)+' 次的完整排名'
+   $('.slab').innerHTML=d.ranks.map(({score,i},index)=>'<div class="tile '+(index<2?'win ':'')+(i===5?'lin':'')+'"><strong>'+names[i]+'</strong><span class="finger">'+score.slice(0,6)+'</span></div>').join('')
+   status.textContent='种子开头是 '+d.seed.slice(0,8)+'…'
+ })
+ $('.action').onclick=async()=>{
+  const d=draws[selection],v=++revision
+  try{
+   const key=await crypto.subtle.importKey('raw',Uint8Array.from(d.seed.match(/../g),h=>parseInt(h,16)),{name:'HMAC',hash:'SHA-256'},false,['sign'])
+   const scores=await Promise.all([...d.ranks].sort((a,b)=>a.i-b.i).map(async e=>{
+    const bytes=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode('162:'+e.ref))
+    return {ref:e.ref,score:Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('')}
+   }))
+   scores.sort((a,b)=>a.score.localeCompare(b.score)||a.ref.localeCompare(b.ref))
+   if(revision!==v)return
+   const same=scores.every((s,i)=>s.ref===d.ranks[i].ref&&s.score===d.ranks[i].score)
+   status.innerHTML=same?'<b class="good">6 个人的名次都对得上，中签的是'+who(d)+'。</b>':'排名对不上。'
+  }catch{if(revision===v)status.textContent='浏览器没有开放本地加密功能，未能复算。'}
+ }
+ })({"names":["阿宁","小鹿","阿杰","老周","小夏","小林"],"draws":[{"seed":"d3b70675cbf82baf46012489971049b94991950f7c8e674b5f36a18ef543827c","ranks":[{"i":2,"ref":"84b2d2d72530dd4c","score":"041335be625756c6323c2d2117227be7cca5066c56fbbb7a5c730ef9036be065"},{"i":1,"ref":"a8567c9d40095e74","score":"04543eb3073825905cc8969f660cd7e1e7a635779f12333312c5ceca945987d3"},{"i":0,"ref":"6d0a2751ba032b11","score":"46625ba20c4d145613e2bd3a4282f895b4f025b57d3f3776995d97bd8583cde7"},{"i":3,"ref":"77c0efbfd0964808","score":"688e14fa4513b6927595aca06c4fd889c88daa80345d7872f543df3f21f64458"},{"i":4,"ref":"71c67ed2a60db643","score":"b0c6468d60016973a68bcc2471e748763c553d9c5005edc8661c3d056e6106cc"},{"i":5,"ref":"24a2aee856f96b65","score":"c4477e7837cf6d18a3220f41ab04d52d2efb8493b603af82f3ac7b24eacbd44d"}]},{"seed":"62122d856669729c8f8a507ef78f3a1e3297e90922a411c729d1e24b7df464ab","ranks":[{"i":1,"ref":"a8567c9d40095e74","score":"1f774ded2e977413cc24c34bdce81ba1d1a737f6e43cc78e81c75b677a0486b0"},{"i":2,"ref":"84b2d2d72530dd4c","score":"4cf884d9bafcdcab124758397ab93b87bc8e5d51132a4402e2136f2b334d2a80"},{"i":0,"ref":"6d0a2751ba032b11","score":"85d60b760ad3df3b945d500dd8bc7d1091727b35f849dfc9b19613d25440e102"},{"i":3,"ref":"77c0efbfd0964808","score":"88ea0cac2d1df756ea65ceb24685c7aa5e6a0ec11f275a8b2d138a3bb9e256d8"},{"i":5,"ref":"24a2aee856f96b65","score":"bc2c3b14e4a4ff01a2f19553fb8ba9cb1e6fdbd938b19e3a455329ca1e748c34"},{"i":4,"ref":"71c67ed2a60db643","score":"bf3a843471e99ff5bcf788676d74ecdb08b2824133bf5c4a714ed3e147f6b328"}]},{"seed":"ea843e88b751258a381150a56bdaec31ec6be919d55a443f59c158dfb58602fa","ranks":[{"i":0,"ref":"6d0a2751ba032b11","score":"95a8c623ce611fe312c28b92d026cfa337290b59b92395b45924aa481a47320c"},{"i":5,"ref":"24a2aee856f96b65","score":"99fe3eacc596065e7a80e7c7c920022100c8aea696486ad6d8a49afa31f7269c"},{"i":3,"ref":"77c0efbfd0964808","score":"bf48d616951ea513bf4118463b5ebf270632ab5141e919f7265806c7a5717e7b"},{"i":4,"ref":"71c67ed2a60db643","score":"c47e1c860a62c3465a16305a29c9bef7e282a56e6081bb2c96f4507d26ef1bab"},{"i":2,"ref":"84b2d2d72530dd4c","score":"c51de2c0669e1e180cb2d387b993423994a79ed3c308063e5e301794cc0fd897"},{"i":1,"ref":"a8567c9d40095e74","score":"e4634362b2a6752a4d058e5f6c8260ed5cc02d150e95a9ca4fabb4a7dfe27203"}]}]});</script></body></html>

@@ -1,0 +1,58 @@
+/* 试读文件复用主站的排版。这里补充离线搜索、字号调整和内嵌插图。 */
+[hidden]{display:none!important}
+:root{--anchor:calc(var(--hd) + 20px);scroll-padding-top:var(--anchor)}
+body:has(dialog[open]){overflow:hidden}
+button{cursor:pointer;font:inherit}
+.hd-search{font-size:14px;text-align:left}
+.hd-search span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hd-menu,.close-search,.type-tools button{background:transparent;border:0;padding:0;color:inherit}
+.hd-menu svg{width:20px;height:20px}
+.read-bar-btn{font-size:14px}
+.side,.otl,.pal-list{overscroll-behavior:contain}
+.doc{scroll-margin-top:32px}
+.sn-t,.otl li a{text-wrap:balance}
+.reader[data-book] .doc-body{font-size:calc(17px + var(--offset,0px))}
+.reader[data-book] .doc-body h2{scroll-margin-top:0}
+.doc-body pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.doc-body .h-anchor{position:absolute}
+.type-tools{display:inline-flex;margin-left:auto;gap:4px}
+.type-tools button{font:400 13px/1.65 var(--mono);min-width:30px;border-radius:4px}
+.type-tools button:hover{color:var(--ink);background:var(--bg2)}
+.type-tools button:disabled{opacity:.45;cursor:default}
+/* 主站通过 src$=".svg" 识别矢量图。离线页用 data URL，沿用同样的白纸边距。 */
+.doc-body figure{margin:32px -24px 12px;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--fig,#fff)}
+.doc-body figure button{display:block;padding:0;border:0;width:100%;background:transparent;cursor:zoom-in}
+.reader[data-book] .doc-body figure img{margin:0;width:100%}
+.reader[data-book] .doc-body iframe.widget{box-sizing:content-box;width:calc(100% - 2px)}
+.bk-group{border-bottom:1px solid var(--line)}
+.bk-group ol{columns:1}
+.bk-group li a{flex:1}
+#zoom{border:0;padding:0;background:none;overflow:visible;cursor:zoom-out;max-width:96vw}
+#zoom::backdrop{background:#14120ee0}
+#zoom img{display:block;width:min(1260px,96vw);max-height:84vh;object-fit:contain;border-radius:12px;background:white}
+#zoom button{border:0;position:absolute;top:-42px;right:0;color:white;background:none;height:40px;width:40px;line-height:1;font-size:32px}
+#palette:not([open]){display:none}
+#palette{width:min(640px,92vw);max-height:74dvh;margin:12vh auto auto;padding:0;position:fixed;color:var(--text)}
+#palette::backdrop{background:rgba(20,18,14,.32)}
+#palette .pal-item:hover{background:var(--bg2)}
+.pal-ico{font:400 12px var(--mono);color:var(--faint);border:0;background:none}
+.mobile-outline{display:block;position:static;padding:16px 0;margin:0 0 16px;max-height:none;border-top:1px solid var(--line)}
+@media(min-width:881px) and (max-width:1060px){
+ .hd-nav{gap:16px}
+ .hd-search{width:96px}
+ .hd-kbd{display:none}
+ .hd-in,.hd-util{gap:16px}
+}
+@media(max-width:880px){
+ :root{--anchor:calc(var(--hd) + 62px)}
+ body:has(#side-open:checked,#nav-open:checked){overflow:hidden}
+ .hd-search span{display:none}
+ #nav-open:not(:checked) ~ .nav-drawer,#side-open:not(:checked) ~ .side{visibility:hidden}
+ .doc-body figure{margin-inline:-20px;border-radius:0;border-inline:0}
+}
+@media(max-width:560px){
+ .reader[data-book] .doc-body{font-size:calc(16.5px + var(--offset,0px))}
+ .doc-meta{gap:8px}
+ .doc-body .h-anchor{display:none}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

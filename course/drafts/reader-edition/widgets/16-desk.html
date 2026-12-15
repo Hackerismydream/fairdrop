@@ -1,0 +1,130 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>南门店两台终端的扫码结果</title><style>/* 与主站 paper.css 的纸色、墨色和状态色一致。 */
+:root{
+ color-scheme:light dark;
+ --bg:light-dark(#f8f6f0,#141311);
+ --panel:light-dark(#f3f0e8,#1b1a17);
+ --fill:light-dark(#efebe1,#1e1d1a);
+ --ink:light-dark(#191816,#ece8de);
+ --text:light-dark(#2b2925,#d8d3c8);
+ --muted:light-dark(#67635a,#a39e92);
+ --line:light-dark(rgba(25,24,22,.13),rgba(236,232,222,.13));
+ --accent:light-dark(#9a4a2a,#dc9a76);
+ --tint:light-dark(#f4e4da,#33231b);
+ --brand:light-dark(#f5be3c,#eeb73a);
+ --warm:light-dark(#f7e2a9,#2e2717);
+ --ok:light-dark(#51693c,#a9bf8e);
+ --green:light-dark(#e6eadb,#232a1c);
+ --mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;font:15.5px/1.8 -apple-system,BlinkMacSystemFont,"PingFang SC","HarmonyOS Sans SC","MiSans","Noto Sans SC","Microsoft YaHei","Segoe UI",sans-serif;color:var(--text);background:var(--bg);-webkit-font-smoothing:antialiased}
+main{padding:24px}
+header,.spread,nav,.row,.steps{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{margin-bottom:18px;flex-wrap:wrap}
+h1{font-size:17px;line-height:1.5;color:var(--ink);font-weight:600;margin:0}
+p{margin:0}
+b{font-weight:600}
+small,.scale{font-size:13px;color:var(--muted)}
+strong,output{font-variant-numeric:tabular-nums}
+.good{color:var(--ok)}
+.hot,.tile.lin strong,.receipt.warn div:last-child b,output{color:var(--accent)}
+button{font:inherit;font-size:14px;line-height:1.5;cursor:pointer;color:var(--muted);border:0;background:none;padding:6px 12px;transition:color .15s,transform .15s}
+button:hover{color:var(--ink)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+nav{gap:16px;flex-wrap:wrap}
+nav button{padding:6px 0;border-bottom:1px solid var(--line)}
+nav button[aria-pressed=true]{color:var(--ink);font-weight:600;border-color:var(--ink);box-shadow:inset 0 -1px var(--ink)}
+.action{background:var(--brand);color:#191816;border-radius:10px;padding:9px 16px;box-shadow:inset 0 -2px 0 rgba(25,24,22,.14);font-weight:600;white-space:nowrap}
+.action:hover{background:#e9ad22;color:#191816}
+.action:active{transform:scale(.97)}
+.foot{margin-top:18px;color:var(--text);border-top:1px solid var(--line);padding-top:14px;font-size:14.5px;line-height:1.75}
+.band,.record,.receipt{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px}
+.band{margin-top:12px}
+.record p{margin:6px 0}
+mark{background:var(--warm);box-shadow:0 1px var(--brand);color:var(--ink);padding:1px}
+.slab,.choices,.stations,.data{display:grid;gap:8px;align-items:stretch}
+.slab{grid-template-columns:repeat(6,minmax(0,1fr))}
+.tile{display:grid;place-items:center;background:var(--bg);border:1px solid var(--line);border-radius:4px;line-height:1.5;padding:9px 0}
+.tile strong{font-size:16px;white-space:nowrap;color:var(--ink)}
+.tile.win{background:var(--green);border-color:color-mix(in srgb,var(--ok) 55%,transparent)}
+.tile.win small{color:var(--ok)}
+.tile.lin{border:1px solid var(--accent)}
+.slope{display:block;width:100%;height:65px}
+.stations{grid-template-columns:repeat(5,minmax(0,1fr));align-items:center}
+.station{display:grid;place-items:center;text-align:center;border-radius:4px;height:78px;background:var(--fill);border:1px solid var(--line);color:var(--ink)}
+.station:nth-child(3){background:var(--fill);border-color:var(--ink)}
+.arrow{text-align:center;font-size:14px;color:var(--muted)}
+.arrow i{display:block;margin:12px 6px 18px;height:2px;background:currentColor;position:relative}
+.arrow i:before{content:"";position:absolute;left:0;top:-4px;width:8px;height:8px;transform:rotate(45deg);border-left:2px solid;border-bottom:2px solid}
+.arrow.active{color:var(--accent);font-weight:600}
+.arrow.active i:after{content:"";width:8px;height:8px;background:var(--accent);position:absolute;top:-3px;animation:travel 1.8s infinite ease-in-out}
+@keyframes travel{0%{left:92%}90%,100%{left:2%}}
+.choices,.data{grid-template-columns:repeat(3,minmax(0,1fr));margin:14px 0}
+.data section{text-align:center;background:var(--fill);padding:14px 4px;border-radius:4px}
+.data section:last-child{background:var(--green);color:var(--ok)}
+.data section:last-child small{color:inherit}
+.data section:last-child.warn{background:var(--tint);color:var(--accent)}
+.data strong{font-size:19px;display:block;margin-top:4px}
+.choices button{padding:8px 2px 12px;font-weight:400;border-bottom:1px solid var(--line)}
+.choices button[aria-pressed=true]{border-color:var(--ink);color:var(--ink);background:var(--fill);box-shadow:inset 0 -1px var(--ink)}
+.choices button b{display:block;font-size:16px;margin-top:6px}
+.choices button span{display:block;font-size:12px;margin-top:5px}
+.choices button:hover{border-color:var(--ink)}
+.finger{font:13px var(--mono);color:var(--text)}
+.feedback{font-size:14px;min-height:24px}
+input[type=range]{width:100%;margin:14px 0 2px;accent-color:var(--ink);cursor:pointer;height:22px}
+output{font-weight:600}
+label{font-weight:600}
+.receipt{padding:7px 16px}
+.receipt div{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:8px 0}
+.receipt div+div{border-top:1px solid var(--line)}
+.receipt span{color:var(--muted);flex:none}
+.receipt b{font-weight:600;text-align:right;overflow-wrap:anywhere;color:var(--ink)}
+.receipt div:last-child b{color:var(--ok)}
+.meter{display:flex;height:20px;border-radius:5px;overflow:hidden;background:var(--fill)}
+.meter i{background:var(--ok);transition:width .18s}
+.meter i+i{background:var(--accent)}
+.scale{display:flex;justify-content:space-between;gap:10px;margin:5px 0}
+.track{display:flex;margin:18px 0 12px;gap:4px}
+.track span{flex:1;background:var(--fill);border-radius:5px;display:grid;place-items:center;font-size:14px;min-height:44px}
+.track span.past{background:var(--green);color:var(--ok)}
+.track span.current{background:var(--tint);color:var(--accent);font-weight:600}
+@media(max-width:570px){
+ main{padding:15px 12px}
+ header{align-items:flex-start;margin-bottom:12px}
+ .tile strong,.station,.action,.choices button b,.foot,.band,.receipt,.feedback{font-size:14px}
+ .station small,.tile small,.finger{font-size:10px}
+ .arrow,.choices button,.steps small,.data small,.track span{font-size:12px}
+ .data section{padding:11px 2px}
+ .data strong{font-size:15px}
+ .receipt{padding:6px 11px}
+ .receipt div{gap:8px}
+ nav{gap:12px}button{font-size:13px}
+ .slope{height:50px}
+ .slab,.choices,.stations,.data,.steps{gap:4px}
+ .band,.record{padding:10px}
+ .station{height:65px}
+ .row{flex-wrap:wrap;gap:6px}
+ .choices button span{font-size:11px}
+ .choices button b{font-size:13px}
+ .choices button{padding:9px 0}
+ .actions{display:grid}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body><main><header><h1>南门店两台终端的扫码结果</h1><nav aria-label="切换情形"><button>2 号柜台</button><button>1 号柜台</button><button>2 号重试</button></nav></header><section aria-live="polite"><div class="receipt"></div><p class="foot"></p></section></main><script>(function common(){
+ window.$=s=>document.querySelector(s)
+ window.choose=(buttons,start,draw)=>{
+  const all=[...document.querySelectorAll(buttons)]
+  function select(i){all.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));draw(i)}
+  all.forEach((b,i)=>b.addEventListener('click',()=>select(i)))
+  select(start)
+ }
+ new ResizeObserver(()=>{try {parent.postMessage({type:'fd-height',height:document.body.offsetHeight},'*')}catch{}}).observe(document.body)
+})();(({fields,cases,start})=>{
+  choose('nav button',start,i=>{
+   const [label,rows,note,warn]=cases[i]
+   $('.receipt').classList.toggle('warn',!!warn)
+   $('.receipt').innerHTML=fields.map((k,j)=>'<div><span>'+k+'</span><b>'+rows[j]+'</b></div>').join('')
+   $('.foot').textContent=note
+  })
+ })({"fields":["核销凭据","本次是否首次核销","柜台提示"],"cases":[["2 号柜台",["14:03 · 2 号柜台","是","可以交货"],"假设 2 号柜台率先核销成功。凭据里留下了这次操作的时间和终端。"],["1 号柜台",["14:03 · 2 号柜台","否","请勿再次交货"],"1 号柜台看到的是 2 号柜台的核销记录。若顾客说还没领到，店员可以去 2 号柜台核实。",true],["2 号重试",["14:03 · 2 号柜台","否","请勿再次交货"],"沿用上一次的请求编号也不会再收到一次交货提示。记录能说明程序办过核销，实际有没有递出商品还得确认。",true]],"start":0});</script></body></html>
