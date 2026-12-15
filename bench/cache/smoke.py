@@ -198,7 +198,7 @@ if __name__ == '__main__':
     assert os.environ.get('FAIRDROP_COMPOSE_LOCK_HELD'), 'use smoke.sh'
     output = ROOT / "bench/results" / time.strftime("local-cache-smoke-%Y%m%d-%H%M%S")
     output.mkdir(parents=True)
-    jars = (Path(os.environ["BASELINE_JAR"]), ROOT / "target/fairdrop-0.1.0-SNAPSHOT.jar")
+    jars = (Path(os.environ["BASELINE_JAR"]), ROOT / "target/fairdrop-1.0.0.jar")
     for idx in (1,2):
         for variant, jar in enumerate(jars):
             result = exercise(jar, bool(variant), idx)

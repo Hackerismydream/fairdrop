@@ -13,7 +13,7 @@
 
     <groupId>com.fairdrop</groupId>
     <artifactId>fairdrop</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>1.0.0</version>
     <name>fairdrop</name>
     <description>限量发售（登记抽签 / 先到先得 / 到店提货）后端课程项目</description>
 

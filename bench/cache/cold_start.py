@@ -101,7 +101,7 @@ if __name__ == '__main__':
     assert os.environ.get('FAIRDROP_COMPOSE_LOCK_HELD'), 'use smoke.sh --cold-start'
     options = argparse.ArgumentParser()
     options.add_argument('--browser', action='store_true')
-    options.add_argument('--jar', type=Path, default=ROOT / 'target/fairdrop-0.1.0-SNAPSHOT.jar')
+    options.add_argument('--jar', type=Path, default=ROOT / 'target/fairdrop-1.0.0.jar')
     args = options.parse_args()
     output = ROOT / 'bench/results' / time.strftime('local-cache-cold-smoke-%Y%m%d-%H%M%S')
     output.mkdir(parents=True)

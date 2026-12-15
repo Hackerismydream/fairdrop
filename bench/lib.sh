@@ -7,7 +7,7 @@ BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$BENCH_DIR/.." && pwd)"
 OUT_DIR="$BENCH_DIR/out"          # token、应用日志等，不进 git
 RESULTS_DIR="$BENCH_DIR/results"  # 每次压测的结果
-JAR="$REPO_DIR/target/fairdrop-0.1.0-SNAPSHOT.jar"
+JAR="$REPO_DIR/target/fairdrop-1.0.0.jar"
 BENCH_JVM_ARGS=(-Xms2g -Xmx2g -XX:ActiveProcessorCount=4)
 REDIS_DB=2
 BENCH_DB=fairdrop_bench

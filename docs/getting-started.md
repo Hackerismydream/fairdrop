@@ -92,7 +92,7 @@ export FAIRDROP_REAL_NAME_PEPPER=dev-only-pepper-do-not-use-outside-local-machin
 mvn spring-boot:run
 # 或者
 mvn -DskipTests package
-java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev
+java -jar target/fairdrop-1.0.0.jar --spring.profiles.active=dev
 ```
 
 实名 HMAC 的密钥（`fairdrop.real-name.pepper`）只从环境变量 `FAIRDROP_REAL_NAME_PEPPER` 读，dev profile 里也不写死。没设就启动失败，日志里说明怎么设。`make run`、`make full-up`、`bench/app.sh` 没设时用 `.env.example` 里的演示值 `dev-only-pepper-do-not-use-outside-local-machine`，只能在本机开发用；测试 profile 在 `application-test.yml` 里有自己的测试值。这个演示值和以前写在 `application-dev.yml` 里的值一样，已有开发库里的实名哈希照样对得上。

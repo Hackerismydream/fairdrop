@@ -1,7 +1,7 @@
 {
   "name": "fairdrop-web",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "FairDrop 演示前端：用户端和管理端，只用于本地演示",
   "type": "module",
   "engines": {
