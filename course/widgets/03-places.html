@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>同样六个人，只有两只熊</title><style>/* 与主站 paper.css 的纸色、墨色和状态色一致。 */
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>42 码的两双鞋</title><style>/* 与主站 paper.css 的纸色、墨色和状态色一致。 */
 :root{
  color-scheme:light dark;
  --bg:light-dark(#f8f6f0,#141311);
@@ -111,7 +111,7 @@ label{font-weight:600}
  .actions{display:grid}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-</style></head><body><main><header><h1>同样六个人，只有两只熊</h1><nav aria-label="切换情形"><button>抽签登记</button><button>到货抢购</button></nav></header><div class="track"></div><div class="spread"></div><p class="foot"></p></main><script>(function common(){
+</style></head><body><main><header><h1>42 码的两双鞋</h1><nav aria-label="切换情形"><button>抽签登记</button><button>到货抢购</button></nav></header><div class="track"></div><div class="spread"></div><p class="foot"></p></main><script>(function common(){
  window.$=s=>document.querySelector(s)
  window.choose=(buttons,start,draw)=>{
   const all=[...document.querySelectorAll(buttons)]
@@ -123,7 +123,7 @@ label{font-weight:600}
 })();(names=>{
  choose('nav button',0,i=>{
   $('.track').innerHTML=names.map((name,n)=>'<span class="'+(!i||n<2?'past':'')+'">'+name+'</span>').join('')
-  $('.spread').innerHTML='<b>'+(i?'2 人占到库存':'6 人都能报名')+'</b><small>'+(i?'还剩 0 只':'中签名额 2 个')+'</small>'
-  $('.foot').textContent=i?'假设系统按图里的顺序处理购买，阿宁和小鹿各占到一只，阿杰赶到时已经没货了。':'绿色表示登记已经收下。最后来的小林也能参加抽签，等到晚上九点才知道谁可以买。'
+  $('.spread').innerHTML='<b>'+(i?'2 人占到库存':'6 人都能报名')+'</b><small>'+(i?'还剩 0 双':'中签名额 2 个')+'</small>'
+  $('.foot').textContent=i?'假设系统按图里的顺序处理购买，阿宁和小鹿各买到一双，阿杰赶到时已经没货了。':'绿色表示登记已经收下。最后来的小林也能参加抽签，等到晚上九点才知道谁可以买。'
  })
 })(["阿宁","小鹿","阿杰","老周","小夏","小林"]);</script></body></html>

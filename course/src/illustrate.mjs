@@ -19,20 +19,22 @@ function fig(id,h,body,bg=sand) {
  const defs=[[ink,'a'],[green,'j'],[red,'r']].map(([c,i])=>'<marker id="'+i+'" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5 0 10 2 5Z" fill="'+c+'"/></marker>').join('')
  writeFileSync(folder+id+'.svg','<svg xmlns="http://www.w3.org/2000/svg" width="800" height="'+h+'" viewBox="0 0 800 '+h+'" stroke-linecap="round" stroke-linejoin="round" font-family="PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif"><defs>'+defs+'<pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="0.86" fill="#5d4a39" opacity="0.11"/></pattern></defs>'+rect(0,0,800,h,bg,19,'none')+rect(0,0,800,h,'url(#dots)',19,'none')+body+'</svg>')
 }
-function bear(x,y,k,scarf=red,rot=-5){
- const fur='#fffdf4',st=3
- return g(x,y,
- path('M-34 20 Q-70 53 -51 68 Q-34 77 -26 48 L26 48 Q32 73 50 64 Q65 50 35 20Z',fur,ink,st)+
- path('M-30 24 Q-48 58 -31 83 Q0 93 31 83 Q49 61 30 22Z',fur,ink,st)+
- o(-26,77,17,fur,ink,st)+o(26,77,17,fur,ink,st)+o(-26,77,8,pink,'none')+o(26,77,8,pink,'none')+
- path('M11 29 Q33 41 36 68 L17 64 10 39Z',scarf,ink,st)+
- path('M-34 18 Q0 32 35 18 L37 36 Q0 50 -38 35Z',scarf,ink,st)+
- o(-39,-35,18,fur,ink,st)+o(39,-35,18,fur,ink,st)+o(-39,-35,9,'#fcb9a7','none')+o(39,-35,9,'#fcb9a7','none')+
- path('M-49 -9 C-48 -60 48 -60 49 -9 C69 39 -68 39 -49 -9Z',fur,ink,st)+
- o(-28,8,7,'#ffb9b2','none')+o(28,8,7,'#ffb9b2','none')+
- dot(-19,-6,4.3)+dot(19,-6,4.3)+path('M-5 0 Q0 -4 5 0 Q0 9 -5 0Z',ink)+
- path('M0 3 Q-3 12 -9 6 M0 3 Q4 12 9 6','none',ink,2.7)+
- star(33,-29,11,butter),rot,k)
+const sneaker=`<g stroke="#382832" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round">
+<path fill="#bd4538" d="M20 100Q14 87 23 66L24 30Q26 22 37 25L70 31L78 16L94 22L106 54L148 75Q188 75 188 98Z"/>
+<path fill="#fffaf0" d="M39 95Q42 81 28 67L33 47L72 53L83 35Q101 59 149 77L149 92Z"/>
+<path fill="#df6344" d="M19 77L51 70L67 97L18 97Z"/>
+<path fill="#f5c55c" d="M56 82L81 58L94 63L79 79L121 69L100 87L62 89Z"/>
+<path fill="#e66145" d="M124 91Q135 70 167 76Q190 78 190 94Z"/>
+<path fill="#bd4538" d="M26 39L27 24L71 34L74 49Z"/>
+<path d="M73 38L89 34M83 49L98 43M93 56L105 51M105 63L116 57M115 68L126 63" stroke-width="5.5" stroke="#382832"/>
+<path d="M73 38L89 34M83 49L98 43M93 56L105 51M105 63L116 57M115 68L126 63" stroke-width="3" stroke="#fffcf2"/>
+<path fill="#f0b95e" d="M16 99L190 87L191 99Q181 113 158 114L22 114Q14 112 16 99Z"/>
+<path fill="#fffaef" d="M15 92Q77 92 112 94Q157 96 190 86L192 94Q176 106 146 106L16 106Z"/>
+<path d="M33 101H57M71 101H87M28 114V110M39 114V110M50 114V110M132 114V110M143 114V110M154 114V110" stroke-width="2"/>
+<circle cx="40" cy="34" r="4" fill="#f2bc5c"/>
+</g>`
+function shoe(x,y,k,rot=-5){
+ return g(x,y,g(-103,-65,sneaker),rot,k*.67)
 }
 function ticket(x,y,w,lab,detail,color,angle=0){
  return g(x,y,rect(3,4,w,74,'#42372518',10,'none')+rect(0,0,w,74,color,10)+dash('M'+(w-25)+' 4v66')+
@@ -43,15 +45,17 @@ function box(x,y,w,title,note,c=white){
 }
 fig('01-counter',302,
  rect(31,27,736,247,'#e4c3ae',16,ink,2.4)+rect(27,22,736,247,white,16,ink,2.4)+
- rect(43,38,347,213,'#ffd2c6',11,'none')+o(214,143,91,'#ffebbe','none')+
- path('M44 214 Q120 188 239 211 T389 205 L389 240 Q389 251 378 251 H54 Q43 251 43 240Z','#e6a79d','none')+
- g(215,226,'<ellipse rx="137" ry="12" fill="#cd827e"/>')+
- bear(144,123,1.12,red,-8)+bear(282,130,1.04,green,9)+star(81,92,16)+star(354,125,16)+star(218,57,11,white)+star(208,148,8,white)+
- t(425,73,'晴空系列  /  限定款',19,red,650,'start')+
- t(423,124,'云朵熊',41,ink,800,'start')+pill(679,106,96,'共 2 只',butter)+
- dash('M425 148 H730')+t(426,179,'20:00',16,ink,600,'start',true)+t(730,179,'20:30',16,ink,600,'end',true)+
- rect(425,194,303,8,'#ebdfd4',4,'none')+rect(425,194,291,8,red,4,'none')+o(716,198,7,white,red,3)+
- t(425,234,'5 人已登记',18,sub,550,'start')+t(730,234,'还剩 1 分钟',19,red,700,'end'))
+ rect(43,38,347,213,'#f9e1c8',11,'none')+o(214,143,96,'#fff1c7','none')+
+ g(68,40,'<ellipse cx="150" cy="182" rx="124" ry="12" fill="#d6a98f"/>'+
+ g(181,68,g(-103,-65,sneaker),8,.98)+g(114,128,g(-103,-65,sneaker),-7,1.07))+
+ star(93,80,13)+star(340,172,11,white)+
+ t(424,80,'红白篮球鞋',28,ink,760,'start')+t(730,80,'¥699',24,red,700,'end')+
+ R(2,i=>g(425,119+i*40,t(0,0,[42,43][i]+' 码',20,ink,680,'start')+
+ t(106,0,(i+2)+' 双',19,ink,560)+t(305,0,[5,2][i]+' 人已登记',18,sub,520,'end')))+
+ dash('M425 179 H730')+
+ t(425,211,'20:00',16,ink,600,'start',true)+t(730,211,'20:30',16,ink,600,'end',true)+
+ t(578,211,'还剩 1 分钟',17,red,650)+
+ rect(425,226,303,7,'#ebdfd4',4,'none')+rect(425,226,293,7,red,4,'none')+o(718,229,6,white,red,3))
 fig('01-handoff',257,
  t(41,40,'21:00   抽签排名',18,sub,600,'start')+t(522,40,'21:30   付款截止',18,sub,600,'start')+
  ticket(40,64,198,'01    阿宁','拿到购买资格',pink,-2)+ticket(40,156,198,'02    小林','拿到购买资格',mint,1)+
@@ -159,7 +163,7 @@ fig('01-wait',272,
  t(753,247,'补登结束后，每轮 10 万人全部在册',17,green,600,'end'))
 
 fig('03-clock',261,
- t(44,44,'小林在地铁上登记',22,ink,680,'start')+bear(719,59,.46,green,11)+
+ t(44,44,'小林在地铁上登记',22,ink,680,'start')+shoe(719,59,.58,11)+
  rect(50,128,699,9,mint,4,'none')+rect(478,128,271,9,pink,4,'none')+
  path('M478 66V237','none',red,2,'stroke-dasharray="5 5"')+pill(478,60,170,'20:30:00 截止',pink,red,17)+
  [['手机发出请求','20:29:58',120],['后台受理','20:29:59.800',347],['写入数据库','20:30:01',658]].map(([s,time,x],i)=>
@@ -168,8 +172,8 @@ fig('03-clock',261,
 fig('06-sign',244,
  g(42,36,
  rect(0,28,296,142,white,4)+rect(16,84,110,86,lilac,2)+rect(143,85,130,70,mint,3)+
- bear(209,114,.38)+R(8,i=>rect(i*39-8,12,39,59,i%2?white:pink,9))+
- rect(41,-8,220,45,butter,9)+t(151,23,'云朵玩具 · 南门店',19,ink,700)+
+ shoe(209,114,.38)+R(8,i=>rect(i*39-8,12,39,59,i%2?white:pink,9))+
+ rect(41,-8,220,45,butter,9)+t(151,23,'球鞋店 · 南门店',19,ink,700)+
  g(57,131,rect(-48,-17,110,34,ink,4)+t(7,6,'暂停营业',16,white),-7))+
  ticket(413,37,322,'顾客选店','只列出还在营业的店',mint,-2)+
  ticket(410,128,320,'管理后台','仍有南门店的编号和地址',white,1.5))
@@ -179,19 +183,19 @@ fig('11-pause',270,
  R(16,j=>i||j<3||j>8?o(209+34*j,y,8,i?butter:mint):'')).join('')+
  t(414,130,'都还在等答复',16,red,600)+t(414,226,'又有人排进来了',16,red,600)+t(695,246,'时间',16,sub))
 fig('14-slot',310,
- t(32,44,'两只限定款的订单',21,ink,700,'start')+bear(722,51,.42)+
+ t(32,44,'42 码的两份名额',21,ink,700,'start')+shoe(722,51,.42)+
  t(35,114,'名额一',18,ink,650,'start')+t(35,240,'名额二',18,ink,650,'start')+
  ticket(130,74,172,'阿宁','过期未付',pink,-2)+ticket(363,72,172,'老周','假设也没付',butter,1.5)+ticket(594,73,169,'小夏','新的待付款单',mint,-1.5)+
  arrow('M314 111 H350')+arrow('M547 111H579')+
  ticket(130,199,172,'小林','已付款',mint,-2)+line(331,237,414,green,2)+check(745,238)+t(527,218,'一直是小林的那一张订单',18,green,650))
 fig('15-cart',234,
  t(40,39,'周五之后的补货',20,ink,680,'start')+
- R(4,i=>g(83+i*84,113,bear(0,0,.59,i===3?red:green,i%2?4:-4)+rect(-38,22,76,46,i===3?pink:butter,4)+star(0,42,11,white)))+
+ R(4,i=>g(83+i*84,113,shoe(0,0,.59,i%2?4:-4)+rect(-38,22,76,46,i===3?pink:butter,4)+star(0,42,11,white)))+
  rect(425,33,334,169,white,14)+t(448,72,'我的订单',20,ink,670,'start')+pill(662,65,137,'生成中',butter,ink,17)+
- line(446,94,292,'#ded8cd',1.5)+t(447,130,'云朵熊限定款   × 1',19,ink,600,'start')+t(447,168,'订单号已经有了，稍后可以付款',16,sub,500,'start'))
+ line(446,94,292,'#ded8cd',1.5)+t(447,130,'红白篮球鞋 · 42 码 × 1',19,ink,600,'start')+t(447,168,'订单号已经有了，稍后可以付款',16,sub,500,'start'))
 fig('18-ad',254,
  g(36,35,rect(0,0,344,179,white,9)+rect(139,-10,65,20,butter,3,'none')+t(28,43,'本周发售公告',21,ink,700,'start')+
- bear(278,92,.76)+t(29,89,'周五 20:30',22,red,680,'start')+t(29,123,'登记截止',19,ink,570,'start')+path('M26 97 Q92 100 142 97','none',red,2.1),-2)+
+ shoe(278,92,.76)+t(29,89,'周五 20:30',22,red,680,'start')+t(29,123,'登记截止',19,ink,570,'start')+path('M26 97 Q92 100 142 97','none',red,2.1),-2)+
  g(430,39,rect(0,0,329,178,white,9)+t(26,41,'后台设置',20,ink,680,'start')+
  t(26,82,'截止时间',17,sub,500,'start')+rect(26,94,276,52,lilac,7,'none')+t(45,128,'周五 18:00',21,ink,660,'start')+o(275,120,12)+path('M275 111V120L283 125'),1))
 fig('20-sets',295,
@@ -202,6 +206,6 @@ fig('20-sets',295,
  path('M206 202V219H754V202','none',red,2.5)+t(479,252,'不该发确认卡的共 170 道',18,red,650))
 fig('23-replies',273,
  t(32,42,'如果只留最后一次成功答复',21,ink,680,'start')+
- ticket(35,89,203,'第一次 · 常规款','与最终登记不符',pink,-3)+ticket(291,80,205,'第二次 · 限定款','这一次回对了',mint,2)+
- arrow('M249 119H278')+arrow('M514 121H551')+rect(564,84,204,77,white,8)+t(667,117,'数据库',16,sub)+t(667,145,'小林 · 限定款',20,ink,700)+
+ ticket(35,89,203,'第一次 · 43 码','与最终登记不符',pink,-3)+ticket(291,80,205,'第二次 · 42 码','这一次回对了',mint,2)+
+ arrow('M249 119H278')+arrow('M514 121H551')+rect(564,84,204,77,white,8)+t(667,117,'数据库',16,sub)+t(667,145,'小林 · 42 码',20,ink,700)+
  path('M117 174V218H670V176','none',red,2,'stroke-dasharray="5 4"')+rect(219,197,355,39,pink,12,'none')+t(396,223,'第一条也得跟库里这一行比',18,red,640))

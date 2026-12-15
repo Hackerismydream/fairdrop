@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>最后一件库存的两种去向</title><style>/* 与主站 paper.css 的纸色、墨色和状态色一致。 */
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>最后一双鞋的库存预留</title><style>/* 与主站 paper.css 的纸色、墨色和状态色一致。 */
 :root{
  color-scheme:light dark;
  --bg:light-dark(#f8f6f0,#141311);
@@ -111,7 +111,7 @@ label{font-weight:600}
  .actions{display:grid}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-</style></head><body><main><header><h1>最后一件库存的两种去向</h1><nav aria-label="切换情形"><button>消费者先到</button><button>补偿先到</button></nav></header><section aria-live="polite"><div class="receipt"></div><p class="foot"></p></section></main><script>(function common(){
+</style></head><body><main><header><h1>最后一双鞋的库存预留</h1><nav aria-label="切换情形"><button>消费者先到</button><button>补偿先到</button></nav></header><section aria-live="polite"><div class="receipt"></div><p class="foot"></p></section></main><script>(function common(){
  window.$=s=>document.querySelector(s)
  window.choose=(buttons,start,draw)=>{
   const all=[...document.querySelectorAll(buttons)]
@@ -127,4 +127,4 @@ label{font-weight:600}
    $('.receipt').innerHTML=fields.map((k,j)=>'<div><span>'+k+'</span><b>'+rows[j]+'</b></div>').join('')
    $('.foot').textContent=note
   })
- })({"fields":["小鹿的预留","库存能否退回","后来到达的消息"],"cases":[["消费者先到",["R → P　已认领","不能按超时预留回收","同一单号不能重复建单"],"消费者不必等到发布端把状态改成 C。它先认领了，后面的任务就不能再把这一件当作无人管的预留。"],["补偿先到",["超过宽限，仍处在 R","退回这 1 件","旧单号不能再买走它"],"假设小夏已经抢到了退回的那一件。小鹿原来的消息即使这时才送到，也必须识别出它对应的预留已经被回收。"]],"start":0});</script></body></html>
+ })({"fields":["小鹿的预留","库存能否退回","后来到达的消息"],"cases":[["消费者先到",["R → P　已认领","不能按超时预留回收","同一单号不能重复建单"],"消费者不必等到发布端把状态改成 C。它先认领了，后面的任务就不能再把这一双鞋当作无人管的预留。"],["补偿先到",["超过宽限，仍处在 R","退回这 1 双","旧单号不能再买走它"],"假设小夏已经抢到了退回的那一双。小鹿原来的消息即使这时才送到，也必须识别出它对应的预留已经被回收。"]],"start":0});</script></body></html>

@@ -44,11 +44,11 @@ const [bookTitle,...intro]=read('site/overview.md').trim().split('\n')
 articles.unshift({id:'book',title:bookTitle.slice(2),topic:'全书导读',lines:intro})
 // 主站和仓库里的章节链接指向整章。单页版有稳定的小节编号，可以直接定位到例子。
 const examples=new Map([
- ['登记后换款的例子','12-s3'],
+ ['登记后换码的例子','12-s3'],
  ['付款赶上关单的那一刻','14-s2'],
  ['普通切主演练','12-s4'],
  ['等消息确认的那三秒','12-s2'],
- ['小林换款的例子','12-s3'],
+ ['小林换码的例子','12-s3'],
  ['代抽线索的复核','19-s3'],
  ['重新算一遍','13-s4'],
 ])

@@ -111,7 +111,7 @@ label{font-weight:600}
  .actions{display:grid}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-</style></head><body><main><header><h1>草稿上的两个名额</h1><nav aria-label="切换情形"><button>正常发布</button><button>没有款式</button><button>预热失败</button></nav></header><section aria-live="polite"><div class="receipt"></div><p class="foot"></p></section></main><script>(function common(){
+</style></head><body><main><header><h1>草稿上的两个名额</h1><nav aria-label="切换情形"><button>正常发布</button><button>没有鞋码</button><button>预热失败</button></nav></header><section aria-live="polite"><div class="receipt"></div><p class="foot"></p></section></main><script>(function common(){
  window.$=s=>document.querySelector(s)
  window.choose=(buttons,start,draw)=>{
   const all=[...document.querySelectorAll(buttons)]
@@ -127,4 +127,4 @@ label{font-weight:600}
    $('.receipt').innerHTML=fields.map((k,j)=>'<div><span>'+k+'</span><b>'+rows[j]+'</b></div>').join('')
    $('.foot').textContent=note
   })
- })({"fields":["发布前","事务里的检查","提交之后"],"cases":[["正常发布",["草稿 · 限定款 2 个","检查通过","已发布 · 预热登记时间"],"其他条件都满足。事务提交后，Redis 才会收到这场发售的开放和截止时间。"],["没有款式",["草稿 · 没有款式","检查未通过，回滚","仍是草稿"],"同事打开的是旧页面。等发布拿到锁，库里的款式已经被清空，先前在事务里改过的状态也会撤销。",true],["预热失败",["草稿 · 限定款 2 个","检查通过","已发布 · 等首次登记时补上"],"发布事务已经完成。第一次有人登记时，程序发现 Redis 缺少时间窗口，可以再从库里取一次。"]],"start":0});</script></body></html>
+ })({"fields":["发布前","事务里的检查","提交之后"],"cases":[["正常发布",["草稿 · 42 码 2 双","检查通过","已发布 · 预热登记时间"],"其他条件都满足。事务提交后，Redis 才会收到这场发售的开放和截止时间。"],["没有鞋码",["草稿 · 没有鞋码","检查未通过，回滚","仍是草稿"],"同事打开的是旧页面。等发布拿到锁，店员已经删掉了所有鞋码，先前在事务里改过的状态也会撤销。",true],["预热失败",["草稿 · 42 码 2 双","检查通过","已发布 · 等首次登记时补上"],"发布事务已经完成。第一次有人登记时，程序发现 Redis 缺少时间窗口，可以再从库里取一次。"]],"start":0});</script></body></html>

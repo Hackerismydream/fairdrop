@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>同一个人又选了另一款</title><style>/* 与主站 paper.css 的纸色、墨色和状态色一致。 */
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>同一场登记两个鞋码</title><style>/* 与主站 paper.css 的纸色、墨色和状态色一致。 */
 :root{
  color-scheme:light dark;
  --bg:light-dark(#f8f6f0,#141311);
@@ -111,7 +111,7 @@ label{font-weight:600}
  .actions{display:grid}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-</style></head><body><main><header><h1>同一个人又选了另一款</h1><nav aria-label="切换情形"><button>场次和用户</button><button>加上款式</button><button>只看用户</button></nav></header><section aria-live="polite"><div class="receipt"></div><p class="foot"></p></section></main><script>(function common(){
+</style></head><body><main><header><h1>同一场登记两个鞋码</h1><nav aria-label="切换情形"><button>场次和用户</button><button>加上 SKU</button><button>只看用户</button></nav></header><section aria-live="polite"><div class="receipt"></div><p class="foot"></p></section></main><script>(function common(){
  window.$=s=>document.querySelector(s)
  window.choose=(buttons,start,draw)=>{
   const all=[...document.querySelectorAll(buttons)]
@@ -127,4 +127,4 @@ label{font-weight:600}
    $('.receipt').innerHTML=fields.map((k,j)=>'<div><span>'+k+'</span><b>'+rows[j]+'</b></div>').join('')
    $('.foot').textContent=note
   })
- })({"fields":["已有记录","新请求","数据库的判断"],"cases":[["场次和用户",["周五 · 小林 · 限定款","周五 · 小林 · 常规款","同一场已经登记过"],"用场次和用户识别重复，周五的第二次登记写不进去。到了周日，场次换了，小林还能报名。"],["加上款式",["周五 · 小林 · 限定款","周五 · 小林 · 常规款","第二行也能写入"],"把款式也放进唯一索引，两次登记的组合就不同了，小林能在同一场占两条。",true],["只看用户",["周五 · 小林 · 限定款","周日 · 小林 · 限定款","连周日也被拒绝"],"如果只要求用户编号唯一，周五报过名的人以后就再也报不上了。",true]],"start":0});</script></body></html>
+ })({"fields":["已有记录","新请求","数据库的判断"],"cases":[["场次和用户",["周五 · 小林 · 42 码","周五 · 小林 · 43 码","同一场已经登记过"],"用场次和用户识别重复，周五的第二次登记写不进去。到了周日，场次换了，小林还能报名。"],["加上 SKU",["周五 · 小林 · 42 码","周五 · 小林 · 43 码","第二行也能写入"],"把 SKU 编号也放进唯一索引，两次登记的组合就不同了，小林能在同一场占两条。",true],["只看用户",["周五 · 小林 · 42 码","周日 · 小林 · 42 码","连周日也被拒绝"],"如果只要求用户编号唯一，周五报过名的人以后就再也报不上了。",true]],"start":0});</script></body></html>
