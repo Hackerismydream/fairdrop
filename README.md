@@ -4,6 +4,7 @@
 
 **一家球鞋店的限量发售后端：登记、抽签、付款、递补、提货，用 Spring Boot 从零实现。**
 
+[![版本 v1.0.0](https://img.shields.io/badge/release-v1.0.0-be123c.svg)](https://github.com/Hackerismydream/fairdrop/releases/tag/v1.0.0)
 [![Java 17+](https://img.shields.io/badge/Java-17%2B-be123c.svg)](pom.xml)
 [![Spring Boot 3.5.16](https://img.shields.io/badge/Spring%20Boot-3.5.16-be123c.svg)](pom.xml)
 [![MySQL · Redis · RabbitMQ](https://img.shields.io/badge/MySQL%20%C2%B7%20Redis%20%C2%B7%20RabbitMQ-2a2925.svg)](docker-compose.yml)

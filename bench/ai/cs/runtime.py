@@ -220,7 +220,7 @@ def launch(run, out, stub, concurrency, max_calls, extra=(), *, instance=None):
                     "fairdrop.registration.management.url": "http://127.0.0.1:" + str(routes["management"]),
                 })
                 env["FAIRDROP_CS_TEST_DATABASE"] = app.db
-            jar = ROOT / "target/fairdrop-0.1.0-SNAPSHOT.jar"
+            jar = ROOT / "target/fairdrop-1.0.0.jar"
             check(jar.is_file(), "请先 make package")
             java = ["java", "-jar", str(jar)]
             fixture = env.pop("FAIRDROP_CS_FIXTURE_CLASSPATH", None)

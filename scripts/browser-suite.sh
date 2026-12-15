@@ -49,7 +49,7 @@ docker exec -i fairdrop-mysql-1 mysql --default-character-set=utf8mb4 -uroot -pf
 
 export FAIRDROP_REAL_NAME_PEPPER="$(sed -n 's/^FAIRDROP_REAL_NAME_PEPPER=//p' .env.example)"
 FAIRDROP_DRAW_BEACON=fixed FAIRDROP_DRAW_COMMIT_LEAD=5s FAIRDROP_DRAW_FREEZE_MARGIN=2s FAIRDROP_DRAW_CANCEL_GUARD=1s \
-  java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev --server.address=127.0.0.1 > "$work/walkthrough-app.log" 2>&1 &
+  java -jar target/fairdrop-1.0.0.jar --spring.profiles.active=dev --server.address=127.0.0.1 > "$work/walkthrough-app.log" 2>&1 &
 app=$!
 for _ in $(seq 1 180); do
   kill -0 "$app" || { tail -80 "$work/walkthrough-app.log"; exit 1; }

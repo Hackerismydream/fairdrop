@@ -370,8 +370,8 @@ POST /api/drops/{dropId}/registrations   {"skuId": 1}
 切换模式（`REDIS_STREAM` 在本机跑通过；`SYNC_DB` 在本机是用 `bench/app.sh start SYNC_DB` 跑的，带 dev、bench 两个 profile）：
 
 ```bash
-java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev --fairdrop.registration.ack-mode=REDIS_STREAM
-java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev --fairdrop.registration.ack-mode=SYNC_DB
+java -jar target/fairdrop-1.0.0.jar --spring.profiles.active=dev --fairdrop.registration.ack-mode=REDIS_STREAM
+java -jar target/fairdrop-1.0.0.jar --spring.profiles.active=dev --fairdrop.registration.ack-mode=SYNC_DB
 ```
 
 RabbitMQ 和 Stream 两种消费者在三种模式下都常驻：切换过模式的话，另一条通道里剩下的登记照样会落库，开抽前检查两条通道都看。

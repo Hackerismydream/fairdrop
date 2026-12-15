@@ -33,7 +33,7 @@ api_port=${PAYMENT_WEB_API_PORT:-18193}
 web_port=${PAYMENT_WEB_PORT:-15193}
 preview_port=${PAYMENT_PREVIEW_PORT:-15194}
 export FAIRDROP_REAL_NAME_PEPPER="${FAIRDROP_REAL_NAME_PEPPER:-$(sed -n 's/^FAIRDROP_REAL_NAME_PEPPER=//p' .env.example)}"
-java -jar target/fairdrop-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev,bench \
+java -jar target/fairdrop-1.0.0.jar --spring.profiles.active=dev,bench \
   --spring.datasource.url="jdbc:mysql://127.0.0.1:13306/$db?characterEncoding=UTF-8" --spring.data.redis.database=13 \
   --fairdrop.payment.rabbit.queue=fairdrop.backfill.payment-web \
   --fairdrop.registration.rabbit.exchange=fairdrop.registration.payment-web \

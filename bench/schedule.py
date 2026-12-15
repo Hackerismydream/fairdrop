@@ -163,7 +163,7 @@ def cmd(*args):
 
 
 def build():
-    jar = HERE.parent / "target/fairdrop-0.1.0-SNAPSHOT.jar"
+    jar = HERE.parent / "target/fairdrop-1.0.0.jar"
     return dict(commit=cmd("git", "-C", HERE.parent, "rev-parse", "HEAD"),
                 jarSha256=hashlib.sha256(jar.read_bytes()).hexdigest())
 
