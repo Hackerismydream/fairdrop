@@ -287,7 +287,7 @@ make web-test       # 前端：lint、类型检查、Vitest
 
 集成测试连 compose 起的真实 MySQL、Redis 和 RabbitMQ，用单独的测试库、Redis db 和队列，不碰开发数据。前端用 Vitest 跑单元和组件测试，用 Playwright 走查页面。各套件的用例数、测试怎么组织、故障注入测试的做法见 [docs/testing.md](docs/testing.md)。
 
-每次推送，[CI](.github/workflows/ci.yml) 会跑后端单元测试、前端检查和打包、构建镜像。集成测试以本地结果为准，原因写在[测试文档](docs/testing.md#ci)里。
+每次推送和每个 pull request，[CI](.github/workflows/ci.yml) 会跑后端的单元测试和集成测试、前端检查和打包、构建镜像，各个 job 的说明见[测试文档](docs/testing.md#ci)。
 
 <details>
 <summary><b>技术栈和版本</b></summary>

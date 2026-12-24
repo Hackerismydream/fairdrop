@@ -1,5 +1,5 @@
 # 推到 main、每个 pull request 时运行，各 job 使用独立的 runner。
-# 集成测试和浏览器走查只在手动触发（workflow_dispatch）时跑，原因见 docs/testing.md 的 CI 一节。
+# 浏览器走查只在手动触发（workflow_dispatch）时跑，各 job 的说明见 docs/testing.md 的 CI 一节。
 name: CI
 
 on:
@@ -45,7 +45,6 @@ jobs:
 
   integration:
     name: 后端集成测试
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
