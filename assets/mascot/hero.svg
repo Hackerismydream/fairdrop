@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" role="img" aria-label="FairDrop：谁都能复算的限量发售后端">
+  <defs>
+    <linearGradient id="fd-body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ec6a86"/>
+      <stop offset="1" stop-color="#d63f5f"/>
+    </linearGradient>
+    <linearGradient id="fd-glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef6f9"/>
+      <stop offset="1" stop-color="#dcebf1"/>
+    </linearGradient>
+    <radialGradient id="fd-ball" cx=".38" cy=".34" r=".7">
+      <stop offset="0" stop-color="#c81e4f"/>
+      <stop offset="1" stop-color="#9f1239"/>
+    </radialGradient>
+    <radialGradient id="fd-blue" cx=".38" cy=".34" r=".7">
+      <stop offset="0" stop-color="#4f97f3"/>
+      <stop offset="1" stop-color="#2b7de9"/>
+    </radialGradient>
+
+    <linearGradient id="fd-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff7f5"/><stop offset="1" stop-color="#ffe4e8"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="400" rx="24" fill="url(#fd-bg)"/>
+  <g fill="#be123c" opacity=".10">
+    <circle cx="1180" cy="70" r="90"/><circle cx="1240" cy="360" r="60"/><circle cx="60" cy="360" r="40"/>
+  </g>
+  <g fill="#be123c" opacity=".35">
+    <circle cx="470" cy="70" r="5"/><circle cx="1150" cy="215" r="6"/><circle cx="410" cy="330" r="4"/><circle cx="1010" cy="60" r="4"/>
+  </g>
+  <g transform="translate(70 54) scale(1.45)">
+    <ellipse cx="128" cy="190" rx="86" ry="6.5" fill="#2a2925" opacity=".12"/>
+    <!-- 顶钮 -->
+    <rect x="110" y="9" width="40" height="24" rx="7" fill="url(#fd-body)" stroke="#2a2925" stroke-width="5"/>
+    <!-- 玻璃罩：圆顶直边，和机身一样宽 -->
+    <path d="M52,104 V62 A38,38 0 0 1 90,24 H170 A38,38 0 0 1 208,62 V104 Z" fill="url(#fd-glass)"/>
+    <!-- 罩子里的球：下排五颗、中间是蓝的，上排四颗卡在下排的缝里 -->
+    <g>
+      <circle cx="85" cy="63" r="13.5" fill="url(#fd-ball)"/>
+      <circle cx="115" cy="63" r="13.5" fill="url(#fd-ball)"/>
+      <circle cx="145" cy="63" r="13.5" fill="url(#fd-ball)"/>
+      <circle cx="175" cy="63" r="13.5" fill="url(#fd-ball)"/>
+      <circle cx="70" cy="86" r="13.5" fill="url(#fd-ball)"/>
+      <circle cx="100" cy="86" r="13.5" fill="url(#fd-ball)"/>
+      <circle cx="130" cy="86" r="13.5" fill="url(#fd-blue)"/>
+      <circle cx="160" cy="86" r="13.5" fill="url(#fd-ball)"/>
+      <circle cx="190" cy="86" r="13.5" fill="url(#fd-ball)"/>
+    </g>
+    <g fill="#fff" opacity=".75">
+      <circle cx="80" cy="58" r="3"/><circle cx="110" cy="58" r="3"/><circle cx="140" cy="58" r="3"/><circle cx="170" cy="58" r="3"/>
+      <circle cx="65" cy="81" r="3"/><circle cx="95" cy="81" r="3"/><circle cx="125" cy="81" r="3"/><circle cx="155" cy="81" r="3"/><circle cx="185" cy="81" r="3"/>
+    </g>
+    <!-- 罩子左上的高光 -->
+    <path d="M63,52 V60 M63,46 A26,26 0 0 1 84,35" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
+    <!-- 机身 -->
+    <path d="M52,110 H208 V166 A14,14 0 0 1 194,180 H66 A14,14 0 0 1 52,166 Z" fill="url(#fd-body)"/>
+    <path d="M52,112 H208 V124 C160,119 100,121 52,132 Z" fill="#fff" opacity=".16"/>
+    <!-- 分隔条 -->
+    <rect x="52" y="100" width="156" height="12" fill="#2a2925"/>
+    <!-- 外轮廓 -->
+    <path d="M52,166 V62 A38,38 0 0 1 90,24 H170 A38,38 0 0 1 208,62 V166 A14,14 0 0 1 194,180 H66 A14,14 0 0 1 52,166 Z" fill="none" stroke="#2a2925" stroke-width="5" stroke-linejoin="round"/>
+    <!-- 脸 -->
+    <ellipse cx="102" cy="138" rx="7" ry="10" fill="#2a2925"/>
+    <ellipse cx="158" cy="138" rx="7" ry="10" fill="#2a2925"/>
+    <circle cx="104.5" cy="134" r="2.8" fill="#fff"/>
+    <circle cx="160.5" cy="134" r="2.8" fill="#fff"/>
+    <path d="M121,158 Q130,166 139,158" fill="none" stroke="#2a2925" stroke-width="4.5" stroke-linecap="round"/>
+    <!-- 出货口和金色胶囊 -->
+    <rect x="38" y="150" width="40" height="32" rx="8" fill="#2a2925"/>
+    <circle cx="56" cy="168" r="10.5" fill="#f5be3c"/>
+    <path d="M45.5,168 H66.5" stroke="#c98f12" stroke-width="2"/>
+    <circle cx="52" cy="163" r="2.6" fill="#fff" opacity=".85"/>
+  </g>
+  <text x="470" y="185" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Noto Sans SC', sans-serif" font-size="92" font-weight="800" fill="#2a2925" letter-spacing="-2">FairDrop</text>
+  <text x="474" y="243" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" font-size="32" font-weight="600" fill="#be123c">谁都能复算的限量发售后端</text>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" font-size="20" fill="#5b4a4e">
+    <rect x="474" y="282" width="116" height="40" rx="20" fill="#fff" stroke="#f3c3cc"/><text x="532" y="308" text-anchor="middle">实名登记</text>
+    <text x="599" y="308" fill="#be123c">→</text>
+    <rect x="628" y="282" width="136" height="40" rx="20" fill="#fff" stroke="#f3c3cc"/><text x="696" y="308" text-anchor="middle">可复算抽签</text>
+    <text x="773" y="308" fill="#be123c">→</text>
+    <rect x="802" y="282" width="136" height="40" rx="20" fill="#fff" stroke="#f3c3cc"/><text x="870" y="308" text-anchor="middle">付款与递补</text>
+    <text x="947" y="308" fill="#be123c">→</text>
+    <rect x="976" y="282" width="116" height="40" rx="20" fill="#fff" stroke="#f3c3cc"/><text x="1034" y="308" text-anchor="middle">先到先得</text>
+  </g>
+</svg>

@@ -1,0 +1,849 @@
+# 库表设计
+
+这份文档写 MySQL 里的表：已实现的表为什么这样设计，以及计划中各模块要加的表。需求编号（比如 `REG-1`）见 [requirements.md](requirements.md)。
+
+**状态标注**：
+
+- 第 2 节的 5 张业务表，第 4.2 节的 7 张抽签表，第 4.3–4.4 节的 7 张支付递补表，第 4.6 节的 9 张先到先得表（含 `fd_reconcile_run`），第 4.7 节的 4 张社区审核表，第 4.8 节的 2 张网关表，第 4.9 节的 3 张公告表和末尾「粉丝客服」的 6 张表，一共 43 张，**已实现**，唯一的表结构文件是 [`src/main/resources/db/schema.sql`](../src/main/resources/db/schema.sql)，本文和它不一致时以它为准；
+- 第 3 节对现有表的变更和第 4 节其余的表（4.1 发售配置、4.5 提货和核销）均为**计划中**，`schema.sql` 里没有。字段、索引是现在的设计意图，实现到对应章节时可能会改。
+
+---
+
+## 1. 约定
+
+现有的约定（**已实现**，写在 `schema.sql` 的开头注释里）：
+
+| 约定 | 内容 | 原因 |
+|---|---|---|
+| 表名前缀 | 一律 `fd_` | `user` 是 MySQL 关键字，`drop` 是保留字，加前缀免得每条 SQL 都写反引号 |
+| 时间 | `DATETIME(3)`，业务时区 Asia/Shanghai（+08:00） | 应用里所有「现在」来自同一个 `Clock` bean；MySQL 容器的 `default-time-zone` 也是 `+08:00`，`CURRENT_TIMESTAMP(3)` 和应用写入的时间同一口径 |
+| 外键 | 不建 | 按架构约定，每张表只归一个模块读写，建了外键，库就把两个模块绑在一起了；关联完整性由应用保证。这个项目不做分库分表 |
+| 主键 | 自增 `BIGINT`（MyBatis-Plus 的 `IdType.AUTO`） | 最简单，不换分布式 ID。用户 id 是稠密的自增编号，登记去重直接拿它当 BitMap 偏移量。对外、不能被猜的编号（订单号、核销码）另外生成，不拿主键充当 |
+| 枚举 | `VARCHAR` + `CHECK` | 加取值只改 CHECK，不用改列类型；不合法的值写不进去 |
+| 兜底约束 | 能用 `CHECK` 表达的不变式都写 `CHECK` | 应用有 bug 时，库会拒绝写入，脏数据进不了库 |
+| 字符集 | `utf8mb4`，排序规则 `utf8mb4_0900_ai_ci` | 见 `docker-compose.yml` |
+| 表结构怎么生效 | 开发库：MySQL 容器只在空数据卷上执行一次；测试库：每个测试上下文启动时先删表再按 `schema.sql` 重建；压测库：`bench` profile 每次启动执行一遍（全是 `CREATE TABLE IF NOT EXISTS`）。已有的开发库、压测库靠迁移跟上，见下文 | 测的就是仓库里这一份表结构 |
+
+**迁移**（已实现）。`schema.sql` 始终是最终形态，但它只在空库上起作用：开发库的数据卷不是空的，MySQL 容器不会再执行它；压测库每次启动执行，可是 `CREATE TABLE IF NOT EXISTS` 不会给已有的表加列、加索引。所以对已有表的改动另写成迁移：
+
+- 文件是 `db/migrations/NNNN-<模块 id>.sql`，四位编号，`make db-migrate`（`db/migrate.sh`）对 `fairdrop`、`fairdrop_bench` 两个库按文件名顺序全部执行一遍，库不存在就跳过。测试库 `fairdrop_test` 每次按 `schema.sql` 重建，不用迁移。`bench/prepare.sh` 单独重建压测库，启动 bench 应用时由当前 jar 建表。
+- 每个文件都要能重复执行。MySQL 8.4 没有 `ADD COLUMN IF NOT EXISTS`、`ADD INDEX IF NOT EXISTS`，所以 `0000-helpers.sql` 建了几个存储过程，先查 `information_schema` 再改：`fd_mig_add_column`、`fd_mig_add_index`（普通索引或唯一索引）、`fd_mig_drop_index`、`fd_mig_add_check`、`fd_mig_drop_check`，表不存在时什么都不做；`fd_mig_set_column_comment` 改列注释，按字节比，和给的不一样才执行 `MODIFY COLUMN`（列定义要照 `schema.sql` 写全）。建表照旧用 `CREATE TABLE IF NOT EXISTS`。
+- 同一个改动在 `schema.sql` 里也要写：新卷上容器初始化已经建好最终形态，迁移全部是空操作。用 `ALTER TABLE` 加的索引、列排在表的最后，`schema.sql` 里也写在最后，`SHOW CREATE TABLE` 才对得上。
+- 现有的迁移：`0001-registration-list.sql`，给 `fd_registration` 加 `idx_registration_user (user_id, created_at)`，并把 `accepted_at` 的列注释改成按确认模式分开写；之后各模块一个文件：`0003-draw-core`、`0004-payment`、`0005-fcfs`、`0006-ai-gateway`、`0007-ai-rule`、`0008-ai-moderation`、`0009-ai-cs`、`0010-pickup`、`0012-draw-api`。
+
+计划中的表沿用同样的约定，另外两条：
+
+- 金额用「分」存成 `INT`，列名带 `_cents`；
+- 哈希一律存小写十六进制的 `CHAR(64)`（SHA-256 或 HMAC-SHA256）。
+
+---
+
+## 2. 现有的表（已实现）
+
+### 2.1 `fd_user` 用户
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | `BIGINT` | PK，自增 | |
+| `phone` | `CHAR(11)` | NOT NULL，唯一 | 登录账号 |
+| `nickname` | `VARCHAR(32)` | NOT NULL | 注册时随机生成「用户_xxxxxx」 |
+| `role` | `VARCHAR(16)` | NOT NULL，默认 `'USER'`，CHECK `IN ('USER','ADMIN')` | |
+| `real_name_hash` | `CHAR(64)` | NULL，唯一 | 实名信息的 HMAC-SHA256；NULL 表示未实名 |
+| `real_name_verified_at` | `DATETIME(3)` | NULL | 完成实名的时间 |
+| `created_at` | `DATETIME(3)` | NOT NULL，默认当前时间 | |
+| `updated_at` | `DATETIME(3)` | NOT NULL，更新时自动刷新 | |
+
+索引：`uk_user_phone (phone)`、`uk_user_real_name_hash (real_name_hash)`。
+
+为什么这样设计：
+
+- **手机号唯一**：登录时「按手机号找，找不到就注册」。同一个新手机号并发登录时两边都可能走到 INSERT，输的一方撞唯一索引，回头再查一次（`UserService.findOrCreateByPhone`）。
+- **实名只存 HMAC**：哈希的是「`cn-resident-id:` + 规范化后的证件号」，密钥 `fairdrop.real-name.pepper` 只在服务端配置里，不进库。身份证号取值空间小，不带密钥的 SHA-256 被拖库后可以逐个枚举还原。前缀是域分隔，以后哈希别的证件类型时不会撞在一起。姓名只做格式检查，不落库。
+- **一证一号**：`real_name_hash` 唯一。MySQL 的唯一索引允许多个 NULL，所以未实名的人互不冲突。这是「一人一签」的身份基础。
+- **一号只能实名一次**：绑定是条件更新 `... WHERE id = ? AND real_name_hash IS NULL`，并发绑定只有一次成功，已实名的不会被覆盖。
+- **角色在库里，生效在 token 里**：登录时把角色写进 Redis 的 token Hash，改了角色要重新登录才生效。
+- **token 不在这张表**：token 是 Redis 里的 Hash，30 分钟不活动过期，登出时删除。
+
+### 2.2 `fd_store` 门店
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | `BIGINT` | PK，自增 | |
+| `name` | `VARCHAR(64)` | NOT NULL，唯一 | |
+| `x` | `DOUBLE` | NOT NULL，CHECK `BETWEEN -180 AND 180` | 经度 |
+| `y` | `DOUBLE` | NOT NULL，CHECK `BETWEEN -85.05112878 AND 85.05112878` | 纬度 |
+| `address` | `VARCHAR(255)` | NOT NULL | |
+| `open_time` | `TIME` | NOT NULL | 每日营业开始 |
+| `close_time` | `TIME` | NOT NULL，CHECK `open_time < close_time` | 每日营业结束 |
+| `enabled` | `BOOLEAN` | NOT NULL，默认 `TRUE` | 是否启用；停用的门店不出现在用户端门店列表 |
+| `created_at`、`updated_at` | `DATETIME(3)` | | 同上 |
+
+索引：`uk_store_name (name)`。
+
+为什么这样设计：
+
+- **经纬度的范围和 Redis GEO 一致**：GEO 接受的纬度是 ±85.05112878。以后把门店写进 GEO（PICK-1，计划中）时不会被拒。
+- **不支持跨零点营业**：`open_time < close_time` 的 CHECK 就是这个意思。要支持通宵店，得把营业时间拆成多段。
+- **只停用、不删除**：以后的提货预约、核销记录按 `store_id` 引用门店，表之间又没有外键，删了门店，这些记录就查不到门店名和地址了。停用还能恢复，删除不能。代价是停用的门店仍然占着名字。
+- **名字唯一靠唯一索引**：新建、改名撞了 `uk_store_name` 就回 409。没有先查「有没有同名的」再插入，因为这样挡不住并发：两个请求可能都查不到，接着都插入。
+- **查询**：用户端列表是 `WHERE enabled = TRUE ORDER BY id`；管理端分页是 `name LIKE '%关键字%'`（`%` 和 `_` 先转义）加 `ORDER BY id LIMIT … OFFSET …`，另一条 `COUNT` 算总数。前后都带 `%` 的 LIKE 用不上 `uk_store_name`，两条都是全表扫描；门店只有几家到几百家，这样够用。「附近门店」以后用 Redis GEO 做（PICK-1）。
+
+### 2.3 `fd_drop` 发售
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | `BIGINT` | PK，自增 | |
+| `title` | `VARCHAR(128)` | NOT NULL | |
+| `skin` | `VARCHAR(32)` | NOT NULL | 外壳 id：`trendy-toy` 或 `sneaker` |
+| `opens_at` | `DATETIME(3)` | NOT NULL，CHECK `opens_at < closes_at` | 开放登记时间 |
+| `closes_at` | `DATETIME(3)` | NOT NULL，CHECK `closes_at <= draw_at` | 登记截止时间，不含：`now == closes_at` 已截止 |
+| `config_hash`、`config_snapshot`、`draw_freeze_at` | CHAR(64)、MEDIUMTEXT、DATETIME(3) | 可空 | 发布事务固定的摘要、规范 JSON 原文、预计冻结时间 |
+| `draw_at` | `DATETIME(3)` | NOT NULL | 抽签原轮次取产生时间达到 draw_at 的第一轮 |
+| `payment_window_minutes` | `INT` | NOT NULL，CHECK `BETWEEN 1 AND 1440` | 中签后的付款窗口。发单时写进订单的付款截止（PAY-1，**已实现**） |
+| `status` | `VARCHAR(16)` | NOT NULL，默认 `'DRAFT'`，CHECK `IN ('DRAFT','PUBLISHED','DRAWN','CANCELLED')` | 生命周期状态 |
+| `created_at`、`updated_at` | `DATETIME(3)` | | |
+
+索引：`idx_drop_status_opens (status, opens_at)`。
+
+为什么这样设计：
+
+- **状态只记生命周期**：「未开始 / 登记中 / 已截止」不落库，由服务端时间和 `opens_at`、`closes_at` 现算（`Drop.phaseAt`）。不需要定时任务去翻状态，也就不会出现「定时任务晚跑几秒，截止后还能登记」。
+- **截止时间不含**：数据库、`register.lua`、开抽前检查都按 `now >= closes_at` 算截止。
+- **数据库是窗口的事实来源**：登记时真正判窗口的是 Redis 里预热的副本（见 2.6 节），用 Redis 的 `TIME`。发布的事务提交之后预热一次；预热失败不影响发布，第一次有人登记时再从库里补。Redis 里的窗口不会跟着库自动变，所以**只有草稿能改**：发布之后整场不能改，要改只能取消了重建。
+- **状态只用条件更新推进**：改草稿是 `UPDATE … WHERE id = ? AND status = 'DRAFT'`，发布是 `SET status = 'PUBLISHED' WHERE id = ? AND status = 'DRAFT'`，取消是 `WHERE id = ? AND status IN ('DRAFT','PUBLISHED')`。看影响行数判断这一次改没改成；两个请求同时来，行锁让它们排队，只有一个返回 1。发布在同一个事务里先条件更新、再按库里的数据检查时间、款式和名额，检查不过就回滚。
+- 抽签公布时更新为 `DRAWN`。发售列表把 `PUBLISHED` 和 `DRAWN` 都当作用户可见。
+- **索引**：`(status, opens_at)` 对应用户端列表「已发布的发售按开放时间倒序」。用户端列表还按 `skin` 过滤；管理端分页按 `status` 过滤、按 `id` 倒序；登记窗口预热和核对模式的退出检查按 `status` + `closes_at` 过滤。这几个查询都只能用上索引的 `status` 这一列。现在发售只有几场到几十场，不影响；发售多了以后可以改成 `(skin, status, opens_at)`（见第 3 节）。
+
+### 2.4 `fd_drop_sku` 发售款式
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | `BIGINT` | PK，自增 | |
+| `drop_id` | `BIGINT` | NOT NULL | |
+| `name` | `VARCHAR(64)` | NOT NULL | 款式名 |
+| `total_quota` | `INT` | NOT NULL，CHECK `> 0` | 总名额 |
+| `created_at`、`updated_at` | `DATETIME(3)` | | |
+
+索引：`uk_drop_sku_name (drop_id, name)`。
+
+为什么这样设计：
+
+- 登记时检查「款式属于这场发售」：`WHERE id = ? AND drop_id = ?`，走主键；
+- 同一场发售里款式名不重复，撞了唯一索引回 400；唯一索引的最左前缀 `drop_id` 也服务「查一场发售的全部款式」、`drop_id IN (…)`（列表页一次查出这一页发售的全部款式，不逐场查）和改草稿时的 `DELETE … WHERE drop_id = ?`；
+- **改草稿时款式整组替换**（先删后插，和改发售在一个事务里）：草稿还没有人登记，没有记录引用款式 id，换掉没关系。发布之后款式不能再改。[design.md 的「管理接口的设计」](design.md#管理接口的设计)记了一个代价：两个管理员同时改两场 id 相邻的草稿时，删除在索引上加的间隙锁可能互相等待，MySQL 判成死锁、回滚其中一个，现在回 500，没有测；
+- 一场发售最多 20 个款式，这是接口校验，表上没有约束；
+- `total_quota` 是现在唯一的名额配置，抽签时就是每个桶的 K。抽签只按款式分桶，不按门店分（REG-6 不做）；
+- `price_cents` 是非负整数，旧草稿默认 0。随款式整组保存，发布时固定进 v2 配置快照。
+
+### 2.5 `fd_registration` 登记
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | `BIGINT` | PK，自增 | |
+| `drop_id` | `BIGINT` | NOT NULL | |
+| `user_id` | `BIGINT` | NOT NULL | |
+| `sku_id` | `BIGINT` | NOT NULL | 首次受理时的款式 |
+| `accepted_at` | `DATETIME(3)` | NOT NULL | 受理时间：`BROKER_CONFIRM`、`REDIS_STREAM` 是 `register.lua` 里 Redis `TIME` 的结果，随消息带过来；`SYNC_DB` 是应用的 `Clock` 判登记阶段的那个时刻 |
+| `created_at` | `DATETIME(3)` | NOT NULL，默认当前时间 | 落库时间 |
+
+索引：`uk_registration_drop_user (drop_id, user_id)`、`idx_registration_drop_sku (drop_id, sku_id)`、`idx_registration_user (user_id, created_at)`（迁移 `0001-registration-list.sql` 加的）。
+
+为什么这样设计：
+
+- **`(drop_id, user_id)` 唯一是最终兜底**：Redis 的去重位会因为切主丢失，同一个人的消息也会因为重发、重投进队列不止一次，到了库里都由这个唯一索引吸收。它是 REG-1「一人一签」在库里的落点。
+- **两个时间**：登记走「受理 → MQ → 批量落库」，`accepted_at` 和 `created_at` 不一样。判断「是不是截止前登记的」只看 `accepted_at`。重发带的是首次受理的时间，所以重发落库的行，`accepted_at` 仍然是第一次的。
+- **行写进去就不再变**：没有 `updated_at`。批量写入用的是
+
+  ```sql
+  INSERT INTO fd_registration (drop_id, user_id, sku_id, accepted_at) VALUES (...), (...)
+  ON DUPLICATE KEY UPDATE user_id = user_id
+  ```
+
+  重复的行什么都不改。核对模式就靠这一点：「库里的一行就是这个人的最终款式」（REG-5）。
+- **为什么不用 `INSERT IGNORE`**：它会把「列不能为空」「数据截断」这类真错误也降成警告，悄悄写进默认值。`ON DUPLICATE KEY UPDATE` 只吞重复键。
+- **为什么写 `user_id = user_id`**：常见的写法是 `id = id`，它给自增列赋值。同一批里有同一个人的两条时，第二条撞上的是这条语句刚插入、刚分配了自增 id 的行，这时给自增列赋值，MySQL 报「Auto-increment value in UPDATE conflicts with internally generated values」，整批失败。
+- **为什么不用 MyBatis-Plus 的 `saveBatch`**：它是逐条 INSERT，一条重复整批失败。
+- **唯一索引的最左前缀 `drop_id`** 同时服务三个按发售的查询：`existsByDrop`（预热时判断库里有没有这场的登记）、`countByDrop`（开抽前检查的库里行数）、`findAllByDrop`（退出核对模式时按库重建，不分页，10 万行没有问题，更大的规模没测）。
+- **`(drop_id, sku_id)`**：给按款式统计和以后的按桶抽签用。
+- **`(user_id, created_at)`**：给「我的登记」列表 `GET /api/users/me/registrations` 用。这个接口非空页四条 SQL：先查当前外壳下 `PUBLISHED`、`DRAWN`、`CANCELLED` 的发售（几十行），再查这一页的登记，按这一页的 `drop_id` 查款式，再批量查本人的抽签行。第二条是
+
+  ```sql
+  SELECT drop_id, sku_id, accepted_at, created_at FROM fd_registration
+  WHERE user_id = ? AND drop_id IN (...当前外壳的发售...)
+  ORDER BY created_at DESC, id DESC LIMIT <每页条数 + 1> OFFSET ?
+  ```
+
+  多取一条判断还有没有下一页，不发 `COUNT`（MyBatis-Plus 的分页插件会先发一条 `COUNT`，这里没用它）。`drop_id` 不在索引里，按索引倒着扫这个人的行、边扫边过滤，数够就停，不用排序；`id` 排在 `created_at` 后面是为了同一毫秒落库的几行顺序固定，二级索引的叶子里本来就带着主键，排序照样走索引。
+
+  实测（2026-11-29，MySQL 8.4.13）：临时库按 `schema.sql` 建表，插 8 万行（40 场发售 × 2000 个用户，每个用户每场一行），`ANALYZE TABLE` 以后对用户 77、IN 列表 30 个 id、每页 20 条执行：
+
+  ```
+  EXPLAIN
+             id: 1
+    select_type: SIMPLE
+          table: fd_registration
+     partitions: NULL
+           type: ref
+  possible_keys: uk_registration_drop_user,idx_registration_drop_sku,idx_registration_user
+            key: idx_registration_user
+        key_len: 8
+            ref: const
+           rows: 40
+       filtered: 75.09
+          Extra: Using where; Backward index scan
+
+  EXPLAIN ANALYZE
+  -> Limit: 21 row(s)  (cost=13 rows=21) (actual time=0.293..0.346 rows=21 loops=1)
+      -> Filter: (fd_registration.drop_id in (1,2,3,...,30))  (cost=13 rows=30) (actual time=0.113..0.165 rows=21 loops=1)
+          -> Index lookup on fd_registration using idx_registration_user (user_id=77) (reverse)  (cost=13 rows=40) (actual time=0.0448..0.095 rows=21 loops=1)
+  ```
+
+  用上了 `idx_registration_user`，倒着扫（`Backward index scan`），没有 `Using filesort`，扫到 21 行就停了。IN 列表里的 30 个 id 原样列在 Filter 里，这里缩写成 `1,2,3,...,30`。翻到很后面的页时 `OFFSET` 要先扫过前面的行；一个人的登记是几十行的量级，没有改成按游标翻页。
+
+### 2.6 不在 MySQL 里的登记数据
+
+登记链路还有一半状态在 Redis 里。这里只列它们和表的关系，key 的完整说明见 design.md 的 [Redis key 和 RabbitMQ 拓扑](design.md#redis-key-和-rabbitmq-拓扑)。
+
+| Redis key | 对应的表 | 关系 |
+|---|---|---|
+| `reg:{dropId}:window` | `fd_drop.opens_at`、`closes_at` | 预热出来的副本，库是事实来源；另记 `runId`、`verifySince`（核对模式） |
+| `reg:{dropId}:bitmap` | `fd_registration` 的 `(drop_id, user_id)` | 挡重复的第一道；偏移量是用户 id。BITCOUNT 只做监控对比，登记人数看库里的行数 |
+| `reg:{dropId}:first` | `fd_registration.sku_id`、`accepted_at` | 首次受理的款式和时间，重发、回显用；退出核对模式时按库覆盖 |
+| `reg:{dropId}:resend:<userId>` | 无 | 重发冷却 |
+| `reg:stream` | `fd_registration` | 只有对照组 REDIS_STREAM 用 |
+
+---
+
+## 3. 对现有表的变更（计划中）
+
+| 表 | 变更 | 为哪个需求 | 连带要改的 |
+|---|---|---|---|
+| `fd_user` | `role` 的 CHECK 加上 `'STORE_CLERK'` | AUTH-5 | `UserRole` 枚举；拦截器加店员接口的路由规则 |
+| `fd_drop` | 加 `pickup_starts_on DATE`、`pickup_ends_on DATE` | PICK-2 | 提货期；时段只能落在这个范围内 |
+| `fd_drop` | 索引 `idx_drop_status_opens` 改成 `(skin, status, opens_at)` | DROP-1 | 发售多了以后才需要 |
+
+登记表不加门店：REG-6 不做，抽签只按款式分桶。门店在中签以后领提货码时再选。
+
+**不做分库分表**：登记表、订单表都是单表。主键不换分布式 ID，所以 `fd_user` 也不加给 BitMap 用的稠密编号，用户 id 本身就是。
+
+---
+
+## 4. 计划中的表
+
+每张表写字段、索引和唯一约束，以及它服务哪条需求。
+
+### 4.1 发售配置
+
+#### `fd_drop_store` 参与发售的门店（PICK-1）
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | `BIGINT` | PK | |
+| `drop_id` | `BIGINT` | NOT NULL | |
+| `store_id` | `BIGINT` | NOT NULL | |
+| `created_at` | `DATETIME(3)` | NOT NULL | |
+
+索引：`uk_drop_store (drop_id, store_id)`、`idx_drop_store_store (store_id)`。
+
+- 「附近门店」用 Redis GEO 查。GEO 里放全部门店还是只放参与这场发售的门店，到实现时定；这张表是「哪些门店参与」的事实来源，GEO 是它的副本；
+- 预约提货时选的门店必须在这张表里（REG-6 不做，登记时不选门店）。
+
+分桶名额不单独建表：抽签的每桶名额取自发布时固定的配置快照（`fd_draw.config_hash` 覆盖它），先到先得的库存桶见 4.6 节的 `fd_stock_bucket`。
+
+### 4.2 抽签
+
+下列七张表已实现，完整列定义见 schema.sql。迁移 0003-draw-core.sql 和 0012-draw-api.sql 均可重复执行。
+
+| 表 | 用途及约束 |
+|---|---|
+| fd_draw | 每场每轮一行，唯一键 (drop_id,round_no)。保存 algorithm_version、名单和剔除人数、三个摘要、信标身份与链参数、实际轮次、late_commit、种子和各阶段时间。runner_id、lease_until 分配推进权 |
+| fd_draw_exclusion | (drop_id,user_id) 唯一。管理员留 reason_code、note、decided_by，冻结时固定对外的 entry_ref，提交后禁止增删 |
+| fd_draw_entry | 冻结时按 entry_ref 写入。分别以 (drop_id,round_no,entry_ref) 和 (drop_id,round_no,user_id) 保证唯一。保留 bucket_key、seats、weight |
+| fd_draw_result | 全量排名。每场每轮 user_id 唯一，(drop_id,round_no,bucket_key,bucket_rank) 唯一。score、won、entry_ref 可公开；user_id 供付款使用。v1 每条 seats=1，weight 留空 |
+| fd_draw_commit_log | 按 (skin,seq) 追加，每场每轮仅一条。含原文摘要、前行哈希、当前行哈希、记录时间。轮号 0 为公告，1 为名单承诺，−1 为取消 |
+| fd_draw_cancellation | 按 drop_id 保存承诺后取消的 record_json 规范原文与 created_at，迁移为 `0012-draw-api.sql` |
+| fd_draw_log_head | 每个外壳一行，串行分配日志 seq 并保存末行哈希。首条序号 1 |
+
+付款模块可以扫描 PUBLISHED 轮次，按 won 读取首轮中签者，再按桶和名次取完整候补。抽签结果只插入一次，生成订单在付款模块进行。
+
+### 4.3 订单和支付（已实现）
+
+| 表 | 用途 | 关键约束 |
+|---|---|---|
+| `fd_order` | 抽签、递补、先到先得的订单。金额和付款窗口取固定快照 | 单号唯一，一人一场最多一单。同一名额同一轮、同桶同一名次各自唯一 |
+| `fd_payment` | 用户每次打开收银台生成一笔。记录渠道到账时间、库里首次处理成功通知的时间和来源（HTTP 或 QUERY，历史来源可为空） | 支付号唯一，渠道与渠道流水号联合唯一 |
+| `fd_refund` | 记录逾期到账、关单后到账、多付的退款及其重试时间 | 每笔支付最多一条退款，全程复用退款号 |
+| `fd_outbox` | 与关单在同一事务追加 BACKFILL，转发确认后写 SENT | 事件类型与业务键联合唯一 |
+
+订单的 `bucket_key,slot_no,slot_round,bucket_rank` 表示名额。DRAW 的轮次为 0，BACKFILL 大于 0，FCFS 的四列均为空。表按状态约束付款与关单时间，入账时间必须早于付款截止。金额为零的订单直接已付款，其余已付款订单记录 `paid_payment_id` 指向实际入账的支付。主键自增，对外单号使用随机数。
+
+FCFS 的单号从 Redis 受理起固定。消费者在一个事务写 `fd_order` 和 `fd_fcfs_purchase` 并条件更新 `sold`。跨来源的一人一场唯一键仍在 `fd_order`。落库前，「我的订单」通过 PendingOrderSource 查询本人预留，然后从全部待生成单号中批量排除已落库单号，分页只作用于订单列表。
+
+### 4.4 递补（已实现）
+
+| 表 | 事实 | 如何更新 |
+|---|---|---|
+| `fd_order_issue` | 一场发售发单一次、发单时间、递补截止 | 与中签订单和初始游标同时提交。v1 快照只记零张 |
+| `fd_backfill_cursor` | 每桶名额、最后名次、下一候补名次、结束原因 | 递补事务首先按桶加排他锁，然后检查处理时刻是否已过截止 |
+| `fd_slot_release` | 释放的名额、最后一轮及原因 | 按发售、桶和起始名额唯一。初始连续空位共用一行，slot_count 是名额数，最后一轮为空。已发过单和历史逐个释放的记录每行一个名额 |
+
+订单在同一个库里，一次插入就能分配名额并约束轮次。关单后从同桶下一位建单，已持有本场订单的人跳过。候补用完或过截止后释放名额。先到先得开卖前，先确认整场递补结束并等待在途游标事务提交，再取已持有订单的用户。
+
+### 4.5 提货和核销
+
+已付中签订单已实现选店领码和门店一次核销，当前表为 `fd_pickup_ticket`、`fd_pickup_terminal`、`fd_pickup_receipt` 和 `fd_pickup_request`。票表存非秘密预约标识、码版本和独立 HMAC 查找摘要。实际字段和接口见 `docs/handoff/changes/pickup.md`、`0010-pickup.sql`。下列预约表是含提货时段的后续设计。
+
+#### `fd_store_staff` 门店店员（AUTH-5、PICK-5）
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | `BIGINT` | PK | |
+| `user_id` | `BIGINT` | NOT NULL，唯一 | 角色是 `STORE_CLERK` 的用户 |
+| `store_id` | `BIGINT` | NOT NULL | |
+| `created_by` | `BIGINT` | NOT NULL | 管理员 id |
+| `created_at` | `DATETIME(3)` | NOT NULL | |
+
+索引：`uk_store_staff_user (user_id)`、`idx_store_staff_store (store_id)`。
+
+一个店员只属于一家门店，先这样简化；一人多店待定。和角色一样，绑定关系在登录时写进 token，改了要重新登录。
+
+#### `fd_pickup_slot` 提货时段（PICK-2、PICK-3、PICK-6）
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | `BIGINT` | PK | |
+| `drop_id` | `BIGINT` | NOT NULL | |
+| `store_id` | `BIGINT` | NOT NULL | |
+| `slot_date` | `DATE` | NOT NULL | |
+| `start_time` | `TIME` | NOT NULL，CHECK `start_time < end_time` | |
+| `end_time` | `TIME` | NOT NULL | |
+| `capacity` | `INT` | NOT NULL，CHECK `> 0` | 这个时段能接待几个人 |
+| `booked` | `INT` | NOT NULL，默认 0，CHECK `booked BETWEEN 0 AND capacity` | 已预约人数 |
+| `created_at`、`updated_at` | `DATETIME(3)` | | |
+
+索引：`uk_pickup_slot (drop_id, store_id, slot_date, start_time)`。
+
+- 「门店 × 日期 × 时段」的名额就是一行。预约是 `UPDATE ... SET booked = booked + 1 WHERE id = ? AND booked < capacity`；`booked <= capacity` 的 CHECK 再兜一层，应用写错了条件也超不了；
+- 时段要落在门店营业时间和发售提货期内，这是跨表的约束，应用检查；
+- 改约有两种做法，到实现时定：一是在一个数据库事务里「原时段减 1、新时段加 1、预约改指向」，按时段 id 的顺序加锁，避免两个人对换时死锁；二是时段名额放在 Redis，用 Lua 原子改约，再落库。提货的流量远小于登记，前一种更简单；如果用后一种，Redis 计数要和这张表对账。
+
+#### `fd_pickup_booking` 提货预约（PICK-2、PICK-3、PICK-4、PICK-6）
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | `BIGINT` | PK | |
+| `order_id` | `BIGINT` | NOT NULL，唯一 | 一张订单一个预约 |
+| `user_id` | `BIGINT` | NOT NULL | |
+| `drop_id` | `BIGINT` | NOT NULL | |
+| `store_id` | `BIGINT` | NOT NULL | |
+| `slot_id` | `BIGINT` | NOT NULL | 当前预约的时段，改约时改它 |
+| `status` | `VARCHAR(16)` | NOT NULL，CHECK `IN ('BOOKED','REDEEMED','NO_SHOW')` | 见 requirements.md 4.6 节 |
+| `code_version` | `INT` | NOT NULL，默认 1 | 核销码的版本，换码时加 1 |
+| `code_hash` | `CHAR(64)` | NOT NULL，唯一 | 当前核销码的 HMAC-SHA256 |
+| `reschedule_count` | `INT` | NOT NULL，默认 0 | |
+| `created_at`、`updated_at`、`redeemed_at` | `DATETIME(3)` | | |
+
+索引：`uk_pickup_booking_order (order_id)`、`uk_pickup_booking_code (code_hash)`、`idx_pickup_booking_slot (slot_id, status)`（时段结束后找爽约的）、`idx_pickup_booking_user (user_id)`。
+
+核销码（PICK-4）：
+
+- 码由服务端用一个密钥从「预约 id + 码版本」派生出来，取足够长（比如 100 位以上）再编码成便于输入的字符。用户每次打开页面，服务端重新算一遍给他看，库里不存码本身；
+- 库里存 `HMAC(另一个密钥, 码)`，核销时按它查；
+- 猜码要猜中一个 100 位以上的随机值，不可能枚举；
+- 自增 id、「号段 + 雪花」这类 ID 只保证不重复：它们按顺序或按时间递增、能被推算，不能当核销码；
+- 码要不要定时刷新（动态码），待定。
+
+#### `fd_redemption` 核销记录（PICK-5）
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | `BIGINT` | PK | |
+| `booking_id` | `BIGINT` | NOT NULL，唯一 | |
+| `order_id` | `BIGINT` | NOT NULL，唯一 | |
+| `store_id` | `BIGINT` | NOT NULL | |
+| `clerk_user_id` | `BIGINT` | NOT NULL | |
+| `redeemed_at` | `DATETIME(3)` | NOT NULL | |
+
+索引：`uk_redemption_booking (booking_id)`、`uk_redemption_order (order_id)`、`idx_redemption_store (store_id, redeemed_at)`（门店对账）。
+
+核销在一个事务里：`UPDATE fd_pickup_booking SET status = 'REDEEMED' WHERE code_hash = ? AND store_id = <店员的门店> AND status = 'BOOKED'`，影响 0 行就统一回「核销失败」，不区分码不存在、码不对、别家门店、已经核销过，免得给猜码的人线索；成功了再插核销记录、把订单推到 FULFILLED。
+
+### 4.6 先到先得库存（已实现）
+
+先到先得按场次卖（`fd_fcfs_sale`，DROP-5）。库存的实时计数在 Redis 里，每个库存桶一组 key；库里存场次、各桶的初始数量、调拨和对账。订单用 4.3 节的 `fd_order`（`source = 'FCFS'`）。
+
+| 表 | 库存或订单的依据 |
+|---|---|
+| fd_fcfs_sale | 锁发售行后创建。生成列 active_drop_id 唯一，结算后释放。 |
+| fd_fcfs_sale_sku | 每款 restock_qty、quantity、sold。quantity 与 sold 用 BIGINT，保留整型上界的释放量再加补货。 |
+| fd_fcfs_purchase | 同一事务建支付订单、按单号和订单 ID 记场次及原桶、更新 sold。 |
+| fd_fcfs_return | 关单事务写 NEW。减 sold 后为 COUNTED，退回原桶后 DONE，已结算为 SKIPPED。 |
+| fd_fcfs_compensation | 回收超龄 R 前独立提交，主键是单号。 |
+| fd_fcfs_rejection | 单号、原场次、款式、桶、用户、受理时间和拒绝原因。 |
+
+
+#### `fd_stock_bucket` 库存桶（FCFS-2、FCFS-5、FCFS-6）
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | `BIGINT` | PK | |
+| `sale_id` | `BIGINT` | NOT NULL | 场次 |
+| `sku_id` | `BIGINT` | NOT NULL | |
+| `stock_bucket` | `VARCHAR(8)` | NOT NULL | 库存桶号 `'0'` 到 `'31'`，总池是 `'pool'`；和 Redis key 里的那一段一样，比如 `fcfs:{12:3}:stock` |
+| `initial_stock` | `BIGINT` | NOT NULL，CHECK `>= 0` | 开售前分到这个桶的数量 |
+
+索引：`uk_stock_bucket (sale_id, sku_id, stock_bucket)`。
+
+- 库存桶不按门店分（REG-6 不做）。每个场次分 N 个库存桶加一个总池，用户固定落在 `userId mod N` 号桶；每个款式的数量按比例放一部分进总池，其余平均分给各桶。「库存桶」和抽签、递补说的名额桶（`sku:<id>`）是两回事，列名也不用 `bucket_key`；
+- 开售前按这张表把每个桶的库存写进 Redis；
+- 每个库存桶的窗口、一人一单的去重位、预留和各款式库存用同一个 hash tag，一个 Lua 只碰一个桶，判开售、一人一单、扣库存在一个脚本里做完。不同的桶 hash tag 不同，在 Redis Cluster 下分散到不同 slot，这是写热点分桶的目的；本机是一主一从，测不出吞吐收益；
+- 代价是「从总池或别的桶调拨到这个桶」跨了 slot，一个 Lua 做不完，要拆成两步，靠下面的调拨记录和每一步的幂等标记保证不丢，靠对账兜底。
+
+#### `fd_stock_transfer` 调拨记录（FCFS-5）
+
+`transfer_no` 唯一，`sale_id, sku_id` 指定场次及款式，`from_bucket, to_bucket` 指定来源和目的桶。先以 STARTED 记录 requested，再按凭据取、加，最后把实际数量 taken 和 DONE 一起写入。按 (status, created_at) 找中断的调拨，按 (sale_id, id) 看场次历史。
+
+#### `fd_reconcile_run` 对账记录（FCFS-6、提货时段和支付共用）
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | `BIGINT` | PK | |
+| `kind` | `VARCHAR(32)` | NOT NULL | `FCFS_STOCK`、`PICKUP_SLOT`、`PAYMENT`、`PAY_TIMEOUT` 等 |
+| `scope_key` | `VARCHAR(128)` | NOT NULL | 比如「发售:桶」 |
+| `expected` | `BIGINT` | NOT NULL | 按事实来源算出的数 |
+| `actual` | `BIGINT` | NOT NULL | 被核对一方的数 |
+| `diff` | `BIGINT` | NOT NULL | |
+| `action` | `VARCHAR(32)` | NOT NULL | `NONE`、`COMPENSATED`、`MANUAL` |
+| `detail` | `JSON` | NULL | |
+| `manual_reason` | `VARCHAR(32)` | 生成列 | `action = 'MANUAL'` 时取 `detail.reason`，否则为空 |
+| `created_at` | `DATETIME(3)` | NOT NULL | |
+
+索引：`idx_reconcile (kind, scope_key, created_at)`；唯一键 `uk_reconcile_reason (kind, scope_key, manual_reason)`：同一范围同一个人工原因只记一行。
+
+先到先得的对账：每个桶「初始库存 + 调入 − 调出 − Redis 里剩下的」应该等于这个桶的有效订单数加上「已扣、订单还在路上」的数。差出来的按事实来源（订单）补偿 Redis，并记一行。
+
+### 4.7 社区帖子和审核（已实现）
+
+| 表 | 存什么 | 关键约束和查询 |
+|---|---|---|
+| `fd_post` | 发售、父帖、作者、正文和哈希、请求编号、发布策略、规则版本及命中、模型 attempt 和租约、自动结论、最终判定、转发计划 | 作者与请求编号唯一。按发售或父帖分页。转发扫描 `next_dispatch_at` |
+| `fd_post_review` | 送审、直接判和改判的原因、候选账号、当时状态、人工结论和时间 | 生成列 `open_post_id` 使每帖最多有一个 OPEN，DONE 行保留 |
+| `fd_scalper_link` | 被判黄牛的帖子与账号的证据，记录 AUTHOR 或 PHONE 及帖子时间 | 帖子、账号、信号唯一。改判正常撤销证据 |
+| `fd_scalper_lead` | 一场发售中一个已登记账号的复核历史、证据版本、剔除原因和操作者 | 发售、账号唯一。冻结后新候选为 LATE |
+
+四张表的列、索引和 CHECK 见 [0008-ai-moderation.sql](../db/migrations/0008-ai-moderation.sql)。线索复核将 `SCALPER_LEAD` 写入 `fd_draw_exclusion.reason_code`，原有人工原因优先保留。冻结快照把该原因写入公开的 exclusions.csv 并计算哈希。
+
+### 4.8 AI 调用记录与预算（已实现）
+
+迁移 0006 新建调用账本和每日预算表。金额单位为微元，1 元等于 1,000,000 微元。[迁移 SQL](../db/migrations/0006-ai-gateway.sql)
+
+#### `fd_ai_call` 调用账本
+
+| 字段 | 类型 | 约束 | 用途 |
+|---|---|---|---|
+| id | BIGINT | 主键，自增，非空 | 调用编号 |
+| call_key | VARCHAR(128) | 非空，唯一索引 uk_ai_call_key，排序规则 utf8mb4_0900_bin | 区分大小写的幂等键 |
+| feature | VARCHAR(32) | 非空，chk_ai_call_feature | 调用所属功能 |
+| ref_type | VARCHAR(32) | 非空 | 业务引用类型 |
+| ref_key | VARCHAR(64) | 非空 | 业务引用键 |
+| eval_run_id | VARCHAR(64) | 可空 | 评测批次 |
+| provider | VARCHAR(32) | 非空 | 客户端提供方 |
+| model | VARCHAR(64) | 非空 | 模型名 |
+| prompt_id | VARCHAR(64) | 非空 | 提示词标识 |
+| prompt_version | VARCHAR(32) | 非空 | 已锁定的提示词版本 |
+| prompt_sha256 | CHAR(64) | 非空 | 提示词文件摘要 |
+| input_sha256 | CHAR(64) | 非空 | 首轮 messages 摘要 |
+| status | VARCHAR(24) | 非空，chk_ai_call_status | 当前状态 |
+| error_code | VARCHAR(64) | 可空 | 失败或降级原因 |
+| attempts | INT | 非空，默认 0 | 已结账的模型请求次数 |
+| output_summary | JSON | 可空 | 通过校验的结构化结果 |
+| uncached_input_tokens | INT | 可空 | 未命中输入，含仅有输入总数时的估算 |
+| cache_read_tokens | INT | 可空 | 缓存读 |
+| cache_write_tokens | INT | 可空 | 缓存写 |
+| output_tokens | INT | 可空 | 输出 |
+| cost_micro_yuan | BIGINT | 可空 | 逐次累加的成本，缺少有效桶单价时为 NULL |
+| cost_estimated | BOOLEAN | 非空，默认 FALSE | 有请求采用估算 |
+| latency_ms | INT | 可空 | 逻辑调用总耗时，毫秒 |
+| started_at | DATETIME(3) | 非空 | 开始时刻 |
+| finished_at | DATETIME(3) | 可空，chk_ai_call_pending | 结束时刻 |
+
+`chk_ai_call_feature` 只允许 ANNOUNCEMENT_CHECK、POST_MODERATION、CS_AGENT。`chk_ai_call_status` 只允许 PENDING、OK、TIMEOUT、ERROR、PARSE_FAILED、CIRCUIT_OPEN、CONCURRENCY_LIMITED、BUDGET_EXCEEDED、DISABLED、ABANDONED。遇到同键在途请求，调用方收到 IN_FLIGHT，行状态仍是 PENDING。`chk_ai_call_pending` 要求 PENDING 当且仅当 finished_at 为 NULL。
+
+查询索引为 `idx_ai_call_feature (feature, started_at)`、`idx_ai_call_ref (ref_type, ref_key)`、`idx_ai_call_status (status, started_at)` 和 `idx_ai_call_eval (eval_run_id)`。
+
+#### `fd_ai_budget` 每日预算
+
+| 字段 | 类型 | 约束 | 用途 |
+|---|---|---|---|
+| feature | VARCHAR(32) | 非空，联合主键，chk_ai_budget_feature | 取值与 fd_ai_call.feature 相同 |
+| day | DATE | 非空，联合主键 | 请求预留时的上海日期 |
+| calls_used | INT | 非空，默认 0，CHECK (calls_used >= 0) | 已使用的请求次数，含重试 |
+| cost_micro_yuan | BIGINT | 非空，默认 0，CHECK (cost_micro_yuan >= 0) | 已结账成本加在途预留 |
+| updated_at | DATETIME(3) | 非空 | 最近一次调整时刻 |
+
+主键 `(feature, day)` 保证每个功能每天只有一行。请求跨午夜仍在预留日结账。
+
+### 4.9 发售公告（后端已实现）
+
+迁移 `0007-ai-rule.sql` 新建三张表，时间列均为 DATETIME(3)。
+
+| 表 | 保存的事实 | 唯一约束与写入时机 |
+|---|---|---|
+| fd_drop_announcement | id、drop_id、version、title、body、body_sha256、status、created_by、created_at、published_at、anchor_json、override_record_json | (drop_id, version) 唯一。正文按版不可修改。仅 PUBLISHED 占用唯一生成列 published_drop_id，并必须有 anchor_json |
+| fd_announcement_check | id、announcement_id、drop_id、attempt、status、config_hash、config_snapshot、verdict、reason_code、fields、ai_call_id、prompt_version、requested_by、started_at、finished_at | (announcement_id, attempt) 唯一。生成列 running_announcement_id 保证同版最多一次 RUNNING。只有 DONE 有结论，终态都有结束时间 |
+| fd_announcement_override | id、check_id、announcement_id、drop_id、status、reason、requested_by、approved_by、requested_at、approved_at | check_id 唯一。APPROVED 必须有确认人和确认时间，确认人与申请人不同 |
+
+正文摘要的输入是标题、一个换行和正文的 UTF-8 字节。校验保存 draw 的规范快照原文，发布保存锚定及放行记录的规范 JSON 原文。放行记录省略管理员身份，两个管理员 id 在放行表中留档。
+
+### 4.10 外壳专属的表
+
+没有。现在有潮玩和球鞋两个外壳，规则一样，都不需要自己的表；演唱会、校园两个外壳不做，场景改成课程最后的包装章，不在核心库里加表。
+
+---
+
+## 5. ER 图
+
+表之间都没有外键，下面的连线是逻辑关系。
+
+### 5.1 现有的表（已实现）
+
+```mermaid
+erDiagram
+    fd_user ||--o{ fd_registration : "登记"
+    fd_drop ||--o{ fd_drop_sku : "包含款式"
+    fd_drop ||--o{ fd_registration : "被登记"
+    fd_drop_sku ||--o{ fd_registration : "被选中"
+
+    fd_user {
+        bigint id PK
+        char phone UK
+        varchar nickname
+        varchar role "USER 或 ADMIN"
+        char real_name_hash UK "可空"
+        datetime real_name_verified_at
+        datetime created_at
+        datetime updated_at
+    }
+    fd_store {
+        bigint id PK
+        varchar name UK
+        double x "经度"
+        double y "纬度"
+        varchar address
+        time open_time
+        time close_time
+        boolean enabled "停用不删除"
+    }
+    fd_drop {
+        bigint id PK
+        varchar title
+        varchar skin
+        datetime opens_at
+        datetime closes_at "不含"
+        datetime draw_at
+        int payment_window_minutes
+        varchar status "DRAFT PUBLISHED DRAWN CANCELLED"
+    }
+    fd_drop_sku {
+        bigint id PK
+        bigint drop_id "和 name 组成唯一键"
+        varchar name
+        int total_quota
+    }
+    fd_registration {
+        bigint id PK
+        bigint drop_id "和 user_id 组成唯一键"
+        bigint user_id
+        bigint sku_id
+        datetime accepted_at "受理时间（Redis TIME，SYNC_DB 用应用 Clock）"
+        datetime created_at "落库时间"
+    }
+```
+
+`fd_store` 现在和别的表没有关系，计划中经 `fd_drop_store` 和发售关联。
+
+### 5.2 抽签、订单、递补（已实现）和提货（计划中）
+
+第 2 节的表只画主键。`fd_drop_store`、`fd_pickup_slot`、`fd_pickup_booking`、`fd_redemption`、`fd_store_staff` 是计划中的提货表，其余已实现。
+
+```mermaid
+erDiagram
+    fd_drop ||--o{ fd_draw : "分轮抽签"
+    fd_drop ||--o{ fd_draw_exclusion : "剔除"
+    fd_drop ||--o{ fd_drop_store : "参与门店"
+    fd_store ||--o{ fd_drop_store : "参与"
+    fd_registration ||--o| fd_draw_entry : "冻结进名单"
+    fd_draw ||--o{ fd_draw_result : "结果"
+    fd_draw_result ||--o| fd_order : "中签或递补"
+    fd_drop ||--o{ fd_backfill_cursor : "每桶一个"
+    fd_drop ||--o| fd_order_issue : "发单"
+    fd_drop ||--o{ fd_slot_release : "释放名额"
+    fd_user ||--o{ fd_order : "下单"
+    fd_order ||--o{ fd_payment : "支付尝试"
+    fd_payment ||--o| fd_refund : "退款"
+    fd_order ||--o| fd_pickup_booking : "预约提货"
+    fd_store ||--o{ fd_pickup_slot : "提货时段"
+    fd_pickup_slot ||--o{ fd_pickup_booking : "被预约"
+    fd_pickup_booking ||--o| fd_redemption : "核销"
+    fd_store ||--o{ fd_store_staff : "店员"
+    fd_user ||--o| fd_store_staff : "任店员"
+
+    fd_drop {
+        bigint id PK
+    }
+    fd_store {
+        bigint id PK
+    }
+    fd_user {
+        bigint id PK
+    }
+    fd_registration {
+        bigint id PK
+    }
+    fd_draw {
+        bigint id PK
+        bigint drop_id "和 round_no 组成唯一键"
+        int round_no
+        varchar status
+        char list_hash
+        char config_hash
+        bigint beacon_round
+        char seed
+    }
+    fd_draw_exclusion {
+        bigint drop_id "和 user_id 组成唯一键"
+        bigint user_id
+        varchar reason_code
+    }
+    fd_drop_store {
+        bigint drop_id "和 store_id 组成唯一键"
+        bigint store_id
+    }
+    fd_draw_result {
+        bigint drop_id
+        varchar bucket_key
+        bigint user_id "每场每轮 user_id 唯一"
+        char score
+        int bucket_rank "每场每轮的桶内名次唯一"
+        boolean won
+    }
+    fd_backfill_cursor {
+        bigint drop_id
+        varchar bucket_key
+        bigint next_rank
+    }
+    fd_order {
+        bigint id PK
+        varchar order_no UK
+        varchar bucket_key
+        int slot_no
+        int slot_round
+        int bucket_rank
+        varchar source
+        varchar status
+        datetime expire_at
+    }
+    fd_payment {
+        bigint id PK
+        varchar payment_no UK
+        bigint order_id
+        varchar channel_txn_id "和 channel 组成唯一键"
+        varchar status
+    }
+    fd_refund {
+        bigint id PK
+        bigint payment_id UK
+        varchar reason
+        varchar status
+    }
+    fd_pickup_slot {
+        bigint id PK
+        date slot_date
+        time start_time
+        int capacity
+        int booked
+    }
+    fd_pickup_booking {
+        bigint id PK
+        bigint order_id UK
+        bigint slot_id
+        char code_hash UK
+        varchar status
+    }
+    fd_redemption {
+        bigint id PK
+        bigint booking_id UK
+        bigint clerk_user_id
+    }
+    fd_store_staff {
+        bigint user_id UK
+        bigint store_id
+    }
+```
+
+### 5.3 先到先得、社区、AI、公告
+
+这一组表都已实现。
+
+```mermaid
+erDiagram
+    fd_drop ||--o{ fd_fcfs_sale : "先到先得场次"
+    fd_fcfs_sale ||--o{ fd_fcfs_sale_sku : "款式上限"
+    fd_fcfs_sale ||--o{ fd_stock_transfer : "两桶调拨"
+    fd_fcfs_sale ||--o{ fd_fcfs_purchase : "订单归属"
+    fd_fcfs_purchase ||--o| fd_fcfs_return : "关单退库"
+    fd_fcfs_sale ||--o{ fd_fcfs_compensation : "补偿凭据"
+    fd_fcfs_sale ||--o{ fd_fcfs_rejection : "异常订单"
+    fd_fcfs_sale ||--o{ fd_stock_bucket : "库存桶"
+    fd_order ||--o| fd_fcfs_purchase : "FCFS 来源"
+    fd_drop ||--o{ fd_order : "先到先得订单"
+    fd_user ||--o{ fd_post : "发帖"
+    fd_post ||--o{ fd_post : "评论"
+    fd_post ||--o{ fd_post_review : "人工判定"
+    fd_post ||--o{ fd_scalper_link : "关联证据"
+    fd_user ||--o{ fd_scalper_link : "作者或号码"
+    fd_drop ||--o{ fd_scalper_lead : "按场复核"
+    fd_user ||--o{ fd_scalper_lead : "登记账号"
+    fd_post }o--o| fd_ai_call : "模型阶段"
+    fd_drop ||--o{ fd_drop_announcement : "公告"
+    fd_drop_announcement ||--o{ fd_announcement_check : "校验"
+    fd_announcement_check }o--o| fd_ai_call : "抽取"
+    fd_announcement_check ||--o| fd_announcement_override : "人工放行"
+
+    fd_drop {
+        bigint id PK
+    }
+    fd_user {
+        bigint id PK
+    }
+    fd_order {
+        bigint id PK
+    }
+    fd_fcfs_sale {
+        bigint id PK
+        bigint drop_id
+        varchar status
+    }
+    fd_stock_bucket {
+        bigint sale_id "和 sku_id、stock_bucket 组成唯一键"
+        bigint sku_id
+        varchar stock_bucket
+        bigint initial_stock
+    }
+    fd_fcfs_sale_sku {
+        bigint sale_id PK
+        bigint sku_id PK
+        bigint quantity
+        bigint sold
+    }
+    fd_stock_transfer {
+        varchar transfer_no UK
+        bigint sale_id
+        bigint sku_id
+        varchar from_bucket
+        varchar to_bucket
+        int requested
+        int taken
+        varchar status
+    }
+    fd_post {
+        bigint id PK
+        bigint drop_id
+        bigint parent_id
+        varchar kind
+        varchar status
+    }
+    fd_post_review {
+        bigint id PK
+        bigint post_id
+        varchar reason
+        varchar status
+    }
+    fd_scalper_link {
+        bigint id PK
+        bigint post_id
+        bigint user_id
+        varchar signal
+    }
+    fd_scalper_lead {
+        bigint id PK
+        bigint drop_id
+        bigint user_id
+        varchar status
+    }
+    fd_ai_call {
+        bigint id PK
+        varchar call_key UK
+        varchar feature
+        varchar model
+        varchar status
+        bigint cost_micro_yuan
+    }
+    fd_drop_announcement {
+        bigint id PK
+        bigint drop_id "和 version 组成唯一键"
+        int version
+        char body_sha256
+        varchar status
+    }
+    fd_announcement_check {
+        bigint announcement_id "和 attempt 组成唯一键"
+        int attempt
+        char config_hash
+        varchar verdict
+        bigint ai_call_id
+    }
+```
+
+`fd_outbox` 和 `fd_reconcile_run` 是各模块共用的，不和某一张业务表绑定，图里没画。
+
+---
+
+## 6. 需求和表的对照
+
+| 需求 | 表 | 关键约束 | 状态 |
+|---|---|---|---|
+| AUTH-1、AUTH-2 | 无（Redis） | | **已实现** |
+| AUTH-3 | `fd_user` | `uk_user_real_name_hash`；`real_name_hash IS NULL` 条件更新 | **已实现** |
+| AUTH-4 | `fd_user.role` | CHECK | **已实现** |
+| AUTH-5 | `fd_user.role`、`fd_store_staff` | `uk_store_staff_user` | **计划中** |
+| STORE-1、STORE-2 | `fd_store` | `uk_store_name`；`enabled` 列 | **已实现** |
+| DROP-1～3 | `fd_drop`、`fd_drop_sku` | | **已实现** |
+| DROP-4 | `fd_drop`、`fd_drop_sku` | 带当前状态的条件更新；`uk_drop_sku_name` | **已实现** |
+| DROP-5 | `fd_fcfs_sale`（发售统一先登记抽签；递补结束后剩余的名额由 fcfs 按场次卖，`fd_drop` 不加玩法字段） | `uk_fcfs_sale_active` | 已实现 |
+| REG-1～5、CLOSE-1～2 | `fd_registration`（加 Redis、RabbitMQ） | `uk_registration_drop_user` | **已实现** |
+| REG-6 | — | — | **不做** |
+| DRAW-1 | `fd_draw_exclusion` | `uk_draw_exclusion` | 人工剔除和黄牛线索复核剔除均已实现 |
+| DRAW-2、DRAW-3、DRAW-5 | `fd_draw` | `uk_draw_drop` | 承诺、FixedBeacon 和 drand 已实现 |
+| DRAW-4、DRAW-6 | `fd_draw_result`、款式配置快照 | `uk_draw_result_user`、`uk_draw_result_rank` | 后端排名与承诺已实现 |
+| PAY-1、PAY-3、PAY-5 | `fd_order`、`fd_outbox` | 条件更新；`idx_order_status_expire` | **已实现** |
+| PAY-2 | `fd_payment` | `uk_payment_channel_txn` | **已实现** |
+| PAY-4 | `fd_refund` | `uk_refund_payment` | **已实现** |
+| BACK-1、BACK-2 | `fd_order`、`fd_backfill_cursor`、`fd_outbox` | `uk_order_slot_round`、`uk_order_rank` | **已实现** |
+| BACK-3 | `fd_backfill_cursor.exhausted_at`、`fd_order_issue.backfill_deadline` | | **已实现** |
+| FCFS-1、FCFS-2、FCFS-5 | `fd_fcfs_sale`、`fd_fcfs_sale_sku`、`fd_stock_bucket`、`fd_stock_transfer`（加 Redis） | `uk_stock_transfer_no` | 已实现 |
+| FCFS-3、FCFS-4 | `fd_order`、`fd_fcfs_purchase`、Redis 预留 | `uk_order_drop_user` | 已实现 |
+| FCFS-6 | `fd_reconcile_run`、`fd_fcfs_return`、`fd_fcfs_compensation`、`fd_fcfs_rejection` | `uk_reconcile_reason` | 已实现 |
+| PICK-1 | `fd_store`、`fd_drop_store`（加 Redis GEO） | | **计划中** |
+| PICK-2、PICK-3、PICK-6 | `fd_pickup_slot`、`fd_pickup_booking` | `booked BETWEEN 0 AND capacity`；`uk_pickup_booking_order` | **计划中** |
+| PICK-4 | `fd_pickup_ticket.code_hash` | 独立 HMAC 唯一索引 | **已实现** |
+| PICK-5 | `fd_pickup_terminal`、`fd_pickup_receipt`、`fd_pickup_request` | 一张订单一条核销凭据；终端加幂等键唯一 | **已实现** |
+| POST-1 | `fd_post` | `uk_post_client` | **已实现** |
+| POST-2、POST-3、DRAW-1 | `fd_post_review`、`fd_scalper_link`、`fd_scalper_lead` | `uk_review_open`、`uk_link`、`uk_lead` | **已实现** |
+| ANN-1、ANN-2 | `fd_drop_announcement`、`fd_announcement_check`、`fd_announcement_override` | `uk_announcement_published`、`uk_ann_check_running`、`uk_override_check` | **后端已实现** |
+| AI-1 | `fd_ai_call`、`fd_ai_budget` | `uk_ai_call_key`、预算联合主键 | **已实现** |
+
+## 粉丝客服
+
+迁移 `0009-ai-cs.sql` 建六张表。
+
+| 表 | 写入者 | 记录 |
+|---|---|---|
+| fd_cs_session | Java | 本人、会话号、状态、轮次、挂载、会话令牌的 SHA-256 |
+| fd_cs_message | Java | 粉丝、助手与系统消息，同一会话内以 clientMessageId 去重 |
+| fd_cs_action | Java | 订单放弃确认单，生成列唯一约束包含 PENDING 和 CONFIRMING |
+| fd_cs_dsh_session | 插件 | 可恢复的会话头、下一事件序号、租约与 fence |
+| fd_cs_dsh_event | 插件 | 按会话和序号排列的原始事件，入库前移除 MCP 认证头 |
+| fd_cs_turn_stat | 插件 | TURN 的耗时与四个可空 token 桶，BLOCK 的拒绝原因 |
+
+内容按会话最近活跃时间保留 30 天。网关按步骤向 fd_ai_call 写哈希、token 与成本，客服调用的 output_summary 为空。
