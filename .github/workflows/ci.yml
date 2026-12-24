@@ -1,0 +1,124 @@
+# 推到 main、每个 pull request 时运行，各 job 使用独立的 runner。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一个分支或 PR 有新的提交时，取消还在跑的旧一轮
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: 后端测试
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 装 JDK 21，缓存 Maven 依赖
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: 单元测试
+        run: make unit-test MVN_ARGS="-B -ntp"
+
+      - name: 在一次性实例上运行集成测试
+        run: make integration-test MVN_ARGS="-B -ntp"
+
+      - name: 失败时上传测试报告
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: surefire-reports
+          path: target/surefire-reports/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  frontend:
+    name: 前端检查和打包
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 装 Node 24，缓存 npm
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint
+        run: npm run lint
+
+      - name: 类型检查
+        run: npm run typecheck
+
+      - name: 单元测试
+        run: npm test
+
+      - name: 打包
+        run: npm run build
+
+  docker:
+    name: 构建镜像
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 检查 compose 文件（默认和 full profile）
+        run: |
+          docker compose config -q
+          docker compose --profile full config -q
+
+      - name: 构建后端镜像
+        run: docker build -t fairdrop-app:ci .
+
+      - name: 构建前端镜像
+        run: docker build -t fairdrop-web:ci web
+
+  browser-suite:
+    name: 完整 Chromium 浏览器验收
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            cs-agent/package-lock.json
+      - name: 安装 Chromium 系统依赖与中文字体
+        run: |
+          make web-install
+          (cd web && npx --no-install playwright install-deps chromium)
+          sudo apt-get install -y fonts-noto-cjk
+      - name: 运行所有浏览器用例并逐条核对回执
+        run: scripts/browser-suite.sh
+        env:
+          MVN_ARGS: -B -ntp
