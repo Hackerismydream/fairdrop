@@ -1,0 +1,42 @@
+# 本地开发：连 docker compose 起的中间件。这里的账号密码和 docker-compose.yml 一致，只用于本机。
+spring:
+  datasource:
+    url: jdbc:mysql://127.0.0.1:13306/fairdrop?characterEncoding=UTF-8
+    username: fairdrop
+    password: fairdrop
+  data:
+    redis:
+      host: 127.0.0.1
+      # 26379 是 Toxiproxy 的 redis-app 代理，后面是 redis-master。
+      # 想绕过代理直连主节点：SPRING_DATA_REDIS_PORT=16379
+      port: 26379
+  rabbitmq:
+    host: 127.0.0.1
+    # 26381 是 Toxiproxy 的 rabbitmq-app 代理，后面是 RabbitMQ。
+    # 想绕过代理直连：SPRING_RABBITMQ_PORT=15673
+    port: 26381
+    username: fairdrop
+    password: fairdrop
+
+management:
+  endpoint:
+    health:
+      show-details: always
+
+# 实名 HMAC 密钥（fairdrop.real-name.pepper）只从环境变量 FAIRDROP_REAL_NAME_PEPPER 读，dev 也不例外，这里不写。
+# make run、bench/app.sh 没设时会带上 .env.example 里的演示值；直接 mvn spring-boot:run 要先 export。
+# 不要留一个空的 real-name: 键：它会被当成空值，盖掉别的 profile 里的 pepper
+fairdrop:
+  announcement:
+    required: false
+  draw:
+    beacon: ${FAIRDROP_DRAW_BEACON:drand}
+    entry-pepper: ${FAIRDROP_DRAW_ENTRY_PEPPER:dev-only-draw-entry-pepper}
+  dev:
+    # dev 种子数据里的管理员手机号。dev 环境的验证码会直接出现在响应里，用它登录即可
+    admin-phone: "13800000000"
+    second-admin-phone: "13800000001"
+  registration:
+    management:
+      # 管理 API 不经代理
+      url: http://127.0.0.1:15674

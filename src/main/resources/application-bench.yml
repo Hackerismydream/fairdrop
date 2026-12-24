@@ -1,0 +1,51 @@
+# 只给压测和切主演练用（bench/ 下的脚本），见 docs/benchmark.md 的「压测和切主演练的结果」。必须和 dev 一起用：
+#   java -jar target/fairdrop-1.0.0.jar --spring.profiles.active=dev,bench --fairdrop.bench.seed-users=100000
+# 打开后多出两样东西：启动后批量准备压测用户和 token（BenchSeeder），以及 /api/admin/bench 下建发售、提前截止的接口。
+# 数据和开发环境分开：单独的库 fairdrop_bench（bench/prepare.sh 用 root 建）、Redis db 2、名字带 .bench 的队列。
+spring:
+  datasource:
+    url: jdbc:mysql://127.0.0.1:13306/fairdrop_bench?characterEncoding=UTF-8
+  sql:
+    init:
+      # schema.sql 全是 CREATE TABLE IF NOT EXISTS，每次启动执行一遍，库是空的就建表
+      mode: always
+      schema-locations: classpath:db/schema.sql
+  data:
+    redis:
+      database: 2
+
+fairdrop:
+  fcfs:
+    min-lead: 5s
+    rabbit.queue: fairdrop.fcfs-order.bench
+  announcement:
+    required: false
+  moderation:
+    rabbit:
+      exchange: fairdrop.moderation.bench
+      queue: fairdrop.moderation.bench
+      dead-letter-exchange: fairdrop.moderation.dlx.bench
+      dead-letter-queue: fairdrop.moderation.dlq.bench
+    rate-limit: { per-minute: 5000, per-day: 50000 }
+  payment:
+    rabbit.queue: fairdrop.backfill.bench
+    listener.concurrency: 4
+  draw:
+    beacon: fixed
+    cancel-guard: 1s
+    commit-lead: 5s
+    freeze-margin: 120s
+    period: 3
+  auth:
+    # 压测用户的 token 签一次要用好几轮压测，有效期放长。每次访问照样续期
+    token-ttl: 12h
+  registration:
+    rabbit:
+      exchange: fairdrop.registration.bench
+      queue: fairdrop.registration.bench
+      dead-letter-exchange: fairdrop.registration.bench.dlx
+      dead-letter-queue: fairdrop.registration.bench.dlq
+  bench:
+    seed-users: 0
+    token-file: bench/out/tokens.csv
+    admin-token-file: bench/out/admin.token
