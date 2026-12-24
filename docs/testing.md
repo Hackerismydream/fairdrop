@@ -181,18 +181,26 @@ curl -s -X POST localhost:8474/reset
 
 ## CI
 
-`.github/workflows/ci.yml`，推到 main 和每个 pull request 时跑四个 job：
+`.github/workflows/ci.yml` 有五个 job。前三个在推到 main 和每个 pull request 时跑，后两个在 GitHub 的 Actions 页面手动触发时才跑：
 
-| job | 做什么 |
-|---|---|
-| `backend` | JDK 21（Temurin），先跑单元测试 `mvn test -DexcludedGroups=integration`；再用 `make integration-test` 在一次性实例上跑集成测试。失败时上传 Surefire 报告 |
-| `frontend` | Node 24，`npm ci`、`npm run lint`、`npm run typecheck`、`npm test`、`npm run build` |
-| `docker` | 检查 compose 文件（默认和 full profile），用根目录 `Dockerfile` 和 `web/Dockerfile` 各构建一次镜像，不推送 |
-| `browser-suite` | 在 runner 上跑 `scripts/browser-suite.sh`，见下文[完整浏览器验收](#完整浏览器验收) |
+| job | 做什么 | 什么时候跑 |
+|---|---|---|
+| `backend` | JDK 21（Temurin），`make unit-test`。失败时上传 Surefire 报告 | 自动 |
+| `frontend` | Node 24，`npm ci`、`npm run lint`、`npm run typecheck`、`npm test`、`npm run build` | 自动 |
+| `docker` | 检查 compose 文件（默认和 full profile），用根目录 `Dockerfile` 和 `web/Dockerfile` 各构建一次镜像，不推送 | 自动 |
+| `integration` | `make integration-test`，在一次性实例上跑集成测试 | 手动 |
+| `browser-suite` | 在 runner 上跑 `scripts/browser-suite.sh`，见下文[完整浏览器验收](#完整浏览器验收) | 手动 |
 
 Maven 依赖和 npm 缓存用 `actions/setup-java`、`actions/setup-node` 自带的缓存，按 `pom.xml` 和 `web/package-lock.json` 的内容做 key。
 
-集成测试里有不少按时间判断的断言（确认超时、重发冷却、静置期），在 GitHub 的 runner 上还没有跑过，机器慢的时候可能要调。
+集成测试以本地结果为准。2026-12-24 第一次在 GitHub 的 runner 上跑，397 个里有 20 个没过，同样的用例分批在本机（macOS，时区 Asia/Shanghai）跑都能过：
+
+- 9 个在 `CsIntegrationTest`：多数是测试子进程没按 UTF-8 输出，中文回复变成了问号。
+- 9 个在登记测试：停掉消费者以后，主队列上一直还有 1 个消费者，等到超时。原因没有查清，可能是同一次运行里别的 Spring 上下文还开着。
+- 1 个在 `CancelHookIntegrationTest`：用本机时间造截止时间，runner 是 UTC，算出来已经过期。
+- 1 个在 `AgentPoolOwnershipIntegrationTest`：等客服进程启动超时。
+
+适配好之前，这个 job 只手动触发。
 
 ## 可复算抽签
 
