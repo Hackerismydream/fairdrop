@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 
+@org.springframework.test.annotation.DirtiesContext
 class PickupIntegrationTest extends IntegrationTestBase {
     @org.springframework.test.context.DynamicPropertySource
     static void syntheticKeys(org.springframework.test.context.DynamicPropertyRegistry registry) {

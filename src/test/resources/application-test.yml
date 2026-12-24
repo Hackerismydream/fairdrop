@@ -61,12 +61,14 @@ fairdrop:
     confirm-timeout: 1500ms
     # 静置期不能比「确认超时 + 管理 API 统计延迟（实测最长 5.3 秒）」短，否则开抽前检查可能看到截止前的旧统计
     settle-after-close: 7s
-    # 队列名和开发环境分开：开发应用开着时跑测试，测试的消费者不会把开发环境的消息写进测试库，反过来也一样
+    # 队列名和开发环境分开：开发应用开着时跑测试，测试的消费者不会把开发环境的消息写进测试库，反过来也一样。
+    # 每个测试上下文再各用一套：缓存着的上下文也带着消费者，共用一条队列的话，它会抢别人的消息，
+    # 管理 API 上还会留着上一个测试类的 unacked（采样延迟约 5 秒），让下一个类的开抽前检查通不过
     rabbit:
-      exchange: fairdrop.registration.test
-      queue: fairdrop.registration.test
-      dead-letter-exchange: fairdrop.registration.test.dlx
-      dead-letter-queue: fairdrop.registration.test.dlq
+      exchange: fairdrop.registration.${random.uuid}.test
+      queue: fairdrop.registration.${random.uuid}.test
+      dead-letter-exchange: fairdrop.registration.dlx.${random.uuid}.test
+      dead-letter-queue: fairdrop.registration.dlq.${random.uuid}.test
     # 核对模式的退出检查不在后台跑：测试里手动调 RegistrationVerifyRecovery.recoverOnce()，
     # 免得它在别的测试做到一半时把发售退出核对模式
     verify:

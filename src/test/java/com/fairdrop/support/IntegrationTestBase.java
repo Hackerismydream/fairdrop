@@ -21,12 +21,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /**
- * 集成测试基类：真实的 MySQL（fairdrop_test 库）、Redis（db 1）、RabbitMQ（名字带 .test 的队列），
+ * 集成测试基类：真实的 MySQL（fairdrop_test 库）、Redis（db 1）、RabbitMQ（名字以 .test 结尾的队列），
  * 由 make test 提供一次性实例。只跑单元测试可用 make unit-test。
  *
  * <p>起真实端口的 Tomcat（RANDOM_PORT）：登记接口是异步的，并发测试要走真实的 HTTP 和 Servlet 异步分派。
  * MockMvc 照样可用。所有子类共用同一个 Spring 上下文；要换配置的子类自己加 @DirtiesContext，
- * 跑完就关掉，免得它的消费者留在后台抢消息。
+ * 跑完就关掉，免得它的消费者留在后台抢消息（{@link TestContextIsolationTest} 会查漏加的）。
  */
 @Tag("integration")
 @ContextConfiguration(initializers = DisposableTestInstance.Guard.class)

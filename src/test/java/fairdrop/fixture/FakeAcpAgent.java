@@ -28,7 +28,10 @@ public class FakeAcpAgent {
                     "get_fcfs_status");
 
     private final ObjectMapper json = new ObjectMapper();
-    private final PrintStream rpc = System.out;
+    // ACP 约定 UTF-8。System.out 的编码跟着 locale 走，而客服进程的环境变量是清空过的：
+    // Linux 上没有 LANG 就是 ASCII，中文会变成问号
+    private final PrintStream rpc =
+            new PrintStream(new FileOutputStream(FileDescriptor.out), false, StandardCharsets.UTF_8);
     private final Map<String, McpSyncClient> clients = new HashMap<>();
     private final Map<String, JsonNode> hanging = new HashMap<>();
     private final Map<String, String> closeFaults = new HashMap<>();

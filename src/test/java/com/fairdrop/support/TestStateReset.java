@@ -1,13 +1,17 @@
 package com.fairdrop.support;
 
 import com.fairdrop.registration.RegistrationProperties;
+import com.fairdrop.registration.readiness.RabbitQueueProbe;
 import com.fairdrop.payment.infrastructure.BackfillQueueConfig;
 import com.fairdrop.payment.infrastructure.mock.MockPaymentChannel;
 import jakarta.annotation.PostConstruct;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.amqp.core.AmqpAdmin;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Profile;
+import org.springframework.context.event.EventListener;
 import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -21,7 +25,8 @@ import org.springframework.stereotype.Component;
  *       {@link RabbitBroker}），先恢复；</li>
  *   <li>表重建后 id 从 1 重新开始，Redis db 1 里上一轮留下的 key 会冒充新数据（比如 reg:{1}:window 冒充新发售的
  *       登记窗口），所以按 {@link #REDIS_PREFIXES} 删掉；</li>
- *   <li>上一轮中途退出时队列里可能还有消息，会被写进新建的空表，所以清空测试用的主队列和死信队列。</li>
+ *   <li>上一轮中途退出时队列里可能还有消息，会被写进新建的空表，所以清空测试用的主队列和死信队列。
+ *       登记队列每个上下文各有一套（见 application-test.yml），清空时顺带声明出来。</li>
  * </ul>
  * 在 Bean 初始化阶段执行，早于消费者启动（SmartLifecycle）和登记窗口预热（ApplicationRunner）。
  * 只删测试的 Redis db 1、清名字带 .test 的队列，不碰开发数据；恢复故障注入是实例级别的，但只是恢复成正常状态。
@@ -45,16 +50,18 @@ public class TestStateReset {
     private final StringRedisTemplate redis;
     private final AmqpAdmin rabbitAdmin;
     private final RegistrationProperties properties;
+    private final RabbitQueueProbe queues;
 
     public TestStateReset(StringRedisTemplate redis, AmqpAdmin rabbitAdmin, RegistrationProperties properties,
             com.fairdrop.moderation.application.ModerationProperties moderation,
-                          MockPaymentChannel mock, BackfillQueueConfig backfill) {
+                          MockPaymentChannel mock, BackfillQueueConfig backfill, RabbitQueueProbe queues) {
         this.moderation = moderation;
         this.backfill = backfill;
         this.mock=mock;
         this.redis = redis;
         this.rabbitAdmin = rabbitAdmin;
         this.properties = properties;
+        this.queues = queues;
     }
 
     @PostConstruct
@@ -83,6 +90,18 @@ public class TestStateReset {
         rabbitAdmin.purgeQueue(backfill.dlq(), false);
         rabbitAdmin.purgeQueue(properties.rabbit().queue(), false);
         rabbitAdmin.purgeQueue(properties.rabbit().deadLetterQueue(), false);
+    }
+
+    /**
+     * 开抽前检查要读管理 API 的队列统计。登记队列是这个上下文新声明的，过几秒才有第一次采样，在那之前检查一律不通过，
+     * 所以等有了统计再开始跑测试。队列里只有这个上下文自己的消息，之后读到的数和别的测试类无关。
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    void awaitQueueStatistics() {
+        for (String queue : List.of(properties.rabbit().queue(), properties.rabbit().deadLetterQueue())) {
+            Await.until(Duration.ofSeconds(30), "管理 API 有队列 " + queue + " 的统计",
+                    () -> queues.depth(queue), depth -> depth.error() == null);
+        }
     }
 
     private void deleteByPrefix(String prefix) {

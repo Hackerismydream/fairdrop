@@ -23,8 +23,10 @@ make test MVN_ARGS="-s <settings 文件>"
 
 - MySQL 用 `fairdrop_test` 库。每个测试上下文启动时先删表，再按 `schema.sql` 重建，所以测的就是仓库里这份表结构。
 - Redis 用 db 1。手机号每次随机生成，重复跑不会撞上 60 秒的发码冷却。
-- RabbitMQ 使用本次项目的 broker、Toxiproxy 代理和带 `.test` 的测试队列。
+- RabbitMQ 使用本次项目的 broker、Toxiproxy 代理和以 `.test` 结尾的测试队列。登记队列每个测试上下文各有一套，名字里带随机串：上一个测试类留下的消费者和队列统计，不会影响下一个。
 - 每个测试上下文启动时，`TestStateReset` 按前缀列表 `REDIS_PREFIXES`（现在只有 `reg:`）SCAN 删掉 Redis db 1 的 key，并清空测试队列。表重建后发售 id 从 1 重新开始，不清的话上一轮的登记窗口会冒充新发售的。新模块在 Redis 里存了按 id 编号的数据，就把自己的前缀加进这个列表。
+- 测试类默认共用一个 Spring 上下文。改了配置的类（`@TestPropertySource`、`@DynamicPropertySource`、`@MockitoSpyBean`、`@Import` 等）会另起一个，要加 `@DirtiesContext`，跑完就关掉，否则它的消费者和定时任务会一直跑到整轮结束。单元测试 `TestContextIsolationTest` 会查漏加的。
+- 造发售、算截止时间用注入的 `Clock`，不直接调 `LocalDateTime.now()`：业务时区是 Asia/Shanghai，跑测试的机器可能是 UTC。
 - 单元测试 `TestDropTablesTest` 检查 `schema.sql` 里的每一张表都在 `test-drop-tables.sql` 里，删表顺序是建表顺序倒过来。加表时忘了加进删表脚本，这个测试会失败。
 - 都不碰开发数据。
 

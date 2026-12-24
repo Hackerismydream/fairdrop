@@ -14,6 +14,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.annotation.DirtiesContext;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -42,6 +43,7 @@ class CancelHookIntegrationTest extends AdminApiTestBase {
     @Autowired AdminDropService drops;
     @Autowired JdbcClient db;
     @Autowired Probe probe;
+    @Autowired Clock clock;
 
     @AfterEach
     void reset() {
@@ -50,7 +52,7 @@ class CancelHookIntegrationTest extends AdminApiTestBase {
     }
 
     long draft() {
-        var now = LocalDateTime.now();
+        var now = LocalDateTime.now(clock);
         return drops.createDraft(
                         new DropForm(
                                 "取消测试",
