@@ -1,0 +1,5 @@
+# 根目录 Dockerfile 只需要 pom.xml 和 src/。其余一律不进构建上下文，
+# 特别是 bench/out（压测 token）、target/、.git 和 .env。
+*
+!pom.xml
+!src/

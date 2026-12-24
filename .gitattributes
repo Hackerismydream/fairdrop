@@ -1,0 +1,37 @@
+# 文本文件在仓库里一律存 LF，检出时也用 LF（脚本和 Lua 在容器里跑，不能带 CR）
+* text=auto eol=lf
+
+# 显式标成文本
+*.java text diff=java
+*.sh text eol=lf
+*.md text diff=markdown
+*.lua text
+*.sql text
+*.yml text
+*.json text
+*.ts text
+*.tsx text
+*.css text diff=css
+*.html text diff=html
+*.svg text
+Makefile text
+Dockerfile text
+
+# 二进制：不做换行转换，不做文本 diff
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.jar binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.mp4 binary
+
+# 生成的文件：GitHub 上默认折叠 diff
+web/package-lock.json linguist-generated=true

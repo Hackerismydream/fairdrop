@@ -1,0 +1,249 @@
+# 公共配置。连接信息不在这里写默认值：不带 profile 启动会因为缺配置直接失败，
+# 免得哪台机器忘了设 profile，就拿 dev 账号、dev 验证码回显跑了起来。
+# 本地开发用 dev profile（mvn spring-boot:run 默认带上），见 application-dev.yml。
+spring:
+  task.scheduling.pool.size: 4
+  application:
+    name: fairdrop
+  datasource:
+    url: ${FAIRDROP_DB_URL}
+    username: ${FAIRDROP_DB_USER}
+    password: ${FAIRDROP_DB_PASSWORD}
+  sql:
+    init:
+      # 开发库的表由 MySQL 容器初始化脚本建；测试库在 application-test.yml 里打开
+      mode: never
+      encoding: UTF-8
+  data:
+    redis:
+      host: ${FAIRDROP_REDIS_HOST}
+      port: ${FAIRDROP_REDIS_PORT}
+      timeout: 2s
+  rabbitmq:
+    host: ${FAIRDROP_RABBITMQ_HOST}
+    port: ${FAIRDROP_RABBITMQ_PORT}
+    username: ${FAIRDROP_RABBITMQ_USER}
+    password: ${FAIRDROP_RABBITMQ_PASSWORD}
+    # TCP 建连超时。它只管 TCP，AMQP 握手另有 amqp-client 默认的 10 秒。
+    # 登记的发消息不在请求线程上做（见 fairdrop.registration.publisher）：建连、握手、等确认的时间
+    # 都算在 confirm-timeout 里，到点没确认就回 202，请求线程不陪着等
+    connection-timeout: 2s
+    # 登记的确认点（BROKER_CONFIRM）：每条消息带 CorrelationData，broker 确认后回调。
+    # mandatory + publisher-returns：路由不到任何队列的消息会被退回。注意退回的消息 broker 照样回 ack，
+    # 所以代码里要把「被退回」也当成失败，见 BrokerConfirmPublisher
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+  mvc:
+    async:
+      # 登记接口返回 CompletableFuture，请求线程不等确认。这是整个异步请求的上限，
+      # 必须大于 fairdrop.registration.confirm-timeout，否则用户拿到的是 503 而不是 202
+      request-timeout: 10s
+  web:
+    resources:
+      # 纯接口服务，不提供静态资源；未知路径直接 404
+      add-mappings: false
+  jackson:
+    default-property-inclusion: non_null
+    deserialization:
+      # 整数字段传小数（"skuId":1.5）时报错回 400 INVALID_REQUEST_BODY，不悄悄截成 1
+      accept-float-as-int: false
+
+server:
+  port: 8080
+
+mybatis-plus:
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+fairdrop:
+  announcement:
+    required: true
+    required-fields: [registrationOpensAt, registrationClosesAt, skuName]
+    check-stale-after: 90s
+  draw:
+    entry-pepper: ${FAIRDROP_DRAW_ENTRY_PEPPER:}
+    beacon: ${FAIRDROP_DRAW_BEACON:fixed}
+    commit-lead: ${FAIRDROP_DRAW_COMMIT_LEAD:10m}
+    freeze-margin: ${FAIRDROP_DRAW_FREEZE_MARGIN:2m}
+    cancel-guard: ${FAIRDROP_DRAW_CANCEL_GUARD:30s}
+    drand:
+      chain-hash: 52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971
+      genesis: 1692803367
+      period: 3
+      base-urls:
+        - https://api.drand.sh
+        - https://api2.drand.sh
+        - https://api3.drand.sh
+        - https://drand.cloudflare.com
+      connect-timeout: 2s
+      read-timeout: 3s
+      retry-backoff: 2s
+      retry-max-backoff: 60s
+    fixed-seed: local-draw-demo
+    genesis: 1704067200
+    period: 30
+  moderation:
+    rules-version: v1
+    content-max-chars: 500
+    rate-limit: { per-minute: 5, per-day: 50 }
+    max-model-attempts: 3
+    model-claim-lease: 60s
+    in-flight-redispatch-after: 4m
+    relay: { interval: 500ms, batch: 200, sensitive-batch: 20, confirm-timeout: 2s, retry-backoff: 2s }
+    consumer:
+      concurrency: 4
+      max-per-second: 20
+      db-retry-backoff: 200ms
+      db-retry-max-backoff: 5s
+    throttle:
+      enabled: true
+      check-interval: 5s
+      sensitive-concurrency: 1
+      sensitive-max-per-second: 2
+      windows:
+        opens: { before: 2m, after: 10m }
+        closes: { before: 10m, after: 5m }
+        draw: { before: 5m, after: 15m }
+    lead:
+      lookback: 90d
+      sync-interval: 30s
+    rabbit:
+      exchange: fairdrop.moderation
+      queue: fairdrop.moderation
+      routing-key: post
+      dead-letter-exchange: fairdrop.moderation.dlx
+      dead-letter-queue: fairdrop.moderation.dlq
+  ai:
+    provider: deepseek
+    pending-stale-after: 3m
+    deepseek:
+      base-url: https://api.deepseek.com
+      model: deepseek-flash
+      api-key: ${DEEPSEEK_API_KEY:}
+      connect-timeout: 1s
+      prompt-header: false
+    pricing:
+      deepseek-flash: { input-uncached: 2, cache-read: 0.04, output: 8 }
+    prompts:
+      gateway-probe: v1
+      announcement-extract: v2
+      post-moderation: v1
+    features:
+      announcement-check:
+        enabled: true
+        max-concurrency: 2
+        acquire-timeout: 2s
+        attempt-timeout: 25s
+        deadline: 60s
+        max-retries: 1
+        schema-reask: 1
+        max-input-tokens: 12000
+        max-output-tokens: 1500
+        daily-call-cap: 200
+        daily-cost-cap-yuan: 5
+        reserve-per-attempt-yuan: 0.05
+        breaker: { window: 20, min-calls: 10, failure-rate: 0.5, open-for: 30s }
+      post-moderation:
+        enabled: true
+        max-concurrency: 4
+        acquire-timeout: 0s
+        attempt-timeout: 3s
+        deadline: 5s
+        max-retries: 0
+        schema-reask: 1
+        max-input-tokens: 2000
+        max-output-tokens: 300
+        daily-call-cap: 20000
+        daily-cost-cap-yuan: 20
+        reserve-per-attempt-yuan: 0.01
+        breaker: { window: 50, min-calls: 20, failure-rate: 0.5, open-for: 30s }
+      cs-agent:
+        enabled: false
+        max-concurrency: 8
+        acquire-timeout: 1s
+        first-byte-timeout: 15s
+        idle-timeout: 30s
+        keepalive-interval: 5s
+        max-request-input-tokens: 64000
+        deadline: 120s
+        max-retries: 1
+        schema-reask: 0
+        max-input-tokens: 16000
+        max-output-tokens: 8000
+        daily-call-cap: 5000
+        daily-cost-cap-yuan: 20
+        reserve-per-attempt-yuan: 0.05
+        breaker: { window: 20, min-calls: 10, failure-rate: 0.5, open-for: 30s }
+  # 外壳：决定资格规则、分桶维度、履约方式用哪套实现。现有 trendy-toy（默认）和 sneaker
+  skin: trendy-toy
+  # 业务时区。服务端判断「是否在登记期」统一用这个时区的 Clock
+  zone: Asia/Shanghai
+  auth:
+    token-ttl: 30m
+    code-ttl: 5m
+    code-resend-interval: 60s
+    code-max-attempts: 5
+  real-name:
+    # HMAC 密钥，至少 32 个字符；为空时应用启动失败
+    pepper: ${FAIRDROP_REAL_NAME_PEPPER:}
+  # 登记链路：Redis 判窗口和去重、确认模式、批量落库、开抽前检查、核对模式。各项含义见 RegistrationProperties
+  registration:
+    # 确认模式三选一。SYNC_DB：同步写库，请求线程里 INSERT 提交了才算成功，不用 Redis 去重、不走 MQ、不回 202，截止按应用的 Clock 判
+    # BROKER_CONFIRM（默认，broker 确认落盘才算成功）/ REDIS_STREAM（对照组，Redis 受理即成功）
+    ack-mode: BROKER_CONFIRM
+    confirm-timeout: 3s
+    # 截止后静置期 = 确认超时 3s + 管理 API 统计的采样延迟（实测最长约 5s）+ 余量
+    # （SYNC_DB 下没有确认要等，静置期等的是截止前已经判过阶段、还没提交完的 INSERT）
+    settle-after-close: 15s
+    redis-retention: 30d
+    publisher:
+      threads: 8
+      queue-capacity: 2000
+    consumer:
+      enabled: true
+      batch-size: 500
+      batch-max-wait: 1s
+      receive-timeout: 100ms
+      concurrency: 1
+      # 库整体写不进去（连不上、只读、超时……）时退避重试，200ms 起翻倍、最多 5 秒一次，直到写进去；不进死信
+      db-retry-backoff: 200ms
+      db-retry-max-backoff: 5s
+    rabbit:
+      exchange: fairdrop.registration
+      queue: fairdrop.registration
+      routing-key: registration
+      dead-letter-exchange: fairdrop.registration.dlx
+      dead-letter-queue: fairdrop.registration.dlq
+    stream:
+      key: "reg:stream"
+      group: fairdrop-registration
+      dead-letter-key: "reg:stream:dead"
+      poll-interval: 200ms
+      claim-idle: 30s
+      claim-interval: 10s
+      max-deliveries: 5
+    # 核对模式（BROKER_CONFIRM）：Redis 换了进程（切主、重启）之后，登记只按库里的行回答成功；每隔这么久检查一次能不能退出
+    #（进入超过 settle-after-close、主队列和死信队列都排空 → 按库重建去重位和首次受理记录 → 退出）
+    verify:
+      recovery-interval: 5s
+      # 重启豁免：Redis 换了进程，但能确定当前进程是重启出来的（正常关机、崩溃都算）、没当过从节点，
+      # 而且这场发售在它启动之后才开放，就不进核对模式。依据是 bench/redis-identity.sh 的实测（docs/design.md
+      # 「切主之后：核对模式」）：重启出来的主节点 master_replid2 全 0、second_repl_offset -1、
+      # total_net_repl_input_bytes 0，REPLICAOF NO ONE 提升的从节点这三项都不是。重启前窗口已经开着的照旧进核对模式
+      restart-exemption: true
+    management:
+      url: ${FAIRDROP_RABBITMQ_MANAGEMENT_URL}
+      vhost: ${spring.rabbitmq.virtual-host:/}
+      username: ${spring.rabbitmq.username}
+      password: ${spring.rabbitmq.password}
+      timeout: 2s
