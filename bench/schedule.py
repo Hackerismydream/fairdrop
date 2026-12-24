@@ -413,7 +413,7 @@ def main():
                         "announcements": "条公告 并发"}.get(run.mode, "人 并发")
                 print(f"{run.block}/{run.name}  {run.users} {unit} {run.concurrency}  {estimate(run, a.smoke)} + 冷却 {a.cooldown} 秒")
         return
-    root.mkdir(exist_ok=True)
+    root.mkdir(parents=True, exist_ok=True)
     identity = build()
     manifest = root / "window.json"
     if entry == "window":

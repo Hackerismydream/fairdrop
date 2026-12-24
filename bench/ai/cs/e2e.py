@@ -436,7 +436,7 @@ def main():
         for number in range(2):
             run = "cs-e2e-" + secrets.token_hex(6)
             out = ROOT / "bench/results" / ("local-" + run)
-            out.mkdir()
+            out.mkdir(parents=True)
             with launch(
                 run,
                 out,
@@ -471,7 +471,7 @@ def main():
                     scenario(app, server, aliases, orders, state["dropId"])
         run = "cs-budget-" + secrets.token_hex(6)
         out = ROOT / "bench/results" / ("local-" + run)
-        out.mkdir()
+        out.mkdir(parents=True)
         with launch(
             run,
             out,
