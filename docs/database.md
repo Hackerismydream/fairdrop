@@ -291,7 +291,7 @@ FCFS 的单号从 Redis 受理起固定。消费者在一个事务写 `fd_order`
 
 ### 4.5 提货和核销
 
-已付中签订单已实现选店领码和门店一次核销，当前表为 `fd_pickup_ticket`、`fd_pickup_terminal`、`fd_pickup_receipt` 和 `fd_pickup_request`。票表存非秘密预约标识、码版本和独立 HMAC 查找摘要。实际字段和接口见 `docs/handoff/changes/pickup.md`、`0010-pickup.sql`。下列预约表是含提货时段的后续设计。
+已付中签订单已实现选店领码和门店一次核销，当前表为 `fd_pickup_ticket`、`fd_pickup_terminal`、`fd_pickup_receipt` 和 `fd_pickup_request`。票表存非秘密预约标识、码版本和独立 HMAC 查找摘要。实际字段见 `db/migrations/0010-pickup.sql`，接口见 `src/main/java/com/fairdrop/pickup/interfaces/`。下列预约表是含提货时段的后续设计。
 
 #### `fd_store_staff` 门店店员（AUTH-5、PICK-5）
 
